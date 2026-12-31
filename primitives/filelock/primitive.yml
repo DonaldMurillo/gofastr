@@ -5,6 +5,10 @@ code:
 on_change:
   - "Unsupported-target behavior can be tested on the host without changing build tags: go test internal/filelock/filelock_other.go internal/filelock/filelock_other_security_test.go. Also cross-compile the package for an unsupported GOOS and keep the supported-OS contention tests green."
   - TestCreateAtOnceGivesEveryCallerTheFile can only fail on macOS, so run it on a Mac before merging a change to Create.
+obligations:
+  - kind: manual_gate
+    surface: cross_os
+    instruction: Run TestCreateAtOnceGivesEveryCallerTheFile on macOS before merging changes to Create.
 invariants:
   - id: unsupported-locks-fail-closed
     rule: Outside the flock-supported OS list and Windows, TryLock returns false and both TryLock and Lock return errors wrapping errors.ErrUnsupported; no caller can mistake a missing OS lock for an acquired lock.

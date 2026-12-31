@@ -26,6 +26,10 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **What:** Standard HTTP middleware primitives (`Pipeline`, `CORSConfig`, `CSRFConfig`, `SecurityHeadersConfig`, `RateLimitConfig`, `IdempotencyConfig`, `Metrics`, `MetricsHandler`, `RouteTimeout`, `GetRequestID`, `SpanFromRequest`).
 - **Use:** `framework.NewApp` wires recovery, request IDs, and security headers by default; `CORSConfig`, `CSRFConfig`, `RateLimitConfig`, and `IdempotencyConfig` are opt-in controls configured on the app or custom routers. See [security.md](security.md), [rate-limit.md](rate-limit.md), [idempotency.md](idempotency.md), and [observability.md](observability.md). Start at `core/middleware/middleware.go` (`Pipeline`).
 
+### `core/cache`
+- **What:** In-memory and Redis caches with concurrent load sharing.
+- **Use:** Call `GetOrSet` from an existing handler. See [cache](cache.md) for limits and lifecycle management.
+
 ### `core/mediatype`
 - **What:** Case-insensitive media-type checks for HTTP headers.
 - **Use:** Direct when checking an `Accept` or `Content-Type` header. `Fold` lowercases the value without validating it or removing parameters.
@@ -89,7 +93,11 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 
 ### `core/markdown`
 - **What:** CommonMark-subset renderer with no third-party Markdown library, emitting `render.HTML` with all raw HTML escaped, safe URL filtering (`core-ui/urlsafe`), frontmatter stripping, table `\|` escapes, list items that may start with any block (``- ```go``), link and image titles (`[a](https://x.y "title")`) as an escaped `title` attribute, and `ParseFenceInfo` (`Lang` + `Meta` on `data-meta`, consumed by `ui.Markdown` / `CodeBlock`).
-- **Use:** Direct. Start at `core/markdown/markdown.go` (`Render`).
+- **Use:** Direct. Start at `core/markdown/markdown.go` (`Render`). `Document.DepthExceeded` reports when the renderer fell back to inline text because blocks nested too deeply.
+
+### `core/content`
+- **What:** The saved form of an article: a versioned `Document` of blocks and marked text that belongs to no editor, its HTML (`Document.HTML`), `Document.Text`, `Excerpt` and `Headings`, and a `Format` for each way in and out: `HTML`, `Markdown`, `JSON`, `core/content/prosemirror` (ProseMirror and Tiptap) and `core/content/lexical`. A converter refuses what it has no place for (`ErrUnsupported`) instead of dropping it.
+- **Use:** Mostly through `framework/contentui`, which adds your own blocks and the entity field; see [Rich content](content.md). Direct for an import or export script. Start at `core/content/document.go` (`Document`) or `core/content/format.go` (`Format`).
 
 ### `core/static`
 - **What:** Hardened `fs.FS` / `embed.FS` file server (`Handler`, `Mount`): content-hash ETags (background-hashed over 16 MiB), `Range`/`206` support on seekable files, `Cache-Control`, `SPA` fallback (returns `404` for missing asset extensions instead of HTML), `NotFoundFile`, symlink escape refusal on `os.DirFS`, and cross-OS traversal/dotfile/Windows 8.3/backslash and multi-line ETag precondition checks (`Refuses`, `RefusesIn`, `IfNoneMatch`, `PreconditionStatus`, `NormalizeETagPreconditions`).

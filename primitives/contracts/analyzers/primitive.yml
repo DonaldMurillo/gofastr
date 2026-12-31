@@ -80,6 +80,27 @@ invariants:
     enforced_by:
       - test: framework/contracts/analyzers.TestRawSQLAgainstADeclaredEntityIsReported
       - test: framework/contracts/analyzers.TestSweepCoreTableNameOutsideATablePositionIsClean
+  - id: column-split-skips-quoted-identifiers
+    rule: sqlSplitTop reads a double-quoted identifier as one token, a doubled quote inside it included, so a comma, a quote or a comment marker in the name never splits or hides a column; the settle-stamp SET scan and the dialect-drift WHERE scans skip it the same way, so a keyword or a paren in the name never ends or splits a clause.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestEraseCoverWiderColumns
+      - test: framework/contracts/analyzers.TestSettleStampQuotedColumns
+      - test: framework/contracts/analyzers.TestDialectDriftSwitchCasesAreCompared
+  - id: interrupted-audit-is-a-missing-audit
+    rule: A browser audit file marked incomplete reads as a missing audit (GOFASTR2108, or the required-audit error), while a file that does not parse or carries an unknown version stays an analyzer error.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestVitalsThresholdsAndExactDeferral
+  - id: quality-checks-are-tunable-and-cover-tests-by-default
+    rule: GOFASTR2201 enforces cognitive complexity above contracts.complexity.max (default 15) and GOFASTR2202 detects structural AST clones at or above contracts.duplication.tokens (default 80), both scanning *_test.go by default and honoring include_tests false, threshold 0, severity off, path exemptions, and inline allow markers.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestCognitiveComplexityRules
+      - test: framework/contracts/analyzers.TestDuplicateCodeRules
+      - test: cmd/gofastr/internal/initcmd.TestInitScaffoldIncludesAndPassesQualityContracts
+  - id: external-quality-analyzers-are-opt-in-and-isolated
+    rule: contracts.complexity.command and contracts.duplication.command replace the built-in quality analyzers, refuse to run from a discovered config without AllowCommands (--allow-commands, --config, or GOFASTR_CONTRACTS_ALLOW_COMMANDS=1), strip secrets from the child environment, reject paths outside the project root, and parse JSON, gocognit/gocyclo, dupl, and file:line:msg output.
+    enforced_by:
+      - test: framework/contracts/analyzers.TestExternalQualityAnalyzers
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyExternalQualityCommandOptIn
 decisions:
   - id: ast-not-types
     date: 2026-11-17

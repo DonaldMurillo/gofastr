@@ -2,6 +2,7 @@ package framework
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -113,7 +114,7 @@ func (h *httpHost) newServer(s *Session) (*http.Server, error) {
 	a := s.app
 	srv := &http.Server{
 		Addr:              h.addr,
-		Handler:           h.handler(s),
+		Handler:           s.handler(h.addr, h.network),
 		ConnState:         a.trackConnState,
 		ReadHeaderTimeout: defaultServerReadHeaderTimeout,
 		ReadTimeout:       defaultServerReadTimeout,
@@ -230,7 +231,7 @@ func serveListener(srv *http.Server, ln net.Listener) error {
 	return nil
 }
 
-func (h *httpHost) handler(s *Session) http.Handler {
+func (s *Session) handler(addr, network string) http.Handler {
 	a := s.app
 	realHandler := a.roleHandler()
 	serveHandler := realHandler
@@ -264,7 +265,7 @@ func (h *httpHost) handler(s *Session) http.Handler {
 	}
 	serveHandler = a.serveLocale(serveHandler)
 	serveHandler = a.endStreamsOnShutdown(serveHandler)
-	if tcpNetwork(h.network) && bindIsLoopback(h.addr) {
+	if tcpNetwork(network) && bindIsLoopback(addr) {
 		serveHandler = devpreview.Origin(serveHandler, setupPending.Load)
 	}
 	return a.stampTrustedProxies(serveHandler)
@@ -293,4 +294,135 @@ func (h *httpHost) stop(a *App, ctx context.Context) error {
 		return fmt.Errorf("draining http server: %w", err)
 	}
 	return nil
+}
+
+// Prepare boots the app and returns its HTTP handler for a caller-owned
+// server. Pass a context lasting for the app's lifetime. Cancel it or call
+// Shutdown to stop the app. The caller owns TLS, timeouts and the listener.
+// As with ServicesHost, OnReady hooks and interactive setup are refused.
+func (a *App) Prepare(ctx context.Context) (http.Handler, error) {
+	if a.tlsEnvErr != nil {
+		return nil, a.tlsEnvErr
+	}
+	if a.Config.TLS != nil {
+		return nil, errors.New("framework: Prepare: configure TLS on the host server instead of the app")
+	}
+	ready := make(chan preparedHandler)
+	host := &handlerHost{ready: ready, streams: &a.streams}
+	if ctx != nil {
+		host.lifetimeDone = ctx.Done()
+	}
+	go host.runApp(ctx, a)
+	result := <-ready
+	if result.panicked != nil {
+		panic(result.panicked)
+	}
+	if result.handler == nil && result.err == nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, errDraining
+	}
+	return result.handler, result.err
+}
+
+type preparedHandler struct {
+	handler  http.Handler
+	err      error
+	panicked any
+}
+
+type handlerHost struct {
+	lifetimeDone <-chan struct{}
+	ready        chan preparedHandler
+	streams      *openStreams
+	mu           sync.Mutex
+	active       int
+	drained      chan struct{}
+}
+
+// Run and its rollback finish before we report a failed boot. Once the
+// handler has been handed off, only cancellation can end Run with an error.
+func (h *handlerHost) runApp(ctx context.Context, a *App) {
+	var err error
+	defer func() {
+		p := recover()
+		if h.ready != nil {
+			h.ready <- preparedHandler{err: err, panicked: p}
+		} else if p != nil {
+			_ = recoveredPanic(ctx, a.Logger(), "embedded app shutdown", p)
+		}
+	}()
+	err = a.Run(ctx, h)
+	if h.ready == nil && err != nil {
+		a.Logger().Error("embedded app shutdown failed", "error", err)
+	}
+}
+
+func (h *handlerHost) prepare(a *App) {
+	a.guardDevMCPBind("embedded HTTP handler", "")
+	a.guardDevLiveReloadBind("embedded HTTP handler", "")
+}
+
+func (h *handlerHost) Run(ctx context.Context, s *Session) error {
+	if ctx.Err() != nil || !h.enter() {
+		return nil
+	}
+	next := func() http.Handler {
+		defer h.leave()
+		return s.handler("", "")
+	}()
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-h.lifetimeDone:
+		return nil
+	default:
+	}
+	h.ready <- preparedHandler{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !h.enter() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		defer h.leave()
+		next.ServeHTTP(w, r)
+	})}
+	h.ready = nil
+	<-ctx.Done()
+	return nil
+}
+
+func (h *handlerHost) enter() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.drained != nil {
+		return false
+	}
+	h.active++
+	return true
+}
+
+func (h *handlerHost) leave() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.active--
+	if h.active == 0 && h.drained != nil {
+		close(h.drained)
+	}
+}
+
+func (h *handlerHost) Stop(ctx context.Context) error {
+	h.mu.Lock()
+	h.drained = make(chan struct{})
+	if h.active == 0 {
+		close(h.drained)
+	}
+	h.mu.Unlock()
+	h.streams.endAll(ctx)
+	select {
+	case <-h.drained:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

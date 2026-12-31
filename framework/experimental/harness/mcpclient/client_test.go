@@ -1,13 +1,19 @@
 package mcpclient
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/tool"
 )
 
 func spawnStub(t *testing.T, timeout time.Duration, cfg SpawnConfig, args ...string) (context.Context, *Client) {
@@ -166,4 +172,130 @@ func TestMCPToolsAreMutating(t *testing.T) {
 	if !(&mcpTool{}).Mutating() {
 		t.Fatal("MCP tool must report Mutating true")
 	}
+}
+
+func pipeClient(t *testing.T, answer func(method string, params json.RawMessage) string) (*Client, io.Closer) {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	c := &Client{stdin: inW, stdout: outR, pending: map[uint64]chan response{}}
+	go c.readLoop()
+	go func() {
+		defer outW.Close()
+		for sc := bufio.NewScanner(inR); sc.Scan(); {
+			var req struct {
+				ID     uint64
+				Method string
+				Params json.RawMessage
+			}
+			if json.Unmarshal(sc.Bytes(), &req) != nil || req.ID == 0 {
+				continue
+			}
+			if body := answer(req.Method, req.Params); body != "" {
+				fmt.Fprintf(outW, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n{\"jsonrpc\":\"2.0\",\"id\":%d,%s}\n", req.ID, body)
+			}
+		}
+	}()
+	t.Cleanup(func() { _ = inW.Close() })
+	return c, inW
+}
+
+func TestSourceToolsRunAgainstTheServerUnderTheirPrefixedNames(t *testing.T) {
+	var called []string
+	c, _ := pipeClient(t, func(method string, params json.RawMessage) string {
+		if method == "tools/list" {
+			return `"result":{"tools":[{"name":"echo","description":"echoes","inputSchema":{"type":"object"}},{"name":"srv.fail"},{"name":"odd"}]}`
+		}
+		var p struct{ Name string }
+		_ = json.Unmarshal(params, &p)
+		called = append(called, p.Name)
+		switch p.Name {
+		case "echo":
+			return `"result":{"content":[{"type":"text","text":"pong"}],"isError":true}`
+		case "fail":
+			return `"error":{"code":-32000,"message":"boom"}`
+		}
+		return `"result":"not an object"`
+	})
+	src := NewSource("srv", "lazy", c)
+	tools, err := src.Tools(t.Context())
+	if err != nil || len(tools) != 3 || src.Name() != "mcp:srv" {
+		t.Fatalf("Tools = %v, %v under %q", tools, err, src.Name())
+	}
+	if tools[0].Name() != "srv.echo" || tools[0].Description() != "echoes" || string(tools[0].InputSchema()) != `{"type":"object"}` || tools[1].Name() != "srv.fail" {
+		t.Errorf("tools = %q (%q, %s) and %q", tools[0].Name(), tools[0].Description(), tools[0].InputSchema(), tools[1].Name())
+	}
+	for i, want := range []string{"pong", "mcpclient: tools/call: boom", "mcp result parse error"} {
+		res, err := tools[i].Run(t.Context(), tool.ToolCall{Name: tools[i].Name(), Input: json.RawMessage(`{}`)}, nil)
+		if err != nil || !res.IsError || len(res.Content) != 1 || !strings.HasPrefix(res.Content[0].Text, want) {
+			t.Errorf("%s Run = %+v, %v; want an error result starting %q", tools[i].Name(), res, err, want)
+		}
+	}
+	if got := strings.Join(called, ","); got != "echo,fail,odd" {
+		t.Errorf("server saw tools %q, want the unprefixed names", got)
+	}
+}
+
+func TestCallsFailWithTheCauseWhenTheServerOrTransportRefuses(t *testing.T) {
+	c, stdin := pipeClient(t, func(method string, _ json.RawMessage) string {
+		switch method {
+		case "initialize":
+			return `"error":{"message":"unsupported version"}`
+		case "tools/list":
+			return `"result":"not an object"`
+		}
+		return ""
+	})
+	if err := c.initialize(t.Context()); err == nil || err.Error() != "mcpclient: initialize: mcpclient: initialize: unsupported version" {
+		t.Errorf("initialize = %v", err)
+	}
+	if _, err := c.ListTools(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot unmarshal string") {
+		t.Errorf("ListTools on a non-object result = %v", err)
+	}
+	if tools, err := NewSource("srv", "eager", c).Tools(t.Context()); err == nil || tools != nil {
+		t.Errorf("Tools on a non-object result = %v, %v", tools, err)
+	}
+	if _, err := c.Call(t.Context(), "tools/call", make(chan int)); err == nil || !strings.Contains(err.Error(), "unsupported type") {
+		t.Errorf("Call with unencodable params = %v", err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := c.Call(cancelled, "never/answered", nil); !errors.Is(err, context.Canceled) || len(c.pending) != 0 {
+		t.Errorf("Call under a cancelled context = %v with %d pending", err, len(c.pending))
+	}
+	_ = stdin.Close()
+	if _, err := c.ListTools(t.Context()); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("ListTools on a closed stdin = %v", err)
+	}
+	c.closed.Store(true)
+	if _, err := c.Call(t.Context(), "tools/list", nil); !errors.Is(err, ErrClosed) {
+		t.Errorf("Call after close = %v, want ErrClosed", err)
+	}
+}
+
+func TestSpawnRefusesABinaryItCannotHashOrStart(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-server")
+	if _, err := Spawn(t.Context(), missing, nil, strings.Repeat("0", 64)); err == nil || !strings.HasPrefix(err.Error(), "mcpclient: hash "+missing) || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Spawn of a missing pinned binary = %v", err)
+	}
+	if _, err := Spawn(t.Context(), filepath.Dir(missing), nil, strings.Repeat("0", 64)); err == nil || !strings.HasPrefix(err.Error(), "mcpclient: hash ") {
+		t.Errorf("Spawn of a directory = %v", err)
+	}
+	if c, err := Spawn(t.Context(), missing, nil, ""); err == nil || c != nil || strings.Contains(err.Error(), "hash") {
+		t.Errorf("Spawn of a missing unpinned binary = %v, %v", c, err)
+	}
+	stub := writeMCPStub(t)
+	sum, err := sha256OfBinary(stub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Spawn(t.Context(), stub, nil, strings.Repeat("0", 64))
+	if want := "mcpclient: sha256 mismatch on " + stub + ": expected " + strings.Repeat("0", 64) + ", got " + sum; err == nil || err.Error() != want {
+		t.Errorf("mismatch = %v, want %q", err, want)
+	}
+	c, err := Spawn(t.Context(), stub, nil, sum)
+	if err != nil {
+		t.Fatalf("Spawn with the matching hash: %v", err)
+	}
+	assertBoundedClose(t, c)
 }

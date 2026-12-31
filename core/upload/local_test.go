@@ -1586,3 +1586,129 @@ func mustOK(t testing.TB, err error) {
 		t.Fatal(err)
 	}
 }
+
+type brokenSeeker struct {
+	io.Reader
+	seekErr error
+}
+
+func (b brokenSeeker) Seek(int64, int) (int64, error) { return 0, b.seekErr }
+func (brokenSeeker) Close() error                     { return nil }
+
+type brokenStorage struct {
+	nopStorage
+	rs  io.ReadSeekCloser
+	err error
+}
+
+func (s brokenStorage) Save(context.Context, string, io.Reader) error { return s.err }
+func (s brokenStorage) GetRange(context.Context, string) (io.ReadSeekCloser, error) {
+	return s.rs, s.err
+}
+
+func TestUnreadableObjectsFailClosed(t *testing.T) {
+	boom := errors.New("disk gone")
+	unreadable := brokenSeeker{Reader: iotest.ErrReader(boom)}
+	unseekable := brokenSeeker{Reader: strings.NewReader("hello"), seekErr: boom}
+	bodies := map[string]bool{}
+	for name, store := range map[string]Storage{
+		"read error": brokenStorage{rs: unreadable}, "seek error": brokenStorage{rs: unseekable}, "store error": brokenStorage{err: boom},
+	} {
+		rec := httptest.NewRecorder()
+		mountServe(t, store).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/uploads/a.txt", nil))
+		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "disk gone") {
+			t.Errorf("%s: serve = %d %q, want a 500 that hides the cause", name, rec.Code, rec.Body.String())
+		}
+		bodies[rec.Body.String()] = true
+	}
+	if len(bodies) != 1 {
+		t.Errorf("failures are told apart by their 500 body: %v", bodies)
+	}
+	for wantSub, file := range map[string]io.ReadSeeker{"reading file for MIME detection": unreadable, "resetting file reader": unseekable} {
+		if err := ValidateMIME(file, []string{"text/plain"}); !errors.Is(err, boom) || !strings.Contains(err.Error(), wantSub) {
+			t.Errorf("ValidateMIME = %v, want %q wrapping the read failure", err, wantSub)
+		}
+		if ct, err := sniffContentType(file); ct != "" || !errors.Is(err, boom) {
+			t.Errorf("sniffContentType = %q, %v", ct, err)
+		}
+	}
+
+}
+
+func TestUploadHandlerHidesStorageFailures(t *testing.T) {
+	boom := errors.New("disk gone")
+	body, ct := newMultipartBody(t, "a.txt", "hello")
+	for want, req := range map[int]*http.Request{
+		http.StatusInternalServerError: httptest.NewRequest(http.MethodPost, "/upload", body),
+		http.StatusBadRequest:          httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader("not multipart")),
+	} {
+		req.Header.Set("Content-Type", ct)
+		rec := httptest.NewRecorder()
+		Config{Storage: brokenStorage{err: boom}}.handleUpload(rec, req)
+		if rec.Code != want || strings.Contains(rec.Body.String(), "disk gone") {
+			t.Errorf("upload = %d %q, want %d", rec.Code, rec.Body.String(), want)
+		}
+	}
+}
+
+func TestLocalStorageStagesSavesInTheConfiguredTempDir(t *testing.T) {
+	base, outside := t.TempDir(), t.TempDir()
+	inside := filepath.Join(base, "staging")
+	if err := os.Mkdir(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for key, tempDir := range map[string]string{"in.txt": inside, "sub/out.txt": outside} {
+		store := NewLocalStorage(base, WithTempDir(tempDir), WithPermissions(0o640))
+		mustSave(t, store, key, "staged "+key)
+		if got := readKey(t, store, key); got != "staged "+key {
+			t.Errorf("object %q = %q", key, got)
+		}
+		if left, err := os.ReadDir(tempDir); err != nil || len(left) != 0 {
+			t.Errorf("staging dir %s still holds %v (err %v)", tempDir, left, err)
+		}
+		if err := store.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}
+	store := newTestLocalStorage(t, base)
+	store.tempDir = filepath.Join(outside, "absent")
+	err := store.Save(context.Background(), "lost.txt", strings.NewReader("x"))
+	if err == nil || !strings.Contains(err.Error(), "storage: create temp file") || strings.Contains(err.Error(), outside) {
+		t.Fatalf("Save with a missing temp dir = %v, want a scrubbed create-temp error", err)
+	}
+	if ok, err := store.Exists(context.Background(), "lost.txt"); ok || err != nil {
+		t.Fatalf("failed save left an object: %v, %v", ok, err)
+	}
+}
+
+func TestUploadPureHelpers(t *testing.T) {
+	if got := ScrubPath("open /srv/up/a.txt: denied under /srv/up", "/srv/up", "/srv/up/a.txt"); got != "open <file>: denied under <base>" {
+		t.Errorf("ScrubPath = %q", got)
+	}
+	if got := ScrubPath("open /srv/up", "", ""); got != "open /srv/up" {
+		t.Errorf("ScrubPath with nothing to scrub = %q", got)
+	}
+	for head, want := range map[string]bool{
+		"MZ\x90": true, "\x7fELF\x02": true, "\xca\xfe\xba\xbe": true, "\xcf\xfa\xed\xfe": true,
+		"\x7fEL": false, "PK\x03\x04": false, "": false,
+	} {
+		if got := isExecutableMagic([]byte(head)); got != want {
+			t.Errorf("isExecutableMagic(%q) = %v, want %v", head, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		size, max int64
+		refused   bool
+	}{{1 << 40, 0, false}, {5, -1, false}, {5, 5, false}, {6, 5, true}} {
+		if err := ValidateSize(tc.size, tc.max); (err != nil) != tc.refused {
+			t.Errorf("ValidateSize(%d, %d) = %v", tc.size, tc.max, err)
+		}
+	}
+	longExt := "a." + strings.Repeat("x", MaxFilenameBytes)
+	if got := capFilenameBytes(longExt); got != longExt[:MaxFilenameBytes] {
+		t.Errorf("capFilenameBytes with an over-long extension kept %d bytes", len(got))
+	}
+	if truncateRunes("abc", 0) != "" || truncateRunes("h\u00e9llo", 2) != "h" {
+		t.Errorf("truncateRunes: zero budget %q, mid-rune cut %q", truncateRunes("abc", 0), truncateRunes("h\u00e9llo", 2))
+	}
+}

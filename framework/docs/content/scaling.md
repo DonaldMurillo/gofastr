@@ -16,6 +16,7 @@ A single GoFastr replica works out of the box with zero external services becaus
 | Job schedules | `queue.Scheduler` | `queue.NewDurableScheduler` |
 | SSE / island push / presence | In-process `EventBus` | `framework.WithFanout(fanout.NewPostgres(dsn, db))` or `core/fanout.NewRedis`, OR poll with `data-cui-poll` |
 | WebRTC rooms | In-process rooms | `framework.WithFanout(...)` |
+| [Shared pages](shared-pages.md#more-than-one-server) | Each server drops its own copies on its own writes | `framework.WithFanout(...)` |
 | Cache | `MemoryCache` | `cache.NewRedisCache(client)` (or accept per-replica cache for derived data) |
 | File uploads | `storage.NewLocalStorage` | `storage.NewS3Storage(...)`, or one volume on every replica with `GOFASTR_DISK=shared` |
 | Runtime RBAC grants | In-memory `RolePolicy` | `framework.WithGrantStore(store)` + `framework.WithFanout(...)` |

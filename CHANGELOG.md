@@ -27,14 +27,271 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **`gofastr audit model install` needs no `--file` or `--url`.** It downloads
+  the UI audit model, or the code audit model with `--code`, from a pinned
+  release and checks its SHA-256. Passing both flags now exits 2. See
+  [the UI audit guide](framework/docs/content/audit-ui.md).
+- **`gofastr verify --audit`, the post-edit hook and `dev_verify` use the local
+  code audit model** when one is installed, as `gofastr audit code` does. Set
+  `GOFASTR_CODE_AUDIT_MODEL=off` to keep the built-in checks only.
+
+## [0.109.0] - 2026-12-31
+
+### Added
+
+- **Localize live numbers inside one container.** With
+  `widget.HydrationTagFor(id)`, number bindings use the nearest `lang` on
+  the container or its ancestors. A binding inserted later picks up the
+  current signal value. See [the example](https://github.com/DonaldMurillo/gofastr/blob/v0.109.0/framework/docs/content/browser-runtime.md#keep-hydration-inside-one-container).
+- **Adopt conditional fields one form at a time.** Keep the form, watched
+  controls and `headless.ConditionalField` inside the hydration root.
+  Input, change and reset events update the fields there. Controls outside
+  the root cannot drive them, even if associated with the same form.
+- **Hydrate interactive controls in one container.** Counters, steppers,
+  sliders, copy buttons and live validation summaries now work with
+  `widget.HydrationTagFor(id)`. Keep each control and its copy source
+  inside the root. Copy feedback stays local and native form validation
+  stays enabled. Use one hydration root per document. [#1363](https://github.com/DonaldMurillo/gofastr/pull/1363)
+- **Style a standalone control.** An existing Go page can combine theme
+  tokens with `ui.ComponentCSS` for the controls it renders. Include the
+  styles for controls you intend to insert later. [See the example](https://github.com/DonaldMurillo/gofastr/blob/v0.109.0/framework/docs/content/browser-runtime.md#style-a-control-without-a-gofastr-layout).
+- **Keep the host database schema.** Apps that use no modules can pair
+  `framework.WithoutModules()` with `framework.WithoutAutoMigrate()` to
+  skip the module settings table and entity migrations. Registering a
+  module in this mode panics. Configured migrations and seeds still run.
+  [#1365](https://github.com/DonaldMurillo/gofastr/pull/1365)
+- **Keep your existing login.** Install `auth.ExternalSessionMiddleware`
+  before session and role checks. The host verifies each sign-in and
+  supplies the user and roles. Streams recheck that same sign-in and
+  stop on revocation, verification failure or a change of user. [#1367](https://github.com/DonaldMurillo/gofastr/pull/1367)
+- **Refresh an island from a host endpoint.** Set an HTML signal with
+  trusted server markup to hydrate newly inserted controls. The host
+  supplies styles and handles the request. Automatic RPC forms still
+  require document hydration. [#1368](https://github.com/DonaldMurillo/gofastr/pull/1368)
+- **Configure UI behavior.** Resizable panes can remember their size,
+  comboboxes can highlight the first option and fetch on focus, and table
+  rows can follow their primary link. [#1361](https://github.com/DonaldMurillo/gofastr/pull/1361)
+- **Check code quality.** Run `gofastr verify quality` for complexity and
+  duplicate code. Configure thresholds or external tools in
+  `gofastr.settings.yml` and use `--suppress` to record a reason for a
+  specific exception. [#1364](https://github.com/DonaldMurillo/gofastr/pull/1364)
+- **Say why a macOS app wants the microphone or camera** with
+  `gofastr desktop build --mic-usage="..." --camera-usage="..."`. A notarized
+  build also needs `--entitlements`. The build names any missing entitlements.
+- **`desktop.MenuItem.Checked`** draws a check mark beside a menu item on
+  macOS. Custom shells get `WindowConfig.AppOrigin`, which tells the app's own
+  pages from others a window may show.
+- **Standard macOS menus** include Hide, Hide Others and Show All, and a Window
+  menu with Minimize and Close. ⌘H, ⌥⌘H, ⌘M and ⌘W no longer reach the page,
+  and ⌘W on the main window quits the app unless `Tray.CloseHidesWindow` is
+  set. A menu item of yours with the same `Key` keeps it.
+
+### Fixed
+
+- Scoped HTML updates no longer load stylesheets from the page's widget
+  catalog. Supply any required fragment styles in the host page.
+- Confirmation dialogs now support Tab and arrow key navigation.
+  [#1369](https://github.com/DonaldMurillo/gofastr/pull/1369)
+- **macOS desktop windows handle file inputs, downloads, new windows, and the
+  camera and microphone.** File inputs, downloads and new windows did nothing
+  before. A link to another site that opens a new window now goes to the
+  default browser. The app still refuses same-tab links to other sites. The app's own pages
+  can request camera and microphone access. Tab also stops on links. A
+  download replaces an existing file only once it is complete. See
+  [the desktop guide](https://github.com/DonaldMurillo/gofastr/blob/v0.109.0/framework/docs/content/desktop.md#links-downloads-uploads-and-the-camera-on-macos).
+- **A new app's MCP manifest and server card use `APP_BASE_URL`.** Behind a
+  proxy that ends TLS they named `http://<host>/mcp`, which often answers a
+  POST with a redirect. The site at gofastr.dev had the same fault. In an existing app,
+  add `BaseURL: os.Getenv("APP_BASE_URL")` to `framework.AppConfig`, or list
+  the proxy in `AppConfig.TrustedProxies`. See
+  [Base URL and proxy trust](https://github.com/DonaldMurillo/gofastr/blob/v0.109.0/framework/docs/content/agent-ready.md).
+
+## [0.108.0] - 2026-12-30
+
+### Added
+
+- **Hydrate controls in an existing Go page.** Mount `widget.HydrationHandler()`
+  on your HTTP mux. Use `widget.HydrationTagFor("account")` for signals and
+  tabs in one container, or `widget.HydrationTag()` for controls across the
+  page. Both load behavior modules on demand and leave routing to your app.
+  Custom behaviors can opt into scoped hydration with `registry.RootScoped()`.
+- **Add navigation and widget discovery** with `widget.RuntimeHandler()` and
+  `widget.RuntimeTag()`. See [the adoption guide](framework/docs/content/browser-runtime.md#hydrate-a-control-in-an-existing-go-page)
+  to choose a runtime and mount it on `net/http`.
+
+### Changed
+
+- **Every package holds a coverage floor.** `scripts/coverage-floors.sh`
+  reads `scripts/coverage-floors.txt`: 490 rows, each half a point under
+  what the package measures. The script used to hold 136 rows that sat 9
+  points under on average. A package with no row must reach 80%. The gate
+  also fails when coverage is 2 points or more above its floor, so run
+  `scripts/coverage-floors.sh --rebaseline` after adding tests: it raises
+  rows and lowers none. New tests take the gated packages from 87.5% to
+  91.3% of statements. See [Contributing](docs/contributing.md).
+
+### Fixed
+
+- **A harness key file with a damaged nonce is refused with an error.**
+  A `.dek` header or escrow file whose nonce was not 12 bytes panicked the
+  process. `ImportDEK`, `LoadOrCreateDEK`, `RotateKEK`, `ExportDEK` and
+  `OpenWithKEK` now return `sqlite: nonce is N bytes, want 12`.
+
+- **Kiln's `set_theme` and `set_app_config` refuse a low-contrast theme
+  with a `validation` error.** They answered `internal error` when
+  filled-button text had less than 4.5:1 contrast against its fill. The
+  answer names the pair and its ratio, and the theme stays as it was.
+
+- **Kiln refuses an index that names one field in two cases**, such as
+  `title` and `TITLE`, like an exact repeat.
+
+- **`style.Theme.Validate` refuses a nil or non-struct entry in
+  `Theme.Extensions`.** `ApplyTokens` panicked on one. The error names the
+  entry, such as `Theme.Extensions[1]`.
+
+- **A heading's auto id no longer ends in a hyphen when its slug is cut at
+  64 bytes.** Only ids that ended in a hyphen at the cap change.
+
+- **`core-ui/store` stamps a non-finite float as `Infinity`, `-Infinity`
+  or `NaN`.** `Bind` and `BindAttr` wrote `+Inf` for a float64 and an
+  empty string for a float32, and the runtime then painted another value.
+
+- **`GOFASTR1414` names each dialect arm by the dialect its condition
+  selects.** The arms of `if dialect == "sqlite"` were labelled the wrong
+  way round. An arm is also compared only with the other arm of its own
+  statement: two unrelated dialect switches over one table were reported
+  against each other.
+
+- **`GOFASTR1907` follows a wrapped webhook handler.**
+  `r.Post("/webhooks/x", wrap(handler))` was reported as unverified when
+  the handler checked the signature in another file.
+
+- **The `rootwrite` analyzer no longer takes `os.Lstat(filepath.Dir(p))`
+  for a symlink check of `p`.**
+
+- **`primitives.yml` accepts an unquoted `version: 1` beside a
+  `primitives:` section.** It was refused with "version must be 1", so
+  settings such as `strict: false` were not applied.
+
+- **The registry tool reads `impl Trait for &T`, `&mut T`, `*const T` and
+  `*mut T` in Rust as impl blocks**, so adding or removing one counts as
+  an API change.
+
+- **`cmd/auditeval` refuses a `-gold` file with no cases.** It printed
+  `NaN%` and exited 0.
+
+## [0.107.0] - 2026-12-29
+
+### Added
+
+- **Add one route to an existing Go service.** Use `owner.WithExtractor`
+  for one request or `framework.WithOwnerExtractor` for one app to reuse
+  your login for row ownership. `app.Prepare(ctx)` returns an `http.Handler`
+  for your server. See [the example and how to roll back](examples/README.md#add-reads-to-an-existing-service)
+  and [application hosts](framework/docs/content/application-hosts.md#using-an-existing-http-server).
+
+- **Use a cache on its own.** [`core/cache`](framework/docs/content/cache.md)
+  provides in-memory and Redis caches and shares concurrent loads for a key.
+  Existing `battery/cache` imports keep working.
+
+- **Articles from the editor you choose.** People write in Tiptap, ProseMirror,
+  Lexical, an HTML or Markdown editor, or one you connect yourself. `core/content`
+  saves the result in one format that belongs to no editor, and
+  `framework/contentui` draws it in Go with the components the rest of the site
+  uses, your own blocks included. The page needs no editor code. A
+  `contentui.Field` puts it in an entity's forms and API, with a Markdown text box
+  until you connect an editor. See
+  [Rich content](framework/docs/content/content.md).
+
+- **A plugin's frame can stay in the browser's cache.** `pluginhost.WithInlineScript`
+  allows one script inside a framed document by its hash, and `cached: true` in the
+  manifest loads an entry with a hash in its name as it is. Browsers fetch a script
+  file again for every sandboxed frame, but keep the document. See
+  [Plugin platform](framework/docs/content/plugin-platform.md#let-the-browser-keep-the-frame).
+
+- **`ui.MarkdownHTML`** draws prose that is already HTML as `ui.Markdown` draws its
+  source. `ui.Markdown` tables now follow the alignment row (`|:-:|--:|`), which
+  they ignored before.
+
+- **Shared pages, in memory and at a CDN.** Mark a screen that looks the same to
+  everyone with `app.Shared(app.SharedPage{Entities: []string{"posts"}})`. The
+  server renders it once and answers every visitor from memory. A CRUD write, a bulk
+  write, a generated repository, `App.EraseUserData` or `App.ImportData` drops the
+  pages that show what it changed before the call returns. A write to an entity on such a page fails in a
+  transaction without a commit queue, so use `App.InTx` there. `uihost.WithPageCDN` with
+  `cdn.Cloudflare` or `cdn.Fastly` from the new `battery/cdn` lets the CDN keep the
+  page too, tagged and purged when it changes. Call `UIHost.BustPages` after a
+  write that does not go through CRUD. A shared page is public: its render sees no
+  user, and it cannot have a policy. See
+  [Shared pages and CDNs](framework/docs/content/shared-pages.md).
+
+- **`HookRegistry.RegisterConverter`** registers a function that turns a written
+  value into what its column stores. It runs before a create and an update, and in
+  `TypedQuery.UpdateAll`, which runs no other hook. See
+  [Converters](framework/docs/content/hooks-and-transactions.md#converters).
+
+### Changed
+
 - **BREAKING** [Verification](framework/docs/content/contracts.md) now runs
   tests in a trusted app directory and checks public pages in Chrome for
   accessibility, SEO and Core Web Vitals. Missing route, role, permission
   and entity coverage in a manifest and unguarded mutations fail by default.
   Run `gofastr verify` before building a screen app. Production builds
   block unresolved entries in `contracts.defer` even with `--no-contracts`.
+  For nested apps, pass the same `--pkg ./cmd/server` to verify and build
+  from the project root. `--pkg` requires a main package directory or import
+  path. Individual Go files cannot establish which app was audited.
 
 ### Fixed
+
+- **`TypedQuery.UpdateAll` and `DeleteAll` refresh pages on live data.** Those pages
+  kept the old rows until something else changed.
+
+- **A delete refreshes live pages that show the rows it takes along.** A row the
+  database deleted by `CASCADE`, or unlinked by `SET NULL`, stayed on open pages.
+
+- **A generated repository writes like the entity's own routes.** Its handler came
+  from `NewCrudHandler`, so its writes did not reach live data or the outbox. Run
+  `gofastr generate app` again to get the new repositories.
+
+- **The `Link` header of a page under a locale prefix names the markdown of that
+  locale.** `/es/about` pointed to the markdown of `/about`.
+
+- **The code block's language label and copy button are easier to read.** In
+  the default dark palette they sat at APCA Lc 41, below the 60 `audit ui`
+  asks for; they now reach 62.
+
+- **`ui.TabNav` opens on its current tab.** A strip wider than the phone
+  started at its first tab, with the current one cut off or out of view. A
+  browser without `scroll-initial-target` still starts at the first.
+
+- **`gofastr audit ui --as` signs in to an app that mounts `auth.CSRF`.**
+  The app refused the audit's `dev_session` call with a 403.
+
+- **`gofastr audit ui` reads tinted backgrounds and hidden headings.** A
+  `color-mix()` or `oklab()` color counted as opaque, so readable text was
+  reported at zero contrast. Text, a surface or a border colored with `lab()`,
+  `lch()` or `color()` was left out of the contrast and surface checks. A
+  heading kept for screen readers and a trail
+  with `CompactMobile` on a phone were reported as clipped text. A submit button drawn
+  as secondary no longer counts as a competing primary button.
+
+- **`gofastr audit ui --a11y --schemes light,dark` audits each page in its own
+  scheme.** The accessibility scan saved its scheme in the browser, and the
+  next page opened in it.
+
+- **`gofastr audit code` accepts a name quoted by `query.QuoteFolded`.** SQL
+  joined from string literals and quoted identifiers is no longer reported
+  as `code.s1.raw_sql_interpolation`.
+
+- **`GOFASTR1102` sees a scope checked with `auth.HasScope` or an embed
+  grant's `HasScope`.** The coverage recorder now notes it, so a test that
+  exercises the check clears the warning. Run `gofastr test` again.
+
+- **`gofastr dev` does not call a contract report clean when part of it was
+  not checked.** An analyzer that failed or a file that did not parse is now
+  listed as `not checked`. `gofastr verify` no longer prints "Contracts
+  verified" above the count of files it could not parse.
 
 - **`GOFASTR2008` reports a session cookie with a camel-case name again.**
   `userSession`, `appSession` and `JWTToken` are read as words, like
@@ -50,7 +307,11 @@ few lines, and link the PR or the docs page for the rest.
 - **`GOFASTR1408`, `1415`, `1416` and `1418` read the column or assignment
   that follows a SQL comment.** `id TEXT PRIMARY KEY, -- the key` followed
   by `user_id TEXT` on the next line hid `user_id` from them, and since
-  v0.104.0 a comma inside the comment did too.
+  v0.104.0 a comma inside the comment did too. A column named in double
+  quotes with `--`, a comma or `'` in it no longer hides the columns after it.
+  `GOFASTR1417` and `GOFASTR1414` skip such a name too: a column called
+  `"from"` no longer ends the `SET` list, and `and` inside a quoted name no
+  longer splits a `WHERE` predicate.
 
 - **A password change is refused again when the account's two-factor state
   cannot be read.** Since v0.104.0 a failed lookup let the change through. It

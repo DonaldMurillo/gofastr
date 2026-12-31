@@ -1040,3 +1040,125 @@ func TestPgKeywordSearchReportsCancelWhenEveryTermIsSkipped(t *testing.T) {
 		t.Fatalf("Search = %v, want context.Canceled", err)
 	}
 }
+
+func TestOllamaEmbedderRefusesUnusableResponses(t *testing.T) {
+	for _, c := range []struct {
+		body, want string
+		texts      []string
+	}{
+		{"not json", "decode ollama response", []string{"a"}},
+		{`{"error":"model not found"}`, "semantic: ollama: model not found", []string{"a"}},
+		{`{"embeddings":[[1,0]]}`, "returned 1 embeddings for 2 inputs", []string{"a", "b"}},
+		{`{"embedding":[1,0]}`, "returned 0 embeddings for 2 inputs", []string{"a", "b"}},
+	} {
+		vecs, err := scopeOllama(c.body, 0).Embed(bg, c.texts)
+		mustLogIf(t, vecs != nil || err == nil || !strings.Contains(err.Error(), c.want), "Embed(%s) = %v, %v; want %q", c.body, vecs, err, c.want)
+	}
+	vecs, err := scopeOllama("not json", 0).Embed(bg, nil)
+	mustIf(t, vecs != nil || err != nil, "empty batch = %v, %v", vecs, err)
+	for body, want := range map[string]string{`{"error":"down"}`: "semantic: ollama: down", `{"embeddings":[[0,0]]}`: "not L2-normalised"} {
+		err := scopeOllama(body, 0).Probe(bg)
+		mustLogIf(t, err == nil || !strings.Contains(err.Error(), want), "Probe(%s) = %v, want %q", body, err, want)
+	}
+}
+
+func TestWrapSearchBackendIndexesDeletesAndContainsPanics(t *testing.T) {
+	kw := WrapSearchBackend(search.NewMemory())
+	mustNoErr(t, kw.Index(bg, "c1", "ledger entries"))
+	mustIf(t, keywordHits(t, kw, "ledger") != 1, "indexed chunk not found")
+	mustNoErr(t, kw.Delete(bg, "c1"))
+	mustIf(t, keywordHits(t, kw, "ledger") != 0, "deleted chunk still found")
+	broken := WrapSearchBackend(scopePanicBackend{})
+	for name, err := range map[string]error{"Index": broken.Index(bg, "c1", "text"), "Delete": broken.Delete(bg, "c1")} {
+		mustLogIf(t, err == nil || !strings.Contains(err.Error(), "keyword backend panicked"), "%s on a panicking backend = %v", name, err)
+	}
+	mustFail(t, kw.Index(bg, "c1", "bad \x00 text"), "NUL text indexed")
+}
+
+func TestPgVectorRowDecoding(t *testing.T) {
+	for in, want := range map[string][]float32{"[1, 2.5,-3]": {1, 2.5, -3}, " [] ": nil, "[ ]": nil} {
+		got, err := parseVector(in)
+		mustLogIf(t, err != nil || !slices.Equal(got, want), "parseVector(%q) = %v, %v", in, got, err)
+	}
+	for in, want := range map[string]string{"1,2": "malformed vector", "[": "malformed vector", "[1,x]": `parse vector component "x"`} {
+		got, err := parseVector(in)
+		mustLogIf(t, got != nil || err == nil || !strings.Contains(err.Error(), want), "parseVector(%q) = %v, %v", in, got, err)
+	}
+	meta := map[string]any{"stale": true}
+	mustNoErr(t, unmarshalMeta(nil, &meta))
+	mustIf(t, meta != nil, "empty meta kept %v", meta)
+	mustNoErr(t, unmarshalMeta([]byte(`{"lang":"go"}`), &meta))
+	mustIf(t, meta["lang"] != "go", "meta = %v", meta)
+	mustFail(t, unmarshalMeta([]byte(`[1]`), &meta), "array decoded as metadata")
+	mustIf(t, meta != nil, "failed decode left %v", meta)
+}
+
+func TestPgVectorNamesWhatBlocksIt(t *testing.T) {
+	db := openPgVector(t)
+	for name, cfg := range map[string]PgVectorConfig{"semantic: nil db": {Dim: 3}, "Dim must be > 0 (got 0)": {}} {
+		conn := db
+		if cfg.Dim > 0 {
+			conn = nil
+		}
+		_, err := NewPgVector(conn, cfg)
+		mustLogIf(t, err == nil || !strings.Contains(err.Error(), name), "NewPgVector = %v, want %q", err, name)
+	}
+	s := must(NewPgVector(db, PgVectorConfig{Dim: 3, Model: "test"}))(t)
+	chunk := []Chunk{{ID: "c", DocID: "d", Text: "t", Vec: vec3(1, 0, 0)}}
+	missing := "table is missing: call PgVectorStore.EnsureSchema before Open"
+	mustFailWith(t, s.bindModel(bg, "test"), missing)
+	mustFailWith(t, s.replaceDocs(bg, "test", []string{"d"}, chunk), missing)
+	mustNoErr(t, s.EnsureSchema(bg))
+	mustFailWith(t, s.replaceDocs(bg, "test", []string{"d"}, chunk), "no embedding model is recorded for table embed_chunks")
+	mustNoErr(t, s.replaceDocs(bg, "test", nil, nil))
+	mustIf(t, s.Stats().Chunks != 0, "a refused replace wrote %d chunks", s.Stats().Chunks)
+	gone, cancel := context.WithCancel(bg)
+	cancel()
+	_, candErr := s.Candidates(gone, vec3(1, 0, 0), Filter{}, 5)
+	_, kwErr := s.Keyword().Search(gone, "ledger", 5)
+	for want, err := range map[string]error{
+		"semantic: begin add":               s.Add(gone, chunk),
+		"semantic: begin replace":           s.RemoveDoc(gone, "d"),
+		"semantic: check embedding model":   s.bindModel(gone, "test"),
+		"semantic: pgvector candidates":     candErr,
+		"semantic: pgvector keyword search": kwErr,
+		"semantic: ":                        s.EnsureSchema(gone),
+	} {
+		mustFailWith(t, err, want)
+		mustLogIf(t, !errors.Is(err, context.Canceled), "%s does not wrap the cancellation: %v", want, err)
+	}
+}
+
+func mustFailWith(t *testing.T, err error, want string) {
+	t.Helper()
+	mustLogIf(t, err == nil || !strings.Contains(err.Error(), want), "err = %v, want %q", err, want)
+}
+
+func TestIndexNamesWhatItCannotDo(t *testing.T) {
+	idx := openTestIndex(t, Options{Embedder: NewStubEmbedder(8), Store: bareStore{}})
+	mustIf(t, idx.Stats() != (Stats{Model: "stub-fnv-bow", Dim: 8}), "stats over a silent store = %+v", idx.Stats())
+	_, err := idx.(*index).eraseOwner(bg, "u1", true)
+	mustFailWith(t, err, "semantic: store semantic.bareStore cannot list its chunks")
+	sources, err := idx.(*index).docSources(bg)
+	mustIf(t, sources != nil || err != nil, "docSources over a store with no listing = %v, %v", sources, err)
+	_, err = idx.Query(bg, Query{Text: "x", MMRLambda: 2})
+	mustFailWith(t, err, "semantic: MMRLambda must be finite and between 0 and 1")
+	refusing := openTestIndex(t, Options{Embedder: NewStubEmbedder(8), Chunker: fnChunker(func(Document) ([]Chunk, error) { return nil, errors.New("no parser") })})
+	mustFailWith(t, refusing.Add(bg, doc("d1", "text")), `semantic: chunk doc "d1": no parser`)
+	mustIf(t, refusing.Stats().Chunks != 0, "a refused document was stored")
+	mustFailWith(t, NewWatcher(idx, WatchOptions{}).Run(bg), "Watcher.Run requires at least one root")
+	mustFailWith(t, NewFlatStore(2, "m").Snapshot(""), "Snapshot path is required")
+	for want, header := range map[string]snapshotHeader{
+		"snapshot version 99, this build supports 1":    {Version: 99, Model: "m", Dim: 2, ChunkCount: 2},
+		"snapshot contains more chunks than its header": {Version: snapshotVersion, Model: "m", Dim: 2, ChunkCount: 1},
+	} {
+		s := NewFlatStore(2, "m")
+		mustFailWith(t, s.LoadSnapshot(writeEdgeSnapshot(t, header, Chunk{ID: "one", Vec: []float32{1, 0}}, Chunk{ID: "two", Vec: []float32{0, 1}})), want)
+		mustLogIf(t, s.Stats().Chunks != 0, "%s: a refused snapshot loaded %d chunks", want, s.Stats().Chunks)
+	}
+	w := must(openWAL(filepath.Join(t.TempDir(), "store.wal")))(t)
+	mustNoErr(t, w.close())
+	for name, err := range map[string]error{"append": w.append(walEntry{DocID: "d"}), "truncate": w.truncate(), "replay": w.replay(func(walEntry) error { return nil })} {
+		mustLogIf(t, err == nil || err.Error() != "semantic: WAL is closed", "%s on a closed WAL = %v", name, err)
+	}
+}

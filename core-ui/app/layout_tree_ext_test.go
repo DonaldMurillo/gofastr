@@ -533,6 +533,76 @@ func TestNotFoundOutletOutcome(t *testing.T) {
 	})
 }
 
+type nfBody struct {
+	loadErr error
+	boom    bool
+}
+
+func (b *nfBody) Load(context.Context) error         { return b.loadErr }
+func (b *nfBody) ScreenTitle(context.Context) string { return "Lost" }
+func (b *nfBody) Render() render.HTML {
+	if b.boom {
+		panic("nf body boom")
+	}
+	return render.Text("CUSTOM-404")
+}
+
+func nfApp(body component.Component) *app.App {
+	a := app.NewApp("t")
+	shell, gone := nfShell()
+	a.SetDefaultLayout(shell)
+	if body != nil {
+		a.WithNotFoundBody(body)
+	}
+	a.RegisterScreen(app.NewScreen("/x", &stubComp{html: "SCREEN-BODY"}).WithTitle("Screen title"), nil)
+	a.RegisterScreen(app.NewScreen("/y", &stubComp{html: "Y"}).Fill(gone, &fillComp{label: "HERE"}), nil)
+	return a
+}
+
+func TestNotFoundOutletOnPartialNavigation(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		body        component.Component
+		title, text string
+	}{
+		{nil, "Page not found", "404: Page not found"},
+		{&nfBody{}, "Lost", "CUSTOM-404"},
+	} {
+		res, err := nfApp(tc.body).RenderPartialFromResult(ctx, "/x", "/y?tab=1")
+		if err != nil || !res.NotFoundOutlet || res.Title != tc.title || res.SwapLayer != "l:shell" {
+			t.Fatalf("partial = NotFound:%v Title:%q SwapLayer:%q err:%v", res.NotFoundOutlet, res.Title, res.SwapLayer, err)
+		}
+		assertSub(t, string(res.HTML), tc.text)
+		assertNoSub(t, string(res.HTML), "SCREEN-BODY")
+		fills := map[string]string{}
+		for _, f := range res.Fills {
+			fills[f.Addr] = string(f.HTML)
+		}
+		if fills["l:shell#aside"] != "[HELP]" || fills["l:shell#gone"] != "" {
+			t.Errorf("fills = %v", fills)
+		}
+	}
+}
+
+func TestNotFoundBodyFailureNamesThePath(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		body component.Component
+		want string
+	}{
+		{&nfBody{loadErr: errNFBoom}, `app: not-found body load failed for "/x": `},
+		{&nfBody{boom: true}, `app: not-found body render error for "/x": `},
+	} {
+		a := nfApp(tc.body)
+		if _, err := a.RenderPageResult(ctx, "/x"); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+			t.Errorf("full page error = %v, want prefix %q", err, tc.want)
+		}
+		if _, err := a.RenderPartialFromResult(ctx, "/x", "/y"); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+			t.Errorf("partial error = %v, want prefix %q", err, tc.want)
+		}
+	}
+}
+
 func TestValidateRefusesNotFoundWithDefault(t *testing.T) {
 	assertPanicSub(t, func() {
 		app.NewLayout("shell", app.LayoutSpec{

@@ -18,6 +18,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/project"
 	"github.com/DonaldMurillo/gofastr/core/settings"
+	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
 	"golang.org/x/mod/modfile"
 )
@@ -1087,6 +1089,36 @@ func TestReinitStaysInsideTheProject(t *testing.T) {
 			capExitStdout(t, func() { runReinit(dir, true) })
 			if got, err := os.ReadFile(victim); err != nil || string(got) != initDotPrecious {
 				t.Errorf("SECURITY: [reinit-symlink-escape] reinit --force rewrote %s outside: %.60q, %v", name, got, err)
+			}
+		})
+	}
+}
+
+func assertQualitySettings(t *testing.T, root string) {
+	t.Helper()
+	raw := clitest.ReadFile(t, root, "gofastr.settings.yml")
+	for _, want := range []string{"contracts:", "complexity:", "max: 15", "duplication:", "tokens: 80", "include_tests: true"} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("gofastr.settings.yml missing %q:\n%s", want, raw)
+		}
+	}
+}
+
+func TestInitScaffoldIncludesAndPassesQualityContracts(t *testing.T) {
+	for _, tmpl := range []string{"fullstack", "ui", "minimal", "barebones"} {
+		t.Run(tmpl, func(t *testing.T) {
+			root := scaffoldApp(t, "qapp", "--template="+tmpl)
+			if tmpl != "barebones" {
+				assertQualitySettings(t, root)
+			}
+			cfg, err := contracts.LoadConfig(root, "")
+			noErr(t, err)
+			pass, err := contracts.NewPass(root, cfg)
+			noErr(t, err)
+			rep, err := contracts.Run(pass, contracts.RunOptions{Capabilities: []contracts.Capability{contracts.CapQuality}})
+			noErr(t, err)
+			if len(rep.Diagnostics) != 0 {
+				t.Errorf("template %s tripped quality contracts: %+v", tmpl, rep.Diagnostics)
 			}
 		})
 	}

@@ -384,6 +384,24 @@ func TestCronGateClosureInvoked(t *testing.T) {
 	wantFalse(t, gate("any"), "cronGate false for disabled module")
 }
 
+func TestWithoutModules(t *testing.T) {
+	db := sqltest.OpenMemory(t)
+	app := NewApp(WithoutModules(), WithDB(db))
+	mustPanicContains(t, "WithoutModules", func() { regMod(app, "orders") })
+	mustPanicContains(t, "WithoutModules", func() { app.RegisterProcessModule(ProcessModuleDescriptor{}, ApprovedGrants{}) })
+	mustInit(t, app)
+	wantEq(t, len(app.Modules().List()), 0)
+	var count int
+	check := func(want int) {
+		t.Helper()
+		must(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_schema WHERE name = 'gofastr_modules'").Scan(&count))
+		wantEq(t, count, want)
+	}
+	check(0)
+	NewApp(WithDB(db))
+	check(1)
+}
+
 func TestRegisterModuleAfterInit(t *testing.T) {
 	app := NewApp()
 	mustInit(t, app)

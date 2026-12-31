@@ -611,6 +611,38 @@ func TestSweepCoreForeignKeyJoinsIntegerWidths(t *testing.T) {
 	}
 }
 
+func TestSweepCoreForeignKeyRefusesAMismatchedCompositeColumn(t *testing.T) {
+	orders := rawEnt("orders", "orders", []schema.Field{{Name: "store", Type: schema.String}, {Name: "no", Type: schema.Int}}, nil, "")
+	orders.Config.PrimaryKey = []string{"store", "no"}
+	fks := []string{"order_store", "order_no"}
+	lines := rawEnt("lines", "lines", []schema.Field{{Name: "id", Type: schema.String}, {Name: "order_store", Type: schema.String, RawType: "VARCHAR(40)"}, {Name: "order_no", Type: schema.String}},
+		[]entity.Relation{{Type: entity.RelManyToOne, Name: "order", Entity: "orders", ForeignKey: fks}}, "id")
+	all := map[string]*entity.Entity{"orders": orders, "lines": lines}
+	for holder, rel := range map[*entity.Entity]entity.Relation{
+		lines:  lines.Config.Relations[0],
+		orders: {Type: entity.RelHasMany, Name: "lines", Entity: "lines", ForeignKey: fks},
+	} {
+		err := checkForeignKeyTypes(holder, rel, all)
+		if !errors.Is(err, entity.ErrForeignKeyShape) || !strings.Contains(err.Error(), "lines.order_no is TEXT and references orders.no, which is ") {
+			t.Errorf("%s.%s: %v", holder.GetName(), rel.Name, err)
+		}
+	}
+	if err := checkForeignKeyTypes(lines, lines.Config.Relations[0], map[string]*entity.Entity{"lines": lines}); err != nil {
+		t.Errorf("an unresolved target is another check's refusal: %v", err)
+	}
+
+	posts := rawEnt("posts", "posts", []schema.Field{{Name: "id", Type: schema.String}}, nil, "id")
+	join := rawEnt("post_tags", "post_tags", []schema.Field{{Name: "post_id", Type: schema.String}, {Name: "tag_id", Type: schema.String}}, nil, "")
+	rel := entity.Relation{Type: entity.RelManyToMany, Name: "tags", Entity: "tags", Through: "post_tags", LocalKey: "post_id", ForeignKeyTarget: "label_id"}
+	if err := checkPivotEntity(posts, rel, map[string]*entity.Entity{"posts": posts, "post_tags": join}); err == nil || !strings.Contains(err.Error(), `join entity "post_tags" declares no column "label_id"`) {
+		t.Errorf("a join entity without the link column: %v", err)
+	}
+	rel.ForeignKeyTarget = "tag_id"
+	if err := checkPivotEntity(posts, rel, map[string]*entity.Entity{"posts": posts, "post_tags": join}); err != nil {
+		t.Errorf("a join entity with both link columns refused: %v", err)
+	}
+}
+
 func TestSweepCoreKeyShapeCheckedForEveryTable(t *testing.T) {
 	parent := rawEnt("parent", "parent", []schema.Field{{Name: "a", Type: schema.String}, {Name: "b", Type: schema.String}}, nil, "")
 	parent.Config.PrimaryKey = []string{"a", "b"}
@@ -2429,6 +2461,28 @@ func TestSnapshotValidatesNameLine(t *testing.T) {
 	}
 	if content, err := RenderMigrationFileChecked(7, "add_email", "SELECT 1;", ""); err != nil || !strings.Contains(content, "-- +migrate Name add_email\n") {
 		t.Fatalf("benign name failed: %q, %v", content, err)
+	}
+}
+
+func TestRebuildGuardSQLQuotesConstraintIdent(t *testing.T) {
+	const why = `child "quoted" \ path already holds rows`
+	db := openMigrateSQLite(t)
+
+	passGuard := guardChange("empty guard", why, "SELECT 0")
+	if strings.Contains(passGuard.SQL, `\"`) || strings.Contains(passGuard.SQL, `\\`) {
+		t.Fatalf("guard DDL used Go escapes instead of SQL identifier quoting:\n%s", passGuard.SQL)
+	}
+	if _, err := db.Exec(passGuard.SQL); err != nil {
+		t.Fatalf("guard with count=0 failed to execute: %v\nSQL:\n%s", err, passGuard.SQL)
+	}
+
+	failGuard := guardChange("non-empty guard", why, "SELECT 1")
+	_, err := db.Exec(failGuard.SQL)
+	if err == nil {
+		t.Fatalf("guard with count=1 unexpectedly succeeded:\n%s", failGuard.SQL)
+	}
+	if !strings.Contains(err.Error(), why) {
+		t.Fatalf("guard error = %q, want CHECK constraint name containing %q", err.Error(), why)
 	}
 }
 

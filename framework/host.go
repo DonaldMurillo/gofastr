@@ -31,7 +31,7 @@ type Session struct {
 	hasLLMMD         bool
 }
 
-// ErrAlreadyStarted is returned by Run, Start and Serve when the App has
+// ErrAlreadyStarted is returned by Run, Start, Serve and Prepare when the App has
 // already been started.
 var ErrAlreadyStarted = errors.New("framework: App already started")
 
@@ -163,8 +163,8 @@ func (a *App) abortOnPanic() {
 // the run ends here, with err (nil when a stop was requested).
 func (a *App) bootSchema(web *httpHost) (stop bool, err error) {
 	a.warnUnresolvableRelations()
-	if web != nil {
-		web.prepare(a)
+	if transport, ok := a.runHost.(interface{ prepare(*App) }); ok {
+		transport.prepare(a)
 	}
 
 	if err := a.checkDeployShape(a.appCtx, false); err != nil {

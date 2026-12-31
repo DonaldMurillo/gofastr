@@ -830,6 +830,21 @@ impl Secret for A {
 	if got, _ := rs.APISurface(TriggerExportedAPI, crossFileImpl); !strings.Contains(got, "impl std::fmt::Display for ExternalPub") {
 		t.Fatalf("cross-file trait impl missing from API surface: %q", got)
 	}
+
+	for _, ref := range []string{"&", "&'a ", "&mut ", "*const ", "*mut "} {
+		block := func(typ string) []byte {
+			return []byte("impl<'a> std::fmt::Display for " + ref + typ + " {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }\n}\n")
+		}
+		if got, _ := rs.APISurface(TriggerExportedAPI, append(bytes.Clone(base), block("A")...)); got == baseAPI {
+			t.Errorf("adding a pub trait impl for %sA did not change API surface", ref)
+		}
+		if spans := rs.FuncSpans("a.rs", block("A")); len(spans) != 1 || spans[0].Name != "A.fmt" {
+			t.Errorf("impl for %sA: func spans = %v, want one named A.fmt", ref, spans)
+		}
+		if got, _ := rs.APISurface(TriggerExportedAPI, append(bytes.Clone(base), block("Hidden")...)); got != baseAPI {
+			t.Errorf("a trait impl for %sHidden, a private struct, changed API surface", ref)
+		}
+	}
 }
 
 func TestLanguageAdapterTSPrivateTypeDependencies(t *testing.T) {
@@ -4728,5 +4743,135 @@ obligations:
 		readMap(map[string][]byte{"pkg/parser.py": fnSwapped}),
 	); len(vs) != 0 {
 		t.Fatalf("expected companion doc update to satisfy Python overload swap, got %+v", vs)
+	}
+}
+
+func TestJSImportEqualsAndTemplateText(t *testing.T) {
+	js := JSAdapter()
+	base := []byte("import fs = require(\"fs\");\nimport Legacy = Old.Namespace;\nimport unused = require(\"unused\");\nimport \"./side-effect\";\nexport function read(p: fs.PathLike): Legacy.Thing {}\n")
+	assertAPISurfaceCases(t, js, base,
+		[]apiSurfaceCase{{"required module", `require("fs")`, `require("node:fs")`}, {"aliased namespace", "Old.Namespace", "New.Namespace"}},
+		[]apiSurfaceCase{{"unused import", `require("unused")`, `require("other")`}, {"side-effect import", "./side-effect", "./other"}},
+	)
+	for _, tc := range []struct{ src, want string }{
+		{"const t = `a\\`b // keep`; // gone\n", "const t = `a\\`b // keep`;        \n"},
+		{"const t = `cost $5 // keep`; // gone\n", "const t = `cost $5 // keep`;        \n"},
+		{"const ok = 1; // gone\nconst t = `never closed // keep\n", "const ok = 1;        \nconst t = `never closed // keep\n"},
+		{"const t = `x\\", "const t = `x\\"},
+	} {
+		if got := string(js.BlankComments("app.ts", []byte(tc.src))); got != tc.want {
+			t.Errorf("BlankComments(%q) = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
+
+func TestPythonAnnotatedClassFields(t *testing.T) {
+	base := []byte("class Box:\n    name: str\n    _secret: int\n    def size(self) -> int:\n        return 1\n")
+	assertAPISurfaceCases(t, PythonAdapter(), base,
+		[]apiSurfaceCase{{"public annotation", "name: str", "name: bytes"}},
+		[]apiSurfaceCase{{"private annotation", "_secret: int", "_secret: str"}},
+	)
+	if got, _ := PythonAdapter().APISurface(TriggerStructField, base); got != "Box.name:str\nBox._secret:int" {
+		t.Errorf("fields = %q", got)
+	}
+}
+
+func TestExportedAPITriggerNamesTheFilesThatMovedTheSurface(t *testing.T) {
+	read := func(m map[string]string) func(string) ([]byte, error) {
+		return func(name string) ([]byte, error) {
+			if m == nil {
+				return nil, os.ErrPermission
+			}
+			return []byte(m[name]), nil
+		}
+	}
+	files := []string{"pkg/a.go", "pkg/b.go"}
+	before := map[string]string{"pkg/a.go": "package pkg\n\nfunc A() int { return 1 }\n", "pkg/b.go": "package pkg\n\nfunc B() int { return 1 }\n"}
+	bodies := map[string]string{"pkg/a.go": "package pkg\n\nfunc A() int { return 2 }\n", "pkg/b.go": "package pkg\n\nfunc B() int { return 2 }\n"}
+	moved := map[string]string{"pkg/a.go": "package pkg\n", "pkg/b.go": before["pkg/b.go"] + "\nfunc A() int { return 1 }\n"}
+	signature := map[string]string{"pkg/a.go": bodies["pkg/a.go"], "pkg/b.go": "package pkg\n\nfunc B() string { return \"\" }\n"}
+	for _, tc := range []struct {
+		name          string
+		before, after map[string]string
+		want          []string
+	}{
+		{"bodies only", before, bodies, nil},
+		{"a declaration moved between files", before, moved, nil},
+		{"one file changed a signature", before, signature, []string{"pkg/b.go"}},
+		{"the base cannot be read", nil, signature, files},
+	} {
+		got := matchingTriggerFiles(nil, DefaultLanguages(), TriggerExportedAPI, files, files, read(tc.before), read(tc.after))
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: triggers = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestJSRegexContext(t *testing.T) {
+	for _, tc := range []struct{ expr, visible string }{
+		{"const s = `${x} ${/a'b/}`;", "const s =    x"},
+		{"tag`${/\\/\\//}`;", "tag"},
+		{`const x = "10" / 2;`, "/ 2;"},
+		{`if (s === "(") /\/\//.test(s);`, ".test(s);"},
+		{`while (fn(")")) /a'b/.test(s);`, ".test(s);"},
+		{"const x = `10` / 2;", "/ 2;"},
+		{`const x = /foo/ / 2;`, "/ 2;"},
+		{`const x = obj.return / 2;`, "/ 2;"},
+		{`const x = π / 2;`, "/ 2;"},
+		{`const x = πreturn / 2;`, "/ 2;"},
+		{"const x = cafe\u0301 / 2;", "/ 2;"},
+		{`const x = n / /a'b/.test(s);`, ".test(s);"},
+	} {
+		src := []byte(tc.expr + " // it's gone\nnext()")
+		if got := string(blankCStyleComments(src, jsCommentOpts)); !strings.HasPrefix(got, tc.expr) || strings.Contains(got, "gone") {
+			t.Errorf("comment scan of %q got %q", tc.expr, got)
+		}
+		if got := string(blankCStyleStructure(src, jsCommentOpts)); !strings.Contains(got, tc.visible) || !strings.HasSuffix(got, "\nnext()") || !strings.Contains(got, ";") || strings.ContainsAny(got, "'\\") {
+			t.Errorf("structure of %q got %q", tc.expr, got)
+		}
+	}
+}
+
+func TestPythonFStringComments(t *testing.T) {
+	for _, expr := range []string{
+		`f"color: {"#fff"}"`,
+		`rf"\{"#fff"}"`,
+		`Fr'{{{lookup['#fff']}}}'`,
+		`f"{f"{"#fff"}"}"`,
+		`f"{value:#>{widths["#fff"]}}"`,
+		`f"{ {"key": "#fff"}["key"] }"`,
+		`f"""{"""#fff"""}"""`,
+	} {
+		src := []byte(expr + " # gone\nnext()")
+		if got := string(blankHashComments(src)); !strings.HasPrefix(got, expr) || strings.Contains(got, "gone") {
+			t.Errorf("comment scan of %q got %q", expr, got)
+		}
+		if got := string(blankPythonStructure(src)); strings.ContainsAny(got, "#{}") || !strings.HasSuffix(got, "\nnext()") {
+			t.Errorf("structure of %q got %q", expr, got)
+		}
+	}
+}
+
+func TestCollectedTestNames(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"class test_suite(unittest.TestCase): pass", ""},
+		{"def helper():\n    def test_local(): pass\ndef test_ok(): pass", "test_ok"},
+		{"@pytest.mark.skip\nclass TestOuter:\n    class TestInner:\n        def test_hidden(self): pass", ""},
+		{"class TestOuter:\n    class TestInner:\n        def test_visible(self): pass", "TestOuter::TestInner::test_visible"},
+		{"class TestOuter:\n    class Local: pass\n    class Helper(Local):\n        def test_fake(self): pass", ""},
+		{"class TestOuter:\n    class TestMid:\n        class Local: pass\n        class Helper(Local):\n            def test_fake(self): pass", ""},
+		{"class Local: pass\nclass TestOuter:\n    class Helper(Local):\n        def test_fake(self): pass", ""},
+		{"class Local(unittest.TestCase): pass\nclass TestOuter:\n    class Local: pass\n    class Helper(Local):\n        def test_fake(self): pass", ""},
+		{"class Local: pass\nclass TestOuter:\n    class Local(unittest.TestCase): pass\n    class Suite(Local):\n        def test_real(self): pass", "TestOuter::Suite::test_real"},
+		{"class Local: pass\nclass Helper(Local): make()\nclass Child(Helper):\n    def test_fake(self): pass", ""},
+		{"class Local: pass\nclass Helper(Local[int, str]):\n    def test_fake(self): pass", ""},
+	} {
+		if got := (pyAdapter{}).TestNames("test_suite.py", []byte(tc.src)); strings.Join(got, ",") != tc.want {
+			t.Errorf("%q lists %q, want %q", tc.src, got, tc.want)
+		}
+	}
+	src := `test.each<Pair<T>> (rows)("each", fn); test.for<() => T>(rows)("for", fn); test.skip.each<T>(rows)("skip", fn);`
+	if got := (jsAdapter{}).TestNames("a.test.ts", []byte(src)); !slices.Equal(got, []string{"each", "for"}) {
+		t.Errorf("generic test titles = %q", got)
 	}
 }

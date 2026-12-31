@@ -361,7 +361,7 @@ func TestVerifyLinkBindsTheMailedAddress(t *testing.T) {
 			delete(store.users, "alice@example.com")
 			e.user.(*BasicUser).Email = tc.to
 			store.users[tc.to] = e
-			w := r.get("/auth/verify-email?token="+url.QueryEscape(link), withCookie(cookie), withReqHeader("Sec-Fetch-Site", "same-origin"))
+			w := r.get("/auth/verify-email?token="+url.QueryEscape(link), withCookie(cookie), withReqHeader("Sec-Fetch-Site", "same-origin")) // not-a-secret: test fixture
 			if got := store.verifiedIDs[u.GetID()]; got != tc.verified {
 				t.Fatalf("SECURITY: moved to %s: status=%d verified=%v, want %v", tc.to, w.Code, got, tc.verified)
 			}

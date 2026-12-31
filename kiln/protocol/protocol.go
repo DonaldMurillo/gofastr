@@ -255,9 +255,17 @@ func (t *Tools) SetAppConfig(_ context.Context, args SetAppConfigArgs) Result {
 			withHint(`wrap the app fields under config, for example {"config":{"name":"my-app","module":"example.com/my-app","api_prefix":"api"}}`)
 	}
 	world.NormalizeAPIPrefix(&args.Config)
+	if err := render.ThemeError(args.Config); err != nil {
+		return themeRefused(err)
+	}
 	var prev world.AppConfig
 	t.live.ReadSession(func(sess *journal.Session) { prev = sess.World.App })
 	return t.applyEdit(journal.OpSetAppConfig, journal.SetAppConfigPayload{Config: args.Config, Prev: &prev})
+}
+
+func themeRefused(err error) Result {
+	return invalid("theme: %v", err).
+		withHint("the text colour of a filled button (primary-fg, danger-fg) needs a contrast of 4.5:1 or more against its fill (primary, danger), in theme and in theme_dark: send both colours of the pair")
 }
 
 func (t *Tools) SetScaffold(_ context.Context, args SetScaffoldArgs) Result {
@@ -879,6 +887,9 @@ func (t *Tools) SetTheme(_ context.Context, args SetThemeArgs) Result {
 			}
 			next.Theme[k] = v
 		}
+	}
+	if err := render.ThemeError(next); err != nil {
+		return themeRefused(err)
 	}
 	return t.applyEdit(journal.OpSetAppConfig, journal.SetAppConfigPayload{Config: next, Prev: &prev})
 }

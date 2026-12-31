@@ -763,7 +763,7 @@ const (
 	// seed merge, and the html paint and the computed module ask that set
 	// (TestFedSignalIsUntrustedOnEverySeedPath): +111 when it landed; the
 	// merged tree measures 18620 under a line of 18623 (2026-12-18).
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017 + 328
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017 + 328 + 126
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1341,7 +1341,10 @@ const (
 	// in nav.js, prefetch transition pick pass-through, fallback error toast
 	// role="alert", and _toastOrFallback fast-path in kernel.js: measured
 	// 23135 at level 1 (+2 clearance = 23137; cliff fixture re-run).
-	coreCongestionWindowGZ = 21365 + 148 + 1221 + 403
+	// Adopting visitor.js on cross-shell / full-doc shared-page nav with a 5s
+	// bounded timeout in nav.js measured 23198 at level 1 (+2 clearance =
+	// 23200; cliff fixture re-run).
+	coreCongestionWindowGZ = 21365 + 148 + 1221 + 403 + 63
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1562,6 +1565,14 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		// and _toastOrFallback short-circuit when NS.toast is already set
 		// or document.createElement is absent.
 		"client-side entry.redirect rewrite, prefetch transition pick and fallback alert role": 328,
+		// Measured 20092 (+2 clearance = 20094): adoptVisitor(pdoc) in nav.js
+		// loads /__gofastr/visitor.js on demand with a 5s bounded timeout
+		// during cross-shell or full-doc SPA nav into an app.Shared page
+		// whose visitor.js never executed, reusing visitor.js for native POST
+		// _csrf hydration instead of duplicating it in core
+		// (TestCrossShellToSharedNativeFormSubmitsWithCSRF,
+		// TestAdoptVisitorBoundedAndScopedToSharedPages).
+		"adoptVisitor loads visitor.js on SPA nav into app.Shared pages": 126,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -1619,11 +1630,11 @@ func TestCoreBudgetRejectsCliffOverflow(t *testing.T) {
 		filler += "\n" + extra
 	}
 
-	const replacedTailBytes = 12288
+	// Replacing 16 KiB gives the fixture enough level-6 headroom to
+	// cross the level-1 limit even when the core meets its goal exactly.
+	// With the shared hydration loader, 12 KiB stayed under both limits.
+	const replacedTailBytes = 16 * 1024
 	grown := core[:len(core)-replacedTailBytes]
-	// Replacing a tail gives the fixture enough level-6 headroom to
-	// build a level-1 cliff even when the real core sits two bytes
-	// below its goal. Both size assertions below remain mandatory.
 	const step = 64
 	chunk := step
 	for i := 0; i+chunk <= len(filler); {
@@ -2036,7 +2047,10 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// dragdismiss demand-loads for bottom-docked sheets, skips the
 		// handle on fallback focus, and exposes _closeInterceptTop
 		// (TestInterceptSheetHandleResizeAndDismiss). Measured plus 2.
-		"intercept": 4275,
+		// 4279 measured (+6): Escape defers to an open non-inert disclosure
+		// inside the active layer before closing the drawer
+		// (TestInterceptEscapeClosesOpenDisclosureBeforeDrawer). Measured plus 2.
+		"intercept": 4281,
 
 		// loading 1367 measured after the area-address lookup
 		// (2026-09-26, "Areas take loading content"): the scheduler
@@ -2111,7 +2125,11 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// click held behind a running transition was delivered after a
 		// later click and overrode it
 		// (TestHeldClickNeverLandsAfterALaterClick).
-		"transition": 1491,
+		// 1586 measured (+2 clearance = 1588) after held clicks forward
+		// modifier keys and button fields, clear stale _press on click
+		// and pointercancel, and skip stopImmediatePropagation when !vt
+		// hits documentElement (TestHeldClickPreservesModifiersAndClearsPress).
+		"transition": 1588,
 		// rpc 3195 measured (3193 + 2 clearance) after the 2xx success
 		// toast (admin rebuild W2, 2026-10-06): data-cui-rpc-success-
 		// toast dispatches through _toastOrFallback BEFORE the trigger's
@@ -2438,7 +2456,8 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// +335: client-side entry.redirect rewrite with query merge in nav.js +
 	// fallback error role="alert" & _toastOrFallback fast-path in kernel.js +
 	// Object.hasOwn signal guard in widgets.js; measured 24264 (+8 clearance).
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335
+	// +126: adoptVisitor(pdoc) with bounded 5s timeout in nav.js; measured 24390 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335 + 126
 
 	core, err := RuntimeJS()
 	if err != nil {
@@ -2526,6 +2545,21 @@ func TestEmbedSizeBudgets(t *testing.T) {
 	}
 	if gzipSize(t, frame) >= gzipSize(t, full) {
 		t.Errorf("embed runtime (%d gz) is not smaller than the full runtime (%d gz) — embed omits nav, so it must be", gzipSize(t, frame), gzipSize(t, full))
+	}
+}
+
+func TestHydrationSizeBudget(t *testing.T) {
+	for name, source := range map[string]func() (string, error){"hydration.js": HydrationJS, "hydration-root.js": RootJS} {
+		js, err := source()
+		if err != nil {
+			t.Fatal(err)
+		}
+		const budget = 12 * 1024
+		size := gzipSize(t, js)
+		t.Logf("%s gzip = %d bytes", name, size)
+		if size > budget {
+			t.Errorf("%s gzip = %d bytes, exceeds %d", name, size, budget)
+		}
 	}
 }
 

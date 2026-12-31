@@ -5,13 +5,13 @@ package macos
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/ffi"
 	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/objc"
-	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 var (
@@ -21,7 +21,7 @@ var (
 
 func ensureBridgeClass() objc.ID {
 	bridgeOnce.Do(func() {
-		bridgeClass = objc.RegisterClass("GofastrDesktopBridge", objc.Class("NSObject"), append([]objc.Method{
+		bridgeClass = objc.RegisterClass("GofastrDesktopBridge", objc.Class("NSObject"), slices.Concat([]objc.Method{
 			{
 				Sel:   "userContentController:didReceiveScriptMessage:",
 				Types: "v@:@@",
@@ -36,11 +36,6 @@ func ensureBridgeClass() objc.ID {
 				Sel:   "webView:didFailProvisionalNavigation:withError:",
 				Types: "v@:@@@",
 				Fn:    ffi.NewCallback(bridgeFailNavigation),
-			},
-			{
-				Sel:   "webView:decidePolicyForNavigationAction:decisionHandler:",
-				Types: "v@:@@@?",
-				Fn:    ffi.NewCallback(bridgeDecideNavigation),
 			},
 			{
 				Sel:   "windowShouldClose:",
@@ -127,7 +122,7 @@ func ensureBridgeClass() objc.ID {
 				Types: "v@:@",
 				Fn:    ffi.NewCallback(bridgeQuitAction),
 			},
-		}, deepLinkBridgeMethods()...))
+		}, deepLinkBridgeMethods(), webViewBridgeMethods()))
 	})
 	return bridgeClass
 }
@@ -210,56 +205,13 @@ func bridgeFinishNavigation(a *ffi.Args) uintptr {
 
 func bridgeFailNavigation(a *ffi.Args) uintptr {
 	if s := activeShell.Load(); s != nil {
+		s.endNewWindowLoad(objc.ID(a.Int[2]))
 		if e := objc.ID(a.Int[4]); e != 0 {
 			s.logger.Warn("desktop: navigation failed",
 				"error", objc.GoString(objc.ID(objc.Send(e, objc.Sel("localizedDescription")))))
 		}
 	}
 	return 0
-}
-
-const (
-	navigationCancel = 0
-	navigationAllow  = 1
-)
-
-func bridgeDecideNavigation(a *ffi.Args) uintptr {
-	action, handler := objc.ID(a.Int[3]), a.Int[4]
-	policy := uintptr(navigationCancel)
-	defer func() {
-		if r := recover(); r != nil {
-			policy = navigationCancel
-			if s := activeShell.Load(); s != nil {
-				s.logger.Error("desktop: navigation policy panicked", "panic", textsafe.Recovered(r))
-			}
-		}
-		objc.CallBlock(handler, policy)
-	}()
-	if decideNavigation(activeShell.Load(), action) {
-		policy = navigationAllow
-	}
-	return 0
-}
-
-func decideNavigation(s *darwinShell, action objc.ID) bool {
-	if s == nil || s.allowNavigation == nil || action == 0 {
-		return true
-	}
-	frame := objc.ID(objc.Send(action, objc.Sel("targetFrame")))
-	if frame == 0 || objc.Send(frame, objc.Sel("isMainFrame"))&0xff == 0 {
-		return true
-	}
-	req := objc.ID(objc.Send(action, objc.Sel("request")))
-	u := objc.ID(objc.Send(req, objc.Sel("URL")))
-	raw := ""
-	if u != 0 {
-		raw = objc.GoString(objc.ID(objc.Send(u, objc.Sel("absoluteString"))))
-	}
-	if s.allowNavigation(raw) {
-		return true
-	}
-	s.logger.Warn("desktop: refused a navigation off the app's origin", "host", desktop.NavigationHost(raw))
-	return false
 }
 
 func bridgeWindowShouldClose(a *ffi.Args) uintptr {
@@ -460,46 +412,54 @@ func (s *darwinShell) buildMenuBar(plans []desktop.MenuPlan) {
 func (s *darwinShell) buildMenu(rows []desktop.MenuItemPlan) objc.ID {
 	menu := objc.ID(objc.Send(objc.ID(objc.Send(objc.Class("NSMenu"), objc.Sel("alloc"))), objc.Sel("init")))
 	for _, r := range rows {
-		var item objc.ID
-		if r.Sep {
-			item = objc.ID(objc.Send(objc.Class("NSMenuItem"), objc.Sel("separatorItem")))
-		} else {
-			item = objc.ID(objc.Send(objc.ID(objc.Send(objc.Class("NSMenuItem"), objc.Sel("alloc"))), objc.Sel("init")))
-			objc.Send(item, objc.Sel("setTitle:"), uintptr(objc.NSString(r.Title)))
-			s.nameMenuItem(item, r.English, r.Role)
-			if r.Key != "" {
-				objc.Send(item, objc.Sel("setKeyEquivalent:"), uintptr(objc.NSString(r.Key)))
-				if r.Mask != 0 {
-					objc.Send(item, objc.Sel("setKeyEquivalentModifierMask:"), r.Mask)
-				}
-			}
-			switch {
-			case r.FirstResponder != "":
-				objc.Send(item, objc.Sel("setAction:"), objc.Sel(r.FirstResponder))
-			case r.Role == desktop.RoleSettings:
-				objc.Send(item, objc.Sel("setTarget:"), uintptr(s.bridge))
-				objc.Send(item, objc.Sel("setAction:"), objc.Sel("settingsAction:"))
-			case r.Role == desktop.RoleShow:
-				objc.Send(item, objc.Sel("setTarget:"), uintptr(s.bridge))
-				objc.Send(item, objc.Sel("setAction:"), objc.Sel("showAction:"))
-			case r.Role == desktop.RoleQuit:
-				objc.Send(item, objc.Sel("setTarget:"), uintptr(s.bridge))
-				objc.Send(item, objc.Sel("setAction:"), objc.Sel("quitAction:"))
-			case r.Role == desktop.RoleAbout:
-				objc.Send(item, objc.Sel("setTarget:"), uintptr(s.nsApp))
-				objc.Send(item, objc.Sel("setAction:"), objc.Sel("orderFrontStandardAboutPanel:"))
-			case r.Action:
-				objc.Send(item, objc.Sel("setTarget:"), uintptr(s.bridge))
-				objc.Send(item, objc.Sel("setAction:"), objc.Sel("menuAction:"))
-				objc.Send(item, objc.Sel("setTag:"), uintptr(r.Tag))
-			}
-			if len(r.Submenu) > 0 {
-				objc.Send(item, objc.Sel("setSubmenu:"), uintptr(s.buildMenu(r.Submenu)))
-			}
+		item := objc.ID(objc.Send(objc.Class("NSMenuItem"), objc.Sel("separatorItem")))
+		if !r.Sep {
+			item = s.buildMenuItem(r)
 		}
 		objc.Send(menu, objc.Sel("addItem:"), uintptr(item))
 	}
 	return menu
+}
+
+func (s *darwinShell) buildMenuItem(r desktop.MenuItemPlan) objc.ID {
+	item := objc.ID(objc.Send(objc.ID(objc.Send(objc.Class("NSMenuItem"), objc.Sel("alloc"))), objc.Sel("init")))
+	objc.Send(item, objc.Sel("setTitle:"), uintptr(objc.NSString(r.Title)))
+	s.nameMenuItem(item, r.English, r.Role)
+	objc.Send(item, objc.Sel("setState:"), boolArg(r.Checked))
+	if r.Key != "" {
+		objc.Send(item, objc.Sel("setKeyEquivalent:"), uintptr(objc.NSString(r.Key)))
+		if r.Mask != 0 {
+			objc.Send(item, objc.Sel("setKeyEquivalentModifierMask:"), r.Mask)
+		}
+	}
+	if target, action := s.menuItemAction(r); action != "" {
+		objc.Send(item, objc.Sel("setTarget:"), uintptr(target))
+		objc.Send(item, objc.Sel("setAction:"), objc.Sel(action))
+		objc.Send(item, objc.Sel("setTag:"), uintptr(r.Tag))
+	}
+	if len(r.Submenu) > 0 {
+		objc.Send(item, objc.Sel("setSubmenu:"), uintptr(s.buildMenu(r.Submenu)))
+	}
+	return item
+}
+
+// menuItemAction answers no target for a first-responder row and no action for a label.
+func (s *darwinShell) menuItemAction(r desktop.MenuItemPlan) (target objc.ID, action string) {
+	switch {
+	case r.FirstResponder != "":
+		return 0, r.FirstResponder
+	case r.Role == desktop.RoleSettings:
+		return s.bridge, "settingsAction:"
+	case r.Role == desktop.RoleShow:
+		return s.bridge, "showAction:"
+	case r.Role == desktop.RoleQuit:
+		return s.bridge, "quitAction:"
+	case r.Role == desktop.RoleAbout:
+		return s.nsApp, "orderFrontStandardAboutPanel:"
+	case r.Action:
+		return s.bridge, "menuAction:"
+	}
+	return 0, ""
 }
 
 type menuName struct{ english, role string }

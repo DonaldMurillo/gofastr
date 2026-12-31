@@ -14,30 +14,91 @@ import (
 // RuleRepeatedLiteral is GOFASTR1822 (warn).
 const RuleRepeatedLiteral = "GOFASTR1822"
 
-// Suppressed reports whether a gofastr:allow or gofastr:allow-file comment in src waives d, the
-// way `gofastr verify` reads the marker.
+type cssOpenRange struct {
+	startLine int
+	rules     []string
+	valid     bool
+}
+
+// Suppressed reports whether a gofastr:allow, gofastr:allow-file, or
+// gofastr:allow-begin/allow-end comment in src waives d, the way
+// `gofastr verify` reads the marker.
 func Suppressed(src string, d Diagnostic) bool {
 	if !strings.Contains(src, "gofastr:allow") {
 		return false
 	}
 	bomLen := len(src) - len(stripBOM(src))
+	var open []cssOpenRange
 	for _, t := range Tokenize(src) {
 		if t.Type != TokenComment {
 			continue
 		}
 		m, ok := names.ParseMarker(t.Text)
-		if !ok || m.Reason == "" || slices.Contains(m.Rules, "*") ||
-			slices.ContainsFunc(m.Rules, func(r string) bool { return strings.EqualFold(r, "all") }) {
+		if !ok {
 			continue
 		}
-		if !slices.ContainsFunc(m.Rules, func(r string) bool { return strings.EqualFold(r, d.Rule) }) {
-			continue
-		}
-		if m.File || (d.Line >= t.Line && d.Line <= CSSWaiverScopeEnd(src, t.Start+bomLen, t.End+bomLen, t.Line)) {
+		var hit bool
+		open, hit = evalCSSMarker(src, bomLen, t, m, d, open)
+		if hit {
 			return true
 		}
 	}
 	return false
+}
+
+func evalCSSMarker(src string, bomLen int, t Token, m names.Marker, d Diagnostic, open []cssOpenRange) ([]cssOpenRange, bool) {
+	switch {
+	case m.Begin:
+		return append(open, cssOpenRange{startLine: t.Line, rules: m.Rules, valid: validCSSMarker(m)}), false
+	case m.End:
+		idx := matchCSSOpenRange(open, m.Rules)
+		if idx < 0 {
+			return open, false
+		}
+		r := open[idx]
+		open = append(open[:idx], open[idx+1:]...)
+		return open, r.valid && d.Line >= r.startLine && d.Line <= t.Line && cssRulesMatch(r.rules, d.Rule)
+	case m.Block:
+		return open, false
+	default:
+		if !validCSSMarker(m) || !cssRulesMatch(m.Rules, d.Rule) {
+			return open, false
+		}
+		return open, m.File || (d.Line >= t.Line && d.Line <= CSSWaiverScopeEnd(src, t.Start+bomLen, t.End+bomLen, t.Line))
+	}
+}
+
+func validCSSMarker(m names.Marker) bool {
+	return m.Reason != "" && len(m.Rules) > 0 && !slices.Contains(m.Rules, "*") &&
+		!slices.ContainsFunc(m.Rules, func(r string) bool { return strings.EqualFold(r, "all") })
+}
+
+func cssRulesMatch(rules []string, want string) bool {
+	return slices.ContainsFunc(rules, func(r string) bool { return strings.EqualFold(r, want) })
+}
+
+func matchCSSOpenRange(open []cssOpenRange, endRules []string) int {
+	if len(open) == 0 {
+		return -1
+	}
+	if len(endRules) == 0 {
+		return len(open) - 1
+	}
+	endSet := lowerRuleSet(endRules)
+	for i := len(open) - 1; i >= 0; i-- {
+		if maps.Equal(lowerRuleSet(open[i].rules), endSet) {
+			return i
+		}
+	}
+	return -1
+}
+
+func lowerRuleSet(rules []string) map[string]bool {
+	out := make(map[string]bool, len(rules))
+	for _, r := range rules {
+		out[strings.ToLower(r)] = true
+	}
+	return out
 }
 
 // CSSWaiverScopeEnd returns the last line a CSS waiver comment covers; start and end are byte

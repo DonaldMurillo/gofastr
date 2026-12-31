@@ -505,6 +505,8 @@
         document.title = t;
         C.announceRoute(t);
         NS._viewer(fr, pdoc);
+        await C.adoptVisitor?.(pdoc);
+        if (!NS._navLive(myEpoch)) return;
         const nm = pdoc.querySelector('main');
         await swapCommit(myEpoch, prevPath, dest, () => {
           const sourceRoot = C.shellEl(pdoc) || nm;
@@ -585,6 +587,8 @@
         body = html;
       } else {
         const pdoc = NS._parseDoc(html);
+        await C.adoptVisitor?.(pdoc);
+        if (!NS._navLive(myEpoch)) return;
         const docEnv = readDocEnvelope(pdoc);
         const docResolved = docEnv ? resolveFillTargets(docEnv.fills) : null;
         if (docEnv && docResolved) {

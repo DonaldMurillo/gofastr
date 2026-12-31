@@ -379,6 +379,16 @@ func TestCommandPaletteFuncCommandsWithRPCPath(t *testing.T) {
 	mustContainS(t, h, `data-value="Ada home"`, `data-cui-rpc="/hub/search"`, `data-cui-signal="hub-results"`)
 }
 
+func TestCommandPaletteAutoHighlightAndFetchOnFocus(t *testing.T) {
+	t.Parallel()
+	_, b := CommandPalette(CommandPaletteConfig{RPCPath: "/api/commands", FallbackHref: "/search", AutoHighlight: true, FetchOnFocus: true})
+	h := string(b.Definition().Slots[0].Component.Render())
+	mustContainS(t, h, `data-hui-combobox-auto-highlight`, `data-hui-combobox-fetch-on-focus`)
+	mustPanic(t, func() {
+		CommandPalette(CommandPaletteConfig{Commands: []PaletteCommand{{Label: "Home", Href: "/"}}, FetchOnFocus: true, FallbackHref: "/search"})
+	})
+}
+
 var stepTagRe = regexp.MustCompile(`<(?:a|button)[^>]*aria-label="(?:Previous|Next) record"[^>]*>`)
 
 func TestDrawerBarSteps(t *testing.T) {
@@ -2603,4 +2613,15 @@ func TestDrawerBarCloseAtInlineEnd(t *testing.T) {
 			t.Errorf("%s is at %d, want before the close button at %d:\n%s", part, at, closeAt, out)
 		}
 	}
+}
+
+func TestCardNodeStreamsPlainCardsAndFallsBackForLinkedOnes(t *testing.T) {
+	t.Parallel()
+	plain := string(render.Render(CardNode(CardNodeConfig{Heading: "Plan", Article: true, Variant: CardOutlined, Footer: render.Text("foot")}, render.Text("body"))))
+	fatalIf(t, plain != `<article class="fui-card fui-card--outlined" data-cui-comp="ui-card"><div class="fui-card__header" data-cui-internal=""><h3 class="fui-card__heading">Plan</h3></div><div class="fui-card__body">body</div><div class="fui-card__footer">foot</div></article>`, "plain card = %s", plain)
+	linked := render.Render(CardNode(CardNodeConfig{Heading: "Plan", Href: "/plan", Footer: render.Text("foot")}, render.Text("body")))
+	fatalIf(t, linked != Card(CardConfig{Heading: "Plan", Href: "/plan", Footer: "foot"}, "body"), "a linked CardNode drew %s, not what Card draws", linked)
+	mustContain(t, linked, `<a class="fui-card fui-card--interactive" href="/plan"`)
+	bare := string(render.Render(CardNode(CardNodeConfig{}, render.Text("body"))))
+	mustNotContainS(t, bare, "fui-card__header", "fui-card__footer")
 }

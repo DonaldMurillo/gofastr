@@ -6,7 +6,9 @@ import "context"
 // Sink is told about every write a CRUD handler makes, inside its transaction.
 type Sink interface {
 	ByColumns(entity string) []string
-	Changed(ctx context.Context, entity, id string, values map[string]any)
+	// Changed hears of record id, or with an empty id of any number of the entity's records. Its
+	// error refuses the write.
+	Changed(ctx context.Context, entity, id string, values map[string]any) error
 }
 
 var set func(handler any, s Sink)

@@ -39,6 +39,10 @@ func TestResolveAllEmitsVarRefs(t *testing.T) {
 		{"{colors.primary}", "var(--color-primary)"}, {"{spacing.md}", "var(--spacing-md)"},
 		{"{radii.lg}", "var(--radii-lg)"}, {"{fonts.body}", "var(--font-body)"},
 		{"padding: {spacing.sm} {spacing.lg}", "padding: var(--spacing-sm) var(--spacing-lg)"},
+		{"{breakpoints.md} {shadow.lg} {zindex.modal}", "var(--breakpoint-md) var(--shadow-lg) var(--z-modal)"},
+		{"{durations.fast} {easing.ease-out} {typography.base}", "var(--duration-fast) var(--easing-ease-out) var(--text-base)"},
+		{"{unknown.token}", "{unknown.token}"}, {"{nodot}", "{nodot}"}, {"{.x}", "{.x}"},
+		{"{colors.}", "{colors.}"}, {"{colors.primary", "{colors.primary"}, {"{colors", "{colors"},
 	} {
 		if got := th.ResolveAll(c.in); got != c.want {
 			t.Errorf("ResolveAll(%q) = %q, want %q", c.in, got, c.want)
@@ -513,7 +517,11 @@ func TestSubtreeSchemeBlocksRebind(t *testing.T) {
 	th.Colors.Background = Color{Name: "background", Value: "#FAFAFA"}
 	th.DarkColors = map[string]string{"background": "#111111"}
 	th.Knobs = map[string]string{"ui-edge": "var(--color-background)"}
+	th.DarkCode = map[string]string{"pn": "#112233"}
 	css := th.CSSCustomProperties()
+	if dark := blockOf(css, `:root [data-color-scheme="dark"]`); !strings.Contains(dark, "--tk-pn: #112233;") || strings.Contains(dark, "--tk-pn: var(") {
+		t.Errorf("dark subtree should carry the dark code value and not rebind the light one:\n%s", dark)
+	}
 	assertContainsStrings(t, "dark subtree", blockOf(css, `:root [data-color-scheme="dark"]`),
 		"--color-background: #111111;", "--ui-edge: var(--color-background);", "background-color: var(--color-background);")
 	assertContainsStrings(t, "light subtree", blockOf(css, `:root [data-color-scheme="light"]`),
@@ -523,7 +531,11 @@ func TestSubtreeSchemeBlocksRebind(t *testing.T) {
 func TestThemeOverrideDeclaresScheme(t *testing.T) {
 	th := DefaultTheme()
 	th.DarkColors = map[string]string{"background": "#000000"}
+	th.DarkCode = map[string]string{"extra": "#445566"}
 	css := ThemeOverrideCSS("abc", th)
+	if !strings.Contains(css, "--tk-extra: inherit;") || !strings.Contains(css, "--tk-extra: #445566;") {
+		t.Errorf("a dark-only code token should reset to inherit in the light scope:\n%s", css)
+	}
 	if !strings.Contains(css, "  color-scheme: light;\n}") || strings.Count(css, "color-scheme: dark;") != 2 {
 		t.Errorf("override scheme wrong:\n%s", css)
 	}
@@ -753,6 +765,15 @@ func TestTypedTokensCSSShape(t *testing.T) {
 		{ZIndexValue{Name: "modal", Value: 100}.CSS(), "var(--z-modal)"},
 		{Duration{Name: "fast", Value: 150 * time.Millisecond}.CSS(), "var(--duration-fast)"},
 		{FontSize{Name: "base", Value: "1rem"}.CSS(), "var(--text-base)"},
+		{Stroke{Name: "thin", Value: "1px"}.String(), "var(--stroke-thin)"},
+		{LineHeight{Name: "tight", Value: "1.2"}.String(), "var(--leading-tight)"},
+		{LetterSpacing{Name: "wide", Value: "0.02em"}.String(), "var(--tracking-wide)"},
+		{Opacity{Name: "muted", Value: "0.6"}.String(), "var(--opacity-muted)"},
+		{Easing{Name: "spring", Value: "ease"}.String(), "var(--easing-spring)"},
+		{Size{Name: "page-width", Value: "60rem"}.String(), "var(--size-page-width)"},
+		{FontWeight{Name: "bold", Value: 700}.String(), "var(--font-weight-bold)"},
+		{CodeColor{Name: "kw", Value: "#fff"}.String(), "var(--tk-kw)"},
+		{DefaultTheme().ResolveRadius("lg"), "var(--radii-lg)"},
 	} {
 		if c.got != c.want {
 			t.Errorf("got %q want %q", c.got, c.want)
@@ -767,6 +788,7 @@ func TestDurationFormattedValue(t *testing.T) {
 	}{
 		{150 * time.Millisecond, "150ms"}, {time.Second, "1000ms"}, {500 * time.Microsecond, "0.5ms"},
 		{2500 * time.Microsecond, "2.5ms"}, {time.Nanosecond, "0.000001ms"}, {1500*time.Millisecond + 250*time.Microsecond, "1500.25ms"},
+		{-2500 * time.Microsecond, "-2.5ms"},
 	} {
 		if got := (Duration{Name: "x", Value: c.d}).FormattedValue(); got != c.want {
 			t.Errorf("%v -> %q, want %q", c.d, got, c.want)
@@ -896,5 +918,126 @@ func TestThemeCloneIsDeep(t *testing.T) {
 	c.Extensions[1] = "x"
 	if th.DarkColors["primary"] != "#222222" || th.Knobs["radius"] != "4px" || glow.Glow.Value != "#111111" || th.Extensions[1] != nil || c.Extensions[2] != 7 {
 		t.Fatal("Clone was not deep")
+	}
+}
+
+func TestUtilityCSSExactRules(t *testing.T) {
+	th := DefaultTheme()
+	for _, c := range []struct{ class, want string }{
+		{"inline", "display: inline;"}, {"flex-row", "flex-direction: row;"},
+		{"flex-col", "flex-direction: column;"}, {"flex-wrap", "flex-wrap: wrap;"},
+		{"overflow-scroll", "overflow: scroll;"}, {"overflow-clip", ""},
+		{"items-start", "align-items: flex-start;"}, {"items-stretch", "align-items: stretch;"}, {"items-bogus", ""},
+		{"justify-between", "justify-content: space-between;"}, {"justify-end", "justify-content: flex-end;"}, {"justify-bogus", ""},
+		{"w-full", "width: 100%;"}, {"h-full", "height: 100%;"},
+		{"w-md", "width: var(--spacing-md);"}, {"h-lg", "height: var(--spacing-lg);"},
+		{"px-md", "padding-left: var(--spacing-md); padding-right: var(--spacing-md);"},
+		{"py-4", "padding-top: 4px; padding-bottom: 4px;"},
+		{"mx-sm", "margin-left: var(--spacing-sm); margin-right: var(--spacing-sm);"},
+		{"my-2", "margin-top: 2px; margin-bottom: 2px;"}, {"mt-2", "margin-top: 2px;"},
+		{"gap-x-sm", "column-gap: var(--spacing-sm);"}, {"gap-y-sm", "row-gap: var(--spacing-sm);"},
+		{"border-2", "border-width: 2px;"}, {"border-md", "border-width: var(--spacing-md);"},
+		{"border-primary", "border-color: var(--color-primary);"}, {"border", "border-width: var(--stroke-thin);"},
+		{"font-bold", "font-weight: 700;"}, {"font-body", "font-family: var(--font-body);"},
+		{"nothing", ""}, {"p-md;x", ""},
+	} {
+		want := ""
+		if c.want != "" {
+			want = "." + c.class + " { " + c.want + " }\n"
+		}
+		if got := GenerateUtilityCSS([]string{c.class}, th); got != want {
+			t.Errorf("%q -> %q, want %q", c.class, got, want)
+		}
+	}
+}
+
+func TestThemeValidate_NamesTheBrokenToken(t *testing.T) {
+	for _, c := range []struct {
+		want  string
+		setup func(*Theme)
+	}{
+		{"Theme.Spacing.MD: Spacing.Name is empty", func(th *Theme) { th.Spacing.MD = Spacing{Value: 8} }},
+		{"Theme.Radii.MD: Radius.Name is empty", func(th *Theme) { th.Radii.MD = Radius{Value: 4} }},
+		{"Theme.Fonts.Body: Font.Name is empty", func(th *Theme) { th.Fonts.Body = Font{Value: "Inter"} }},
+		{`Theme.Fonts.Body: Font.Value is empty (Name="body")`, func(th *Theme) { th.Fonts.Body = Font{Name: "body"} }},
+		{"Theme.Breakpoints.MD: Breakpoint.Name is empty", func(th *Theme) { th.Breakpoints.MD = Breakpoint{Value: 768} }},
+		{"Theme.Shadows.MD: Shadow.Name is empty", func(th *Theme) { th.Shadows.MD = Shadow{Value: "0 0 1px #000"} }},
+		{`Theme.Shadows.MD: Shadow.Value is empty (Name="md")`, func(th *Theme) { th.Shadows.MD = Shadow{Name: "md"} }},
+		{"Theme.ZIndex.Modal: ZIndex.Name is empty", func(th *Theme) { th.ZIndex.Modal = ZIndexValue{Value: 10} }},
+		{"Theme.Durations.Fast: Duration.Name is empty", func(th *Theme) { th.Durations.Fast = Duration{Value: time.Second} }},
+		{"Theme.Easings.EaseOut: Easing.Name is empty", func(th *Theme) { th.Easings.EaseOut = Easing{Value: "ease"} }},
+		{`Theme.Easings.EaseOut: Easing.Value is empty (Name="ease-out")`, func(th *Theme) { th.Easings.EaseOut = Easing{Name: "ease-out"} }},
+		{"Theme.Typography.Base: FontSize.Name is empty", func(th *Theme) { th.Typography.Base = FontSize{Value: "1rem"} }},
+		{`Theme.Typography.Base: FontSize.Value is empty (Name="base")`, func(th *Theme) { th.Typography.Base = FontSize{Name: "base"} }},
+		{"Theme.Layout.PageWidth: Size.Name is empty", func(th *Theme) { th.Layout.PageWidth = Size{Value: "60rem"} }},
+		{"Theme.FontWeights.Bold: FontWeight.Name is empty", func(th *Theme) { th.FontWeights.Bold = FontWeight{Value: 700} }},
+		{`Theme.Strokes.Thin: Stroke.Name is empty (Value="1px"). Run AutoFillNames or set the Name`, func(th *Theme) { th.Strokes.Thin = Stroke{Value: "1px"} }},
+		{`Theme.Code.KW: CodeColor.Value is empty (Name="kw"). Leave the token fully zero to fall back, or give it a value`, func(th *Theme) { th.Code.KW = CodeColor{Name: "kw"} }},
+		{`Theme.Code.KW: CodeColor.Name is empty (Value="#fff"). Run AutoFillNames or set the Name`, func(th *Theme) { th.Code.KW = CodeColor{Value: "#fff"} }},
+	} {
+		th := DefaultTheme()
+		c.setup(&th)
+		if err := th.Validate(); err == nil || err.Error() != c.want {
+			t.Errorf("Validate = %v, want %q", err, c.want)
+		}
+		if msg := stylePanicText(th.MustValidate); msg != "style.Theme: invalid: "+c.want {
+			t.Errorf("MustValidate panic = %q, want the Validate error %q", msg, c.want)
+		}
+	}
+}
+
+func stylePanicText(fn func()) (msg string) {
+	defer func() {
+		if r := recover(); r != nil {
+			msg, _ = r.(string)
+		}
+	}()
+	fn()
+	return ""
+}
+
+type hiddenSlotTokens struct {
+	Glow   Color
+	secret Color
+}
+
+type nilSlotTokens struct {
+	Glow *cloneGlowTokens
+	More []*cloneGlowTokens
+}
+
+func TestExtensionsSkipNilBareAndUnexportedTokens(t *testing.T) {
+	hidden := &hiddenSlotTokens{Glow: Color{Value: "#123456"}, secret: Color{Value: "#654321"}}
+	th := DefaultTheme()
+	th.Extensions = []any{hidden, (*cloneGlowTokens)(nil), Color{Value: "#ABCDEF"}}
+	AutoFillNames(&th)
+	if hidden.Glow.Name != "glow" || hidden.secret.Name != "" {
+		t.Errorf("AutoFillNames named Glow=%q secret=%q, want glow and empty", hidden.Glow.Name, hidden.secret.Name)
+	}
+	if bare := th.Extensions[2].(Color); bare.Name != "" {
+		t.Errorf("an unaddressable bare token was named %q", bare.Name)
+	}
+	th.Extensions = th.Extensions[:2]
+	if err := th.Validate(); err == nil || !strings.Contains(err.Error(), "Theme.Extensions[1]: nil token set") {
+		t.Fatalf("Validate with a nil extension = %v, want an error naming Theme.Extensions[1]", err)
+	}
+	tokens := ThemeToTokens(th)
+	if tokens["color-glow"] != "#123456" || len(tokens) != len(ThemeToTokens(DefaultTheme()))+1 {
+		t.Errorf("extensions emitted %d tokens with color-glow=%q, want one extra token", len(tokens), tokens["color-glow"])
+	}
+	th.Extensions[1] = &nilSlotTokens{More: []*cloneGlowTokens{nil}}
+	if err := th.Validate(); err != nil {
+		t.Fatalf("Validate with an unexported slot and nil pointers inside a token set: %v", err)
+	}
+}
+
+func TestBareKeyword(t *testing.T) {
+	for v, want := range map[string]bool{
+		"": true, "inherit": true, "ease-in-out": true,
+		"12px": false, "#fff": false, "a,b": false, "calc(": false, "'x'": false, `"x"`: false,
+	} {
+		if got := BareKeyword(v); got != want {
+			t.Errorf("BareKeyword(%q) = %v, want %v", v, got, want)
+		}
 	}
 }

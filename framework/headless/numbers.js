@@ -1,6 +1,6 @@
 // headless-numbers: writes a number-mode signal binding
-// (data-cui-signal-mode="number") the way the page's language
-// (<html lang>) writes numbers, through Intl.NumberFormat, so a value
+// (data-cui-signal-mode="number") in the language of the hydration
+// root or page, through Intl.NumberFormat, so a value
 // the runtime changes reads like the server's i18n.Number text beside
 // it: "4 821" after the French "4 820", not "4821".
 //
@@ -19,6 +19,13 @@
   NS.loadedModules = NS.loadedModules || {};
   NS.loadedModules[NAME] = true;
 
+  const boundary = NS.root || document;
+
+  function each(scope, selector, visit) {
+    if (scope.matches && scope.matches(selector)) visit(scope);
+    scope.querySelectorAll(selector).forEach(visit);
+  }
+
   function numeric(v) {
     return v !== undefined && v !== null && v !== '' && typeof v !== 'object' && isFinite(v);
   }
@@ -27,7 +34,7 @@
     const v = NS.getSignal && NS.getSignal(name);
     if (!numeric(v)) return;
     const text = NS.formatNumber(+v);
-    document.querySelectorAll(SEL + '[data-cui-signal="' + CSS.escape(name) + '"]').forEach(function (node) {
+    each(boundary, SEL + '[data-cui-signal="' + CSS.escape(name) + '"]', function (node) {
       node.textContent = text;
     });
   }
@@ -45,19 +52,20 @@
   }
 
   function scan(root) {
-    const scope = root && root.querySelectorAll ? root : document;
-    const nodes = [];
-    if (scope.matches && scope.matches(SEL)) nodes.push(scope);
-    scope.querySelectorAll(SEL).forEach(function (n) { nodes.push(n); });
-    for (const node of nodes) {
+    const scope = root && root.querySelectorAll ? root : boundary;
+    if (NS.root && !boundary.contains(scope)) return;
+    const names = new Set();
+    each(scope, SEL, function (node) {
       const name = node.getAttribute('data-cui-signal');
-      if (!name) continue;
+      if (name) names.add(name);
+    });
+    for (const name of names) {
       subscribe(name);
       write(name);
     }
   }
 
-  scan(document);
+  scan(boundary);
   NS._moduleScanners = NS._moduleScanners || {};
   NS._moduleScanners[NAME] = scan;
 })();

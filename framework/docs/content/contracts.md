@@ -15,27 +15,52 @@ violation is an error (`GOFASTR1207`). A failed test stops the run.
 Only run full verification on trusted code. It can execute the app.
 GoFastr builds the main package and starts it in a temporary working directory
 with fresh environment settings, a temporary home and copies of
-`static/`, `pages/` and `public/` when present. This does not sandbox
+`static/`, `pages/` and `public/` when present. If the app exits before it
+listens, the error ends with the last output it wrote to stderr. A
+[strict](strict-mode.md) host skips its axe coverage check in this preview, since
+this run is what records the scans. This does not sandbox
 the process. Apps with special startup requirements can set
 `GOFASTR_SEO_URL` to an existing server. When you supply the URL,
 make sure that server runs your latest code.
 
 From a monorepo root, select one app with `gofastr verify examples/site`.
-Library roots, capability and rule filters, `--changed`, `--no-vet`,
-`--fix` and `--baseline-write` skip test execution and automatic startup.
+For a nested main package in a shared project, run both commands at the
+project root.
+
+```bash
+gofastr verify --pkg ./cmd/server
+gofastr build --pkg ./cmd/server
+```
+
+The `--pkg` flag selects the program to launch. Browser discovery uses the
+Go files compiled into the selected program and its dependencies. A sibling
+web server does not trigger Chrome for a worker. The CLI sets
+`contracts.Pass.SEOFiles` for this purpose. Without a file set,
+`IncludesSEOFile` accepts every project file.
+Tests, contract checks,
+static assets and coverage still use the project root. Passing a directory
+as a positional argument changes the root for all of those operations.
+Use `--pkg` with one main package inside the project and a full verification.
+
+Without `--pkg`, library roots skip test execution and automatic startup.
+Capability and rule filters, `--changed`, `--no-vet`,
+`--fix`, `--baseline-write`, and `--suppress` skip test execution and automatic startup.
 Use the full command after a fix to refresh browser evidence.
 
 ## Capabilities & CLI flags
 
-Run all rules, or pass one or more capabilities (or short aliases like `a11y`, `sec`, `perf`, `arch`, `test`, `tests`, `coverage`, `perms`, `authz`, `entity`, `route`, `routes`, `render`, `ui`, `db`, `guidance`, `idiomatic`, plus `meta`):
+Run all rules, or pass one or more capabilities (or short aliases like `a11y`, `sec`, `perf`, `arch`, `test`, `tests`, `coverage`, `perms`, `authz`, `entity`, `route`, `routes`, `render`, `ui`, `db`, `guidance`, `idiomatic`, `maintainability`, plus `meta` and `quality`):
 
 ```bash
 gofastr verify routing security
+gofastr verify quality                    # cognitive complexity + duplicate code only
 gofastr verify --list                     # list every rule in the catalog
 gofastr verify --explain GOFASTR1002      # print why, fix, and examples for one rule
 gofastr verify --changed                  # report only uncommitted + untracked files
 gofastr verify --changed=main             # report changes since branch fork point
 gofastr verify --rule GOFASTR1005 --fix   # apply safe autofixes for one rule
+gofastr verify --no-complexity --no-dupl  # skip complexity and duplicate-code checks once
+gofastr verify --max-complexity 20 --dupl-tokens 100
 gofastr verify --json                     # machine-readable report for CI/agents
 gofastr verify --sarif verify.sarif       # SARIF 2.1.0 for GitHub code scanning
 gofastr verify --report                   # what the project uses, and why it writes the rest by hand
@@ -55,6 +80,7 @@ gofastr verify --report                   # what the project uses, and why it wr
 | `performance` | Per-call `regexp.Compile`, N+1 queries, reflection on the request path |
 | `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor |
 | `ai` | Hand-rolled CRUD, write routes by hand for a declared entity (`GOFASTR2004`), components and JavaScript the framework already has (`GOFASTR2005`, `GOFASTR2006`), reimplementing built-in batteries, raw SQL bypassing entity scoping |
+| `quality` | Functions exceeding the cognitive complexity ceiling (`GOFASTR2201`, default `15`) and duplicate Go AST blocks exceeding the token threshold (`GOFASTR2202`, default `80`), including `*_test.go` by default |
 | `meta` | Suppression directive checks: missing reasons (`GOFASTR0001`), stale suppressions (`GOFASTR0002`), unknown rules (`GOFASTR0003`), and file-level waivers on vet analyzers (`GOFASTR0004`) |
 
 The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or `&noCRUD` when `noCRUD` is a local variable, or an unexported variable of the same package, that only ever holds `true` or only ever holds `false`. Taking the variable's address anywhere outside an `app.Entity` or `app.GroupEntity` call makes it unreadable. When a value cannot be read, such as `Exposure: headless()` or a variable set from the environment, `GOFASTR1901` still reports unscoped personal data and says it could not read the setting. `GOFASTR1701` and `GOFASTR1703` stay quiet, because they state that the routes are off or on.
@@ -178,19 +204,47 @@ r.Handle("POST", "/hooks/stripe", stripeWebhook)
 ```
 
 - A real reason is mandatory (`GOFASTR0001` flags missing reasons, `GOFASTR0003` unknown rules, `GOFASTR0002` stale suppressions that match nothing—clean dead ones with `gofastr verify --rule GOFASTR0002 --fix`).
-- A directive at the end of a line covers that line. One on a line of its own covers its line and the next non-blank line (a comment-only line counts as non-blank). `gofastr verify`, the vettool and the core-ui source lints `check-csp` runs read the same scope.
-- `//gofastr:allow-file(RULE) reason` covers a whole file for any registered contract rule (built-in or custom). Vet analyzer names only honor line-level `//gofastr:allow(<analyzer>) reason`, so `//gofastr:allow-file(<analyzer>)` is rejected as `GOFASTR0004`. `//gofastr:allow(all)` is rejected.
+- A directive at the end of a line covers that line. One on a line of its own covers its line and the next non-blank line (a comment-only line counts as non-blank); inside a Go function's doc-comment group it also covers the `func` declaration line (so `GOFASTR2201` can sit alongside the doc comment without widening into the function body). `gofastr verify`, the vettool and the core-ui source lints `check-csp` runs read the same line scope.
+- `//gofastr:allow-block(RULE) reason` covers the immediately following Go declaration or block (`func`, `if`, `for`, `range`, `switch`, `select`, `case`, `{ ... }`, `var`/`const`/`type`, or from a `func` doc comment through the closing `}`).
+- `//gofastr:allow-begin(RULE) reason` … `//gofastr:allow-end` (or `//gofastr:allow-end(RULE)`) covers an arbitrary line range in Go, CSS, or JS files. Unclosed `allow-begin` and unmatched `allow-end` are reported as `GOFASTR0004`, and stale pairs are removed together by `gofastr verify --rule GOFASTR0002 --fix`.
+- `//gofastr:allow-file(RULE) reason` covers a whole file for any registered contract rule (built-in or custom). Vet analyzer names only honor line-level `//gofastr:allow(<analyzer>) reason`, so `allow-file`, `allow-block`, and `allow-begin` reject vet analyzer names as `GOFASTR0004`. `//gofastr:allow(all)` is rejected.
 - In CSS files (`*.style.css` or `.css`), use `/* gofastr:allow(GOFASTR1809) reason */` (must precede the first rule for `GOFASTR1809`). In JS files, use `// gofastr:allow(GOFASTR1802) reason`.
 
 ### Project config (`gofastr.settings.yml`)
 
-Tune severities, exemptions, or coverage thresholds in the `contracts:` block of [`gofastr.settings.yml`](settings.md):
+Tune severities, exemptions, line-number-independent allowlist entries, coverage floors, or code-quality thresholds in the `contracts:` block of [`gofastr.settings.yml`](settings.md):
 
 ```yaml
 contracts:
   exempt:
     - "**/testdata/**"
   performance: warn
+  complexity:
+    max: 15               # 0 or enabled: false disables GOFASTR2201
+    include_tests: true   # false skips *_test.go
+    # command: ["gocognit", "-over", "{threshold}", "{files}"]
+    # severity: warn
+    # exempt: ["legacy/**"]
+  duplication:
+    tokens: 80            # 0 or enabled: false disables GOFASTR2202
+    include_tests: true   # false skips *_test.go
+    # command: ["dupl", "-t", "{threshold}", "-plumbing", "{files}"]
+    # severity: warn
+    # exempt: ["fixtures/**"]
+  allow:
+    - rule: GOFASTR2201
+      file: internal/parser/parse.go
+      function: "(*Parser).parseExpr"
+      reason: recursive descent parser mirrors the grammar
+    - rule: GOFASTR2202
+      files:
+        - pkg/a/handler.go
+        - pkg/b/handler.go
+      reason: separate services intentionally share wire handling
+    - rule: GOFASTR1403
+      file: internal/legacy/render.go
+      match: "legacy template"
+      reason: static HTML scheduled for removal
   rules:
     GOFASTR1003:
       severity: warn
@@ -202,7 +256,18 @@ contracts:
     entities: true
 ```
 
-Every active relaxation is printed in the report footer so silent downgrades can't hide.
+Record new `contracts.allow` entries directly from live findings without editing YAML by hand:
+
+```bash
+gofastr verify --suppress --rule GOFASTR2201 --function parseExpr --reason "parser mirrors grammar"
+gofastr verify --suppress --rule GOFASTR2202 --file pkg/a/handler.go --reason "intentional twin"
+```
+
+Each entry requires a `rule` (ID or slug, never `all`/`*`), a non-empty `reason`, and at least one selector (`file`, `files`, `function`, `functions`, or `match`). Entries are audited in `gofastr verify --report` and listed under config relaxations, and can never waive unwaivable findings.
+
+Use `quality: off` (or `quality: warn`) to disable or demote both complexity and duplication at once, or pass `--no-complexity`, `--no-dupl`, `--max-complexity <n>`, or `--dupl-tokens <n>` for a single run. Every active relaxation is printed in the report footer so silent downgrades can't hide.
+
+To swap out the built-in complexity or duplication analyzer for your own tool (such as `gocognit`, `gocyclo`, `dupl`, `golangci-lint`, or a custom script), set `command:` as an argv list under `contracts.complexity` or `contracts.duplication`. Placeholders `{threshold}`, `{root}`, and `{files}` expand in arguments (without a shell); when `{files}` is omitted, `-files` receives newline-separated relative file paths on stdin, otherwise stdin receives JSON (`{"rule_id", "root", "threshold", "include_tests", "files"}`). Stdout accepts JSON (`{"diagnostics": [...]}` or `[...]`), `gocognit`/`gocyclo` lines, `dupl` default or `-plumbing` output, or standard `file:line[:col]: message` lines. Commands declared in a discovered `gofastr.settings.yml` require explicit opt-in via `--allow-commands`, `--config <path>`, or `GOFASTR_CONTRACTS_ALLOW_COMMANDS=1`, and run with an allowlisted environment (no app secrets).
 
 ### Adopting on an existing codebase (baselines)
 
@@ -228,7 +293,7 @@ free up an existing baseline slot for an unrelated finding.
 
 ## Dev loop & MCP integration
 
-- **`gofastr dev`:** Runs changed-file contract analysis *after* each reload (coalescing rapid saves) and prints a compact summary only when findings change.
+- **`gofastr dev`:** Runs changed-file contract analysis *after* each reload (coalescing rapid saves) and prints a compact summary only when findings change. An analyzer that failed or a file that did not parse is listed as `not checked`, and that report is never called clean.
 - **MCP tools:** With `framework.WithMCPIntrospection()`, agents can query `contracts_list`, `contracts_explain`, and `contracts_capabilities`. Under `gofastr dev`, `contracts_verify` (honors the baseline; skips `go vet` since the dev loop compiles) and `contracts_fix` (one rule at a time) let agents check and fix without shelling out. Those two need the analyzers in the binary: `gofastr dev` builds the app with `-tags gofastr_dev`, which links them, and a plain `go build` leaves them out. To get the tools without `gofastr dev`, run `GOFASTR_DEV=1 go run -tags gofastr_dev .`. An analyzer of your own does not turn them on without the tag.
 - **`--json` output:** Emits a single schema-versioned JSON object (`schema`, `passed`, `vet`, `counts`, `diagnostics` with embedded `ruleDoc`, `baselined`, `outsideChange`, `unparsed`, `relaxations`). Gate CI on `passed`.
 
@@ -297,6 +362,10 @@ when a manifest is missing or a route has moved. Re-run the browser
 audit after an SEO change. A baseline, line waiver or `--no-contracts`
 cannot clear these obligations. After running tests or audits, use
 `gofastr defer --clean` to remove only entries marked `resolved`.
+If a subdirectory inherits the checklist, listing, cleaning and building
+use evidence from the directory that owns the settings. An explicit
+`verify --deferred --config <file>` uses the selected root for evidence. SEO page targets
+such as `/café` match the browser path `/caf%C3%A9`.
 Resolved entries already allow the build to proceed.
 
 ## Semantic coverage
@@ -310,7 +379,7 @@ Line coverage doesn't prove a route was reached through your real router and mid
 
 ## Writing your own rules
 
-`framework/contracts` is an importable library. Register custom org rules under your own uppercase prefix (e.g., `ACME101`, never `GOFASTR*`) and run them from a tiny `cmd/contracts-verify` binary—they inherit config severities, exemptions, `//gofastr:allow`, baselines, JSON/SARIF output, and MCP exposure:
+`framework/contracts` is an importable library. Register custom org rules under your own uppercase prefix (e.g., `ACME101`, never `GOFASTR*`) with `contracts.Register`, or replace a built-in analyzer (such as `"complexity"` or `"duplication"`) in-process with `contracts.Replace`, and run them from a tiny `cmd/contracts-verify` binary—they inherit config severities, exemptions, `//gofastr:allow`, baselines, JSON/SARIF output, and MCP exposure:
 
 ```go
 package main

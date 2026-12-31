@@ -151,8 +151,8 @@ var layoutGuides = map[string]componentGuide{
 	),
 	"markdown": cg(
 		"Render Markdown prose with theme typography, lists, links, horizontally scrolling tables, and automatically highlighted fenced code blocks.",
-		"Source is required (empty panics). Start embedded snippets at ## or ### so the page keeps a single <h1>. Measure: true caps line length at 72ch (--ui-markdown-measure), and Compact: true tightens spacing for cards or panes. Fenced blocks automatically upgrade to framed ui.CodeBlock instances with copy buttons and support fence metadata such as title=\"file.go\", showLineNumbers, and {2-3}.",
-		"Markdown MarkdownConfig", "codeblock container callout",
+		"Source is required (empty panics). Start embedded snippets at ## or ### so the page keeps a single <h1>. Measure: true caps line length at 72ch (--ui-markdown-measure), and Compact: true tightens spacing for cards or panes. Fenced blocks automatically upgrade to framed ui.CodeBlock instances with copy buttons and support fence metadata such as title=\"file.go\", showLineNumbers, and {2-3}. ui.MarkdownHTML gives HTML you already hold, such as a saved article, the same typography and leaves Source empty; Continues: true keeps the space above a heading that opens a later piece of the same article.",
+		"Markdown MarkdownConfig MarkdownHTML", "codeblock container callout",
 		ex("example", "Markdown source paired with rendered prose", "Display headings, links, lists, and a fenced code block rendered with Measure: true alongside its source.", exampleMarkdownProse, "exampleMarkdownProse"),
 		ex("compact", "Compact preview rhythm", "Compact: true tightens margins and heading sizes for notes embedded inside cards or panels.", exampleMarkdownCompact, "exampleMarkdownCompact"),
 	),

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -15,7 +16,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
+	"github.com/DonaldMurillo/gofastr/internal/csscolor"
+	"github.com/chromedp/chromedp"
 )
 
 func makeTestPNG(t *testing.T, w, h int, bg color.RGBA, paint func(img *image.RGBA)) []byte {
@@ -534,6 +538,51 @@ func TestLiveBrowserTasteEngineCleanVsSlopAdvisoryOnly(t *testing.T) {
 	}
 }
 
+func TestTasteScriptReadsCSSColor4(t *testing.T) {
+	if _, ok := browserpath.Find(); !ok {
+		t.Skip("no Chrome/Chromium binary installed")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><style>
+			:root { --color-primary: color(display-p3 0.1 0.4 0.9); }
+			body { margin: 0; padding: 24px; background: #fff; color: lab(20 5 -10); }
+			p { color: color-mix(in srgb, #1c4a38 60%, white); }
+			.fui-card { padding: 24px; background: color(srgb 0.95 0.96 0.97); border: 2px solid lch(60 30 250 / 0.5); }
+		</style></head><body><main><h1>Ledger</h1><p>Entries reconciled.</p><div class="fui-card" data-cui-comp="ui-card">Recent activity</div></main></body></html>`))
+	}))
+	defer srv.Close()
+	browser, cancel, err := axetest.NewBrowserContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	if err := chromedp.Do(browser, chromedp.Navigate(srv.URL)); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := evalString(browser, jsCollectTasteTelemetry, false)
+	var p tasteDOMPayload
+	if err != nil || json.Unmarshal([]byte(raw), &p) != nil || len(p.Texts) == 0 || len(p.Surfaces) == 0 {
+		t.Fatalf("taste payload: %v %s", err, raw)
+	}
+	colors := map[string]string{"page text": p.PageTextCSS, "primary": p.PrimaryColorCSS}
+	for _, text := range p.Texts {
+		colors["text "+text.Selector] = text.FG
+	}
+	for _, surface := range p.Surfaces {
+		colors["surface "+surface.Selector] = surface.BG
+		colors["border "+surface.Selector] = surface.BorderCol
+	}
+	for name, value := range colors {
+		if _, _, _, _, ok := csscolor.Parse(value); !ok {
+			t.Errorf("%s color %q cannot be read", name, value)
+		}
+	}
+	if _, _, _, alpha, _ := csscolor.Parse(p.Surfaces[len(p.Surfaces)-1].BorderCol); alpha < 0.45 || alpha > 0.55 {
+		t.Errorf("border alpha = %v, want 0.5", alpha)
+	}
+}
+
 func ones(n int) []float64 {
 	out := make([]float64, n)
 	for i := range out {
@@ -875,5 +924,295 @@ func TestMissingSurfaceFeature(t *testing.T) {
 	evaluateSurfaceSeparations(vec, []tasteSurfaceSample{{BG: "#ffffff", ParentBG: "#ffffff"}}, "light", false)
 	if !vec.HasSurfaceSamples || ExtractTasteFeatures(vec)[15] != 0 {
 		t.Error("measured zero separation must be preserved")
+	}
+}
+
+func TestVerifyTasteClaimCorroboratesEachMetric(t *testing.T) {
+	for metric, tc := range map[string]struct {
+		tv     TasteVector
+		scheme string
+		want   string
+	}{
+		"cta_competition":          {TasteVector{AboveFoldPrimaryCTACount: 4}, "", "verified: 4 primary CTAs above fold (max=2)"},
+		"dark_bright_island":       {TasteVector{DarkBrightIslandRatio: 0.5}, "Dark", "verified: dark_bright_island_ratio=0.500 (> 0.040)"},
+		"pill_spam":                {TasteVector{MaxPillsPerCard: 6}, "", "verified: max_pills_per_card=6 (> 3)"},
+		"nested_cards":             {TasteVector{MaxNestedCardDepth: 2}, "", "verified: max_nested_card_depth=2 (> 1)"},
+		"flat_type_hierarchy":      {TasteVector{HeadingBodyRatio: 1.1, HeadingWeightDelta: 100}, "", "verified: heading_body_ratio=1.10 (< 1.40, weight_delta=100)"},
+		"merged_surface_elevation": {TasteVector{HasSurfaceSamples: true, MinEffectiveSurfaceSep: 0.01}, "", "verified: min_effective_surface_sep=0.010 (< 0.025)"},
+		"near_miss_alignment":      {TasteVector{NearMissXAlignCount: 5}, "", "verified: near_miss_x_align_count=5 (> 2)"},
+		"template_saas_trifecta":   {TasteVector{TemplateTrifecta: true}, "", "verified: centered hero + equal cards + flat stat-card row trifecta"},
+		"decorative_gradient_hero": {TasteVector{GradientHeroNoArtifact: true}, "", "verified: tall gradient hero with zero concrete artifact"},
+		"uniform_card_monotony":    {TasteVector{UniformCardMonotony: true}, "", "verified: uniform text-only card wall covering >55% of main"},
+		"excessive_chrome_chroma":  {TasteVector{ChromeChromaShare: 0.5}, "", "verified: chrome_chroma_share=0.500 (> 0.220)"},
+		"rainbow_chrome_palette":   {TasteVector{ChromeHueClusters: 6}, "", "verified: chrome_hue_clusters=6 (> 3)"},
+		"asymmetric_right_void":    {TasteVector{RightEmptyRailRatio: 0.6}, "", "verified: right_empty_rail_ratio=0.600 (> 0.350)"},
+		"low_apca_contrast":        {TasteVector{MinBodyAPCALc: 70, MinMutedAPCALc: 30}, "", "verified: low contrast APCA Lc=30.0 (target Lc >= 45 (muted))"},
+		"wide_prose_measure":       {TasteVector{MaxProseCharsPerLine: 120}, "", "verified: max_prose_chars_per_line=120 (> 92)"},
+		"card_footer_stagger":      {TasteVector{CardFooterStaggerCount: 2}, "", "verified: 2 card row(s) with staggered footer baselines"},
+	} {
+		got, ok := VerifyTasteClaim(" Taste."+metric, &PageSnapshot{Taste: &tc.tv, Scheme: tc.scheme}, nil)
+		if !ok || got != tc.want {
+			t.Errorf("%s: got %q, %v; want %q", metric, got, ok, tc.want)
+		}
+		if got, ok := VerifyTasteClaim(metric, &PageSnapshot{Taste: &TasteVector{}}, nil); ok {
+			t.Errorf("%s: an empty taste vector corroborated the claim with %q", metric, got)
+		}
+	}
+	if len(tasteClaimVerifiers) != 16 {
+		t.Errorf("%d claim verifiers exist, the table above covers 16", len(tasteClaimVerifiers))
+	}
+	for name, snap := range map[string]*PageSnapshot{"nil snapshot": nil, "no taste vector": {}, "unknown metric": {Taste: &TasteVector{TemplateTrifecta: true}}} {
+		if got, ok := VerifyTasteClaim("no_such_metric", snap, nil); ok {
+			t.Errorf("%s: corroborated with %q", name, got)
+		}
+	}
+}
+
+const fullTasteProfileYAML = `extends: swiss-editorial
+name: house
+description: "  ours  "
+density: compact
+blocking: true
+preferred_recipes:
+  - " plain tables "
+avoid_patterns:
+  - gradients
+anchors:
+  golden: gold.png
+  anti_golden: /abs/anti.png
+calibration_weights: weights.json
+metrics:
+  whitespace_ratio:
+    - 0.2
+    - 0.6
+  heading_body_ratio:
+    min: 1.5
+    max: 3
+  max_chrome_chroma_share: 0.2
+  max_accent_hues: 4
+  max_pills_per_card: "5"
+`
+
+func writeTasteProfile(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "taste-profile.yml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLoadTasteProfileFileAppliesEveryOverride(t *testing.T) {
+	path := writeTasteProfile(t, fullTasteProfileYAML)
+	p, err := LoadTasteProfileFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	want := TasteProfile{
+		Name: "house", BasePreset: p.BasePreset, Description: "ours", Density: "compact", Blocking: true,
+		PreferredRecipes: []string{"plain tables"}, AvoidPatterns: []string{"gradients"}, Metrics: p.Metrics,
+		Anchors:            TasteAnchors{Golden: filepath.Join(dir, "gold.png"), AntiGolden: "/abs/anti.png"},
+		CalibrationWeights: filepath.Join(dir, "weights.json"),
+	}
+	if got, w := fmt.Sprintf("%+v", *p), fmt.Sprintf("%+v", want); got != w {
+		t.Errorf("profile:\n got %s\nwant %s", got, w)
+	}
+	m := p.Metrics
+	if m.WhitespaceRatio != (MetricBand{0.2, 0.6}) || m.HeadingBodyRatio != (MetricBand{1.5, 3}) || m.MaxChromeChromaShare != 0.2 || m.MaxAccentHues != 4 || m.MaxPillsPerCard != 5 {
+		t.Errorf("metric overrides not applied: %+v", m)
+	}
+	swiss, _ := BuiltinTasteProfile("swiss-editorial")
+	if m.MaxPrimaryCTAsAboveFold != swiss.Metrics.MaxPrimaryCTAsAboveFold || m.MaxProseCharsPerLine != swiss.Metrics.MaxProseCharsPerLine {
+		t.Errorf("metrics the file leaves out must come from the extended preset: %+v", m)
+	}
+}
+
+func TestLoadTasteProfileFileRejectsBadDocuments(t *testing.T) {
+	for body, want := range map[string]string{
+		"extends: nope\n":                                             `unknown taste profile preset "nope"`,
+		"extends:\n  - a\n":                                           "extends must be a string",
+		"bogus: 1\n":                                                  `unknown taste profile key "bogus"`,
+		"name: \"\"\n":                                                "name must not be empty",
+		"density: huge\n":                                             "density must be comfortable, compact, or spacious",
+		"blocking: maybe\n":                                           "blocking",
+		"preferred_recipes: plain\n":                                  "preferred_recipes must be a list of strings",
+		"avoid_patterns:\n  - 3\n":                                    "avoid_patterns[0] must be a string",
+		"anchors:\n  silver: x\n":                                     `unknown key "silver"`,
+		"anchors: gold.png\n":                                         "anchors",
+		"metrics:\n  bogus: 1\n":                                      `unknown key "bogus"`,
+		"metrics:\n  max_accent_hues: 99\n":                           "max_accent_hues must be an integer in [1, 12]",
+		"metrics:\n  max_accent_hues: 1.5\n":                          "max_accent_hues must be an integer in [1, 12]",
+		"metrics:\n  max_accent_hues: many\n":                         "max_accent_hues must be an integer in [1, 12]",
+		"metrics:\n  max_accent_hues:\n    - 1\n":                     "max_accent_hues must be an integer in [1, 12]",
+		"metrics:\n  min_body_apca_lc: 5\n":                           "min_body_apca_lc must be in [15.00, 106.00]",
+		"metrics:\n  min_body_apca_lc: high\n":                        "min_body_apca_lc must be in [15.00, 106.00]",
+		"metrics:\n  min_body_apca_lc: true\n":                        "min_body_apca_lc must be in [15.00, 106.00]",
+		"metrics:\n  whitespace_ratio:\n    - 0.9\n    - 0.1\n":       "whitespace_ratio must be [min, max] within [0.00, 1.00]",
+		"metrics:\n  whitespace_ratio:\n    min: 0.1\n    top: 1\n":   `unknown key "top" (want min, max)`,
+		"metrics:\n  whitespace_ratio: 0.5\n":                         "whitespace_ratio",
+		"metrics:\n  heading_body_ratio:\n    min: 0.5\n    max: 2\n": "heading_body_ratio must specify min <= max within [1.00, 8.00]",
+		"- a\n":  "taste-profile.yml",
+		"a: [\n": "taste-profile.yml",
+	} {
+		if _, err := LoadTasteProfileFile(writeTasteProfile(t, body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err %v, want it to contain %q", body, err, want)
+		}
+	}
+	if _, err := LoadTasteProfileFile(filepath.Join(t.TempDir(), "absent.yml")); err == nil || !strings.Contains(err.Error(), "read taste profile") {
+		t.Errorf("a missing file: err %v, want a read error", err)
+	}
+}
+
+func TestResolveTasteProfilePicksTheMostSpecificSource(t *testing.T) {
+	project := t.TempDir()
+	file := writeTasteProfile(t, "name: from-file\n")
+	settings := &RuleSetConfig{Taste: &TasteProfile{Name: "from-settings", PreferredRecipes: []string{"r"}, Anchors: TasteAnchors{Golden: "gold.png"}}}
+	resolve := func(spec, dir string, rs *RuleSetConfig) string {
+		p, source, err := ResolveTasteProfile(spec, dir, rs)
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		return p.Name + " from " + source
+	}
+	if got := resolve(" brutal ", project, settings); got != "brutal from preset:brutal" {
+		t.Errorf("a preset name: %s", got)
+	}
+	if got := resolve(file, project, settings); got != "from-file from "+file {
+		t.Errorf("a file path: %s", got)
+	}
+	if got := resolve(filepath.Join(project, "absent.yml"), project, settings); !strings.HasPrefix(got, "error: read taste profile") {
+		t.Errorf("a missing file path: %s", got)
+	}
+	if got := resolve("", project, settings); got != "from-settings from gofastr.settings.yml" {
+		t.Errorf("project settings: %s", got)
+	}
+	p, _, _ := ResolveTasteProfile("", project, settings)
+	p.PreferredRecipes[0] = "changed"
+	if p.Anchors.Golden != filepath.Join(project, "gold.png") || settings.Taste.Anchors.Golden != "gold.png" || settings.Taste.PreferredRecipes[0] != "r" {
+		t.Errorf("the resolved profile must be a copy with its paths made absolute: %+v, settings %+v", p.Anchors, settings.Taste)
+	}
+	if got := resolve("", project, nil); got != "default-product from preset:default-product" {
+		t.Errorf("no source: %s", got)
+	}
+	standalone := filepath.Join(project, ".gofastr", "taste-profile.yml")
+	if err := os.MkdirAll(filepath.Dir(standalone), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for body, want := range map[string]string{"name: standalone\n": "standalone from " + standalone, "bogus: 1\n": `error: ` + standalone + `: unknown taste profile key "bogus"`} {
+		if err := os.WriteFile(standalone, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolve("", project, nil); got != want {
+			t.Errorf("standalone file %q: %s, want %s", body, got, want)
+		}
+	}
+}
+
+func TestBuiltinTasteProfilesResolveByNameInAnyCase(t *testing.T) {
+	for _, name := range BuiltinTasteProfileNames() {
+		if p, ok := BuiltinTasteProfile(strings.ToUpper(name)); !ok || p.Name != name || len(p.PreferredRecipes) == 0 || len(p.AvoidPatterns) == 0 {
+			t.Errorf("built-in %q: %+v, %v", name, p, ok)
+		}
+	}
+	if p, ok := BuiltinTasteProfile("no-such-preset"); ok || p != nil {
+		t.Errorf("an unknown preset resolved to %+v", p)
+	}
+}
+
+func TestLocalS1SettlesShiftsAndEmptySnapshots(t *testing.T) {
+	empty := EvaluateLocalS1(nil, nil)
+	if empty.Parsed.Tag != TagPass || empty.Parsed.Reason != "empty snapshot" || empty.Confidence != 1 || empty.Trace.Decision != "PASS" {
+		t.Errorf("a nil snapshot: %+v, want a certain PASS", empty)
+	}
+	snap := &PageSnapshot{Shifts: []ShiftMeasurement{
+		{ActionKind: "toggle", MaxShiftPx: 5, CLSScore: 0.03, ShiftedNodeIdx: 1},
+		{ActionKind: "invalid_submit", MaxShiftPx: 12, CLSScore: 0.01, ShiftedNodeIdx: 7},
+	}}
+	for name, tc := range map[string]struct {
+		mask *NodeMask
+		slot string
+	}{"masked node": {&NodeMask{IndexToSlot: map[int]string{7: "$NODE2"}}, "$NODE2"}, "unmasked node": {&NodeMask{}, "none"}, "no mask": {nil, "none"}} {
+		res := EvaluateLocalS1(snap, tc.mask)
+		want := ParsedIssue{RuleID: RuleLayoutShiftFeedback, NodeSlot: tc.slot, Severity: SeverityMedium, Reason: "feedback shift of 12px (CLS 0.010) on invalid_submit"}
+		if res.Parsed.Tag != TagIssue || len(res.Parsed.Issues) != 1 || res.Parsed.Issues[0] != want || res.Confidence != 0.86 || res.Trace.Decision != "ISSUE" {
+			t.Errorf("%s: %+v, want one issue %+v at confidence 0.86", name, res, want)
+		}
+	}
+	if res := evaluateLocalS1(snap, nil, []AuditFinding{{RuleID: RuleLayoutShiftFeedback}}); res.Parsed.Tag == TagIssue {
+		t.Errorf("a shift Tier 0 already reported was reported again: %+v", res.Parsed)
+	}
+}
+
+func TestLLMConfigResolution(t *testing.T) {
+	for _, env := range []string{"GOFASTR_AUDIT_LLM_URL", "GOFASTR_AUDIT_LLM_MODEL", "GOFASTR_AUDIT_LLM_PROVIDER", "GOFASTR_AUDIT_LLM_API_KEY"} {
+		t.Setenv(env, "")
+	}
+	if cfg := ResolveLLMConfig("", "", "", "", false); cfg.Enabled() || cfg.Validate() != nil || cfg.Provider != "openai" {
+		t.Errorf("no flags and no environment: %+v, want a disabled, valid openai config", cfg)
+	}
+	t.Setenv("GOFASTR_AUDIT_LLM_URL", " https://api.anthropic.com/v1 ")
+	t.Setenv("GOFASTR_AUDIT_LLM_API_KEY", " default-key ")
+	t.Setenv("MY_KEY", "custom-key")
+	cfg := ResolveLLMConfig("", "", "", "", true)
+	if cfg.Endpoint != "https://api.anthropic.com/v1" || cfg.Provider != "anthropic" || cfg.APIKey != "default-key" || !cfg.IncludeImage || cfg.Enabled() {
+		t.Errorf("endpoint from the environment: %+v", cfg)
+	}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "URL but no model") {
+		t.Errorf("an endpoint with no model: err %v", err)
+	}
+	t.Setenv("GOFASTR_AUDIT_LLM_MODEL", "m1")
+	t.Setenv("GOFASTR_AUDIT_LLM_PROVIDER", " OpenAI ")
+	if cfg := ResolveLLMConfig("", "", "", "MY_KEY", false); cfg.Model != "m1" || cfg.Provider != "openai" || cfg.APIKey != "custom-key" || !cfg.Enabled() || cfg.Validate() != nil {
+		t.Errorf("model, provider and key variable from the environment: %+v", cfg)
+	}
+	if err := (LLMConfig{Model: "m1"}).Validate(); err == nil || !strings.Contains(err.Error(), "model but no URL") {
+		t.Errorf("a model with no endpoint: err %v", err)
+	}
+	if cfg := ResolveLLMConfig("http://flag", "flag-model", "Custom", "", false); cfg.Endpoint != "http://flag" || cfg.Model != "flag-model" || cfg.Provider != "custom" {
+		t.Errorf("flags must win over the environment: %+v", cfg)
+	}
+}
+
+func TestVisionConfigResolution(t *testing.T) {
+	for _, env := range []string{"GOFASTR_AUDIT_VISION_URL", "GOFASTR_AUDIT_VISION_MODEL", "GOFASTR_AUDIT_VISION_API_KEY", "GOFASTR_AUDIT_VISION_HEAD"} {
+		t.Setenv(env, "")
+	}
+	if v := ResolveVisionConfig("", ""); v.Endpoint != "" || v.Model != "siglip-base" || ResolveVisionHeadPath(" ") != "" {
+		t.Errorf("no vision flags and no environment: %+v", v)
+	}
+	t.Setenv("GOFASTR_AUDIT_VISION_URL", " https://vision.test ")
+	t.Setenv("GOFASTR_AUDIT_VISION_MODEL", "clip")
+	t.Setenv("GOFASTR_AUDIT_VISION_API_KEY", "vk")
+	t.Setenv("GOFASTR_AUDIT_VISION_HEAD", " head.json ")
+	if v := ResolveVisionConfig("", ""); v.Endpoint != "https://vision.test" || v.Model != "clip" || v.APIKey != "vk" || ResolveVisionHeadPath("") != "head.json" {
+		t.Errorf("vision settings from the environment: %+v", v)
+	}
+	if v := ResolveVisionConfig("http://flag", "flag-model"); v.Endpoint != "http://flag" || v.Model != "flag-model" || ResolveVisionHeadPath(" flag.json ") != "flag.json" {
+		t.Errorf("vision flags must win over the environment: %+v", v)
+	}
+}
+
+func TestLoadVisionLinearProbeValidatesTheFile(t *testing.T) {
+	dir := t.TempDir()
+	for name, tc := range map[string]struct{ body, want string }{
+		"valid.json":   {`{"version":"vision-bt-v1","weights":[0.5,-0.25],"bias":0.5}`, ""},
+		"empty.json":   {`{"version":"vision-bt-v1","weights":[]}`, "has empty weights"},
+		"invalid.json": {`{"weights":`, "parse vision head"},
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := LoadVisionLinearProbe(path)
+		if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: err %v, want it to contain %q", name, err, tc.want)
+		}
+		if tc.want == "" && (err != nil || len(p.Weights) != 2 || p.Weights[1] != -0.25 || p.Bias != 0.5) {
+			t.Errorf("%s: probe %+v, err %v", name, p, err)
+		}
+	}
+	if _, err := LoadVisionLinearProbe(filepath.Join(dir, "absent.json")); err == nil || !strings.Contains(err.Error(), "read vision head") {
+		t.Errorf("a missing file: err %v, want a read error", err)
 	}
 }

@@ -1,7 +1,9 @@
 package jpegcost
 
 import (
+	"errors"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -88,6 +90,56 @@ func TestProgressiveCoeffBytesRefusals(t *testing.T) {
 		got, ok := ProgressiveCoeffBytes(tc.data)
 		if got != tc.want || ok != tc.wantOK {
 			t.Errorf("%s: got (%d, %v), want (%d, %v)", tc.name, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+func TestCheckDecodeRefusesInCostOrderBeforeReadingDims(t *testing.T) {
+	withScans := func(d []byte, n int) []byte {
+		for range n {
+			d = append(d, 0xFF, 0xDA, 0x00, 0x02)
+		}
+		return append(d, 0xFF, 0xD9, 0xFF, 0xDA)
+	}
+	progressive := sof(0xC2, 16, 16, 0x22, 0x11, 0x11)
+	baseline := withScans(sof(0xC0, 100, 100, 0x11), 2)
+	errDims := errors.New("header unreadable")
+	for _, tc := range []struct {
+		name     string
+		data     []byte
+		w, h     int
+		dimsErr  error
+		limits   Limits
+		want     string
+		readDims bool
+	}{
+		{"scan cap", withScans(sof(0xC0, 8, 8, 0x11), 3), 8, 8, nil, Limits{MaxScans: 2}, "carries 3 scans, over the 2-scan decode cap", false},
+		{"no frame header", []byte{0xFF, 0xD8}, 8, 8, nil, Limits{}, "cannot estimate JPEG coefficient memory", false},
+		{"coefficient cap", progressive, 16, 16, nil, Limits{MaxCoeffBytes: 1535}, "needs 1536 bytes of coefficients, over the 1535-byte decode cap", false},
+		{"coefficients at the cap", progressive, 16, 16, nil, Limits{MaxCoeffBytes: 1536}, "", true},
+		{"dims error", baseline, 0, 0, errDims, Limits{}, "header unreadable", true},
+		{"zero width", baseline, 0, 100, nil, Limits{}, "invalid image dimensions in header", true},
+		{"negative height", baseline, 100, -1, nil, Limits{}, "invalid image dimensions in header", true},
+		{"pixel cap", baseline, 100, 100, nil, Limits{MaxPixels: 9999}, "100x100 header exceeds the 9999-pixel decode cap", true},
+		{"pixels at the cap", baseline, 100, 100, nil, Limits{MaxPixels: 10000}, "", true},
+		{"scan budget", baseline, 100, 100, nil, Limits{MaxScanPixels: 19999}, "carries 2 scans of a 100x100 frame, over the 19999 pixel-scan decode budget", true},
+		{"scans at the budget", baseline, 100, 100, nil, Limits{MaxScanPixels: 20000}, "", true},
+		{"defaults", baseline, 100, 100, nil, Limits{}, "", true},
+	} {
+		read := false
+		err := CheckDecode(tc.data, func() (int, int, error) {
+			read = true
+			return tc.w, tc.h, tc.dimsErr
+		}, tc.limits)
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if !strings.Contains(got, tc.want) || (tc.want == "") != (err == nil) || read != tc.readDims {
+			t.Errorf("%s: err %q (dims read: %v), want %q (dims read: %v)", tc.name, got, read, tc.want, tc.readDims)
+		}
+		if tc.dimsErr != nil && !errors.Is(err, tc.dimsErr) {
+			t.Errorf("%s: the dims error was not returned as is: %v", tc.name, err)
 		}
 	}
 }

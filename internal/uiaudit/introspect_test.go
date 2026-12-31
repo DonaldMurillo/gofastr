@@ -2,6 +2,7 @@ package uiaudit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image/color"
@@ -276,6 +277,147 @@ func TestFailedReviewsAreReported(t *testing.T) {
 	} {
 		if report := FormatReport(tc.graph); !strings.Contains(report, "Not checked:") || !strings.Contains(report, tc.want) {
 			t.Errorf("%s: the report does not say the review failed (want %q):\n%s", name, tc.want, report)
+		}
+	}
+}
+
+func mcpApp(t *testing.T, replies map[string]string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Params struct {
+				Name      string         `json:"name"`
+				Arguments map[string]any `json:"arguments"`
+			} `json:"params"`
+		}
+		if r.URL.Path != "/mcp" || json.NewDecoder(r.Body).Decode(&req) != nil {
+			http.NotFound(w, r)
+			return
+		}
+		key := req.Params.Name
+		if name, _ := req.Params.Arguments["name"].(string); name != "" {
+			key += ":" + name
+		}
+		reply, ok := replies[key]
+		if !ok || r.Header.Get("X-Gofastr-Dev-Key") != "k" {
+			http.Error(w, "refused", http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprint(w, reply)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func structured(body string) string { return `{"result":{"structuredContent":` + body + `}}` }
+
+func TestDiscoverAppReadsPagesSchemasAndSessionFromMCP(t *testing.T) {
+	base := mcpApp(t, map[string]string{
+		"app_entities":       structured(`{"entities":[{"name":"Order"},{"name":"Ghost"},{"name":""},"junk"]}`),
+		"app_entities:Order": `{"result":{"content":[{"type":"image","text":"{}"},{"type":"text","text":"plain"},{"type":"text","text":"{\"fields\":[{\"name\":\"total\",\"type\":\"int\",\"required\":true},{\"type\":\"orphan\"},7]}"}]}}`,
+		"app_pages":          structured(`{"pages":[{"path":"/orders","title":"Orders","source":"orders.go","policies":1,"layouts":["admin",3]},{"path":"/orders/{id}"},{"path":"/old","redirect_to":"/orders"},{"path":"/orders"},{"path":""},"junk",{"path":"/ghosts"}]}`),
+		"dev_session":        structured(`{"name":"sid","value":"v1","secure":true}`),
+	})
+	res, err := DiscoverApp(context.Background(), IntrospectionOptions{BaseURL: base + "/", MCPKey: "k", AsUser: "ana"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `mcp_introspection [{Path:/orders Title:Orders PageKind:dashboard EntityName:order SourceFile:orders.go AuthScoped:true Schema:[{Name:total Type:int Required:true}] Layouts:[admin]} ` +
+		`{Path:/ghosts Title: PageKind:custom EntityName:ghost SourceFile: AuthScoped:false Schema:[] Layouts:[]}]`
+	if got := fmt.Sprintf("%s %+v", res.Source, res.Pages); got != want {
+		t.Errorf("discovery:\n got %s\nwant %s", got, want)
+	}
+	if res.Cookie == nil || res.Cookie.Name != "sid" || res.Cookie.Value != "v1" || !res.Cookie.Secure || res.BaseURL != base {
+		t.Errorf("cookie %+v for base %q, want the secure sid=v1 session of %q", res.Cookie, res.BaseURL, base)
+	}
+}
+
+func TestDiscoverAppMCPSessionFailures(t *testing.T) {
+	for name, tc := range map[string]struct{ key, session, want string }{
+		"no key":          {"", structured(`{"name":"sid","value":"v1"}`), `--as "ana" requires a dev MCP key`},
+		"no cookie value": {"k", structured(`{"name":"sid"}`), "dev_session returned no cookie"},
+		"rpc error":       {"k", `{"error":{"message":"denied"}}`, "denied"},
+		"tool error":      {"k", `{"result":{"isError":true}}`, "mcp tool dev_session returned error"},
+		"unstructured":    {"k", `{"result":{"content":[{"type":"text","text":"plain"}]}}`, "returned no structured content"},
+		"not JSON":        {"k", `nope`, "establish session"},
+	} {
+		base := mcpApp(t, map[string]string{"dev_session": tc.session})
+		_, err := DiscoverApp(context.Background(), IntrospectionOptions{BaseURL: base, MCPKey: tc.key, AsUser: "ana"})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err %v, want it to contain %q", name, err, tc.want)
+		}
+	}
+	base := mcpApp(t, nil)
+	if _, err := DiscoverApp(context.Background(), IntrospectionOptions{BaseURL: base, MCPKey: "k", AsUser: "ana"}); err == nil || !strings.Contains(err.Error(), "mcp dev_session status 500") {
+		t.Errorf("a refused session call: err %v, want the status named", err)
+	}
+}
+
+func TestDiscoverAppIgnoresUnusableMCPAnswers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		replies map[string]string
+		want    string
+	}{
+		"pages not a list":    {map[string]string{"app_pages": structured(`{"pages":"none"}`)}, "sitemap [{Path:/ PageKind:custom}]"},
+		"entities not a list": {map[string]string{"app_entities": structured(`{"entities":"none"}`), "app_pages": structured(`{"pages":[{"path":"/orders"}]}`)}, "mcp_introspection [{Path:/orders PageKind:entity_list}]"},
+		"entities null":       {map[string]string{"app_entities": structured(`{"entities":null}`), "app_pages": structured(`{"pages":[{"path":"/docs/intro"}]}`)}, "mcp_introspection [{Path:/docs/intro PageKind:docs}]"},
+		"entity detail fails": {map[string]string{"app_entities": structured(`{"entities":[{"name":"Order"}]}`), "app_pages": structured(`{"pages":[{"path":"/orders"}]}`)}, "mcp_introspection [{Path:/orders PageKind:entity_list EntityName:order}]"},
+		"fields not a list":   {map[string]string{"app_entities": structured(`{"entities":[{"name":"Order"}]}`), "app_entities:Order": structured(`{"fields":{}}`), "app_pages": structured(`{"pages":[{"path":"/orders"}]}`)}, "mcp_introspection [{Path:/orders PageKind:entity_list EntityName:order}]"},
+	} {
+		res, err := DiscoverApp(context.Background(), IntrospectionOptions{BaseURL: mcpApp(t, tc.replies), MCPKey: "k"})
+		var pages []string
+		for _, p := range res.Pages {
+			page := "{Path:" + p.Path + " PageKind:" + p.PageKind
+			if p.EntityName != "" {
+				page += " EntityName:" + p.EntityName
+			}
+			pages = append(pages, page+"}")
+		}
+		if got := fmt.Sprintf("%s %v", res.Source, pages); err != nil || got != tc.want {
+			t.Errorf("%s: got %s, err %v; want %s", name, got, err, tc.want)
+		}
+	}
+}
+
+func TestOriginPageKindAndFilenameRules(t *testing.T) {
+	for in, want := range map[string]string{"/": "root", "/orders/new": "orders_new", "a b?c=1": "a_b_c_1", "Ok-1_2": "Ok-1_2"} {
+		if got := sanitizeFilename(in); got != want {
+			t.Errorf("sanitizeFilename(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"http://a.test", "http://A.TEST:80", true},
+		{"https://a.test/x", " https://a.test:443 ", true},
+		{"ws://a.test", "ws://a.test", true},
+		{"http://a.test", "https://a.test", false},
+		{"http://a.test:81", "http://a.test", false},
+		{"http://a.test", "http://b.test", false},
+		{"a.test", "http://a.test", false},
+		{"http://[::1", "http://a.test", false},
+	} {
+		if got := sameOriginStr(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameOriginStr(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		path, title string
+		layouts     []string
+		want        string
+	}{
+		{"/orders/new", "", []string{"AppShell"}, "form"},
+		{"/orders", "", []string{"marketing", "Sidebar"}, "dashboard"},
+		{"/orders", "", []string{"marketing"}, "entity_list"},
+		{"/signup?plan=pro", "", nil, "form"},
+		{"/admin", "", nil, "dashboard"},
+		{"/home", "Sales Dashboard", nil, "dashboard"},
+		{"/guide/start", "", nil, "docs"},
+		{"/about", "", nil, "custom"},
+	} {
+		if got := inferPageKind(tc.path, tc.title, tc.layouts); got != tc.want {
+			t.Errorf("inferPageKind(%q, %q, %v) = %q, want %q", tc.path, tc.title, tc.layouts, got, tc.want)
 		}
 	}
 }

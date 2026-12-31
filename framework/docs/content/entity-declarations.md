@@ -143,7 +143,7 @@ What `OwnerField` enforces automatically:
 - **Create:** stamps the column from the authenticated caller's ID, overwriting any client-supplied value.
 - **List / Count / Stream / Events:** appends `WHERE <owner_field> = <caller_id>`.
 - **Get / Update / Delete / Transitions:** scopes the lookup to the caller's ID so another user's row returns `404`.
-- **Fail-closed:** if `OwnerField` is set, every request fails with **401 until an owner extractor is registered** and auth middleware (such as `auth.SessionMiddleware`) attaches the signed-in user to the request context. Importing `battery/auth` registers the extractor automatically; custom auth middleware can register one via `framework/owner`.
+- **Fail-closed:** if `OwnerField` is set, every request fails with **401 until an owner extractor is registered** and auth middleware (such as `auth.SessionMiddleware`) attaches the signed-in user to the request context. Importing `battery/auth` registers the extractor automatically; for existing authentication, [set the owner extractor per app or per context](auth.md#use-an-existing-login-for-row-ownership).
 
 ### Default CRUD authentication
 
@@ -277,4 +277,4 @@ Attach an idempotent per-entity seed hook directly on `EntityConfig` instead of 
 - **Setting `MCP: true` with `CRUD: false`:** registration rejects this because MCP CRUD tools route through the HTTP handlers.
 - **Constructing `&crud.CrudHandler{...}` directly with a wrapped DB or transaction:** always call `crud.NewCrudHandler(ent, db)` so the SQL dialect is resolved and cached.
 - **Putting flat and grouped keys with different values in `gofastr.yml`:** the parser treats conflicting flat/grouped values as an error instead of picking one silently.
-- **Forgetting to register an owner extractor when not using `battery/auth`:** `OwnerField` fails closed with `401` until an extractor is registered in `framework/owner`.
+- **Forgetting to register an owner extractor when not using `battery/auth`:** `OwnerField` fails closed with `401` until you provide an extractor, for example with `framework.WithOwnerExtractor`.

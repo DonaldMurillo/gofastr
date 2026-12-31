@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,12 +22,17 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core/a2a"
+	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/core/featureflag"
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/query"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/cron"
 	"github.com/DonaldMurillo/gofastr/framework/crud"
+	fdb "github.com/DonaldMurillo/gofastr/framework/db"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/entityui"
 	"github.com/DonaldMurillo/gofastr/framework/event"
@@ -1874,5 +1881,648 @@ func mustOK(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+type sharedPost struct {
+	db        *sql.DB
+	id, title string
+	views     *atomic.Int64
+}
+
+func (p *sharedPost) SetParams(m map[string]string) { p.id = m["id"] }
+
+func (p *sharedPost) Load(ctx context.Context) error {
+	p.views.Add(1)
+	if err := p.db.QueryRowContext(ctx, "SELECT title FROM posts WHERE id = ?", p.id).Scan(&p.title); err != nil {
+		return app.ErrNotFound
+	}
+	app.TagPage(ctx, "posts:"+p.id)
+	return nil
+}
+
+func (p *sharedPost) Render() render.HTML {
+	return render.HTML("<article><h1>[" + p.title + "]</h1></article>")
+}
+
+type sharedList struct {
+	db     *sql.DB
+	titles []string
+}
+
+func (p *sharedList) Load(ctx context.Context) error {
+	rows, err := p.db.QueryContext(ctx, "SELECT title FROM posts ORDER BY id")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return err
+		}
+		p.titles = append(p.titles, t)
+	}
+	return rows.Err()
+}
+
+func (p *sharedList) Render() render.HTML {
+	return render.HTML("<ul><li>[" + strings.Join(p.titles, "]</li><li>[") + "]</li></ul>")
+}
+
+// sharedFromContext takes everything it needs from its context.
+type sharedFromContext struct{ text string }
+
+func (p *sharedFromContext) Load(ctx context.Context) error {
+	db, ok := DBFromContext(ctx)
+	if !ok {
+		return errors.New("no DB on context")
+	}
+	var title string
+	if err := db.QueryRowContext(ctx, "SELECT title FROM posts WHERE id = 'p1'").Scan(&title); err != nil {
+		return err
+	}
+	_, user := handler.GetUser(ctx)
+	p.text = fmt.Sprintf("[%s] flag=%v region=%v user=%v", title, featureflag.Bool(ctx, "banner"), ctx.Value(regionKey{}), user)
+	return nil
+}
+
+func (p *sharedFromContext) Render() render.HTML { return render.HTML("<main>" + p.text + "</main>") }
+
+type regionKey struct{}
+
+// sharedCount renders one number as [vN].
+type sharedCount struct {
+	db    *sql.DB
+	query string
+	n     int
+}
+
+func (p *sharedCount) Load(ctx context.Context) error {
+	return p.db.QueryRowContext(ctx, p.query).Scan(&p.n)
+}
+
+func (p *sharedCount) Render() render.HTML {
+	return render.HTML(fmt.Sprintf("<main>[v%d]</main>", p.n))
+}
+
+type sharedSite struct {
+	app   *App
+	host  *uihost.UIHost
+	url   string
+	loads atomic.Int64 // renders of the post screen
+}
+
+func sharedDSN(t *testing.T) string {
+	t.Helper()
+	dsn := "file:" + filepath.Join(t.TempDir(), "p.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`CREATE TABLE posts (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
+		`INSERT INTO posts (id, title) VALUES ('p1', 'v0'), ('p2', 'other')`,
+		`CREATE TABLE replies (id TEXT PRIMARY KEY, post_id TEXT REFERENCES posts(id) ON DELETE CASCADE, parent_id TEXT REFERENCES replies(id) ON DELETE CASCADE)`,
+		`INSERT INTO replies VALUES ('r1', 'p1', NULL), ('r2', NULL, 'r1'), ('r3', 'p2', NULL)`,
+		`CREATE TABLE marks (id TEXT PRIMARY KEY, reply_id TEXT REFERENCES replies(id) ON DELETE SET NULL)`,
+		`INSERT INTO marks VALUES ('m1', 'r2'), ('m2', 'r3')`,
+		`CREATE TABLE notes (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT)`,
+		`INSERT INTO notes VALUES ('n1', 'ana', 'one'), ('n2', 'bo', 'two')`,
+		`CREATE TABLE topics (id TEXT PRIMARY KEY, title TEXT, deleted_at TIMESTAMP)`,
+		`INSERT INTO topics VALUES ('live', 'a', NULL), ('trashed', 'b', '2026-01-02T03:04:05.000000Z')`,
+		`CREATE TABLE pins (id TEXT PRIMARY KEY, topic_id TEXT REFERENCES topics(id) ON DELETE CASCADE)`,
+		`INSERT INTO pins VALUES ('i1', 'live'), ('i2', 'trashed')`,
+		`CREATE TABLE tabs (id TEXT PRIMARY KEY, topic_id TEXT REFERENCES topics(id) ON DELETE SET NULL)`,
+		`INSERT INTO tabs VALUES ('b1', 'live'), ('b2', 'trashed')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dsn
+}
+
+func newSharedSite(t *testing.T, dsn string, fo fanout.Fanout, opts ...uihost.Option) *sharedSite {
+	t.Helper()
+	return newSharedSiteWith(t, dsn, fo, func(*App) {}, opts...)
+}
+
+// newSharedSiteWith runs early on the app before anything is mounted.
+func newSharedSiteWith(t *testing.T, dsn string, fo fanout.Fanout, early func(*App), opts ...uihost.Option) *sharedSite {
+	t.Helper()
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	appOpts := []AppOption{WithDB(db), WithSecret("shared-pages-secret-shared-pages-0123456789")}
+	if fo != nil {
+		appOpts = append(appOpts, WithFanout(fo))
+	}
+	s := &sharedSite{app: NewApp(appOpts...)}
+	early(s.app)
+	s.app.Use(middleware.CSRF(middleware.CSRFConfig{SecretKey: []byte("0123456789abcdef0123456789abcdef"), Skip: func(r *http.Request) bool {
+		return strings.HasPrefix(r.URL.Path, "/posts")
+	}}))
+	s.app.Registry.Register(Define("posts", EntityConfig{Table: "posts", Exposure: &entity.ExposureConfig{Public: true}, Fields: []schema.Field{{Name: "title", Type: schema.String, Required: true}}}))
+	plain := func(name string, scope *entity.ScopeConfig, fields []schema.Field, relations ...entity.Relation) {
+		s.app.Registry.Register(Define(name, EntityConfig{Table: name, Exposure: &entity.ExposureConfig{Public: true}, Scope: scope, Fields: fields, Relations: relations}.WithTimestamps(false)))
+	}
+	text := func(name string) schema.Field { return schema.Field{Name: name, Type: schema.String} }
+	plain("replies", nil, []schema.Field{text("post_id"), text("parent_id")},
+		entity.BelongsTo("post", "posts", "post_id").OnDeleteCascade(), entity.BelongsTo("parent", "replies", "parent_id").OnDeleteCascade())
+	plain("marks", nil, []schema.Field{text("reply_id")}, entity.BelongsTo("reply", "replies", "reply_id").OnDeleteAction(entity.OnDeleteSetNull))
+	plain("notes", &entity.ScopeConfig{OwnerField: "user_id"}, []schema.Field{text("user_id"), text("title")})
+	plain("topics", &entity.ScopeConfig{SoftDelete: true}, []schema.Field{text("title")})
+	plain("pins", nil, []schema.Field{text("topic_id")}, entity.BelongsTo("topic", "topics", "topic_id").OnDeleteCascade())
+	plain("tabs", nil, []schema.Field{text("topic_id")}, entity.BelongsTo("topic", "topics", "topic_id").OnDeleteAction(entity.OnDeleteSetNull))
+	RegisterCrudRoutes(s.app.Router(), s.crud(t, "posts"), "/posts")
+	site := app.NewApp("shared")
+	for path, count := range map[string][2]string{
+		"/count/replies": {"replies", "SELECT count(*) FROM replies"},
+		"/count/marks":   {"marks", "SELECT count(reply_id) FROM marks"},
+		"/count/notes":   {"notes", "SELECT count(*) FROM notes"},
+		"/count/pins":    {"pins", "SELECT count(*) FROM pins"},
+		"/count/tabs":    {"tabs", "SELECT count(topic_id) FROM tabs"},
+	} {
+		site.Register(path, &sharedCount{db: db, query: count[1]}, nil, app.Shared(app.SharedPage{Entities: []string{count[0]}}))
+	}
+	site.Register("/blog/:id", &sharedPost{db: db, views: &s.loads}, nil, app.Shared(app.SharedPage{Entities: []string{"posts"}}))
+	site.Register("/blog", &sharedList{db: db}, nil, app.Shared(app.SharedPage{Entities: []string{"posts"}, Query: []string{"page"}}))
+	s.host = uihost.New(site, opts...)
+	s.app.Mount(s.host)
+	srv := httptest.NewServer(s.app.Router())
+	t.Cleanup(srv.Close)
+	s.url = srv.URL
+	return s
+}
+
+func (s *sharedSite) crud(t *testing.T, name string) *CrudHandler {
+	t.Helper()
+	ch, err := s.app.CrudHandler(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ch
+}
+
+func fetch(t *testing.T, url string, header ...string) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, string(body)
+}
+
+func (s *sharedSite) save(t *testing.T, id, title string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPut, s.url+"/posts/"+id, strings.NewReader(fmt.Sprintf(`{"title":%q}`, title)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if body, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusOK {
+		t.Fatalf("save: %d %s", resp.StatusCode, body)
+	}
+}
+
+// version returns the number in the first [vN] of a page.
+func version(body string) int {
+	_, rest, _ := strings.Cut(body, "[v")
+	digits, _, _ := strings.Cut(rest, "]")
+	n, err := strconv.Atoi(digits)
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+func (s *sharedSite) show(t *testing.T, paths []string, n int) {
+	t.Helper()
+	for _, path := range paths {
+		if _, body := fetch(t, s.url+path); version(body) != n {
+			t.Fatalf("%s after save %d shows v%d", path, n, version(body))
+		}
+	}
+}
+
+func (s *sharedSite) showsWithin(t *testing.T, path string, n int, within time.Duration) {
+	t.Helper()
+	for deadline := time.Now().Add(within); ; time.Sleep(time.Millisecond) {
+		if _, body := fetch(t, s.url+path); version(body) == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s still does not show v%d", path, n)
+		}
+	}
+}
+
+func TestSharedPageIsStaleForNobodyAfterASave(t *testing.T) {
+	s := newSharedSite(t, sharedDSN(t), nil)
+	paths := []string{"/blog/p1", "/blog"}
+	var saved, reads, stale atomic.Int64
+	var done atomic.Bool
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Go(func() {
+			for !done.Load() {
+				answered := saved.Load()
+				_, body := fetch(t, s.url+paths[i%2])
+				reads.Add(1)
+				if int64(version(body)) < answered {
+					stale.Add(1)
+				}
+			}
+		})
+	}
+	const saves = 200
+	for n := 1; n <= saves; n++ {
+		s.save(t, "p1", "v"+strconv.Itoa(n))
+		saved.Store(int64(n))
+		s.show(t, paths, n)
+	}
+	done.Store(true)
+	wg.Wait()
+	if stale.Load() > 0 {
+		t.Errorf("%d of %d concurrent reads were older than a save already answered", stale.Load(), reads.Load())
+	}
+	if reads.Load() < saves {
+		t.Errorf("only %d concurrent reads: the test raced nothing", reads.Load())
+	}
+}
+
+func TestSharedPageIsKeptUntilItsOwnRecordChanges(t *testing.T) {
+	s := newSharedSite(t, sharedDSN(t), nil)
+	fetch(t, s.url+"/blog/p1")
+	fetch(t, s.url+"/blog/p1?utm_source=mail")
+	if n := s.loads.Load(); n != 1 {
+		t.Fatalf("two visits rendered the page %d times", n)
+	}
+	s.save(t, "p2", "changed")
+	fetch(t, s.url+"/blog/p1")
+	if n := s.loads.Load(); n != 1 {
+		t.Errorf("a save to another post rendered the page again (%d renders)", n)
+	}
+	if err := s.host.BustPages(context.Background(), "posts"); err != nil {
+		t.Fatal(err)
+	}
+	fetch(t, s.url+"/blog/p1")
+	if n := s.loads.Load(); n != 2 {
+		t.Errorf("BustPages(posts) left a record page in place (%d renders)", n)
+	}
+	if err := s.host.BustPages(context.Background(), "post"); err == nil {
+		t.Error("BustPages took a name no screen lists")
+	}
+}
+
+func TestSharedPageBustWaitsForTheCommit(t *testing.T) {
+	s := newSharedSite(t, sharedDSN(t), nil)
+	fetch(t, s.url+"/blog/p1")
+	boom := fmt.Errorf("boom")
+	err := s.app.InTx(context.Background(), func(ctx context.Context, _ *sql.Tx) error {
+		if err := s.host.BustPages(ctx, "posts:p1"); err != nil {
+			t.Error(err)
+		}
+		return boom
+	})
+	if err == nil {
+		t.Fatal("the transaction did not roll back")
+	}
+	fetch(t, s.url+"/blog/p1")
+	if n := s.loads.Load(); n != 1 {
+		t.Errorf("a rolled back transaction dropped the page (%d renders)", n)
+	}
+}
+
+func TestSharedPageOutlivesARolledBackSavepoint(t *testing.T) {
+	s := newSharedSite(t, sharedDSN(t), nil)
+	fetch(t, s.url+"/blog/p1")
+	fetch(t, s.url+"/blog/p2")
+	posts := s.crud(t, "posts")
+	inTx := func(p1Fails bool, p2 string) {
+		t.Helper()
+		if err := s.app.InTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+			err := fdb.InSavepoint(ctx, tx, func(ctx context.Context, _ *sql.Tx) error {
+				if _, err := posts.UpdateOne(ctx, "p1", map[string]any{"title": "v1"}); err != nil {
+					t.Error(err)
+				}
+				if p1Fails {
+					return errors.New("boom")
+				}
+				return nil
+			})
+			if (err != nil) != p1Fails {
+				t.Errorf("savepoint: %v", err)
+			}
+			_, err = posts.UpdateOne(ctx, "p2", map[string]any{"title": p2})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inTx(true, "v2")
+	s.show(t, []string{"/blog/p1"}, 0)
+	s.show(t, []string{"/blog/p2"}, 2)
+	if n := s.loads.Load(); n != 3 {
+		t.Errorf("%d renders, want one more for p2 and none for p1, whose write was rolled back", n)
+	}
+	inTx(false, "v3")
+	s.show(t, []string{"/blog/p1"}, 1)
+	s.show(t, []string{"/blog/p2"}, 3)
+}
+
+// A write in a transaction with no commit queue could not drop the page once it commits.
+func TestSharedPageRefusesAWriteItCannotFollow(t *testing.T) {
+	s := newSharedSite(t, sharedDSN(t), nil)
+	posts := s.crud(t, "posts")
+	all := func() *crud.TypedQuery[map[string]any] { return crud.NewTypedQuery[map[string]any](posts) }
+	for name, write := range map[string]func(ctx context.Context) error{
+		"create": func(ctx context.Context) error {
+			_, err := posts.CreateOne(ctx, map[string]any{"title": "new"})
+			return err
+		},
+		"update": func(ctx context.Context) error {
+			_, err := posts.UpdateOne(ctx, "p1", map[string]any{"title": "new"})
+			return err
+		},
+		"delete": func(ctx context.Context) error { return posts.DeleteOne(ctx, "p1") },
+		"update all": func(ctx context.Context) error {
+			_, err := all().UpdateAll(ctx, map[string]any{"title": "new"})
+			return err
+		},
+		"delete all": func(ctx context.Context) error { _, err := all().DeleteAll(ctx); return err },
+		"handler bound to the transaction": func(ctx context.Context) error {
+			tx, _ := fdb.TxFromContext(ctx)
+			bound := *posts
+			bound.DB = tx
+			_, err := bound.UpdateOne(context.Background(), "p1", map[string]any{"title": "new"})
+			return err
+		},
+		"parent of a listed child": func(ctx context.Context) error {
+			_, err := crud.NewTypedQuery[map[string]any](s.crud(t, "replies")).DeleteAll(ctx)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := s.app.DB.BeginTx(context.Background(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			if err := write(fdb.WithTx(context.Background(), tx)); !errors.Is(err, uihost.ErrBustNeedsCommitQueue) {
+				t.Errorf("err = %v, want ErrBustNeedsCommitQueue", err)
+			}
+			var titles, replies int
+			if err := tx.QueryRow(`SELECT (SELECT count(*) FROM posts WHERE title IN ('v0', 'other')), (SELECT count(*) FROM replies)`).Scan(&titles, &replies); err != nil || titles != 2 || replies != 3 {
+				t.Errorf("the refused write left %d of 2 posts and %d of 3 replies (%v)", titles, replies, err)
+			}
+		})
+	}
+
+	free := NewApp(WithDB(s.app.DB), WithSecret("shared-pages-secret-shared-pages-0123456789"))
+	free.Registry.Register(Define("posts", EntityConfig{Table: "posts", Exposure: &entity.ExposureConfig{Public: true}, Fields: []schema.Field{{Name: "title", Type: schema.String}}}))
+	ch, err := free.CrudHandler("posts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.app.DB.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := ch.UpdateOne(fdb.WithTx(context.Background(), tx), "p1", map[string]any{"title": "new"}); err != nil {
+		t.Errorf("an app with no shared page refuses the write: %v", err)
+	}
+}
+
+func eraseAna(t *testing.T, s *sharedSite) error {
+	if _, err := s.app.EraseUserData(t.Context(), "ana", WithEraseDryRun()); err != nil {
+		return err
+	}
+	before := s.loads.Load()
+	if fetch(t, s.url+"/blog/p1"); s.loads.Load() != before {
+		t.Error("a dry run dropped the pages")
+	}
+	_, err := s.app.EraseUserData(t.Context(), "ana")
+	return err
+}
+
+func importOverEmptyPages(t *testing.T, s *sharedSite) error {
+	dir := t.TempDir()
+	if err := s.app.ExportData(t.Context(), dir); err != nil {
+		return err
+	}
+	for _, table := range []string{"marks", "replies", "posts", "notes", "tabs", "pins", "topics"} {
+		if _, err := s.app.DB.Exec("DELETE FROM " + table); err != nil {
+			return err
+		}
+	}
+	if err := s.host.BustAllPages(t.Context()); err != nil {
+		return err
+	}
+	s.show(t, []string{"/blog"}, -1)
+	s.show(t, []string{"/count/replies", "/count/notes"}, 0)
+	return s.app.ImportData(t.Context(), dir)
+}
+
+func TestSharedPagesFollowEveryKindOfWrite(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		write func(t *testing.T, s *sharedSite) error
+		shows map[string]int
+	}{
+		"update all": {func(t *testing.T, s *sharedSite) error {
+			n, err := crud.NewTypedQuery[map[string]any](s.crud(t, "posts")).Where(entity.NewStringColumn("id").Eq("p1")).UpdateAll(ctx, map[string]any{"title": "v5"})
+			if n != 1 {
+				t.Errorf("UpdateAll = %d", n)
+			}
+			return err
+		}, map[string]int{"/blog/p1": 5, "/blog": 5}},
+		"delete all": {func(t *testing.T, s *sharedSite) error {
+			_, err := crud.NewTypedQuery[map[string]any](s.crud(t, "posts")).DeleteAll(ctx)
+			return err
+		}, map[string]int{"/blog": -1, "/count/replies": 0, "/count/marks": 0}},
+		"delete, with what the database deletes and unlinks": {func(t *testing.T, s *sharedSite) error {
+			return s.crud(t, "posts").DeleteOne(ctx, "p1")
+		}, map[string]int{"/count/replies": 1, "/count/marks": 1}},
+		"copy delete": {func(t *testing.T, s *sharedSite) error {
+			return s.crud(t, "posts").Copy().Delete(ctx, "p1")
+		}, map[string]int{"/count/replies": 1, "/count/marks": 1}},
+		"copy delete of a parent with soft delete": {func(t *testing.T, s *sharedSite) error {
+			return s.crud(t, "topics").Copy().Delete(ctx, "live")
+		}, map[string]int{"/count/pins": 1, "/count/tabs": 1}},
+		"purge": {func(t *testing.T, s *sharedSite) error {
+			return s.crud(t, "topics").PurgeOne(ctx, "trashed")
+		}, map[string]int{"/count/pins": 1, "/count/tabs": 1}},
+		"copy put": {func(t *testing.T, s *sharedSite) error {
+			_, err := s.crud(t, "posts").Copy().Put(ctx, map[string]any{"id": "p1", "title": "v6"})
+			return err
+		}, map[string]int{"/blog/p1": 6}},
+		"erase":  {eraseAna, map[string]int{"/count/notes": 1}},
+		"import": {importOverEmptyPages, map[string]int{"/blog": 0, "/count/replies": 3, "/count/notes": 2}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSharedSite(t, sharedDSN(t), nil)
+			for _, path := range []string{"/blog", "/blog/p1", "/count/replies", "/count/marks", "/count/notes", "/count/pins", "/count/tabs"} {
+				fetch(t, s.url+path)
+			}
+			if err := tc.write(t, s); err != nil {
+				t.Fatal(err)
+			}
+			for path, n := range tc.shows {
+				s.show(t, []string{path}, n)
+			}
+		})
+	}
+}
+
+func TestSharedScreenAddedAfterMountIsDropped(t *testing.T) {
+	db, err := sql.Open("sqlite", sharedDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	a := NewApp(WithDB(db), WithSecret("shared-pages-secret-shared-pages-0123456789"))
+	a.Registry.Register(Define("posts", EntityConfig{Table: "posts", Exposure: &entity.ExposureConfig{Public: true}, Fields: []schema.Field{{Name: "title", Type: schema.String}}}))
+	site := app.NewApp("late")
+	a.Mount(uihost.New(site))
+	site.Register("/blog", &sharedList{db: db}, nil, app.Shared(app.SharedPage{Entities: []string{"posts"}}))
+	srv := httptest.NewServer(TestHandler(t, a))
+	t.Cleanup(srv.Close)
+	s := &sharedSite{app: a, url: srv.URL}
+	s.show(t, []string{"/blog"}, 0)
+	if _, err := s.crud(t, "posts").UpdateOne(context.Background(), "p1", map[string]any{"title": "v1"}); err != nil {
+		t.Fatal(err)
+	}
+	s.show(t, []string{"/blog"}, 1)
+}
+
+func TestSharedPagesHearTheLastWriteOfAShutdown(t *testing.T) {
+	dsn, fo := sharedDSN(t), fanout.NewInProcess()
+	var last func() error
+	writer := newSharedSiteWith(t, dsn, fo, func(a *App) { a.OnStop(func() error { return last() }) })
+	reader := newSharedSite(t, dsn, fo)
+	last = func() error {
+		_, err := writer.crud(t, "posts").UpdateOne(context.Background(), "p1", map[string]any{"title": "v1"})
+		return err
+	}
+	fetch(t, reader.url+"/blog/p1")
+	if err := writer.app.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	reader.showsWithin(t, "/blog/p1", 1, 5*time.Second)
+}
+
+func TestSharedPageHoldsNothingOfAVisitor(t *testing.T) {
+	s := newSharedSite(t, sharedDSN(t), nil)
+	first, one := fetch(t, s.url+"/blog/p1", "Cookie", "session=ana; __Host-gofastr-session=x", "Authorization", "Bearer ana", "X-Forwarded-For", "10.9.8.7")
+	second, two := fetch(t, s.url+"/blog/p1")
+	if one != two {
+		t.Error("two visitors got different bytes")
+	}
+	for _, resp := range []*http.Response{first, second} {
+		if c := resp.Header.Values("Set-Cookie"); len(c) > 0 {
+			t.Errorf("the page set %q", c)
+		}
+	}
+	if strings.Contains(one, "csrf-token") || !strings.Contains(one, `<meta name="gofastr-sse" content="">`) || strings.Contains(one, "ana") {
+		t.Error("the page holds a token, a stream address or the first visitor's credentials")
+	}
+	if !strings.Contains(first.Header.Get("Content-Security-Policy"), "'sha256-") || first.Header.Get("Content-Security-Policy") != second.Header.Get("Content-Security-Policy") {
+		t.Errorf("CSP %q then %q", first.Header.Get("Content-Security-Policy"), second.Header.Get("Content-Security-Policy"))
+	}
+	again, body := fetch(t, s.url+"/blog/p1", "If-None-Match", first.Header.Get("ETag"))
+	if again.StatusCode != http.StatusNotModified || body != "" {
+		t.Errorf("If-None-Match got %d with %d bytes", again.StatusCode, len(body))
+	}
+	if cc := first.Header.Get("Cache-Control"); cc != "private, no-cache" {
+		t.Errorf("without a CDN Cache-Control = %q", cc)
+	}
+	if missing, _ := fetch(t, s.url+"/blog/none"); missing.StatusCode != 404 || missing.Header.Get("ETag") != "" {
+		t.Errorf("a missing post got %d with ETag %q", missing.StatusCode, missing.Header.Get("ETag"))
+	}
+}
+
+func TestSharedPageHasWhatTheAppGivesEveryRequest(t *testing.T) {
+	db, err := sql.Open("sqlite", sharedDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	a := NewApp(WithDB(db), WithSecret("shared-pages-secret-shared-pages-0123456789"))
+	flags := featureflag.NewMemoryStore()
+	if err := flags.Set(featureflag.Flag{Key: "banner", Enabled: true, Rollout: 100}); err != nil {
+		t.Fatal(err)
+	}
+	a.SetFlagStore(flags)
+	was := featureflag.Default()
+	t.Cleanup(func() { featureflag.SetDefault(was) })
+	NewApp().SetFlagStore(featureflag.NewMemoryStore()) // another app in the process, now the default
+	a.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(handler.SetUser(r.Context(), "ana")))
+		})
+	})
+	site := app.NewApp("shared")
+	site.Register("/home", &sharedFromContext{}, nil, app.Shared(app.SharedPage{Tags: []string{"home"}}))
+	host := uihost.New(site)
+	host.AddSharedContext(func(ctx context.Context) context.Context { return context.WithValue(ctx, regionKey{}, "eu") })
+	a.Mount(host)
+	srv := httptest.NewServer(a.Router())
+	t.Cleanup(srv.Close)
+	const want = "[v0] flag=true region=eu user=false"
+	page, body := fetch(t, srv.URL+"/home")
+	if page.StatusCode != 200 || !strings.Contains(body, want) || page.Header.Get("ETag") == "" {
+		t.Errorf("the page got %d with ETag %q, want a shared one with %q in\n%s", page.StatusCode, page.Header.Get("ETag"), want, body)
+	}
+	if part, body := fetch(t, srv.URL+"/home", "X-Gofastr-Navigate", "1"); part.StatusCode != 200 || !strings.Contains(body, want) {
+		t.Errorf("navigation got %d %s", part.StatusCode, body)
+	}
+}
+
+func TestSharedPageDropsOnTheOtherServer(t *testing.T) {
+	dsn, fo := sharedDSN(t), fanout.NewInProcess()
+	writer, reader := newSharedSite(t, dsn, fo), newSharedSite(t, dsn, fo)
+	fetch(t, reader.url+"/blog/p1") // the reader has busted nothing itself yet
+	writer.save(t, "p1", "v1")
+	reader.showsWithin(t, "/blog/p1", 1, 5*time.Second)
+}
+
+func TestSharedScreenListsARegisteredEntity(t *testing.T) {
+	db, err := sql.Open("sqlite", sharedDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	a := NewApp(WithDB(db), WithSecret("shared-pages-secret-shared-pages-0123456789"))
+	site := app.NewApp("shared")
+	site.Register("/blog", &sharedList{db: db}, nil, app.Shared(app.SharedPage{Entities: []string{"post"}}))
+	a.Mount(uihost.New(site))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() {
+		<-ctx.Done()
+		_ = a.Shutdown(context.Background())
+	}()
+	if err := a.Start("127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), `"post"`) {
+		t.Errorf("Start = %v, want a refusal that names the entity", err)
 	}
 }

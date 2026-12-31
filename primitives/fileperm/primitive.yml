@@ -5,6 +5,10 @@ code:
 on_change:
   - A secret- or state-bearing write goes through WriteOwnerOnly or a sibling here, never os.WriteFile with 0600, whose mode applies only when it creates the file; the worldreadable and tightenshared analyzers fire on the open-coded spellings.
   - Restrict, RestrictDirectoryTree and the DACL half of RestrictOpenFile and TightenOpenFile do their work only on Windows, whose tests run in windows-init.yml; a change to them is proven there, not by a Linux run.
+obligations:
+  - kind: manual_gate
+    surface: cross_os
+    instruction: Run `go test ./internal/fileperm/...` on Windows to verify Restrict, RestrictDirectoryTree, RestrictOpenFile, and TightenOpenFile DACL behavior.
 invariants:
   - id: mode-fixed-before-the-first-byte
     rule: WriteOwnerOnly, CreateOwnerOnly and SeedOwnerOnly leave the file at 0600 whether they created it or found it looser, tightening the open handle before any data is written.

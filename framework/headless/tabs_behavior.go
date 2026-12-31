@@ -14,6 +14,6 @@ var ensureTabsBehaviorOnce sync.Once
 func ensureTabsBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureTabsBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(TabsBehaviorName, behaviorsFS.MustString("tabs.js"),
-			uiregistry.Markers("[data-hui-tabs]"))
+			uiregistry.Markers("[data-hui-tabs]"), uiregistry.RootScoped())
 	})
 }

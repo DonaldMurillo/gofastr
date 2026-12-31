@@ -28,6 +28,10 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/devcmd.TestWatcherReportsAnUnreadableTree
       - test: cmd/gofastr/internal/devcmd.TestWatcherReportsACorruptBaseline
+  - id: incomplete-report-is-never-clean
+    rule: A report that carries an analyzer error or an unparsed file prints each as a "not checked" line under its own heading, through textsafe.ScrubTerminal, and is never announced as clean.
+    enforced_by:
+      - test: cmd/gofastr/internal/devcmd.TestWatcherNeverCallsAnIncompleteReportClean
   - id: compact-scrubbed-summary
     rule: Summarise prints at most devContractMaxLines findings as rule ID, location and message, location and message through textsafe.ScrubTerminal, then how many more, the --explain hint, and a --rule --fix hint only for the first finding that carries a fix.
     enforced_by:

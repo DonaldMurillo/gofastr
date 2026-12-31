@@ -877,6 +877,36 @@ func TestRedirectKeepsParamBoundaries(t *testing.T) {
 	assertRedirect(t, a, RoutePath("/docs/red%2Foak/leaf"), "/archive/red%2Foak/leaf", true)
 }
 
+func TestRedirectPatternRefusesShadowsAndDuplicates(t *testing.T) {
+	build := func() *App {
+		a := NewApp("redir")
+		a.Register("/orders/:id", &catchScreen{}, nil)
+		a.Register("/files/{rest...}", &catchScreen{}, nil)
+		a.Register("/about", &stubComponent{html: "about"}, nil)
+		a.RedirectPattern("/o/{id:int}", "/orders/{id}")
+		a.RedirectPattern("/d/{rest...}", "/files/{rest...}")
+		return a
+	}
+	for _, tc := range []struct{ from, to, want string }{
+		{"/o/{n:int}", "/about", "app: duplicate redirect from /o/:n:int"},
+		{"/d/{more...}", "/about", "app: duplicate redirect from /d/:more*"},
+		{"/orders/{id}", "/about", "app: redirect from /orders/:id overlaps registered screen /orders/:id"},
+		{"/files/a/{rest...}", "/about", "app: redirect from /files/a/:rest* overlaps registered screen /files/:rest*."},
+		{"/{page}", "/orders/1", "app: redirect from /:page overlaps registered screen /about. Redirects are consulted before screens"},
+		{"/x/{id}", "/orders/{other}", "app: redirect target /orders/:other references param :other not declared in from /x/:id"},
+	} {
+		assertPanicContains(t, func() { build().RedirectPattern(tc.from, tc.to) }, tc.want)
+	}
+	a := build()
+	a.RedirectPattern("/o/{id}/print", "/orders/{id}")
+	a.RedirectPattern("/o/{slug:alpha}", "/about")
+	a.RedirectPattern("/d", "/about")
+	assertRedirect(t, a, "/o/7", "/orders/7", true)
+	assertRedirect(t, a, "/o/7/print", "/orders/7", true)
+	assertRedirect(t, a, "/o/seven", "/about", true)
+	assertRedirect(t, a, "/d", "/about", true)
+}
+
 func TestRedirectCarriesSlashKey(t *testing.T) {
 	a := NewApp("redir")
 	a.Register("/orders/:id", &catchScreen{}, nil)
@@ -1298,5 +1328,70 @@ func assertPatternPathSanitized(t *testing.T) {
 				t.Errorf("SECURITY: PatternPath(%q, %v) = %q unsafe", tc.pattern, tc.params, got)
 			}
 		})
+	}
+}
+
+type sharedComp struct{}
+
+func (sharedComp) Render() render.HTML { return "ok" }
+
+type sharedParamComp struct{ sharedComp }
+
+func (*sharedParamComp) SetParams(map[string]string) {}
+
+func panicText(fn func()) (text string) {
+	defer func() {
+		if v := recover(); v != nil {
+			text, _ = v.(string)
+		}
+	}()
+	fn()
+	return ""
+}
+
+func TestSharedRefusesAMalformedPage(t *testing.T) {
+	for want, p := range map[string]SharedPage{
+		"MaxAge":           {MaxAge: -1},
+		`"a:b"`:            {Entities: []string{"a:b"}},
+		`"a b"`:            {Tags: []string{"a b"}},
+		`""`:               {Tags: []string{""}},
+		"SharedPage.Query": {Query: []string{""}},
+	} {
+		if got := panicText(func() { Shared(p) }); !strings.Contains(got, want) {
+			t.Errorf("Shared(%+v) panics with %q, want %s in it", p, got, want)
+		}
+	}
+}
+
+func TestSharedCopiesItsArguments(t *testing.T) {
+	names, query := []string{"posts"}, []string{"b", "a", "b"}
+	a := NewApp("x")
+	a.Register("/", sharedComp{}, nil, Shared(SharedPage{Entities: names, Query: query}))
+	names[0], query[0] = "changed", "changed"
+	scr, _ := a.Router.ScreenByPattern("/")
+	if scr.Shared.Entities[0] != "posts" || !slices.Equal(scr.Shared.Query, []string{"a", "b"}) || scr.Shared.MaxAge != DefaultSharedMaxAge {
+		t.Errorf("Shared = %+v", *scr.Shared)
+	}
+}
+
+func TestSharedScreenHasNoPolicy(t *testing.T) {
+	for _, path := range []string{"/x", "/x/:id"} {
+		a := NewApp("x")
+		a.Register(path, &sharedParamComp{}, nil, Shared(SharedPage{}))
+		scr, _ := a.Router.ScreenByPattern(path)
+		scr.WithPolicy(PolicyFunc(func(context.Context) Decision { return Decision{Kind: DecisionAllow} }))
+		if got := panicText(a.Router.ValidateShared); !strings.Contains(got, path) {
+			t.Errorf("%s: ValidateShared panics with %q", path, got)
+		}
+	}
+}
+
+func TestTagPageRecordsOnlyWhereTracked(t *testing.T) {
+	TagPage(context.Background(), "posts:1")
+	ctx, tags := TrackPageTags(context.Background())
+	TagPage(ctx, "posts:1", "", "posts:1")
+	TagPage(ctx, "tags")
+	if got := tags(); !slices.Equal(got, []string{"posts:1", "tags"}) {
+		t.Errorf("tags = %q", got)
 	}
 }

@@ -2437,3 +2437,78 @@ func TestCloseEndsBlockedCall(t *testing.T) {
 		t.Fatal("Close left a Call blocked on its write")
 	}
 }
+
+func TestFrameErrorAndRoleAccessors(t *testing.T) {
+	id := uint64(7)
+	var none *Frame
+	ok := &Frame{JSONRPC: "2.0", ID: &id, Result: json.RawMessage(`{}`)}
+	failed := &Frame{JSONRPC: "2.0", ID: &id, Error: &Error{Code: CodeInflightCap, Message: "busy"}}
+	if none.HasID() || none.IDValue() != 0 || none.IsSuccess() || none.IsError() || (&Frame{Method: "x"}).HasID() {
+		t.Error("a nil frame or a notification reported an id or an outcome")
+	}
+	if !ok.HasID() || ok.IDValue() != 7 || !ok.IsSuccess() || ok.IsError() || failed.IsSuccess() || !failed.IsError() {
+		t.Errorf("response outcomes wrong: ok=%+v failed=%+v", ok, failed)
+	}
+	if got := failed.Error.Error(); got != "moduleproto: rpc error -32098: busy" {
+		t.Errorf("Error() = %q", got)
+	}
+	if !errors.Is(failed.Error, ErrInflightCap) || errors.Is(&Error{Code: -32000}, ErrInflightCap) || errors.Is(failed.Error, io.EOF) {
+		t.Error("only an inflight-cap *Error matches ErrInflightCap")
+	}
+	if !errors.Is(fmt.Errorf("read: %w", &OvercapError{Size: 9, Cap: 4}), &OvercapError{}) || errors.Is(&OvercapError{}, io.EOF) {
+		t.Error("any *OvercapError matches another, and nothing else")
+	}
+}
+
+func TestRoleRangeAndHintHelpers(t *testing.T) {
+	for role, want := range map[Role]string{RoleHost: "host", RoleChild: "child", Role(9): "role(9)"} {
+		if role.String() != want {
+			t.Errorf("Role(%d).String() = %q, want %q", int(role), role.String(), want)
+		}
+	}
+	r := ProtoRange{Min: 2, Max: 4}
+	if !r.Contains(2) || !r.Contains(4) || r.Contains(1) || r.Contains(5) {
+		t.Error("ProtoRange.Contains must be inclusive at both ends")
+	}
+	if _, err := Negotiate(DefaultProtoRange, ProtoRange{Min: 3, Max: 2}); !errors.Is(err, ErrNegotiation) {
+		t.Errorf("Negotiate with a malformed child range: %v", err)
+	}
+	if hint := Bool(false); hint == nil || *hint || !*Bool(true) {
+		t.Error("Bool must point at the value it was given")
+	}
+}
+
+func TestEncodeJSONAndMarshalParams(t *testing.T) {
+	codec, err := NewCodec(strings.NewReader(""), io.Discard, 4096)
+	if err != nil || codec.MaxFrameBytes() != 4096 || NewPeer(codec, RoleChild).Role() != RoleChild {
+		t.Fatalf("codec cap or peer role not kept: %v", err)
+	}
+	if raw, err := EncodeJSON(nil); raw != nil || err != nil {
+		t.Errorf("EncodeJSON(nil) = %s, %v", raw, err)
+	}
+	if raw, err := EncodeJSON(map[string]int{"a": 1}); string(raw) != `{"a":1}` || err != nil {
+		t.Errorf("EncodeJSON(map) = %s, %v", raw, err)
+	}
+	if raw, err := EncodeJSON(make(chan int)); raw != nil || err == nil {
+		t.Errorf("EncodeJSON(chan) = %s, %v", raw, err)
+	}
+	for _, tc := range []struct {
+		in      any
+		want    string
+		wantErr bool
+	}{
+		{nil, "", false},
+		{json.RawMessage(nil), "", false},
+		{json.RawMessage(`[1]`), "[1]", false},
+		{[]byte{}, "", false},
+		{[]byte(`{"k":true}`), `{"k":true}`, false},
+		{[]byte(`{"k":`), "", true},
+		{struct{ N int }{3}, `{"N":3}`, false},
+		{make(chan int), "", true},
+	} {
+		got, err := marshalParams(tc.in)
+		if string(got) != tc.want || (err != nil) != tc.wantErr || (tc.want == "" && got != nil) {
+			t.Errorf("marshalParams(%#v) = %q, %v; want %q, error=%t", tc.in, got, err, tc.want, tc.wantErr)
+		}
+	}
+}

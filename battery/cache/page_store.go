@@ -2,9 +2,10 @@ package cache
 
 import (
 	"context"
-	"strconv"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/cachekey"
 )
 
 var runningPages = struct {
@@ -23,11 +24,7 @@ type pageStore struct {
 }
 
 func newPageStore(c Cache) pageStore {
-	scope, ok := cacheFlightKey(c, "")
-	if !ok {
-		scope = "alone:" + strconv.FormatUint(aloneFills.Add(1), 10) + ":"
-	}
-	return pageStore{cache: c, scope: scope}
+	return pageStore{cache: c, scope: cachekey.Scope(c)}
 }
 
 // evict marks the running GETs before it deletes, so an old page is either

@@ -5,13 +5,17 @@ package stdlib
 import (
 	"database/sql"
 	"database/sql/driver"
+	"fmt"
+	"sync/atomic"
 	"testing"
 
 	modernsqlite "modernc.org/sqlite"
 )
 
+var aliasTestFnRuns atomic.Int64
+
 func TestSQLite3AliasUsesModerncRegisteredFunctions(t *testing.T) {
-	const name = "gofastr_stdlib_alias_test_fn"
+	name := fmt.Sprintf("gofastr_stdlib_alias_test_fn_%d", aliasTestFnRuns.Add(1))
 	if err := modernsqlite.RegisterScalarFunction(name, 0,
 		func(_ *modernsqlite.FunctionContext, _ []driver.Value) (driver.Value, error) {
 			return int64(42), nil

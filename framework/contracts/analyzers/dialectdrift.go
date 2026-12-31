@@ -102,12 +102,6 @@ func (q *dialectQuery) flavorName() string {
 }
 
 func (r *dialectDriftReport) recordPair(a, b *dialectQuery) {
-	if a != nil {
-		r.queries = append(r.queries, a)
-	}
-	if b != nil {
-		r.queries = append(r.queries, b)
-	}
 	if a != nil && b != nil {
 		r.branchPairs = append(r.branchPairs, [2]*dialectQuery{a, b})
 	}
@@ -161,30 +155,20 @@ func (r *dialectDriftReport) scanGenDecl(rel string, g *ast.GenDecl) {
 }
 
 func (r *dialectDriftReport) scanIfStmt(rel string, file *ast.File, v *ast.IfStmt) {
-	cond, pgThen := dialectCondFlavor(v)
-	if cond == "" {
+	thenFlavor := dialectCondFlavor(v)
+	if thenFlavor == "" {
 		return
 	}
-	var then, other ast.Stmt = v.Body, v.Else
-	if !pgThen {
-		then, other = other, v.Body
-		if then == nil {
-			return
-		}
-	}
+	other := v.Else
 	if other == nil && endsInReturn(v.Body) {
 		other = followingBlock(v, file)
 	}
 	if other == nil {
 		return
 	}
-	thenFlavor, otherFlavor := "postgres", "sqlite"
-	if !pgThen {
-		thenFlavor, otherFlavor = "sqlite", "postgres"
-	}
 	r.recordPair(
-		queryFromNode(then, thenFlavor, "dialect branch", rel),
-		queryFromNode(other, otherFlavor, "dialect branch's other arm", rel),
+		queryFromNode(v.Body, thenFlavor, "dialect branch", rel),
+		queryFromNode(other, otherFlavor(thenFlavor), "dialect branch's other arm", rel),
 	)
 }
 
@@ -367,7 +351,7 @@ func whereClauseAt(stmt string, w int) (string, int) {
 	depth := startDepth
 	for i := w; i < len(stmt); i++ {
 		switch stmt[i] {
-		case '\'':
+		case '\'', '"':
 			i = skipSQLQuote(stmt, i)
 			continue
 		case '(':
@@ -410,7 +394,7 @@ func splitTopLevel(where string) []atomSpan {
 	}
 	for i := 0; i < len(where); i++ {
 		switch where[i] {
-		case '\'':
+		case '\'', '"':
 			i = skipSQLQuote(where, i)
 			continue
 		case '(':
@@ -494,28 +478,28 @@ func dialectBaseName(name string) string {
 	return strings.Join(keep, "")
 }
 
-func dialectCondFlavor(v *ast.IfStmt) (string, bool) {
+func dialectCondFlavor(v *ast.IfStmt) string {
 	if !touchesDialect(v.Cond) {
-		return "", false
+		return ""
 	}
 	cmp, ok := v.Cond.(*ast.BinaryExpr)
 	if !ok {
-		return "", false
+		return ""
 	}
 	f := literalFlavor(cmp.X)
 	if f == "" {
 		f = literalFlavor(cmp.Y)
 	}
 	if f == "" {
-		return "", false
+		return ""
 	}
 	switch cmp.Op {
 	case token.EQL:
-		return f, true
+		return f
 	case token.NEQ:
-		return otherFlavor(f), true
+		return otherFlavor(f)
 	}
-	return "", false
+	return ""
 }
 
 func literalFlavor(e ast.Expr) string {

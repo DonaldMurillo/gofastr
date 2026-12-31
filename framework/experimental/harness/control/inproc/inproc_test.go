@@ -57,6 +57,12 @@ func TestInprocSendInputReachesEngine(t *testing.T) {
 
 func TestInprocCloseStopsSend(t *testing.T) {
 	c := New(ids.NewClientID(), control.IdentityHuman, nil, nil)
+	if _, open := <-c.Subscribe(context.Background()); open || c.IdentityClass() != control.IdentityHuman {
+		t.Fatalf("a client with no bus: subscription open = %v, class = %v", open, c.IdentityClass())
+	}
+	if err := c.Send(context.Background(), control.CancelTurn{}); err == nil || errors.Is(err, control.ErrClientClosed) {
+		t.Fatalf("Send with no dispatcher: err = %v, want its own refusal", err)
+	}
 	_ = c.Close()
 	if !c.IsClosed() {
 		t.Fatal("expected IsClosed after Close")
@@ -78,5 +84,24 @@ func TestClosedClientRefusesSendAndEndsSubscribe(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Subscribe channel stayed open after Close")
+	}
+}
+
+func TestQueuedDeliversWhatArrivedBeforeItsSourceClosed(t *testing.T) {
+	in := make(chan control.EventEnvelope, 2)
+	in <- control.EventEnvelope{ID: 1}
+	in <- control.EventEnvelope{ID: 2}
+	close(in)
+	var got []uint64
+	for env := range queued(context.Background(), in) {
+		got = append(got, env.ID)
+	}
+	if len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("delivered %v, want [1 2]", got)
+	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, open := <-queued(ended, make(chan control.EventEnvelope)); open {
+		t.Fatal("a cancelled context left the queue open while its source was")
 	}
 }

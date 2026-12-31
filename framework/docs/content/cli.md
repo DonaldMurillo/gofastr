@@ -83,7 +83,7 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
   - Previews: `--share=lan|cloudflare`, `--share-routes` (Cloudflare), `--share-qr`, and `--json`. See [Development previews](local-network.md#development-previews).
   - While building or after a compile error, the server responds `503` with the build error rather than dropping connections.
   - On Unix, interruptible dev and desktop builds keep a process-group holder until cleanup finishes. Shutdown kills compiler/linker descendants, and cleanup cannot signal an unrelated group that reused the build process ID.
-- **`gofastr devtools [dir]`** / **`gofastr devtools --zip=<file.zip> [--version=<v>]`**: write the browser extension that adds a GoFastr tab to Chrome's DevTools, with the page's islands, signals, requests and events, and, under `gofastr dev`, the server's log and the app's pages. The default directory is `$XDG_DATA_HOME/gofastr/devtools` or `~/.local/share/gofastr/devtools`. `--zip` packs it into one file to hand out or upload to an extension store ([Browser DevTools panel](devtools.md)).
+- **`gofastr devtools [dir]`** / **`gofastr devtools --zip=<file.zip> [--version=<v>]`**: write the browser extension that adds a GoFastr tab to Chrome's DevTools, with the page's islands, signals, requests and events, and, under `gofastr dev`, the server's log and the app's pages. The Events tab records `gofastr:requestnavigate` when a hydrated control asks the host router to navigate. The default directory is `$XDG_DATA_HOME/gofastr/devtools` or `~/.local/share/gofastr/devtools`. `--zip` packs it into one file to hand out or upload to an extension store ([Browser DevTools panel](devtools.md)).
 - **`gofastr build`**: run codegen, `go vet`, accessibility checks, embed checks, contract verification, and `go build -trimpath -ldflags="-s -w"` (merged with any `-ldflags` in `GOFLAGS`, default output `bin/server`).
   - For a nested `--pkg`, the build checks the full project from the working directory, including its baseline. It uses project source and coverage to check deferrals in the selected package’s settings. With `--no-contracts`, both sets of deferrals still apply.
   - Flags: `-o`/`--output`, `--pkg`, `--ldflags` (native builds only; incompatible with `--target` and `--check`), `--no-generate`, `--no-a11y`, `--no-embed-check`, `--no-contracts`, `--allow-unverified-embeds`.
@@ -98,26 +98,37 @@ If the checker cannot start, for example after a broken `go.mod` edit, `stop` as
 
 In a trusted app directory, `gofastr verify` runs tests and checks public pages in Chrome for accessibility, SEO and Core Web Vitals. [Builds](contracts.md#deferring-work-until-production) require current browser evidence for screen apps and block unresolved deferrals even with `--no-contracts`.
 
+For a nested main package, run `gofastr verify --pkg ./cmd/server` and
+`gofastr build --pkg ./cmd/server` from the same project root. Both use
+project-wide evidence. Browser discovery follows the selected program's
+Go dependencies, so a worker can share a project with a web app without
+starting Chrome. Entering the project through a symlink preserves the same
+package identity. Pass a main package directory or import path to
+`--pkg`. Individual Go files cannot identify the whole program for a browser
+audit. Use `gofastr verify cmd/server` only when
+`cmd/server` itself is the project you want to check.
+
 With `gofastr verify --json`, a failed app test or browser run returns a
 report with `passed: false` and the failure in `analyzerErrors`. The command
 exits with status 1.
 
 - **`gofastr defer <rule> --route <path> --reason <text>`** records a specific decision in `gofastr.settings.yml`. Inspect with `gofastr verify --deferred` and remove verified fixes with `gofastr defer --clean`.
 - **`gofastr audit seo --url <origin>`** runs the [public page audit](seo.md#browser-audit) against one server.
-- **`gofastr verify [capability...]`**: check your app against the contract rules covering routing, permissions, security, data, entities, architecture, rendering, accessibility, performance, testing, AI, and meta ([contracts](contracts.md)).
+- **`gofastr verify [capability...]`**: check your app against the contract rules covering routing, permissions, security, data, entities, architecture, rendering, accessibility, performance, testing, AI, quality, and meta ([contracts](contracts.md)).
   - `--report`: print what the project uses, what it writes by hand that GoFastr already has, and which protections are off, with the reason on record for each ([report](contracts.md#ask-why)).
   - `--audit`: also run the optional GoFastr code/recipe/hygiene audit alongside `verify` (a blocking finding from the audit exits 1, a broken `code_audit:` section exits 2; `--json` attaches `"code_audit"`).
   - `--list` / `--explain <rule>`: inspect rules, rationale, and worked fixes.
   - `--fix` / `--rule <id> --fix`: apply mechanical fixes and re-verify.
   - `--changed[=<ref>]`: report only findings in touched files (for pre-commit hooks and PR checks).
   - `--strict --baseline-write`: baseline existing debt so only new findings fail.
+  - `--suppress --reason <text>`: record matched findings under `contracts.allow` in `gofastr.settings.yml` (narrow with `--rule`, `--file`, `--function`, `--match`, or `--changed`).
   - `--json` / `--sarif <file>`: machine-readable output (each JSON finding includes its full rule text).
-  - `--analyzer <name>`, `--config <file>`, `--no-vet`.
+  - `--analyzer <name>`, `--config <file>`, `--no-vet`, `--no-complexity`, `--no-dupl`, `--max-complexity <n>`, `--dupl-tokens <n>`, `--allow-commands`.
 - **`gofastr audit a11y --url <base>`**: run a live axe-core accessibility scan in light and dark mode, and report a second skip link (`--email`, `--password -` reads from `GOFASTR_AUDIT_PASSWORD` or stdin).
 - **`gofastr audit ui --url <base>`**: run the 3-tier UI/UX layout, interaction, and advisory taste auditor (horizontal overflow, feedback layout shifts, sidebar scroll-out, visual hierarchy, Taste Profiles, offline local S1 + optional BYO-LLM contact-sheet escalation). Exits 1 on a blocking defect, an unreachable page, or when it checked no page, and lists what it could not check ([UI audit](audit-ui.md#what-counts-as-a-failure)).
 - **`gofastr audit code [flags]`** / **`gofastr audit code recipes [topic] [--json]`** / **`gofastr audit code hook`**: run the 3-tier recipe-nudge and app-hygiene auditor (hand-rolled HTML/auth/middleware/UI/jobs/SSE/uploads, unverified webhooks, tenant wiring/scoping, unguarded sensitive GET routes, missing tests, seamless `--promote`/`--demote` between `audit code` and `verify`, and Pass 2 pure-Go GGUF / Local S1 triage via `--dir` / `--model`; exits 1 on a blocking finding, 0 on nudges), look up canonical GoFastr recipes (`recipes`), or run the PostToolUse edit hook (`hook`) ([UI & Code Audit](audit-ui.md)).
 - **`gofastr audit taste profile|label|train`**: inspect active Taste Profiles, record pairwise UI preferences, and fit local Bradley-Terry taste weights in pure Go ([UI audit](audit-ui.md)).
-- **`gofastr audit model status|install|verify [--code]`** manages the optional local GGUF models. The code model serves `gofastr audit code`, `verify --audit`, MCP `dev_verify` and post-edit hooks. Installation needs `--file` or `--url` because no default model is published yet. See [model selection and fallback](audit-ui.md).
+- **`gofastr audit model status|install|verify [--code]`** manages the optional local GGUF models. The code model serves `gofastr audit code`, `verify --audit`, MCP `dev_verify` and post-edit hooks. `install` downloads the pinned `audit-s1-v1` release (~219 MB for the UI, ~369 MB for code) and checks its SHA-256, or takes `--file` or `--url` for your own model. See [model selection and fallback](audit-ui.md).
 - **`gofastr audit deps`**: list the calls to global registration APIs in a source tree, and any [unmounted](unmount.md) packages.
 
 ## Generators & packages

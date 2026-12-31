@@ -3,6 +3,7 @@ package contracts
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -115,6 +117,7 @@ GOFASTR1825 rendering/owned-statement-at-rule GOFASTR1826 rendering/flex-reverse
 GOFASTR1901 permissions/unscoped-pii GOFASTR1902 permissions/unguarded-mutation GOFASTR1903 permissions/auth-not-wired GOFASTR1904 permissions/unregistered-permission
 GOFASTR2001 ai/handrolled-crud GOFASTR2002 ai/handrolled-battery GOFASTR2003 ai/raw-sql-over-repository GOFASTR2004 ai/entity-route-by-hand
 GOFASTR2005 ai/handrolled-component GOFASTR2006 ai/handrolled-script
+GOFASTR2201 quality/cognitive-complexity GOFASTR2202 quality/duplicate-code
 `
 
 // sweepRetiredRuleIDs holds deleted IDs; none may be issued again.
@@ -207,7 +210,7 @@ func TestGofastrLookalikePrefixIsALegalCustomPrefix(t *testing.T) {
 	}()
 	r := sweepValidRule("GOFASTRA123")
 	r.Slug = "data/lookalike-prefix"
-	RegisterRules(r)
+	registerRuleForTest(t, r)
 }
 
 func TestCustomPrefixSkipsTheBlockCheckGofastrKeepsIt(t *testing.T) {
@@ -219,11 +222,11 @@ func TestCustomPrefixSkipsTheBlockCheckGofastrKeepsIt(t *testing.T) {
 				t.Error("GOFASTR ID outside capability block accepted")
 			}
 		}()
-		RegisterRules(out)
+		registerRuleForTest(t, out)
 	}()
 	ok := sweepValidRule("ACME999")
 	ok.Slug = "data/x-rule-ok"
-	RegisterRules(ok)
+	registerRuleForTest(t, ok)
 }
 
 func TestAnalyzerCapabilitiesDerivedFromRules(t *testing.T) {
@@ -343,7 +346,7 @@ func TestMatchGlob(t *testing.T) {
 		{"cmd/**", "cmd/gofastr/main.go"}, {"**/testdata/**", "a/b/testdata/c/d.go"},
 		{"*.go", "main.go"}, {"**/*.go", "cmd/main.go"}, {"testdata", "a/testdata/b.go"},
 		{"cmd/", "cmd/a/b.go"}, {"core/**", "core"}, {"core/**", "core/router/x.go"},
-		{"a/*/c", "a/b/c"}, {`cmd\**`, "cmd/gofastr/main.go"},
+		{"a/*/c", "a/b/c"}, {`cmd\**`, "cmd/gofastr/main.go"}, {"ab**", "ab"},
 		{`examples\site\styles.go`, "examples/site/styles.go"},
 	}
 	unmatched := [][2]string{
@@ -617,6 +620,137 @@ func TestCoverageMinimumMustBeFinite(t *testing.T) {
 				t.Fatalf("accepted non-finite minimum %s", spelling)
 			}
 		})
+	}
+}
+
+var settingsRejections = []struct{ name, yml, wantSub string }{
+	{"exempt map", "contracts:\n  exempt:\n    a: b\n", "expected a string or a list of strings"},
+	{"exempt nested list", "contracts:\n  exempt:\n    - [a]\n", "expected a scalar value"},
+	{"strict word", "contracts:\n  strict: maybe\n", `expected true or false, got "maybe"`},
+	{"strict list", "contracts:\n  strict: [a]\n", "expected a scalar value"},
+	{"fail-on list", "contracts:\n  fail-on: [a]\n", "expected a scalar value"},
+	{"fail-on word", "contracts:\n  fail_on: banana\n", "unknown severity"},
+	{"coverage scalar", "contracts:\n  coverage: 5\n", "coverage must be a map"},
+	{"coverage minimum word", "contracts:\n  coverage:\n    minimum: abc\n", `expected a number, got "abc"`},
+	{"coverage minimum list", "contracts:\n  coverage:\n    minimum: [1]\n", "expected a scalar value"},
+	{"coverage minimum range", "contracts:\n  coverage:\n    minimum: 120\n", "is not a percentage"},
+	{"coverage profile list", "contracts:\n  coverage:\n    profile: [a]\n", "expected a scalar value"},
+	{"coverage routes word", "contracts:\n  coverage:\n    routes: maybe\n", "expected true or false"},
+	{"coverage unknown key", "contracts:\n  coverage:\n    bogus: 1\n", `unknown coverage key "bogus"`},
+	{"architecture scalar", "contracts:\n  architecture: 5\n", "architecture must be a map"},
+	{"architecture unknown key", "contracts:\n  architecture:\n    bogus: 1\n", `unknown architecture key "bogus"`},
+	{"forbid scalar", "contracts:\n  architecture:\n    forbid: 5\n", "architecture.forbid must be a list"},
+	{"forbid scalar entry", "contracts:\n  architecture:\n    forbid: [x]\n", "each forbid entry must be a map with from/to"},
+	{"forbid without from", "contracts:\n  architecture:\n    forbid:\n      - to: b\n", `missing "from"`},
+	{"forbid without to", "contracts:\n  architecture:\n    forbid:\n      - from: a\n", `missing "to"`},
+	{"layers scalar", "contracts:\n  architecture:\n    layers: 5\n", "layers must be an ordered list"},
+	{"layers scalar entry", "contracts:\n  layers: [x]\n", "each layer needs a name and packages"},
+	{"layer without name", "contracts:\n  layers:\n    - packages: [a]\n", `missing "name"`},
+	{"layer packages map", "contracts:\n  layers:\n    - name: app\n      packages:\n        a: b\n", "expected a string or a list of strings"},
+	{"capabilities scalar", "contracts:\n  capabilities: 5\n", "capabilities must be a map"},
+	{"capabilities unknown", "contracts:\n  capabilities:\n    bogus: warn\n", "bogus"},
+	{"capabilities entry list", "contracts:\n  capabilities:\n    security: [a]\n", `capability "security" must be a severity or a map`},
+	{"capability list", "contracts:\n  security: [a]\n", `capability "security" must be a severity or a map`},
+	{"capability enabled word", "contracts:\n  security:\n    enabled: maybe\n", "expected true or false"},
+	{"capability severity list", "contracts:\n  security:\n    severity: [a]\n", "expected a scalar value"},
+	{"capability severity word", "contracts:\n  security:\n    severity: banana\n", "security: unknown severity"},
+	{"capability exempt map", "contracts:\n  security:\n    exempt:\n      a: b\n", "expected a string or a list of strings"},
+	{"capability unknown key", "contracts:\n  security:\n    bogus: 1\n", `unknown key "bogus" under capability "security"`},
+	{"coverage key outside testing", "contracts:\n  security:\n    minimum: 80\n", `unknown key "minimum" under capability "security"`},
+	{"rules scalar", "contracts:\n  rules: 5\n", "rules must be a map of rule ID to severity"},
+	{"rule unknown key", "contracts:\n  rules:\n    GOFASTR1403:\n      bogus: 1\n", `unknown key "bogus" under rule GOFASTR1403`},
+	{"promote unknown rule", "code_audit:\n  promote: [NOPE9999]\n", `code_audit.promote: unknown rule "NOPE9999"`},
+	{"demote unknown rule", "code_audit:\n  demote: [NOPE9999]\n", `code_audit.demote: unknown rule "NOPE9999"`},
+	{"promote map", "code_audit:\n  promote:\n    a: b\n", "expected a string or a list of strings"},
+}
+
+func TestConfigRejectsMalformedValues(t *testing.T) {
+	for _, tc := range settingsRejections {
+		t.Run(tc.name, func(t *testing.T) { mustRejectSettings(t, tc.yml, tc.wantSub) })
+	}
+}
+
+func TestConfigExplicitPathMustExist(t *testing.T) {
+	_, err := LoadConfig(t.TempDir(), filepath.Join(t.TempDir(), "absent.yml"))
+	if err == nil || !strings.Contains(err.Error(), "read contracts config") {
+		t.Fatalf("LoadConfig(missing explicit path) err = %v", err)
+	}
+}
+
+func TestConfigScalarSpellingsParse(t *testing.T) {
+	cfg := mustLoadSettings(t, `contracts:
+  exclude: vendor/**
+  strict: "yes"
+  coverage:
+    min: "85%"
+    profile: 7
+    routes: "no"
+    permissions: "0"
+    entities: false
+  rules:
+    GOFASTR1403: false
+    GOFASTR1902: true
+  architecture:
+    forbid:
+      - from: ui/**
+        to: data/**
+        reason: go through the service layer
+`)
+	if len(cfg.Exempt) != 1 || cfg.Exempt[0] != "vendor/**" || cfg.FailOn != SeverityWarn {
+		t.Errorf("exempt=%v failOn=%v", cfg.Exempt, cfg.FailOn)
+	}
+	want := CoverageConfig{Minimum: 85, MinimumSet: true, Profile: "7"}
+	if cfg.Coverage != want {
+		t.Errorf("coverage = %+v, want %+v", cfg.Coverage, want)
+	}
+	if cfg.SeverityFor(mustRule(t, RuleHTMLConcat)) != SeverityOff || cfg.SeverityFor(mustRule(t, RuleUnguardedMutation)) != SeverityError {
+		t.Errorf("boolean rule severities not applied: %v", cfg.Relaxations())
+	}
+	wantForbid := ForbidRule{From: "ui/**", To: "data/**", Reason: "go through the service layer"}
+	if len(cfg.Architecture.Forbid) != 1 || cfg.Architecture.Forbid[0] != wantForbid || !cfg.Architecture.Configured() {
+		t.Errorf("forbid = %+v", cfg.Architecture.Forbid)
+	}
+}
+
+func TestConfigCoverageAliasesAndTopLevelLayers(t *testing.T) {
+	cfg := mustLoadSettings(t, "contracts:\n  strict: \"off\"\n  fail_on: info\n  testing:\n    line-minimum: 72.5\n    routes: false\n  layers:\n    - name: app\n      packages: app/**\n    - name: core\n      packages: [core/**, \" \"]\n")
+	if cfg.FailOn != SeverityInfo || cfg.Coverage.Minimum != 72.5 || !cfg.Coverage.MinimumSet || cfg.Coverage.Routes || !cfg.Coverage.Entities {
+		t.Errorf("failOn=%v coverage=%+v", cfg.FailOn, cfg.Coverage)
+	}
+	layers := cfg.Architecture.Layers
+	if len(layers) != 2 || layers[0].Name != "app" || len(layers[0].Packages) != 1 || layers[0].Packages[0] != "app/**" || len(layers[1].Packages) != 1 {
+		t.Errorf("layers = %+v", layers)
+	}
+	if empty := mustLoadSettings(t, "contracts:\n  exempt: \"\"\n  coverage:\n    profile: 1.5\n"); len(empty.Exempt) != 0 || empty.Coverage.Profile != "1.5" {
+		t.Errorf("exempt=%v profile=%q", empty.Exempt, empty.Coverage.Profile)
+	}
+	if got := mustLoadSettings(t, "contracts:\n  coverage:\n    profile: true\n").Coverage.Profile; got != "true" {
+		t.Errorf("boolean profile = %q", got)
+	}
+	if got := mustLoadSettings(t, "contracts:\n  coverage:\n    profile: ~\n").Coverage.Profile; got != "" {
+		t.Errorf("null profile = %q", got)
+	}
+}
+
+func TestCodeAuditLanesMoveRuleSeverity(t *testing.T) {
+	cfg := mustLoadSettings(t, "code_audit:\n  promote: [GOFASTR1902]\n  demote: GOFASTR1403\n")
+	if cfg.Path == "" || cfg.SeverityFor(mustRule(t, RuleUnguardedMutation)) != SeverityError || cfg.SeverityFor(mustRule(t, RuleHTMLConcat)) != SeverityInfo {
+		t.Errorf("path=%q relaxations=%v", cfg.Path, cfg.Relaxations())
+	}
+	if scalar := mustLoadSettings(t, "code_audit: nothing\n"); len(scalar.Relaxations()) != 0 {
+		t.Errorf("a scalar code_audit section changed severities: %v", scalar.Relaxations())
+	}
+}
+
+func TestNilConfigAndEmptyPathAreNeverExempt(t *testing.T) {
+	rule := mustRule(t, RuleHTMLConcat)
+	var none *Config
+	if none.SeverityFor(rule) != rule.Severity || none.ExemptFor(rule, "a.go") || none.ExemptPath("a.go") || none.Relaxations() != nil {
+		t.Error("nil config relaxed a rule")
+	}
+	cfg := mustLoadSettings(t, "contracts:\n  exempt: [\"**\"]\n")
+	if cfg.ExemptFor(rule, "") || !cfg.ExemptFor(rule, "a.go") {
+		t.Error("ExemptFor: a fileless finding must stay, a matching path must be exempt")
 	}
 }
 
@@ -1251,7 +1385,11 @@ func TestSweepReportFooterListsEveryConfiguredChange(t *testing.T) {
 
 func TestReportSurfacesUnparsedCount(t *testing.T) {
 	r := &Report{FailOn: SeverityWarn, Unparsed: 2}
-	assertContainsAll(t, FormatText(r, TextOptions{}), "could not be read or parsed")
+	text := FormatText(r, TextOptions{})
+	assertContainsAll(t, text, "could not be read or parsed")
+	if strings.Contains(text, "Contracts verified") {
+		t.Errorf("a report with unparsed files reads as verified:\n%s", text)
+	}
 	blob, err := FormatJSON(r)
 	if err != nil {
 		t.Fatal(err)
@@ -1307,6 +1445,100 @@ func TestFormatExplainCoversTheWholeRule(t *testing.T) {
 		t.Error("ANSI escapes with color off")
 	}
 	assertContainsAll(t, out, rule.ID, rule.Title, "What", "Why", "Fix", "Example", "Docs", "Suppress once", "Relax project-wide", rule.Doc)
+}
+
+func TestFormatTextRendersTimingsExamplesAndColor(t *testing.T) {
+	rule := mustRule(t, RuleIgnoredExec)
+	rule.Examples = []Example{{Caption: "Check the result", Bad: "db.Exec(q)\nreturn nil", Good: "_, err := db.Exec(q)"}}
+	find := Diagnostic{
+		RuleID: rule.ID, Slug: rule.Slug, Capability: rule.Capability, Severity: SeverityInfo, Rule: &rule,
+		File: "a.go", Line: 3, Message: "discarded", Snippet: strings.Repeat("x", 200),
+		Suggestion: "check the error", Fix: &SuggestedFix{Description: "wrap the call"},
+	}
+	r := &Report{
+		FailOn: SeverityError, Diagnostics: []Diagnostic{find}, Duration: 2500 * time.Microsecond,
+		Timings: []AnalyzerTiming{{Name: "one", Millis: 1.5, Diagnostics: 1}, {Name: "two", Millis: 0.25, Diagnostics: 2}},
+	}
+	r.summarize()
+	out := FormatText(r, TextOptions{Verbose: true, Timings: true, Color: true})
+	assertContainsAll(t, out, "\033[2m· info \033[0m", "\033[1m"+rule.ID+"\033[0m",
+		strings.Repeat("x", 109)+"…", "check the error", "\033[32mautofix:\033[0m wrap the call",
+		"example:\033[0m Check the result", "\033[31m✗\033[0m db.Exec(q)\n", "\033[31m✗\033[0m return nil\n", "\033[32m✓\033[0m _, err := db.Exec(q)\n",
+		"1 info", "Analyzer timings", "1.5ms  1 finding\n", "0.2ms  2 findings\n", "2.5ms\n")
+	if strings.Contains(out, strings.Repeat("x", 110)) {
+		t.Error("a 200-byte snippet was not truncated")
+	}
+
+	assertContainsAll(t, FormatExplain(rule, false), "Example: Check the result\n  ✗ db.Exec(q)\n  ✗ return nil\n  ✓ _, err := db.Exec(q)\n")
+
+	clean := FormatText(&Report{Timings: r.Timings, Duration: r.Duration}, TextOptions{Timings: true})
+	assertContainsAll(t, clean, "no findings", "Analyzer timings", "one")
+	if quiet := FormatText(&Report{}, TextOptions{Timings: true}); strings.Contains(quiet, "Analyzer timings") {
+		t.Errorf("a run with no timings printed a timings table:\n%s", quiet)
+	}
+}
+
+func TestFormatTextCountsEachSeverityAndFallsBackWithoutARule(t *testing.T) {
+	r := &Report{Diagnostics: []Diagnostic{
+		{RuleID: "ACME101", Capability: CapSecurity, Severity: SeverityError, Message: "one"},
+		{RuleID: "ACME101", Capability: CapSecurity, Severity: SeverityError, Message: "two"},
+		{RuleID: "ACME102", Capability: CapSecurity, Severity: SeverityWarn, Message: "three"},
+	}}
+	r.summarize()
+	out := FormatText(r, TextOptions{})
+	assertContainsAll(t, out, "✗ error ACME101  ACME101", "⚠ warn  ACME102  ACME102", "2 errors, 1 warning\n")
+	if strings.Contains(out, "why:") || strings.Contains(out, "docs:") {
+		t.Errorf("a finding without a catalog rule printed rule prose:\n%s", out)
+	}
+	if got := r.Summary[0].Total(); got != 3 {
+		t.Errorf("Summary[0].Total() = %d, want 3", got)
+	}
+	if wrap("  ", 10, "") != "" || wrap("aaa bbb ccc", 7, "> ") != "aaa bbb\n> ccc" {
+		t.Errorf("wrap = %q", wrap("aaa bbb ccc", 7, "> "))
+	}
+}
+
+func TestFormatSARIFJoinsSuggestionAndDropsAnInvertedRegionEnd(t *testing.T) {
+	rule := mustRule(t, RuleSQLStringConcat)
+	data, err := FormatSARIF(&Report{Root: "proj", Diagnostics: []Diagnostic{{
+		RuleID: rule.ID, Rule: &rule, Severity: SeverityInfo, File: "a.go", Line: 9, EndLine: 4, Message: "concatenated", Suggestion: "bind it",
+	}}}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContainsAll(t, string(data), `"text": "concatenated: bind it"`, `"level": "note"`, `"startLine": 9`, `"uri": "file:///proj/"`)
+	if strings.Contains(string(data), "endLine") {
+		t.Errorf("an end line before the start line was emitted:\n%s", data)
+	}
+	empty, err := FormatSARIF(&Report{}, "test")
+	if err != nil || !strings.Contains(string(empty), `"rules": []`) || !strings.Contains(string(empty), `"results": []`) {
+		t.Errorf("empty report SARIF = %s, %v", empty, err)
+	}
+}
+
+func TestDiagnosticsSortBreaksTiesByLineRuleThenMessage(t *testing.T) {
+	at := func(line int, rule, msg string) Diagnostic {
+		return Diagnostic{Severity: SeverityWarn, Capability: CapRouting, File: "a.go", Line: line, RuleID: rule, Message: msg}
+	}
+	ds := []Diagnostic{at(2, "B", "x"), at(1, "B", "z"), at(1, "B", "y"), at(1, "A", "z")}
+	sortDiagnostics(ds)
+	var got []string
+	for _, d := range ds {
+		got = append(got, fmt.Sprintf("%d%s%s", d.Line, d.RuleID, d.Message))
+	}
+	if strings.Join(got, " ") != "1Az 1By 1Bz 2Bx" {
+		t.Errorf("order = %v", got)
+	}
+	if Capability("").Title() != "" || CapData.Title() != "Data" {
+		t.Errorf("titles = %q, %q", Capability("").Title(), CapData.Title())
+	}
+}
+
+func TestReportApplyNeedsAnExistingRoot(t *testing.T) {
+	r := editReport(filepath.Join(t.TempDir(), "gone"), RuleHTMLConcat, "a.go", TextEdit{Start: 0, End: 0, New: "x"})
+	if applied, err := r.Apply(); err == nil || !strings.Contains(err.Error(), "apply fixes: open root") || len(applied) != 0 {
+		t.Errorf("Apply on a missing root = %v, %v", applied, err)
+	}
 }
 
 // Baseline ratchet.
@@ -1398,6 +1630,46 @@ func TestBaselineRejectsAFutureSchema(t *testing.T) {
 	path := writeTemp(t, t.TempDir(), "b.json", `{"schema":99,"counts":{}}`)
 	if _, err := ReadBaseline(path); err == nil {
 		t.Fatal("future schema accepted")
+	}
+}
+
+func TestBaselineDiskEdges(t *testing.T) {
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "a", "b", "baseline.json")
+	if err := WriteBaseline(nested, &Baseline{Schema: BaselineSchemaVersion}); err != nil {
+		t.Fatalf("WriteBaseline into a missing directory: %v", err)
+	}
+	if b, err := ReadBaseline(nested); err != nil || b.Counts == nil || b.Total() != 0 {
+		t.Errorf("ReadBaseline(no counts) = %+v, %v", b, err)
+	}
+	blocker := writeTemp(t, dir, "file", "x")
+	if err := WriteBaseline(filepath.Join(blocker, "sub", "b.json"), &Baseline{}); err == nil || !strings.Contains(err.Error(), "create ") {
+		t.Errorf("WriteBaseline under a regular file = %v", err)
+	}
+	if _, err := ReadBaseline(writeTemp(t, dir, "bad.json", "{not json")); err == nil || !strings.Contains(err.Error(), "parse baseline") {
+		t.Errorf("ReadBaseline(malformed) = %v", err)
+	}
+	if _, err := ReadBaseline(filepath.Join(blocker, "b.json")); err == nil || !strings.Contains(err.Error(), "read baseline") {
+		t.Errorf("ReadBaseline(under a regular file) = %v", err)
+	}
+	var none *Baseline
+	if none.Total() != 0 {
+		t.Error("nil baseline has a total")
+	}
+}
+
+func TestBaselineFixedEntriesSortByFileThenRule(t *testing.T) {
+	base := &Baseline{Schema: BaselineSchemaVersion, Counts: map[string]map[string]int{
+		RuleUnguardedMutation: {"b.go": 1, "a.go": 2}, RuleHTMLConcat: {"a.go": 1},
+	}}
+	res := (&Report{FailOn: SeverityWarn}).ApplyBaseline(base)
+	var got []string
+	for _, f := range res.Fixed {
+		got = append(got, fmt.Sprintf("%s|%s|%d>%d", f.File, f.RuleID, f.Baseline, f.Current))
+	}
+	want := []string{"a.go|" + RuleHTMLConcat + "|1>0", "a.go|" + RuleUnguardedMutation + "|2>0", "b.go|" + RuleUnguardedMutation + "|1>0"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("fixed = %v, want %v", got, want)
 	}
 }
 
@@ -1547,6 +1819,131 @@ func TestRunRefusesWhenNoAnalyzersAreRegistered(t *testing.T) {
 	}
 }
 
+func panicText(f func()) (msg string) {
+	defer func() { msg = fmt.Sprint(recover()) }()
+	f()
+	return ""
+}
+
+func TestSeverityTextFormsRoundTrip(t *testing.T) {
+	for sev, level := range map[Severity]string{SeverityError: "error", SeverityWarn: "warning", SeverityInfo: "note", SeverityOff: "note"} {
+		text, _ := sev.MarshalText()
+		var back Severity
+		if err := back.UnmarshalText(text); err != nil || back != sev || sev.sarifLevel() != level {
+			t.Errorf("%v: text=%q back=%v err=%v sarif=%q", sev, text, back, err, sev.sarifLevel())
+		}
+	}
+	kept := SeverityWarn
+	if err := kept.UnmarshalText([]byte("loud")); err == nil || kept != SeverityWarn {
+		t.Errorf("UnmarshalText(loud) = %v, left %v", err, kept)
+	}
+	if got := Severity(42).String(); got != "severity(42)" {
+		t.Errorf("unknown severity renders as %q", got)
+	}
+}
+
+func TestValidateRuleNamesTheBrokenIdentityField(t *testing.T) {
+	mutations := map[string]func(*Rule){
+		"must be an uppercase prefix":  func(r *Rule) { r.ID = "sweep1" },
+		"must be kebab-case":           func(r *Rule) { r.Slug = "Data/Sweep" },
+		`unknown capability "nowhere"`: func(r *Rule) { r.Capability = "nowhere" },
+		"does not match capability":    func(r *Rule) { r.Slug = "routing/sweep" },
+	}
+	for want, mutate := range mutations {
+		r := sweepValidRule("SWEEPA103")
+		mutate(&r)
+		if err := validateRule(r); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("validateRule err = %v, want %q", err, want)
+		}
+	}
+	if docless := (Rule{}); docless.DocURL() != "" || docless.DocCommand() != "" {
+		t.Errorf("a rule without a doc topic advertises %q / %q", docless.DocURL(), docless.DocCommand())
+	}
+}
+
+func TestRegisterRulesRefusesDuplicatesAndInvalidRules(t *testing.T) {
+	existing := mustRule(t, RuleHTMLConcat)
+	reused := sweepValidRule("SWEEPA104")
+	reused.Slug, reused.Capability = existing.Slug, existing.Capability
+	cases := map[string]Rule{
+		"duplicate rule ID " + existing.ID: existing,
+		"duplicate rule slug":              reused,
+		"contracts: rule ID":               {ID: "bad"},
+	}
+	for want, rule := range cases {
+		if msg := panicText(func() { RegisterRules(rule) }); !strings.Contains(msg, want) {
+			t.Errorf("RegisterRules panic = %q, want %q", msg, want)
+		}
+	}
+	if _, ok := LookupRule("SWEEPA104"); ok {
+		t.Error("a refused rule reached the catalog")
+	}
+}
+
+func TestRegisterRefusesIncompleteAndDuplicateAnalyzers(t *testing.T) {
+	registerTripAnalyzer()
+	run := func(*Pass) ([]Diagnostic, error) { return nil, nil }
+	cases := map[string]*Analyzer{
+		"analyzer needs a name":        nil,
+		"sweep-norun has no Run":       {Name: "sweep-norun", Rules: []string{RuleHTMLConcat}},
+		"sweep-norules declares no":    {Name: "sweep-norules", Run: run},
+		"duplicate analyzer test-trip": {Name: "test-trip", Rules: []string{RuleHTMLConcat}, Run: run},
+	}
+	before := len(Analyzers())
+	for want, a := range cases {
+		if msg := panicText(func() { Register(a) }); !strings.Contains(msg, want) {
+			t.Errorf("Register panic = %q, want %q", msg, want)
+		}
+	}
+	if len(Analyzers()) != before {
+		t.Errorf("a refused analyzer was registered: %d -> %d", before, len(Analyzers()))
+	}
+}
+
+func TestHasAnalyzerRuleMatching(t *testing.T) {
+	registerTripAnalyzer()
+	if !HasAnalyzerRuleMatching(func(id string) bool { return id == RuleHTMLConcat }) {
+		t.Error("a declared rule was not found")
+	}
+	if HasAnalyzerRuleMatching(func(string) bool { return false }) {
+		t.Error("a predicate that matches nothing reported a match")
+	}
+}
+
+func TestRunRefusesUnusablePassesAndUnknownAnalyzers(t *testing.T) {
+	registerTripAnalyzer()
+	if _, err := Run(nil, RunOptions{}); err == nil || !strings.Contains(err.Error(), "nil pass") {
+		t.Errorf("Run(nil) err = %v", err)
+	}
+	if _, err := Run(mustPass(t, t.TempDir(), nil), RunOptions{}); err == nil || !strings.Contains(err.Error(), "no analysable source files") {
+		t.Errorf("Run(empty tree) err = %v", err)
+	}
+	dir := t.TempDir()
+	writeTemp(t, dir, "a.go", "package a\n")
+	if _, err := Run(mustPass(t, dir, nil), RunOptions{Analyzers: []string{"sweep-absent"}}); err == nil || !strings.Contains(err.Error(), `unknown analyzer "sweep-absent"`) {
+		t.Errorf("Run(unknown analyzer) err = %v", err)
+	}
+}
+
+func TestRunReportsAnalyzerErrorsAndUnknownSuppressedRules(t *testing.T) {
+	registerTempAnalyzer(t, &Analyzer{
+		Name: "sweep-failing", Rules: []string{RuleHTMLConcat},
+		Run: func(*Pass) ([]Diagnostic, error) { return nil, fmt.Errorf("index unavailable") },
+	})
+	dir := t.TempDir()
+	writeTemp(t, dir, "a.go", "package a\n\n//gofastr:allow() no rule named\nfunc f() {}\n")
+	report, err := Run(mustPass(t, dir, nil), RunOptions{Analyzers: []string{"sweep-failing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Errors) != 1 || report.Errors[0] != "sweep-failing: index unavailable" || report.Passed() {
+		t.Errorf("errors = %v passed = %v", report.Errors, report.Passed())
+	}
+	if len(report.Diagnostics) != 1 || report.Diagnostics[0].RuleID != RuleSuppressionMalformed || !strings.Contains(report.Diagnostics[0].Message, "`//gofastr:allow()` names no rule") {
+		t.Errorf("diagnostics = %+v", report.Diagnostics)
+	}
+}
+
 func assertSuppressedLines(t *testing.T, sup *suppressionSet, file string, rule Rule, cases map[int]bool) {
 	t.Helper()
 	for line, want := range cases {
@@ -1576,6 +1973,13 @@ func TestSweepConfigStandaloneDirectiveCoversItsLineAndTheNextCode(t *testing.T)
 	})
 	assertSuppressedLines(t, sup, "a.go", mustRule(t, RuleHTMLConcat), map[int]bool{3: true, 5: true, 6: false})
 	assertSuppressedLines(t, sup, "a.go", mustRule(t, RuleUntestedRoute), map[int]bool{5: true})
+}
+
+func TestStandaloneDirectiveCoversAMultiLineStringLiteral(t *testing.T) {
+	_, sup := probePass(t, map[string]string{
+		"a.go": "package a\n\n//gofastr:allow(GOFASTR1403) reviewed template\nvar page = `<div>\n` + trip() + `\n</div>`\n\nvar other = trip()\n",
+	})
+	assertSuppressedLines(t, sup, "a.go", mustRule(t, RuleHTMLConcat), map[int]bool{4: true, 5: true, 6: false, 8: false})
 }
 
 func TestTrailingCSSSuppressionCoversItsOwnLine(t *testing.T) {
@@ -2014,6 +2418,16 @@ func TestStaleSuppressionIsWaivableLikeAnyFinding(t *testing.T) {
 	}
 }
 
+func TestStaleSuppressionRuleCanBeTurnedOff(t *testing.T) {
+	off := tripRunFiles(t, map[string]string{
+		"a.go":                 "package a\n\n//gofastr:allow(GOFASTR1403) no longer trips\nfunc f() {}\n",
+		"gofastr.settings.yml": "contracts:\n  rules:\n    GOFASTR0002: off\n",
+	}, nil)
+	if countStaleFindings(off) != 0 || len(off.Diagnostics) != 0 {
+		t.Errorf("stale rule off still reported: %+v", off.Diagnostics)
+	}
+}
+
 func TestReportWaiversCarryTheReason(t *testing.T) {
 	registerTempAnalyzer(t, &Analyzer{
 		Name: "waiver-claim", Rules: []string{RulePublicEntity},
@@ -2250,6 +2664,17 @@ func relPaths(fs []SourceFile) []string {
 	return out
 }
 
+func registerRuleForTest(t *testing.T, r Rule) {
+	t.Helper()
+	RegisterRules(r)
+	t.Cleanup(func() {
+		ruleMu.Lock()
+		defer ruleMu.Unlock()
+		delete(rulesByID, r.ID)
+		delete(rulesBySlug, r.Slug)
+	})
+}
+
 func sweepValidRule(id string) Rule {
 	return Rule{
 		ID: id, Slug: "data/sweep-" + strings.ToLower(id), Title: "t", Capability: CapData,
@@ -2258,8 +2683,26 @@ func sweepValidRule(id string) Rule {
 	}
 }
 
+func TestSEOPageDeferralMatchesBrowserPath(t *testing.T) {
+	dir := t.TempDir()
+	writeTemp(t, dir, "gofastr.settings.yml", `contracts:
+  defer:
+    - rule: seo/missing-description
+      route: /café
+      reason: Later
+    - rule: GOFASTR2101
+      route: /café/a%2Fb
+      reason: Later
+`)
+	cfg, err := LoadConfig(dir, "")
+	if err != nil || cfg.Deferrals[0].Target != "/caf%C3%A9" || cfg.Deferrals[1].Target != "/caf%C3%A9/a%2Fb" {
+		t.Fatalf("page targets: %+v %v", cfg, err)
+	}
+}
+
 func TestDeferralSettingsRejectUnsafeEntries(t *testing.T) {
 	for _, body := range []string{
+		"  defer:\n    - rule: GOFASTR2101\n      route: /café\n      reason: later\n    - rule: GOFASTR2101\n      route: /caf%C3%A9\n      reason: duplicate",
 		"  defer: true",
 		"  defer:\n    - rule: GOFASTR1902\n      route: POST /orders\n      reason: later",
 		"  defer:\n    - rule: GOFASTR1101\n      route: GET /*\n      reason: later",
@@ -2332,4 +2775,642 @@ func TestDeferralsSurviveWaiversAndIncompleteAnalysis(t *testing.T) {
 	if broken.Passed() || broken.Deferred[2].Status != "unverified" {
 		t.Fatal("unknown axe manifest version counted as proof")
 	}
+	checkDeferralOrder(t, p)
+}
+
+func checkDeferralOrder(t *testing.T, p *Pass) {
+	t.Helper()
+	covered := Deferral{RuleID: RuleRouteNotExercised, Selector: "route", Target: "GET /orders", Reason: "later"}
+	invalid := Deferral{RuleID: RuleRouteNotExercised, Selector: "route", Reason: "later"}
+	for i, order := range [][]Deferral{{invalid, covered}, {covered, invalid}} {
+		p.Config.Deferrals = order
+		mixed := &Report{}
+		mixed.evaluateDeferrals(p, func(Rule) bool { return true }, nil, false)
+		if len(mixed.Errors) != 1 || len(mixed.Deferred) != 1 || mixed.Deferred[0].Status != "unverified" {
+			t.Fatalf("invalid entry at index %d: errors %v, deferred %+v", i, mixed.Errors, mixed.Deferred)
+		}
+	}
+}
+
+func TestDeferralsReadTheAxeManifestAndRefuseAWrongSelector(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", dir)
+	writeTemp(t, dir, "gofastr.settings.yml", "contracts:\n  defer:\n"+
+		"    - rule: accessibility/missing-axe-coverage\n      route: /orders\n      reason: Need browser\n")
+	cfg, err := LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := mustPass(t, dir, cfg)
+	for manifest, want := range map[string]string{
+		`{"version":2,"pages":{"/orders":["light"]}}`: "resolved",
+		`{"version":2,"pages":{"/other":["light"]}}`:  "open",
+	} {
+		writeTemp(t, dir, axecov.FileName, manifest)
+		scanned := &Report{}
+		scanned.evaluateDeferrals(p, func(Rule) bool { return true }, nil, true)
+		if got := scanned.Deferred[0].Status; got != want {
+			t.Errorf("axe deferral with manifest %s is %q, want %q", manifest, got, want)
+		}
+	}
+	fresh := mustPass(t, dir, cfg)
+	fresh.RecordCovered(RuleRouteNotExercised, "GET /orders")
+	if fresh.covered != nil {
+		t.Error("a pass outside a run recorded coverage evidence")
+	}
+	fresh.Config.Deferrals = []Deferral{{RuleID: RuleHookNotFired, Selector: "route", Target: "orders beforeCreate", Reason: "later"}}
+	handBuilt := &Report{}
+	handBuilt.evaluateDeferrals(fresh, func(Rule) bool { return true }, nil, true)
+	if len(handBuilt.Deferred) != 0 || len(handBuilt.Errors) != 1 || !strings.Contains(handBuilt.Errors[0], "invalid deferral") {
+		t.Errorf("a deferral with the wrong selector gave %+v, errors %v", handBuilt.Deferred, handBuilt.Errors)
+	}
+}
+
+func TestRunMovesADeferredFindingOutOfTheReportAndItsBaselineSlot(t *testing.T) {
+	dir := t.TempDir()
+	writeTemp(t, dir, "gofastr.settings.yml", "contracts:\n  strict: true\n  defer:\n"+
+		"    - rule: "+RuleUntestedRoute+"\n      route: GET /orders\n      reason: Need route tests\n"+
+		"    - rule: "+RuleEntityNotExercised+"\n      entity: orders\n      reason: Need entity tests\n")
+	writeTemp(t, dir, "orders.go", "package a\n\nfunc list() {}\nfunc create() {}\nfunc entity() {} //gofastr:allow("+RuleEntityNotExercised+") covered by hand\n")
+	route := func(line int, method string) Diagnostic {
+		return Diagnostic{RuleID: RuleUntestedRoute, File: "orders.go", Line: line, Message: "untested",
+			Evidence: map[string]string{"method": method, "pattern": "/orders"}}
+	}
+	registerTempAnalyzer(t, &Analyzer{
+		Name: "test-defer", Doc: "emits two route findings and one entity finding",
+		Rules: []string{RuleUntestedRoute, RuleEntityNotExercised},
+		Run: func(*Pass) ([]Diagnostic, error) {
+			return []Diagnostic{route(3, "GET"), route(4, "POST"), {
+				RuleID: RuleEntityNotExercised, File: "orders.go", Line: 5, Message: "not exercised",
+				Suggestion: "Create an order in a test.", Evidence: map[string]string{"entity": "orders"},
+			}}, nil
+		},
+	})
+	cfg, err := LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() *Report {
+		t.Helper()
+		report, err := Run(mustPass(t, dir, cfg), RunOptions{Analyzers: []string{"test-defer"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	report := run()
+	if len(report.Diagnostics) != 1 || report.Diagnostics[0].Line != 4 {
+		t.Fatalf("diagnostics = %+v, want only the POST route that nobody deferred", report.Diagnostics)
+	}
+	if len(report.Deferred) != 2 || report.PendingDeferrals() != 2 {
+		t.Fatalf("deferred = %+v, want both entries open", report.Deferred)
+	}
+	if got := report.Deferred[0]; got.Status != "open" || got.Location != "orders.go:3" || got.Fix != mustRule(t, RuleUntestedRoute).Fix {
+		t.Errorf("deferred route = %+v, want it open at orders.go:3 with the rule's fix", got)
+	}
+	if got := report.Deferred[1]; got.Status != "open" || got.Location != "orders.go:5" || got.Fix != "Create an order in a test." {
+		t.Errorf("waived and deferred entity = %+v, want it open at orders.go:5 with the finding's own fix", got)
+	}
+	assertDeferredRouteBaseline(t, report, run)
+	if got := (&Report{}).FormatDeferred(); !strings.Contains(got, "No deferred requirements") {
+		t.Errorf("empty checklist = %q", got)
+	}
+}
+
+func assertDeferredRouteBaseline(t *testing.T, report *Report, run func() *Report) {
+	t.Helper()
+	want := []BaselineDeferral{{RuleUntestedRoute, "orders.go", "GET /orders"}}
+	baseline := NewBaseline(report, time.Unix(0, 0), "")
+	if !slices.Equal(baseline.Deferred, want) || baseline.Counts[RuleUntestedRoute]["orders.go"] != 1 {
+		t.Fatalf("baseline = %+v, want one accepted route and the deferred one beside it", baseline)
+	}
+	if res := run().ApplyBaseline(baseline); res.Accepted != 1 || len(res.Fixed) != 0 {
+		t.Errorf("same deferrals as the baseline: %+v, want the POST route accepted and nothing fixed", res)
+	}
+	baseline.Counts[RuleUntestedRoute]["orders.go"], baseline.Deferred = 2, nil
+	freed := []BaselineDelta{{RuleID: RuleUntestedRoute, File: "orders.go", Baseline: 2, Current: 1}}
+	if res := run().ApplyBaseline(baseline); res.Accepted != 1 || !slices.Equal(res.Fixed, freed) {
+		t.Errorf("deferred after the baseline: %+v, want its slot claimed and reported as %+v", res, freed)
+	}
+}
+
+func TestSEOSourceFollowsTheAppSourceAndItsPublicFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeTemp(t, dir, "main.go", "package main\n")
+	writeTemp(t, dir, "main_test.go", "package main\n")
+	writeTemp(t, dir, "public/index.html", "<title>a</title>")
+	writeTemp(t, dir, "public/robots.txt", "User-agent: *\n")
+	link := filepath.Join(dir, "public", "moved.html")
+	if err := os.Symlink("gone.html", link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	source := func() string { return mustPass(t, dir, DefaultConfig()).SEOSource() }
+	last := source()
+	if len(last) != 64 || last != source() {
+		t.Fatalf("fingerprint %q is not a stable SHA-256", last)
+	}
+	writeTemp(t, dir, "main_test.go", "package main\n\nvar t int\n")
+	if got := source(); got != last {
+		t.Error("a test file changed the fingerprint")
+	}
+	for name, change := range map[string]func(){
+		"a source file":         func() { writeTemp(t, dir, "main.go", "package main\n\nvar v int\n") },
+		"a page":                func() { writeTemp(t, dir, "public/index.html", "<title>b</title>") },
+		"robots.txt":            func() { writeTemp(t, dir, "public/robots.txt", "User-agent: *\nDisallow: /\n") },
+		"where a link points":   func() { retarget(t, link, "elsewhere.html") },
+		"a sitemap that is new": func() { writeTemp(t, dir, "public/sitemap.xml", "<urlset/>") },
+	} {
+		change()
+		got := source()
+		if got == last || len(got) != 64 {
+			t.Errorf("changing %s left the fingerprint at %q", name, got)
+		}
+		last = got
+	}
+	p := mustPass(t, dir, DefaultConfig())
+	if err := os.Remove(filepath.Join(dir, "public", "index.html")); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.SEOSource(); got != "" {
+		t.Errorf("a page deleted after discovery still gave the fingerprint %q", got)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.SEOSource(); got != "" {
+		t.Errorf("a deleted root still gave the fingerprint %q", got)
+	}
+}
+
+func retarget(t *testing.T, link, dest string) {
+	t.Helper()
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dest, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertQualityRelaxations(t *testing.T, tuned *Config) {
+	t.Helper()
+	if tuned.Complexity.Max != 25 || tuned.Complexity.IncludeTests {
+		t.Fatalf("complexity config = %+v", tuned.Complexity)
+	}
+	if tuned.Duplication.Tokens != 120 || tuned.Duplication.IncludeTests {
+		t.Fatalf("duplication config = %+v", tuned.Duplication)
+	}
+	cRule, _ := LookupRule(RuleCognitiveComplexity)
+	dRule, _ := LookupRule(RuleDuplicateCode)
+	if tuned.SeverityFor(cRule) != SeverityWarn || !tuned.ExemptFor(cRule, "legacy/a.go") || !tuned.ExemptFor(dRule, "fixtures/b.go") {
+		t.Fatalf("unexpected severity/exempt: sev=%v cEx=%v dEx=%v", tuned.SeverityFor(cRule), tuned.ExemptFor(cRule, "legacy/a.go"), tuned.ExemptFor(dRule, "fixtures/b.go"))
+	}
+	rels := strings.Join(tuned.Relaxations(), "\n")
+	for _, want := range []string{"complexity max → 25", "complexity include_tests → false", "duplication tokens → 120", "duplication include_tests → false"} {
+		if !strings.Contains(rels, want) {
+			t.Errorf("Relaxations() missing %q:\n%s", want, rels)
+		}
+	}
+}
+
+func TestQualityConfigTuningAndDisabling(t *testing.T) {
+	def := DefaultConfig()
+	if def.Complexity.Max != DefaultMaxComplexity || !def.Complexity.IncludeTests ||
+		def.Duplication.Tokens != DefaultDuplicationTokens || !def.Duplication.IncludeTests || len(def.Relaxations()) != 0 {
+		t.Fatalf("unexpected quality defaults: %+v %+v %v", def.Complexity, def.Duplication, def.Relaxations())
+	}
+	tuned := mustLoadSettings(t, `contracts:
+  complexity:
+    max: 25
+    include_tests: false
+    severity: warn
+    exempt: ["legacy/**"]
+  dupl:
+    threshold: 120
+    include-tests: false
+    exempt: ["fixtures/**"]
+`)
+	assertQualityRelaxations(t, tuned)
+
+	cRule, _ := LookupRule(RuleCognitiveComplexity)
+	dRule, _ := LookupRule(RuleDuplicateCode)
+	for name, yml := range map[string]string{
+		"max 0":           "contracts:\n  complexity:\n    max: 0\n  duplication:\n    tokens: 0\n",
+		"enabled false":   "contracts:\n  complexity:\n    enabled: false\n  duplication:\n    enabled: false\n",
+		"scalar off":      "contracts:\n  complexity: off\n  duplication: false\n",
+		"quality cap off": "contracts:\n  quality: off\n",
+		"rules off":       "contracts:\n  rules:\n    GOFASTR2201: off\n    GOFASTR2202: off\n",
+	} {
+		cfg := mustLoadSettings(t, yml)
+		if cfg.Enabled(cRule) || cfg.Enabled(dRule) {
+			t.Errorf("%s: expected both quality rules disabled", name)
+		}
+	}
+	for _, tc := range []struct{ name, yml, sub string }{
+		{"negative max", "contracts:\n  complexity:\n    max: -1\n", "non-negative integer"},
+		{"negative tokens", "contracts:\n  duplication:\n    tokens: -5\n", "non-negative integer"},
+		{"non-int max", "contracts:\n  complexity:\n    max: high\n", "non-negative integer"},
+		{"bad include_tests", "contracts:\n  duplication:\n    include_tests: maybe\n", "expected true or false"},
+		{"unknown complexity key", "contracts:\n  complexity:\n    bogus: 1\n", `unknown key "bogus" under complexity`},
+		{"unknown duplication key", "contracts:\n  duplication:\n    bogus: 1\n", `unknown key "bogus" under duplication`},
+		{"scalar command", "contracts:\n  complexity:\n    command: gocognit\n", "must be a non-empty list of strings"},
+		{"empty command", "contracts:\n  complexity:\n    command: []\n", "must not be empty"},
+		{"non-string command arg", "contracts:\n  duplication:\n    command: [dupl, 80]\n", "must be a string"},
+		{"blank command bin", "contracts:\n  complexity:\n    command: [\"  \"]\n", "must not be empty"},
+	} {
+		mustRejectSettings(t, tc.yml, tc.sub)
+	}
+}
+
+func TestReplaceAnalyzerAndCommandConfig(t *testing.T) {
+	// Replace swaps a registered analyzer by name without panicking.
+	const testName = "test-replaceable-quality"
+	first := &Analyzer{Name: testName, Doc: "first", Rules: []string{RuleCognitiveComplexity}, Run: func(*Pass) ([]Diagnostic, error) { return nil, nil }}
+	second := &Analyzer{Name: testName, Doc: "second", Rules: []string{RuleCognitiveComplexity}, Run: func(*Pass) ([]Diagnostic, error) { return nil, nil }}
+	Replace(first)
+	Replace(second)
+	t.Cleanup(func() {
+		analyzerMu.Lock()
+		delete(analyzers, testName)
+		analyzerMu.Unlock()
+	})
+	analyzerMu.RLock()
+	got := analyzers[testName]
+	analyzerMu.RUnlock()
+	if got != second {
+		t.Fatalf("Replace did not swap analyzer %q", testName)
+	}
+
+	dir := t.TempDir()
+	yml := `contracts:
+  complexity:
+    command: ["gocognit", "-over", "{threshold}", "{files}"]
+  duplication:
+    command: ["dupl", "-t", "{threshold}", "-files"]
+`
+	writeTemp(t, dir, "gofastr.settings.yml", yml)
+	cfg, err := LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Discovered || len(cfg.Complexity.Command) != 4 || len(cfg.Duplication.Command) != 4 {
+		t.Fatalf("unexpected discovered command config: %+v %+v", cfg.Complexity, cfg.Duplication)
+	}
+	rels := strings.Join(cfg.Relaxations(), "\n")
+	if !strings.Contains(rels, "complexity command → gocognit") || !strings.Contains(rels, "duplication command → dupl") {
+		t.Errorf("Relaxations() missing commands:\n%s", rels)
+	}
+	if err := cfg.CheckExternalCommands(); !errors.Is(err, ErrExternalCommandNotAllowed) {
+		t.Fatalf("CheckExternalCommands() = %v, want ErrExternalCommandNotAllowed", err)
+	}
+	cfg.AllowCommands = true
+	if err := cfg.CheckExternalCommands(); err != nil {
+		t.Fatalf("CheckExternalCommands() with AllowCommands=true: %v", err)
+	}
+	explicit, err := LoadConfig(dir, filepath.Join(dir, "gofastr.settings.yml"))
+	if err != nil || explicit.Discovered || explicit.CheckExternalCommands() != nil {
+		t.Fatalf("explicit LoadConfig: err=%v discovered=%v check=%v", err, explicit.Discovered, explicit.CheckExternalCommands())
+	}
+	t.Setenv(AllowCommandsEnv, "1")
+	discovered, err := LoadConfig(dir, "")
+	if err != nil || discovered.CheckExternalCommands() != nil {
+		t.Fatalf("env opt-in: err=%v check=%v", err, discovered.CheckExternalCommands())
+	}
+}
+
+func TestScopedAndRangeSuppressions(t *testing.T) {
+	ruleComplex := mustRule(t, RuleCognitiveComplexity)
+	ruleHTML := mustRule(t, RuleHTMLConcat)
+
+	// 1. //gofastr:allow inside a func doc comment covers `func Foo()` only, not body lines.
+	_, sup := probePass(t, map[string]string{"doc.go": strings.Join([]string{
+		"package a",
+		"",
+		"//gofastr:allow(GOFASTR2201) parser state machine",
+		"// Foo documents the parser.",
+		"func Foo() {",
+		"\t_ = 1",
+		"}",
+	}, "\n") + "\n"})
+	if !sup.suppressed(Diagnostic{File: "doc.go", Line: 5}, ruleComplex) {
+		t.Error("doc-comment //gofastr:allow did not cover func declaration line")
+	}
+	if sup.suppressed(Diagnostic{File: "doc.go", Line: 6}, ruleComplex) {
+		t.Error("plain //gofastr:allow in func doc comment must not widen into body")
+	}
+
+	// 2. //gofastr:allow-block covers the whole func or block, not lines after it.
+	_, supBlock := probePass(t, map[string]string{"blk.go": strings.Join([]string{
+		"package a",
+		"",
+		"//gofastr:allow-block(GOFASTR1403) legacy builder",
+		"// Build builds HTML.",
+		"func Build() {",
+		"\t_ = 1",
+		"\t_ = 2",
+		"}",
+		"func Other() { _ = 3 }",
+	}, "\n") + "\n"})
+	if !supBlock.suppressed(Diagnostic{File: "blk.go", Line: 6}, ruleHTML) || !supBlock.suppressed(Diagnostic{File: "blk.go", Line: 7}, ruleHTML) {
+		t.Error("allow-block did not cover func body")
+	}
+	if supBlock.suppressed(Diagnostic{File: "blk.go", Line: 9}, ruleHTML) {
+		t.Error("allow-block leaked past end of func")
+	}
+
+	// 3. //gofastr:allow-begin / //gofastr:allow-end covers range and autofixes stale pair.
+	rangeSrc := strings.Join([]string{
+		"package a",
+		"",
+		"func f() {",
+		"\t//gofastr:allow-begin(GOFASTR1403) legacy section",
+		"\t_ = 1",
+		"\t_ = 2",
+		"\t//gofastr:allow-end(GOFASTR1403)",
+		"\t_ = 3",
+		"}",
+	}, "\n") + "\n"
+	passRange, supRange := probePass(t, map[string]string{"r.go": rangeSrc})
+	if len(supRange.issues) != 0 {
+		t.Fatalf("unexpected issues on valid range: %+v", supRange.issues)
+	}
+	if !supRange.suppressed(Diagnostic{File: "r.go", Line: 5}, ruleHTML) || !supRange.suppressed(Diagnostic{File: "r.go", Line: 6}, ruleHTML) {
+		t.Error("allow-begin/end did not cover inner lines")
+	}
+	if supRange.suppressed(Diagnostic{File: "r.go", Line: 8}, ruleHTML) {
+		t.Error("allow-begin/end leaked past allow-end")
+	}
+	assertStaleRangeAutofix(t, passRange)
+	assertMalformedScopedDirectives(t)
+}
+
+func assertStaleRangeAutofix(t *testing.T, pass *Pass) {
+	t.Helper()
+	stale := collectSuppressions(pass).stale(func(Rule) bool { return true })
+	if len(stale) != 1 {
+		t.Fatalf("want 1 stale range suppression, got %d", len(stale))
+	}
+	fix := stale[0].deletion(pass)
+	if fix == nil || len(fix.Edits) != 2 {
+		t.Fatalf("want 2 edits deleting begin+end, got %+v", fix)
+	}
+}
+
+func assertMalformedScopedDirectives(t *testing.T) {
+	t.Helper()
+	for _, tc := range []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"unclosed begin", "package a\nfunc f() {\n\t//gofastr:allow-begin(GOFASTR1403) forgot end\n\t_ = 1\n}\n", "never closed"},
+		{"unmatched end", "package a\nfunc f() {\n\t//gofastr:allow-end\n}\n", "no matching"},
+		{"block on non-block", "package a\nfunc f() {\n\t//gofastr:allow-block(GOFASTR1403) not a block\n\t_ = 1\n}\n", "must precede or sit on a Go declaration or block"},
+		{"vet analyzer in block", "package a\n//gofastr:allow-block(mapwriter) bad\nfunc f() {}\n", "only honors line-level"},
+		{"vet analyzer in begin", "package a\nfunc f() {\n\t//gofastr:allow-begin(mapwriter) bad\n\t//gofastr:allow-end\n}\n", "only honors line-level"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, sup := probePass(t, map[string]string{"bad.go": tc.src})
+			if len(sup.issues) == 0 || !strings.Contains(sup.issues[0].Message, tc.want) {
+				t.Fatalf("got issues %+v, want substring %q", sup.issues, tc.want)
+			}
+		})
+	}
+}
+
+func TestConfigAllowEntriesAndWriter(t *testing.T) {
+	assertConfigAllowMatching(t)
+	assertConfigAllowValidation(t)
+	assertAppendAllowEntriesRoundTrip(t)
+}
+
+func assertConfigAllowMatching(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	writeTemp(t, dir, "go.mod", "module example.com/app\n\ngo 1.27\n")
+	writeTemp(t, dir, "pkg/a/a.go", "package a\n\ntype Parser struct{}\n\nfunc (p *Parser) ParseExpr() {\n\t_ = 1\n}\n")
+	writeTemp(t, dir, "pkg/b/b.go", "package b\n\nfunc CopyExpr() {\n\t_ = 1\n}\n")
+	writeTemp(t, dir, "gofastr.settings.yml", `version: 1
+contracts:
+  allow:
+    - rule: quality/cognitive-complexity
+      file: pkg/a/a.go
+      function: ParseExpr
+      reason: recursive descent mirrors grammar
+    - rule: GOFASTR2202
+      files:
+        - pkg/a/*.go
+        - pkg/b/*.go
+      functions:
+        - "(*Parser).ParseExpr"
+        - CopyExpr
+      reason: separate microservices share wire schema
+    - rule: GOFASTR1403
+      file: pkg/a/a.go
+      match: "legacy snippet"
+      reason: static legacy template
+`)
+	cfg, err := LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := mustPass(t, dir, cfg)
+	if !strings.Contains(strings.Join(cfg.Relaxations(), "\n"), "allow GOFASTR2201") {
+		t.Errorf("Relaxations() missing allow entry: %v", cfg.Relaxations())
+	}
+	reason, ok := cfg.AllowFor(pass, Diagnostic{RuleID: RuleCognitiveComplexity, File: "pkg/a/a.go", Line: 5}, mustRule(t, RuleCognitiveComplexity))
+	if !ok || reason != "recursive descent mirrors grammar" {
+		t.Fatalf("AllowFor complexity = (%q, %v), want matched", reason, ok)
+	}
+	dupRule := mustRule(t, RuleDuplicateCode)
+	if _, ok := cfg.AllowFor(pass, Diagnostic{RuleID: RuleDuplicateCode, File: "pkg/a/a.go", Line: 6, Evidence: map[string]string{"matches": "pkg/b/b.go:3-5"}}, dupRule); !ok {
+		t.Fatal("AllowFor duplicate pair did not match")
+	}
+	if _, ok := cfg.AllowFor(pass, Diagnostic{RuleID: RuleDuplicateCode, File: "pkg/a/a.go", Line: 6, Evidence: map[string]string{"matches": "pkg/c/c.go:3-5"}}, dupRule); ok {
+		t.Fatal("AllowFor duplicate pair must not match unlisted third file")
+	}
+	if _, ok := cfg.AllowFor(pass, Diagnostic{RuleID: RuleHTMLConcat, File: "pkg/a/a.go", Line: 6, Message: "has legacy snippet here"}, mustRule(t, RuleHTMLConcat)); !ok {
+		t.Fatal("AllowFor match substring did not match")
+	}
+	// When gofastr.settings.yml sits in a parent directory of pass.Root, AllowFor rebases d.File and peers relative to the settings directory.
+	subPass := mustPass(t, filepath.Join(dir, "pkg"), cfg)
+	if _, ok := cfg.AllowFor(subPass, Diagnostic{RuleID: RuleCognitiveComplexity, File: "a/a.go", Line: 5}, mustRule(t, RuleCognitiveComplexity)); !ok {
+		t.Fatal("AllowFor ancestor-config single-file entry did not match subdir pass")
+	}
+	if _, ok := cfg.AllowFor(subPass, Diagnostic{RuleID: RuleDuplicateCode, File: "a/a.go", Line: 6, Evidence: map[string]string{"matches": "b/b.go:3-5"}}, dupRule); !ok {
+		t.Fatal("AllowFor ancestor-config multi-file entry did not match subdir pass")
+	}
+}
+
+func assertConfigAllowValidation(t *testing.T) {
+	t.Helper()
+	for _, tc := range []struct{ yml, sub string }{
+		{"contracts:\n  allow:\n    - rule: all\n      file: a.go\n      reason: no\n", "not allowed"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      file: a.go\n", "non-empty reason"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      reason: too broad\n", "at least one selector"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR9999\n      file: a.go\n      reason: bad\n", "unknown rule"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      file: a.go\n      reason: ok\n      bogus: 1\n", "unknown key"},
+	} {
+		mustRejectSettings(t, tc.yml, tc.sub)
+	}
+}
+
+func assertAppendAllowEntriesRoundTrip(t *testing.T) {
+	t.Helper()
+	assertAllowEdgeCases(t)
+	assertAllowNonMatchesAndReceivers(t)
+	assertReplaceAndCheckRuleCommandGuards(t, t.TempDir())
+}
+
+func assertAllowEdgeCases(t *testing.T) {
+	t.Helper()
+	// Pointer-receiver * must NOT act as a glob wildcard; generics normalize cleanly.
+	if MatchFuncName("(*Store).Save", "(*CacheStore).Save") {
+		t.Fatal("pointer-receiver * acted as glob wildcard")
+	}
+	if !MatchFuncName("(*Store[T]).Save", "(*Store).Save") || !MatchFuncName("(*Store).Save", "(*Store[K,V]).Save") || !MatchFuncName("Store.Save", "(*Store).Save") || !MatchFuncName("Save*", "(*Store).SaveAll") {
+		t.Fatal("generic/receiver/glob MatchFuncName mismatch")
+	}
+	if !MatchFuncName("*Parser*", "(*Parser).Run") || !MatchFuncName("*Parser.Run", "(*Parser).Run") || MatchFuncName("", "a") {
+		t.Fatal("glob/empty MatchFuncName mismatch")
+	}
+	// Canonical allow-begin(ID) closed by allow-end(slug) + LabeledStmt allow-block + CSS allow-block refusal.
+	_, sup := probePass(t, map[string]string{
+		"a.go":  "package a\nfunc f() {\n\t//gofastr:allow-begin(GOFASTR2202) why\n\t_ = 1\n\t//gofastr:allow-end(quality/duplicate-code)\n\t//gofastr:allow-block(GOFASTR1403) why\nloop:\n\tfor { break loop }\n}\n",
+		"b.css": "/* gofastr:allow-block(GOFASTR1811) bad */\n.x { color: red; }\n",
+	})
+	if len(sup.issues) != 1 || sup.issues[0].File != "b.css" {
+		t.Fatalf("expected only CSS allow-block issue, got %+v", sup.issues)
+	}
+	_, edgeSup := probePass(t, map[string]string{
+		"edge.go": "package a\nfunc f() {\n\t//gofastr:allow-end(GOFASTR1403)\n\t//gofastr:allow-begin(GOFASTR1403)\n\t//gofastr:allow-end(GOFASTR1403)\n\t//gofastr:allow-begin(GOFASTR2201) why\n\t//gofastr:allow-end(NOPE9999)\n}\n",
+	})
+	if len(edgeSup.issues) < 3 {
+		t.Fatalf("expected >= 3 suppression issues, got %+v", edgeSup.issues)
+	}
+}
+
+func assertAllowNonMatchesAndReceivers(t *testing.T) {
+	t.Helper()
+	sub := t.TempDir()
+	writeTemp(t, sub, "go.mod", "module example.com/app\n\ngo 1.27\n")
+	writeTemp(t, sub, "a.go", "package a\ntype G[T any] struct{}\ntype M[K comparable, V any] struct{}\nfunc (g *G[T]) Run() {\n\t_ = 1\n}\nfunc (m *M[K, V]) Get() {\n\t_ = 2\n}\n")
+	writeTemp(t, sub, "b.go", "package a\nvar Top = 1\nfunc Twin() {\n\t_ = 1\n}\n")
+	pass := mustPass(t, sub, DefaultConfig())
+	if EnclosingFuncName(pass, "a.go", 5) != "(*G).Run" || EnclosingFuncName(pass, "a.go", 8) != "(*M).Get" {
+		t.Fatalf("generic EnclosingFuncName failed: %q %q", EnclosingFuncName(pass, "a.go", 5), EnclosingFuncName(pass, "a.go", 8))
+	}
+	if EnclosingFuncName(nil, "a.go", 5) != "" || EnclosingFuncName(pass, "missing.go", 5) != "" || FuncDisplayName(nil) != "" {
+		t.Fatal("nil/missing EnclosingFuncName or FuncDisplayName failed")
+	}
+	dup := Diagnostic{RuleID: RuleDuplicateCode, File: "a.go", Line: 5, Evidence: map[string]string{"matches": "b.go:4-5"}}
+	if got := DiagnosticGroupFiles(dup); len(got) != 2 || got[0] != "a.go" || got[1] != "b.go" {
+		t.Fatalf("DiagnosticGroupFiles = %v", got)
+	}
+	if got := DiagnosticGroupFunctions(pass, dup); len(got) != 2 {
+		t.Fatalf("DiagnosticGroupFunctions = %v", got)
+	}
+	assertAllowEntryRejectsAndMisses(t, pass)
+}
+
+func assertAllowEntryRejectsAndMisses(t *testing.T, pass *Pass) {
+	t.Helper()
+	cfg := DefaultConfig()
+	cfg.Allow = []AllowEntry{
+		{Rule: RuleCognitiveComplexity, File: "a.go", Function: "(*G).Run", Match: "score", Reason: "ok"},
+		{Rule: RuleDuplicateCode, Files: []string{"a.go", "b.go"}, Functions: []string{"(*G).Run", "Twin"}, Reason: "ok"},
+	}
+	for _, tc := range []struct {
+		d Diagnostic
+		r Rule
+	}{
+		{Diagnostic{RuleID: RuleHTMLConcat, File: "a.go", Line: 5}, mustRule(t, RuleHTMLConcat)},
+		{Diagnostic{RuleID: RuleCognitiveComplexity, File: "other.go", Line: 5, Message: "score"}, mustRule(t, RuleCognitiveComplexity)},
+		{Diagnostic{RuleID: RuleCognitiveComplexity, File: "a.go", Line: 8, Message: "score"}, mustRule(t, RuleCognitiveComplexity)},
+		{Diagnostic{RuleID: RuleCognitiveComplexity, File: "a.go", Line: 5, Message: "other"}, mustRule(t, RuleCognitiveComplexity)},
+		{Diagnostic{RuleID: RuleDuplicateCode, File: "", Line: 5}, mustRule(t, RuleDuplicateCode)},
+		{Diagnostic{RuleID: RuleDuplicateCode, File: "a.go", Line: 1}, mustRule(t, RuleDuplicateCode)},
+		{Diagnostic{RuleID: RuleDuplicateCode, File: "a.go", Line: 5, Evidence: map[string]string{"matches": "badentry, a.go:0-0"}}, mustRule(t, RuleDuplicateCode)},
+		{Diagnostic{RuleID: RuleDuplicateCode, File: "a.go", Line: 5, Evidence: map[string]string{"matches": "b.go:2-2"}}, mustRule(t, RuleDuplicateCode)},
+		{Diagnostic{RuleID: RuleDuplicateCode, File: "a.go", Line: 5, Evidence: map[string]string{"matches": "a.go:8-8"}}, mustRule(t, RuleDuplicateCode)},
+	} {
+		if _, ok := cfg.AllowFor(pass, tc.d, tc.r); ok {
+			t.Errorf("AllowFor unexpectedly matched %+v", tc.d)
+		}
+	}
+	if got := DiagnosticFuncName(pass, Diagnostic{Evidence: map[string]string{"function": "ExplicitFn"}}); got != "ExplicitFn" {
+		t.Fatalf("DiagnosticFuncName evidence = %q", got)
+	}
+	e := AllowEntry{Rule: "quality/cognitive-complexity", Files: []string{" ./a.go "}, Functions: []string{" (*G).Run "}, Reason: " ok "}
+	if err := e.Validate(); err != nil || e.Rule != RuleCognitiveComplexity || e.Key() == "" {
+		t.Fatalf("AllowEntry.Validate = (%+v, %v)", e, err)
+	}
+	for _, bad := range []AllowEntry{
+		{Rule: RuleCognitiveComplexity, Files: []string{""}, Reason: "ok"},
+		{Rule: RuleCognitiveComplexity, Functions: []string{""}, Reason: "ok"},
+		{Rule: "", File: "a.go", Reason: "ok"},
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("AllowEntry(%+v).Validate() = nil, want error", bad)
+		}
+	}
+	slugCfg := DefaultConfig()
+	slugCfg.Allow = []AllowEntry{{Rule: "quality/cognitive-complexity", File: "a.go", Reason: "ok"}}
+	if _, ok := slugCfg.AllowFor(pass, Diagnostic{RuleID: RuleCognitiveComplexity, File: "a.go", Line: 5}, mustRule(t, RuleCognitiveComplexity)); !ok {
+		t.Fatal("AllowFor did not match rule slug entry")
+	}
+	for _, tc := range []struct{ yml, sub string }{
+		{"contracts:\n  allow: bad\n", "must be a list"},
+		{"contracts:\n  allow:\n    - scalar\n", "must be a map"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      files: []\n      reason: ok\n", "must not be empty"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      files: [\"\"]\n      reason: ok\n", "must not be empty"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      functions:\n        a: 1\n      reason: ok\n", "expected a string or a list of strings"},
+		{"contracts:\n  allow:\n    - rule: GOFASTR2201\n      functions: [\"\"]\n      reason: ok\n", "must not be empty"},
+		{"contracts:\n  allow:\n    - file: a.go\n      reason: ok\n", "requires a rule"},
+	} {
+		mustRejectSettings(t, tc.yml, tc.sub)
+	}
+}
+
+func assertReplaceAndCheckRuleCommandGuards(t *testing.T, dir string) {
+	t.Helper()
+	yml := "version: 1\ncontracts:\n  complexity:\n    command: [\"gocognit\"]\n  duplication:\n    command: [\"dupl\"]\n"
+	writeTemp(t, dir, "cmd.yml", yml)
+	cfg, err := LoadConfig(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Path = filepath.Join(dir, "cmd.yml")
+	cfg.Discovered = true
+	cfg.Complexity.Command = []string{"gocognit"}
+	cfg.Duplication.Command = []string{"dupl"}
+	if err := cfg.CheckRuleCommand(RuleCognitiveComplexity); !errors.Is(err, ErrExternalCommandNotAllowed) {
+		t.Fatalf("CheckRuleCommand(2201) = %v", err)
+	}
+	if err := cfg.CheckRuleCommand(RuleDuplicateCode); !errors.Is(err, ErrExternalCommandNotAllowed) {
+		t.Fatalf("CheckRuleCommand(2202) = %v", err)
+	}
+	if err := cfg.CheckRuleCommand(RuleHTMLConcat); err != nil {
+		t.Fatalf("CheckRuleCommand(non-quality) = %v, want nil", err)
+	}
+	cfg.AllowCommands = true
+	if err := cfg.CheckRuleCommand(RuleCognitiveComplexity); err != nil {
+		t.Fatalf("CheckRuleCommand(allowed) = %v, want nil", err)
+	}
+	const sentinel = "test-atomic-replace-sentinel"
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatal("expected Replace panic on slug rule ID")
+		}
+		analyzerMu.RLock()
+		_, leaked := analyzers[sentinel]
+		analyzerMu.RUnlock()
+		if leaked {
+			t.Fatal("Replace partially mutated registry before panicking")
+		}
+	}()
+	Replace(
+		&Analyzer{Name: sentinel, Doc: "ok", Rules: []string{RuleCognitiveComplexity}, Run: func(*Pass) ([]Diagnostic, error) { return nil, nil }},
+		&Analyzer{Name: "bad-slug", Doc: "bad", Rules: []string{"quality/cognitive-complexity"}, Run: func(*Pass) ([]Diagnostic, error) { return nil, nil }},
+	)
 }

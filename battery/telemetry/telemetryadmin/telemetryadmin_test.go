@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/telemetry"
 	"github.com/DonaldMurillo/gofastr/battery/telemetry/telemetryadmin"
@@ -90,5 +91,21 @@ func TestPagesNameTheView(t *testing.T) {
 				t.Errorf("%s%s: tab title %q, want %q", p.Path, query, got, want)
 			}
 		}
+	}
+}
+
+func TestDashboardCardBuildsTheHealthCardAndPolls(t *testing.T) {
+	card := telemetryadmin.DashboardCard(telemetry.New(telemetry.Config{Dir: t.TempDir()}), "/back/")
+	if card.Key != "telemetry_health" || card.Poll != 15*time.Second || card.Title.Text(context.Background()) == "" {
+		t.Fatalf("card = key %q, poll %s, title %q", card.Key, card.Poll, card.Title.Text(context.Background()))
+	}
+	r := httptest.NewRequest("GET", "/back", nil)
+	c, err := card.Build(r)
+	if err != nil || c == nil {
+		t.Fatalf("Build = %v, %v", c, err)
+	}
+	html, _ := component.SafeRenderCtx(appui.WithRequest(r.Context(), r), c)
+	if !strings.Contains(string(html), "Telemetry is not running yet") || strings.Contains(string(html), `href="/admin`) {
+		t.Fatalf("the card before Init drew: %s", html)
 	}
 }

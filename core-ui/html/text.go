@@ -55,10 +55,10 @@ func slugify(s string) string {
 			continue
 		}
 		if inSep && b.Len() > 0 {
-			b.WriteByte('-')
-			if b.Len() >= 64 {
+			if b.Len()+2 > 64 {
 				break
 			}
+			b.WriteByte('-')
 		}
 		inSep = false
 		b.WriteByte(c)

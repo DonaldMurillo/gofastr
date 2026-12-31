@@ -726,3 +726,69 @@ func TestOpenSkipsAnInterfaceThatCannotJoin(t *testing.T) {
 		t.Errorf("joined %v", j)
 	}
 }
+
+func TestMalformedNamesAndMessagesProduceNothing(t *testing.T) {
+	long := records{name: strings.Repeat("a", 300) + ".local.", addr: []netip.Addr{lanIP}}
+	if probe(long) != nil || announcement(long, hostTTL) != nil {
+		t.Error("built a message for a name over 255 octets")
+	}
+	rec := records{name: "shop.local.", addr: []netip.Addr{lanIP, lanIP6}}
+	whole := announcement(rec, hostTTL)
+	if h, ok := hear(whole, "shop.local."); !ok || !h.response || !slices.Equal(h.claimed, rec.addr) {
+		t.Fatalf("whole announcement heard as %+v, %v", h, ok)
+	}
+	for name, c := range map[string]struct {
+		msg   []byte
+		owner string
+	}{
+		"not a packet":                     {[]byte("hello"), "shop.local."},
+		"our record cut short":             {whole[:len(whole)-3], "shop.local."},
+		"another name's record cut short":  {whole[:len(whole)-3], "printer.local."},
+		"header that promises more answer": {whole[:12], "shop.local."},
+	} {
+		if h, ok := hear(c.msg, c.owner); ok || len(h.claimed) > 1 || len(h.proposed) != 0 {
+			t.Errorf("%s: heard %+v, ok %v", name, h, ok)
+		}
+	}
+	q := query(t, 7, "shop.local.", dnsmessage.TypeA, dnsmessage.ClassINET)
+	if out, _ := reply(q, false, rec); out == nil {
+		t.Fatal("the whole query got no reply")
+	}
+	if out, unicast := reply(q[:len(q)-2], false, rec); out != nil || unicast {
+		t.Errorf("replied %x to a query with a cut question", out)
+	}
+	for _, addr := range []string{"localhost:8080", "192.168.1.20:http", "192.168.1.20", "/run/app.sock"} {
+		if ip, port, ok := boundAddr(addr); ok || ip.IsValid() || port != "" {
+			t.Errorf("boundAddr(%q) = %v %q %v", addr, ip, port, ok)
+		}
+	}
+}
+
+func TestBatteryLogsWhyItDoesNotAnnounce(t *testing.T) {
+	b, err := New(Config{Name: "shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	b.logger = slog.New(slog.NewTextHandler(&log, nil))
+	b.open = func() ([]conn, error) {
+		t.Error("opened sockets for an address that cannot be announced")
+		return nil, errors.New("unreachable")
+	}
+	for want, emit := range map[string]func(){
+		"":                                 func() { b.logStartFailure(context.Canceled) },
+		"another device already answers":   func() { b.logStartFailure(ErrNameTaken) },
+		`msg="mdns: not announcing" name=`: func() { b.logStartFailure(errors.New("socket gone")) },
+		"the app is not on a TCP address":  func() { b.ready("/run/app.sock") },
+		"the app listens on loopback only": func() { b.ready("127.0.0.1:8080") },
+	} {
+		log.Reset()
+		emit()
+		if got := log.String(); (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("log %q, want it to contain %q", got, want)
+		}
+	}
+	if b.started != nil || b.cancel != nil {
+		t.Error("a responder was started")
+	}
+}

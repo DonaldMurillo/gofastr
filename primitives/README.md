@@ -230,12 +230,12 @@ job of the project's own test command, and `prove` breaks Go guards only.
   `sync.Once.Do`. A clean result says nothing about those: when a rule
   depends on such a call, name a `test` or keep a `judge` beside the check.
 - **`obligations:`** declares executable post-change duties on a primitive:
-  - `kind: extra_tests` with `targets: [<pkg dir>...]` (or a non-Go `command:` with optional path `targets:`) — for Go packages, `primitives stop` automatically vets and tests those downstream packages whenever the primitive's non-test code changes.
+  - `kind: extra_tests` with `targets: [<pkg dir>...]` (or a shell-free non-Go `command:` with optional path `targets:`) — `primitives stop` automatically vets and tests listed Go packages and executes listed non-Go commands (argv-only, rejecting shell metacharacters), and `cmd/affected` includes listed Go packages whenever the primitive's non-test code changes.
   - `kind: co_change` with `when: any_code_changed | exported_api_changed | struct_field_changed` and `targets: [<path>...]` — `primitives check` and `primitives stop` block if the language-adapter API surface trigger fires and none of `targets` changed in the diff (supports Go, JS/TS, Python, Rust, and custom adapters; test files are ignored).
-  - `kind: run_gen` with `command:` and `verified_by: <pkg>.<TestName>` (or a non-Go test file path) — `lint` verifies the target exists and `stop` includes Go test packages.
+  - `kind: run_gen` with `command:` and `verified_by: <pkg>.<TestName>` (or a non-Go test file path) — `lint` verifies the target exists and `stop` and `cmd/affected` include Go test packages.
   - `kind: manual_gate` with `surface: visual_browser | cross_os | hardware` and `instruction:` — surfaced under `MANUAL GATES` in `check` and `plan`, and reminded once per session by `stop`.
-- **`where: "<re2>"`** on a judged invariant narrows `judge` and `check` to changed files with at least one non-comment match (using the file's `LanguageAdapter` comment blanker and enclosing function spans) and attaches exact `file:line (Func): snippet` sites. A changed file that cannot be read, a deleted one included, keeps the question and has no site. A file with no match is not asked about at all, so match the code that breaks the rule (`page * size`), not only the helper that keeps it (`OffsetForPage`).
-- **`plan`** grounds mentioned paths (including root-level files), `path_aliases`, primitive IDs, and symbols (Go, JS/TS, Python, Rust, or custom adapters), blocks on import bans or configured `concepts` hard rules (escalating matching `guard` rules to `block` regardless of order while keeping pure read-only questions settled), surfaces top matched accepted decisions and invariants (guarding when a task proposes a previously rejected option), and lists sibling symbols, twins, extra test packages, and manual gates. The Go `primitives` package re-exports `GraphVersion` and all `Node*`, `Status*`, and `Edge*` constants for callers inspecting `WorkPlan` and `IntentGraph`.
+- **`where: "<re2>"`** on a judged invariant narrows `judge`, `check`, and `scripts/claude-review.sh` to changed files with at least one non-comment match (using the file's `LanguageAdapter` comment blanker and enclosing function spans) and attaches exact `file:line (Func): snippet` sites. A changed file that cannot be read, a deleted one included, keeps the question and has no site. A file with no match is not asked about at all, so match the code that breaks the rule (`page * size`), not only the helper that keeps it (`OffsetForPage`).
+- **`plan`** grounds mentioned paths (including root-level files), `path_aliases`, primitive IDs, and symbols (Go, JS/TS, Python, Rust, or custom adapters), caching the repository `SymbolIndex` atomically under `.gofastr/primitives-hook/symindex.gob` (`LoadOrBuildSymbolIndex`, keyed by Git tree, dirty file stats, and language adapters), blocks on import bans or configured `concepts` hard rules (escalating matching `guard` rules to `block` regardless of order while keeping pure read-only questions settled), surfaces top matched accepted decisions and invariants (guarding when a task proposes a previously rejected option), and lists sibling symbols, twins, extra test packages, and manual gates. The Go `primitives` package re-exports `GraphVersion` and all `Node*`, `Status*`, and `Edge*` constants for callers inspecting `WorkPlan` and `IntentGraph`.
 
 A file has one owner chain, but a rule can govern files of other
 primitives. `applies` names them, in the same form as `code`, and the
@@ -438,7 +438,7 @@ in `.claude/settings.json`).
   against the checked tree.
 - A `where` selector on an invariant without `judge`, or whose value is not a valid
   regular expression.
-- An `obligations` entry with an unknown `kind`, an `extra_tests` entry missing both `targets` and `command` or naming a target that is not a Go package/test directory (or, when `command:` is set, matches no file), a `co_change` entry with an unknown `when` trigger or nonexistent target, a `run_gen` entry missing `command` or a valid `verified_by` Go test (`<pkg>.<TestName>`) or non-Go test file, or a `manual_gate` entry with an unknown `surface` or empty `instruction`.
+- An `obligations` entry with an unknown `kind`, an `extra_tests` entry missing both `targets` and `command`, declaring a `command` with shell metacharacters or control characters, or naming a target that is not a Go package/test directory (or, when `command:` is set, matches no file), a `co_change` entry with an unknown `when` trigger or nonexistent target, a `run_gen` entry missing `command` or a valid `verified_by` Go test (`<pkg>.<TestName>`) or non-Go test file, or a `manual_gate` entry with an unknown `surface` or empty `instruction`.
 - A project-wide `enforced_by` limit exceeded or set to an invalid value.
   `max_markdown_files` takes a non-negative integer and counts `.md` files
   case-insensitively. `max_go_comment_percent` takes an integer from 0 to
@@ -518,8 +518,10 @@ only specific code sites can violate it. `go run ./cmd/primitives judge --json`
 lists the questions that apply to the files changed against the default base,
 or to the paths you name instead (`judge <path>...`), each with its rule,
 files, and matched `sites` (skipping language comments via `LanguageAdapter`),
-for a reviewer model to answer. It asks nothing itself and costs nothing:
-questions are limited to changed files on judged invariants.
+for a reviewer model to answer. Pass `--ref <ref>` to read file contents for
+`where` site matching directly from a Git revision without checking it out. It
+asks nothing itself and costs nothing: questions are limited to changed files
+on judged invariants.
 
 ## Proving the named tests
 

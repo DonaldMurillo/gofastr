@@ -144,7 +144,7 @@ func ssSetEnd(rest string) string {
 	depth := 0
 	for i := 0; i < len(rest); i++ {
 		switch rest[i] {
-		case '\'':
+		case '\'', '"':
 			i = skipSQLQuote(rest, i)
 		case '(':
 			depth++

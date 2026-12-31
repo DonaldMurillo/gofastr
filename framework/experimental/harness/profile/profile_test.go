@@ -1,9 +1,13 @@
 package profile
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 const minimalHeader = "schema_version = 1\nname = \"x\"\ndefault_model = \"m\"\n"
@@ -108,5 +112,56 @@ func TestParseRejectsMCPServerKeyOfWrongType(t *testing.T) {
 		if _, err := Parse(strings.NewReader(src)); err == nil || !strings.Contains(err.Error(), `mcp_servers key "`+tc.key+`" must be`) {
 			t.Errorf("%s = %s: err = %v", tc.key, tc.val, err)
 		}
+	}
+}
+
+func TestParseNamesTheLineAndTheFault(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"schema_version = 1\nname = \"x\"\n", "profile: name and default_model are required"},
+		{minimalHeader + `mcp_servers = [{ name = "a" }]`, "profile: mcp_server entry needs name and cmd"},
+		{minimalHeader + `mcp_servers = [{ name = "a", cmd = "c", discovery = "soon" }]`, `profile: mcp_server "a" discovery="soon" (want eager or lazy)`},
+		{minimalHeader + `mcp_servers = [{ name "a" }]`, `line 4: expected '=' after key "name"`},
+		{minimalHeader + "allow_project_hooks = yes", "line 4: expected true or false"},
+		{minimalHeader + `tool_packs = "a"`, "line 4: expected '['"},
+		{minimalHeader + `tool_packs = ["a",`, "line 4: unterminated ]"},
+		{"schema_version = one", "line 1: expected integer"},
+		{"schema_version = 99999999999999999999", "value out of range"},
+		{"= 1", "line 1: empty key"},
+		{`na.me = "x"`, "line 1: invalid key character '.'"},
+		{`name "x"`, `line 1: expected '=' after key "name"`},
+		{"name =", `line 1: missing value for "name"`},
+		{"name = x", "line 1: expected string"},
+		{`name = "x`, "line 1: unterminated string"},
+		{"name = \"x\ny\"", "line 1: unterminated string"},
+		{`prompt_header = """abc`, "line 1: unterminated triple-quoted string"},
+		{"prompt_header = \"\"\"\na\nb\n\"\"\"\nmystery = 1", `line 5: profile: unknown key "mystery"`},
+	} {
+		if p, err := Parse(strings.NewReader(tc.src)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Parse(%q) = %+v, %v; want an error containing %q", tc.src, p, err, tc.want)
+		}
+	}
+	boom := errors.New("disk gone")
+	if _, err := Parse(iotest.ErrReader(boom)); !errors.Is(err, boom) {
+		t.Errorf("Parse of an unreadable source = %v, want the read error", err)
+	}
+	missing := filepath.Join(t.TempDir(), "none.toml")
+	if _, err := Load(missing); !errors.Is(err, os.ErrNotExist) || !strings.HasPrefix(err.Error(), "profile: open "+missing) {
+		t.Errorf("Load of a missing file = %v", err)
+	}
+}
+
+func TestParseDecodesEscapesBooleansAndComments(t *testing.T) {
+	p := mustParse(t, "# preset\n"+minimalHeader+`prompt_header = "tab\there\nquote\"back\\slash\q" # trailing
+allow_project_hooks = true
+skill_packs = [
+  "a", # first
+  "b"
+]
+`)
+	if p.PromptHeader != "tab\there\nquote\"back\\slashq" || !p.AllowProjectHooks || !slices.Equal(p.SkillPacks, []string{"a", "b"}) {
+		t.Fatalf("parsed %+v", p)
+	}
+	if q := mustParse(t, minimalHeader+"allow_project_hooks = false\r\n"); q.AllowProjectHooks {
+		t.Fatalf("allow_project_hooks = false parsed as true")
 	}
 }

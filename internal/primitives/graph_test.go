@@ -1,6 +1,10 @@
 package primitives
 
 import (
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -608,5 +612,336 @@ decisions:
 	symNodes := assertNoDangling(t, symConceptPlan)
 	if _, ok := symNodes["prim:cache"]; !ok {
 		t.Fatalf("expected prim:cache node in graph.Nodes, got %v", symNodes)
+	}
+}
+
+func TestPreferDocHitPicksOneFile(t *testing.T) {
+	store := &Primitive{Code: []Ref{{Value: "web/"}, {Value: "pkg/store/"}}}
+	for _, tc := range []struct {
+		hits string
+		prim *Primitive
+		want string
+	}{
+		{"pkg/store/readme.md docs/store.md", nil, "docs/store.md"},
+		{"docs/a.md docs/b.md", nil, ""},
+		{"docs/a.md docs/b.md pkg/store/readme.md", store, "pkg/store/readme.md"},
+		{"cmd/a.md cmd/b.md", store, ""},
+	} {
+		if got := preferDocHit(strings.Fields(tc.hits), tc.prim, []string{"", "docs/"}); got != tc.want {
+			t.Errorf("preferDocHit(%s) = %q, want %q", tc.hits, got, tc.want)
+		}
+	}
+}
+
+func TestLoadOrBuildSymbolIndexCacheHitAndInvalidation(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/symcache\n\ngo 1.24\n")
+	write(t, root, "pkg/a/a.go", "package a\nfunc Alpha() {}\n")
+	write(t, root, "primitives/a/primitive.yml", "primitive: a\nsummary: A.\ncode: [pkg/a/]\n")
+
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd.Env = cleanGitEnv(os.Environ())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q")
+	runGit("config", "user.name", "Test")
+	runGit("config", "user.email", "test@example.com")
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "init")
+
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	cachePath := filepath.Join(root, filepath.FromSlash(symIndexCacheFile))
+	assertSymbol := func(label, sym, wantFile string) {
+		t.Helper()
+		idx := c.LoadOrBuildSymbolIndex()
+		if !slices.Contains(idx.Symbols[sym], wantFile) {
+			t.Fatalf("%s: missing %s in %s: %+v", label, sym, wantFile, idx.Symbols)
+		}
+	}
+	cacheModTime := func() int64 {
+		t.Helper()
+		st, statErr := os.Stat(cachePath)
+		if statErr != nil {
+			t.Fatalf("expected cache file %s: %v", cachePath, statErr)
+		}
+		return st.ModTime().UnixNano()
+	}
+
+	assertSymbol("cold index", "Alpha", "pkg/a/a.go")
+	mt1 := cacheModTime()
+	assertSymbol("warm hit", "Alpha", "pkg/a/a.go")
+	if mt2 := cacheModTime(); mt2 != mt1 {
+		t.Fatalf("warm cache should not rewrite cache file: mt1=%d mt2=%d", mt1, mt2)
+	}
+
+	write(t, root, "pkg/a/a.go", "package a\nfunc Alpha() {}\nfunc Beta() {}\n")
+	assertSymbol("dirty file invalidation", "Beta", "pkg/a/a.go")
+
+	if err := os.WriteFile(cachePath, []byte("not-valid-gob"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertSymbol("corrupt cache rebuild", "Beta", "pkg/a/a.go")
+
+	write(t, root, ".gitignore", "gen/\n.gofastr/\n")
+	_ = c.LoadOrBuildSymbolIndex()
+	write(t, root, "gen/gen.go", "package gen\nfunc GenAlpha() {}\n")
+	assertSymbol("gitignored dir creation", "GenAlpha", "gen/gen.go")
+
+	mt5 := cacheModTime()
+	write(t, root, ".gofastr/scratch.txt", "ignored-by-walk\n")
+	assertSymbol("warm hit after .gofastr edit", "GenAlpha", "gen/gen.go")
+	if mt6 := cacheModTime(); mt6 != mt5 {
+		t.Fatalf("skipped .gofastr/ edit should not rewrite cache: mt5=%d mt6=%d", mt5, mt6)
+	}
+
+	write(t, root, "gen/gen.go", "package gen\nfunc GenAlpha() {}\nfunc GenBeta() {}\n")
+	assertSymbol("gitignored file edit", "GenBeta", "gen/gen.go")
+}
+
+type stubPrefixAdapter struct {
+	LanguageAdapter
+	prefix string
+}
+
+func (s stubPrefixAdapter) IndexSymbols(rel string, src []byte) []IndexedSymbol {
+	syms := s.LanguageAdapter.IndexSymbols(rel, src)
+	for i := range syms {
+		syms[i].Name = s.prefix + syms[i].Name
+	}
+	return syms
+}
+
+func TestSymCacheHandlesGitEnvEmptyDirsSymlinksAndCustomAdapters(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/symedge\n\ngo 1.24\n")
+	write(t, root, "pkg/a/a.go", "package a\nfunc Alpha() {}\n")
+	write(t, root, "testdata/linked.txt", "package a\nfunc LinkAlpha() {}\n")
+	write(t, root, "primitives/a/primitive.yml", "primitive: a\nsummary: A.\ncode: [pkg/a/]\n")
+	hasSymlink := os.Symlink("../../testdata/linked.txt", filepath.Join(root, "pkg/a/linked.go")) == nil
+
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = cleanGitEnv(os.Environ())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit(root, "init", "-q")
+	runGit(root, "config", "user.name", "Test")
+	runGit(root, "config", "user.email", "test@example.com")
+	runGit(root, "add", ".")
+	runGit(root, "commit", "-q", "-m", "init")
+
+	foreign := t.TempDir()
+	write(t, foreign, "f.txt", "x\n")
+	runGit(foreign, "init", "-q")
+	runGit(foreign, "config", "user.name", "Test")
+	runGit(foreign, "config", "user.email", "test@example.com")
+	runGit(foreign, "add", ".")
+	runGit(foreign, "commit", "-q", "-m", "foreign")
+	t.Setenv("GIT_DIR", filepath.Join(foreign, ".git"))
+	t.Setenv("GIT_WORK_TREE", foreign)
+
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	_ = c.LoadOrBuildSymbolIndex()
+	write(t, root, "pkg/a/a.go", "package a\nfunc Alpha() {}\nfunc LocalBeta() {}\n")
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["LocalBeta"], "pkg/a/a.go") {
+		t.Fatalf("foreign GIT_DIR hid local edit: %+v", idx.Symbols)
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, "empty/dir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if idx := c.LoadOrBuildSymbolIndex(); !idx.Dirs["empty/dir"] {
+		t.Fatalf("new empty directory did not invalidate cached Dirs: %+v", idx.Dirs)
+	}
+
+	if hasSymlink {
+		write(t, root, "testdata/linked.txt", "package a\nfunc LinkBeta() {}\n")
+		if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["LinkBeta"], "pkg/a/linked.go") {
+			t.Fatalf("symlink target edit in testdata did not invalidate cache: %+v", idx.Symbols)
+		}
+	}
+
+	cCustom, _, err := LoadWithOptions(root, Options{Languages: []LanguageAdapter{stubPrefixAdapter{LanguageAdapter: GoAdapter(), prefix: "Other"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cCustom.Close()
+	if idx := cCustom.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["OtherLocalBeta"], "pkg/a/a.go") {
+		t.Fatalf("custom adapter without CacheIdentity reused stale cache: %+v", idx.Symbols)
+	}
+
+	runGit(root, "add", "pkg/a/a.go")
+	runGit(root, "commit", "-q", "-m", "commit beta")
+	runGit(root, "update-index", "--assume-unchanged", "pkg/a/a.go")
+	_ = c.LoadOrBuildSymbolIndex()
+	write(t, root, "pkg/a/a.go", "package a\nfunc AssumeGamma() {}\n")
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["AssumeGamma"], "pkg/a/a.go") {
+		t.Fatalf("assume-unchanged edit did not invalidate cache: %+v", idx.Symbols)
+	}
+	runGit(root, "update-index", "--no-assume-unchanged", "--skip-worktree", "pkg/a/a.go")
+	_ = c.LoadOrBuildSymbolIndex()
+	write(t, root, "pkg/a/a.go", "package a\nfunc SkipDelta() {}\n")
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["SkipDelta"], "pkg/a/a.go") {
+		t.Fatalf("skip-worktree edit did not invalidate cache: %+v", idx.Symbols)
+	}
+}
+
+type hookOpenFS struct {
+	fs.FS
+	onOpen func(name string) error
+}
+
+func (h hookOpenFS) Open(name string) (fs.File, error) {
+	if h.onOpen != nil {
+		if err := h.onOpen(name); err != nil {
+			return nil, err
+		}
+	}
+	return h.FS.Open(name)
+}
+
+func initSymCacheGitRepo(t *testing.T, root string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@example.com"},
+		{"add", "."},
+		{"commit", "-q", "-m", "init"},
+	} {
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd.Env = cleanGitEnv(os.Environ())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+}
+
+func TestSymCacheSkipsIncompleteOrMutatedBuild(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/symguard\n\ngo 1.24\n")
+	write(t, root, "pkg/a/a.go", "package a\nfunc Alpha() {}\n")
+	write(t, root, "primitives/a/primitive.yml", "primitive: a\nsummary: A.\ncode: [pkg/a/]\n")
+	initSymCacheGitRepo(t, root)
+
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	baseFS := c.fsys
+	cachePath := filepath.Join(root, filepath.FromSlash(symIndexCacheFile))
+
+	failedOnce := false
+	c.fsys = hookOpenFS{FS: baseFS, onOpen: func(name string) error {
+		if name == "pkg/a/a.go" && !failedOnce {
+			failedOnce = true
+			return fs.ErrPermission
+		}
+		return nil
+	}}
+	if idx := c.LoadOrBuildSymbolIndex(); slices.Contains(idx.Symbols["Alpha"], "pkg/a/a.go") {
+		t.Fatalf("expected injected read failure to omit Alpha")
+	}
+	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
+		t.Fatalf("incomplete build should not publish cache file: err=%v", err)
+	}
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["Alpha"], "pkg/a/a.go") {
+		t.Fatalf("recovered build should find Alpha: %+v", idx.Symbols)
+	}
+
+	_ = os.Remove(cachePath)
+	mutatedOnce := false
+	c.fsys = hookOpenFS{FS: baseFS, onOpen: func(name string) error {
+		if name == "pkg/a/a.go" && !mutatedOnce {
+			mutatedOnce = true
+			write(t, root, "pkg/a/b.go", "package a\nfunc MidBuild() {}\n")
+		}
+		return nil
+	}}
+	_ = c.LoadOrBuildSymbolIndex()
+	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
+		t.Fatalf("mid-build workspace mutation should not publish stale cache file: err=%v", err)
+	}
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["MidBuild"], "pkg/a/b.go") {
+		t.Fatalf("subsequent build should index MidBuild: %+v", idx.Symbols)
+	}
+	assertSymCacheSkipsNestedGitSubmodule(t, root, cachePath, c)
+}
+
+func assertSymCacheSkipsNestedGitSubmodule(t *testing.T, root, cachePath string, c *Registry) {
+	t.Helper()
+	// A nested .git file (submodule) disables disk caching so edits to files
+	// ignored inside the submodule never serve stale symbols.
+	_ = os.Remove(cachePath)
+	write(t, root, "pkg/dep/.git", "gitdir: ../../.git/modules/dep\n")
+	write(t, root, "pkg/dep/gen/sub.go", "package gen\nfunc SubAlpha() {}\n")
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["SubAlpha"], "pkg/dep/gen/sub.go") {
+		t.Fatalf("expected submodule symbol SubAlpha: %+v", idx.Symbols)
+	}
+	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
+		t.Fatalf("nested .git submodule should disable disk cache: err=%v", err)
+	}
+	write(t, root, "pkg/dep/gen/sub.go", "package gen\nfunc SubBeta() {}\n")
+	if idx := c.LoadOrBuildSymbolIndex(); !slices.Contains(idx.Symbols["SubBeta"], "pkg/dep/gen/sub.go") {
+		t.Fatalf("expected updated submodule symbol SubBeta without cache staleness: %+v", idx.Symbols)
+	}
+}
+
+func TestPlanWorkTransitiveDocRunGenObligations(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/docoblig\n\ngo 1.24\n")
+	write(t, root, "pkg/ui/ui.go", "package ui\nfunc Render() {}\n")
+	write(t, root, "docs/guide.md", "# Guide\n")
+	write(t, root, "docs/archive_test.go", "package docs\nimport \"testing\"\nfunc TestArchiveMatches(t *testing.T) {}\n")
+	write(t, root, "primitives/ui/primitive.yml", `primitive: ui
+summary: UI package.
+code: [pkg/ui/]
+docs: [docs/guide.md]
+`)
+	write(t, root, "primitives/docs/primitive.yml", `primitive: docs
+summary: Embedded docs.
+code: [docs/]
+obligations:
+  - kind: run_gen
+    command: go generate ./docs
+    verified_by: docs.TestArchiveMatches
+    why: Keep embedded docs archive in sync.
+`)
+	c, findings, err := Load(root)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Load: err=%v findings=%v", err, findings)
+	}
+	defer c.Close()
+
+	plan := c.PlanWork("Update Render in pkg/ui/ui.go", nil)
+	if !slices.Contains(plan.Docs, "docs/guide.md") {
+		t.Fatalf("expected docs/guide.md in plan.Docs, got %v", plan.Docs)
+	}
+	if !slices.Contains(plan.ExtraTests, "docs") {
+		t.Fatalf("expected transitive docs package in plan.ExtraTests, got %v", plan.ExtraTests)
+	}
+	if !slices.ContainsFunc(plan.OnChange, func(s string) bool {
+		return strings.Contains(s, "go generate ./docs") && strings.Contains(s, "docs.TestArchiveMatches")
+	}) {
+		t.Fatalf("expected transitive run_gen command in plan.OnChange, got %v", plan.OnChange)
 	}
 }

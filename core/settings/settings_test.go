@@ -488,3 +488,23 @@ func TestUnmountedHeaderLineEndings(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadRefusesWhatItCannotParseWhole(t *testing.T) {
+	dir := t.TempDir()
+	if f, err := Load(dir); err == nil || f.Root() != nil || f.Section("codegen") != nil {
+		t.Fatalf("Load(directory) = %+v, %v", f, err)
+	}
+	if _, err := Load(filepath.Join(dir, "absent.yml")); !os.IsNotExist(err) {
+		t.Fatalf("Load(absent) err = %v, want not-exist", err)
+	}
+	big := filepath.Join(dir, FileName)
+	writeFile(t, big, "version: 1\n#"+strings.Repeat("x", maxSettingsBytes))
+	if _, err := Load(big); err == nil || !strings.Contains(err.Error(), "settings file exceeds 4194304 byte limit") {
+		t.Fatalf("Load(oversized) err = %v", err)
+	}
+	writeFile(t, big, "version: 1\ncodegen:\n  output: gen\n")
+	f := mustLoad(t, big)
+	if f.Root() == nil || f.Root().Map["codegen"] != f.Section("codegen") || f.Section("codegen").Map["output"].Value != "gen" {
+		t.Fatalf("Root and Section disagree: %+v", f)
+	}
+}

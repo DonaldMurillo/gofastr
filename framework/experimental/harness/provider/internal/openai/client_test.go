@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -312,3 +313,123 @@ func TestSweepUserToolResultsPrecedeText(t *testing.T) {
 		t.Fatalf("got %+v", out)
 	}
 }
+
+func TestGetJSONDecodesStrictlyAndNamesTheFailure(t *testing.T) {
+	var auth, org string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth, org = r.Header.Get("Authorization"), r.Header.Get("X-Org")
+		switch r.URL.Path {
+		case "/models":
+			fmt.Fprint(w, `{"data":[{"id":"m1"}]}`)
+		case "/folded":
+			fmt.Fprint(w, `{"data":[],"DATA":[{"id":"shadow"}]}`)
+		case "/cut":
+			w.Header().Set("Content-Length", "64")
+			fmt.Fprint(w, `{"data":`)
+		default:
+			http.Error(w, "no such \x1b[31mpath", http.StatusTeapot)
+		}
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, APIKey: "sk-test", Name: "test", Headers: map[string]string{"X-Org": "acme"}}
+	var got struct{ Data []struct{ ID string } }
+	if err := c.GetJSON(t.Context(), "/models", 1<<10, &got); err != nil || len(got.Data) != 1 || got.Data[0].ID != "m1" || auth != "Bearer sk-test" || org != "acme" {
+		t.Fatalf("GetJSON = %+v, %v (Authorization %q, X-Org %q)", got, err, auth, org)
+	}
+	for _, tc := range []struct{ path, want string }{
+		{"/folded", "test /folded: parse: "},
+		{"/cut", "test /cut: read: "},
+		{"/gone", "test /gone: HTTP 418: no such "},
+	} {
+		if err := c.GetJSON(t.Context(), tc.path, 1<<10, &got); err == nil || !strings.HasPrefix(err.Error(), tc.want) || strings.Contains(err.Error(), "\x1b") {
+			t.Errorf("GetJSON(%s) = %v, want prefix %q", tc.path, err, tc.want)
+		}
+	}
+	if err := c.GetJSON(t.Context(), "/models", 4, &got); err == nil || !strings.HasPrefix(err.Error(), "test /models: parse: ") {
+		t.Errorf("GetJSON over the body cap = %v, want a parse error on the cut body", err)
+	}
+	srv.Close()
+	if err := c.GetJSON(t.Context(), "/models", 1<<10, &got); err == nil || strings.Contains(err.Error(), "HTTP ") {
+		t.Errorf("GetJSON against a closed server = %v, want the transport error", err)
+	}
+	if err := (&Client{BaseURL: "http://bad host"}).GetJSON(t.Context(), "/models", 1<<10, &got); err == nil || !strings.Contains(err.Error(), "invalid character") {
+		t.Errorf("GetJSON with an unusable base URL = %v", err)
+	}
+}
+
+func TestBuildBodyPutsSystemTextFirstThenTheConversationAndTools(t *testing.T) {
+	text := func(s string) []control.ContentBlock { return []control.ContentBlock{{Type: "text", Text: s}} }
+	req := &provider.Request{Model: "m", System: "base", Temperature: 0.5, MaxTokens: 64,
+		Messages: []provider.Message{
+			{Role: provider.RoleUser, Content: text("hi")},
+			{Role: provider.RoleSystem, Content: text("late rule")},
+			{Role: provider.RoleAssistant, Content: text("hello")},
+			{Role: "observer", Content: text("dropped")},
+		},
+		Tools: []provider.ToolSchema{{Name: "Read", Description: "reads", InputSchema: json.RawMessage(`{"type":"object"}`)}},
+	}
+	body, err := buildBody(req)
+	const want = `{"model":"m","messages":[{"role":"system","content":"base\n\nlate rule"},{"role":"user","content":"hi"},{"role":"assistant","content":"hello"}],` +
+		`"stream":true,"temperature":0.5,"max_tokens":64,"tools":[{"type":"function","function":{"name":"Read","description":"reads","parameters":{"type":"object"}}}]}`
+	if err != nil || string(body) != want {
+		t.Fatalf("body = %s, %v\nwant   %s", body, err, want)
+	}
+	req.Tools[0].InputSchema = json.RawMessage(`{"type":`)
+	if ch, err := (&Client{BaseURL: "http://127.0.0.1:1"}).Chat(t.Context(), req); err == nil || ch != nil || !strings.Contains(err.Error(), "json:") {
+		t.Errorf("Chat with a broken tool schema = %v, %v; want the encode error and no request", ch, err)
+	}
+}
+
+func TestPumpStopsAtTheFirstEventACancelledConsumerCannotTake(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	stop := "stop"
+	call := deltaToolCall{Index: 0, ID: "c1", Function: &openaiToolFn{Name: "Read", Arguments: "{}"}}
+	for _, tc := range []struct {
+		name string
+		run  func(p *streamPump) bool
+	}{
+		{"reasoning", func(p *streamPump) bool {
+			c := streamChoice{}
+			c.Delta.Reasoning = "hm"
+			c.FinishReason = &stop
+			return p.choice(&c)
+		}},
+		{"text", func(p *streamPump) bool {
+			c := streamChoice{}
+			c.Delta.Content = "hi"
+			c.FinishReason = &stop
+			return p.choice(&c)
+		}},
+		{"tool call", func(p *streamPump) bool {
+			c := streamChoice{FinishReason: &stop}
+			c.Delta.ToolCalls = []deltaToolCall{call}
+			return p.choice(&c)
+		}},
+		{"tool stop", func(p *streamPump) bool {
+			p.calls[0], p.started = &control.ToolUse{ID: "c1", Name: "Read"}, []int{0}
+			return p.finish(stop)
+		}},
+	} {
+		ch := make(chan provider.StreamEvent)
+		p := &streamPump{ctx: ctx, ch: ch, calls: map[int]*control.ToolUse{}}
+		started := len(p.started)
+		if tc.run(p) || p.finished || (tc.name == "tool call" && len(p.started) != started) {
+			t.Errorf("%s: the pump carried on (finished=%v, started=%v) after its consumer went away", tc.name, p.finished, p.started)
+		}
+	}
+	ch := make(chan provider.StreamEvent)
+	body := "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\ndata: [DONE]\n\n"
+	src := &closeSpy{Reader: strings.NewReader(body)}
+	parseSSEStream(ctx, src, ch)
+	if ev, open := <-ch; open || !src.closed {
+		t.Errorf("a stream nobody could take delivered %+v (body closed: %v), want the channel and the body closed with nothing sent", ev, src.closed)
+	}
+}
+
+type closeSpy struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeSpy) Close() error { c.closed = true; return nil }

@@ -713,3 +713,58 @@ func TestVisitorAnonymousResolvesTrustedProxyIP(t *testing.T) {
 		t.Fatalf("trusted proxy XFF Anonymous = %d, want >= 15 (20 distinct clients)", got)
 	}
 }
+
+func browserRequest(method, path string, headers ...string) *http.Request {
+	r := httptest.NewRequest(method, path, nil)
+	r.Header.Set("User-Agent", "Mozilla/5.0 TestBrowser")
+	for i := 0; i+1 < len(headers); i += 2 {
+		r.Header.Set(headers[i], headers[i+1])
+	}
+	return r
+}
+
+func TestVisitorCookieIsSetOnlyOnAFirstHTMLGet(t *testing.T) {
+	a := start(t, telemetry.Config{VisitorCookie: true})
+	for name, c := range map[string]struct {
+		req  *http.Request
+		want bool
+	}{
+		"a form post":               {browserRequest(http.MethodPost, "/orders/42", "Accept", "text/html"), false},
+		"a fetch for JSON":          {browserRequest(http.MethodGet, "/orders/42", "Accept", "application/json"), false},
+		"a browser seen before":     {browserRequest(http.MethodGet, "/orders/42", "Accept", "text/html", "Cookie", "gf_seen=1"), false},
+		"a cookie of another value": {browserRequest(http.MethodGet, "/orders/42", "Accept", "text/html", "Cookie", "gf_seen=0"), true},
+		"a document with no Accept": {browserRequest(http.MethodGet, "/orders/42", "Sec-Fetch-Dest", "document"), true},
+	} {
+		rec := httptest.NewRecorder()
+		a.app.Router().ServeHTTP(rec, c.req)
+		if got := findCookie(rec.Result().Cookies(), "gf_seen") != nil; got != c.want {
+			t.Errorf("%s: gf_seen set = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestQuietPathsAndPostsAreNotArrivals(t *testing.T) {
+	a := start(t, telemetry.Config{QuietPaths: []string{"/quiet/"}})
+	a.app.Router().Get("/quiet/{page}", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	counts := func() [2]int64 {
+		now := time.Now()
+		vis, _, err := a.store.Visitors(now.Add(-time.Hour), now.Add(time.Minute), 5*time.Minute, a.tel.Visitors())
+		if err != nil {
+			t.Fatalf("Store.Visitors: %v", err)
+		}
+		return [2]int64{vis.Unique, vis.Arrivals}
+	}
+	for _, step := range []struct {
+		method, path string
+		want         [2]int64
+	}{
+		{http.MethodGet, "/quiet/page", [2]int64{0, 0}},
+		{http.MethodPost, "/orders/42", [2]int64{1, 0}},
+		{http.MethodGet, "/orders/42", [2]int64{1, 1}},
+	} {
+		a.app.Router().ServeHTTP(httptest.NewRecorder(), browserRequest(step.method, step.path, "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Site", "cross-site"))
+		if got := counts(); got != step.want {
+			t.Fatalf("after %s %s: unique and arrivals = %v, want %v", step.method, step.path, got, step.want)
+		}
+	}
+}

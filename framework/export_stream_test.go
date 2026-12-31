@@ -1476,6 +1476,25 @@ func TestReceiptWriterForwardsCopyAndFlush(t *testing.T) {
 	wantErrIs(t, http.NewResponseController(w).Flush(), errFlushFailed)
 }
 
+func TestReceiptWriterStartsTheAnswerOnWriteAndFlush(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	rc, ok := livehub.NewReceipt(req.Context(), livehub.EncodeJoin([]string{"a/1"}))
+	wantTrue(t, ok, "receipt refused")
+	rec := httptest.NewRecorder()
+	w := &receiptWriter{ResponseWriter: rec, r: req, rc: rc}
+	n, err := w.Write([]byte("hi"))
+	wantFalsef(t, err != nil || n != 2 || !w.headed || rec.Code != http.StatusOK || rec.Body.String() != "hi", "write: %d %v %q", n, err, rec.Body)
+	rec = httptest.NewRecorder()
+	w = &receiptWriter{ResponseWriter: rec, r: req, rc: rc}
+	w.Flush()
+	wantFalsef(t, !rec.Flushed || !w.headed || w.Unwrap() != http.ResponseWriter(rec), "flush: flushed=%v headed=%v", rec.Flushed, w.headed)
+
+	var hub atomic.Pointer[livehub.Hub]
+	lazy := lazyLiveSink{s: &hub}
+	lazy.Changed(req.Context(), "notes", "1", nil)
+	wantFalsef(t, lazy.Active() || lazy.ByColumns("notes") != nil, "an unset hub answered %v", lazy.ByColumns("notes"))
+}
+
 type readFromRecorder struct {
 	*httptest.ResponseRecorder
 	used bool

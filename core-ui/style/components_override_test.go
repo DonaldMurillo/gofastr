@@ -753,7 +753,7 @@ func TestComponentSheetEmptySelectorPartWraps(t *testing.T) {
 }
 
 func TestComponentSheetRejectsUnscopableSelectors(t *testing.T) {
-	for _, sel := range []string{"body", "html", ":root", "*", "::backdrop", "::view-transition-old(*)"} {
+	for _, sel := range []string{"body", "html", ":root", "*", "::backdrop", "::view-transition-old(*)", "@media print"} {
 		ss := NewComponentSheet("modal", DefaultTheme())
 		ss.Rule(sel).Set("color", "red").End()
 		if _, err := ss.Build(); !errors.Is(err, ErrUnscopable) {
@@ -854,6 +854,9 @@ func TestContributeAndApply(t *testing.T) {
 	ss := NewStyleSheet(DefaultTheme())
 	Apply(ss)
 	assertContainsStrings(t, "Contribute", ss.CSS(), ".alpha", ".beta")
+	if n := ContributedCount(); n != 2 {
+		t.Errorf("ContributedCount = %d, want 2", n)
+	}
 }
 
 func TestContributeOrderApplied(t *testing.T) {
@@ -874,6 +877,9 @@ func TestContributeNilNoOp(t *testing.T) {
 	ResetRegistryForTest()
 	Contribute(nil)
 	Apply(NewStyleSheet(DefaultTheme()))
+	if n := ContributedCount(); n != 0 {
+		t.Errorf("a nil contribution was counted: %d", n)
+	}
 }
 
 func TestApplyNilSheetNoOp(t *testing.T) {
@@ -892,5 +898,73 @@ func TestApplyTwiceDuplicatesRules(t *testing.T) {
 	Apply(ss)
 	if strings.Count(ss.CSS(), ".only-once") != 2 {
 		t.Fatal("Apply twice did not emit 2 rules")
+	}
+}
+
+func TestComponentSheetNameTransitionAndNestedRefusal(t *testing.T) {
+	ss := NewComponentSheet("modal", DefaultTheme())
+	ss.Transition("opacity 1s")
+	ss.Rule(".a /* x, .b").Transition("opacity {durations.fast}", "color 1s").End()
+	got, err := ss.Build()
+	if err != nil || ss.Name() != "modal" {
+		t.Fatalf("Build err=%v name=%q", err, ss.Name())
+	}
+	if want := `[data-cui-comp="modal"] .a /* x, .b {`; !strings.Contains(got, want) || strings.Count(got, "transition:") != 1 ||
+		!strings.Contains(got, "transition: opacity var(--duration-fast), color 1s;") {
+		t.Errorf("want one rule %q with the joined transition, got:\n%s", want, got)
+	}
+	nested := NewComponentSheet("modal", DefaultTheme())
+	nested.Rule(".x").Set("color", "red").Media("(min-width: 1px)", func(in *ComponentSheet) { in.Rule("body").Set("margin", "0").End() }).End()
+	if _, err := nested.Build(); !errors.Is(err, ErrUnscopable) {
+		t.Errorf("document selector inside a media block: got %v, want ErrUnscopable", err)
+	}
+}
+
+func TestBelowMDFallsBackToDefaultBreakpoint(t *testing.T) {
+	th := DefaultTheme()
+	th.Breakpoints.MD.Value = 1000
+	if got, zero := BelowMD(th), BelowMD(Theme{}); got != "(max-width: 999.98px)" || zero != BelowMD(DefaultTheme()) || zero == got {
+		t.Errorf("BelowMD = %q, zero theme = %q", got, zero)
+	}
+}
+
+func TestValidateRunsTheComponentCompiler(t *testing.T) {
+	stageTestCompiler(t, func(m map[string]string) []Declaration {
+		if m["density"] == "roomy" {
+			panic("density takes compact or cozy")
+		}
+		return nil
+	})
+	if err := themeWithComponents(map[string]string{"density": "compact"}).Validate(); err != nil {
+		t.Fatalf("a value the compiler accepts failed Validate: %v", err)
+	}
+	err := themeWithComponents(map[string]string{"density": "roomy"}).Validate()
+	if err == nil || err.Error() != "theme: Components: density takes compact or cozy" {
+		t.Errorf("a panicking compiler should fail Validate with its message, got %v", err)
+	}
+}
+
+func TestWebFontDeclaredAndPercentGrammar(t *testing.T) {
+	hostile := WebFont{Family: "Inter';} *{color:red}"}
+	if (WebFont{}).Declared() || !hostile.Declared() || (WebFont{Family: "Inter"}).FaceFamily() != "Inter" ||
+		!strings.Contains(FontFaceCSS("", hostile), "font-family: '"+hostile.FaceFamily()+"';") {
+		t.Errorf("Declared/FaceFamily disagree with FontFaceCSS: %q", hostile.FaceFamily())
+	}
+	for v, want := range map[string]bool{"98.5%": true, "0%": true, "%": false, "5": false, ".5%": false, "5.%": false, "1.2.3%": false, "1a%": false} {
+		if isPercent(v) != want {
+			t.Errorf("isPercent(%q) = %v, want %v", v, !want, want)
+		}
+	}
+}
+
+func TestOverlayPropsDefaultsAndOverrides(t *testing.T) {
+	if got := OverlayBackdropProps("red"); !slices.Equal(got[:2], []string{"background", "red"}) {
+		t.Errorf("backdrop override = %v", got[:2])
+	}
+	if got := OverlayBackdropProps(""); got[1] != OverlayScrim {
+		t.Errorf("empty backdrop override should keep the scrim, got %q", got[1])
+	}
+	if css := OverlayBottomSheetCSS("", ""); !strings.Contains(css, "max-block-size: 85dvh;") {
+		t.Errorf("bottom sheet default height missing:\n%s", css)
 	}
 }

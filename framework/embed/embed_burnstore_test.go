@@ -670,8 +670,15 @@ func TestHostVerifyGrantTracksConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyGrant: %v", err)
 	}
+	var checked []access.Evaluation
+	access.SetObserver(func(e access.Evaluation) { checked = append(checked, e) })
+	t.Cleanup(func() { access.SetObserver(nil) })
 	if g.Subject != "u-1" || !g.HasScope("read") || g.HasScope("comment") {
 		t.Fatalf("grant claims wrong: %+v", g)
+	}
+	access.SetObserver(nil)
+	if len(checked) != 2 || checked[0].Permission != "read" || !checked[0].Granted || checked[0].Path != "scope" || checked[1].Permission != "comment" || checked[1].Granted {
+		t.Fatalf("scope checks seen by the coverage observer: %+v", checked)
 	}
 	if _, err := h.VerifyGrant(ctx, tok); err == nil {
 		t.Error("Host.VerifyGrant accepted a nonce")

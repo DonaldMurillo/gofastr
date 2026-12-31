@@ -32,6 +32,7 @@ covers:
   - i18n
   - i18nui
   - markdown
+  - content
   - textsafe
   - print
   - gallery

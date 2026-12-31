@@ -23,8 +23,10 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/migrate"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -1176,7 +1178,7 @@ func TestCrossSiteArrivalIsNoTokenOracle(t *testing.T) {
 	r := buildTestRunner(t, false, &done)
 	h := r.Handler(func() {}, nil, nil)
 	good := crossSiteGet(h, "/setup?token="+r.token)
-	bad := crossSiteGet(h, "/setup?token="+strings.Repeat("0", len(r.token)))
+	bad := crossSiteGet(h, "/setup?token="+strings.Repeat("0", len(r.token))) // not-a-secret: test fixture
 	if good.Code != bad.Code {
 		t.Fatalf("good=%d bad=%d: hop tells them apart", good.Code, bad.Code)
 	}
@@ -1253,7 +1255,7 @@ func TestCrossSiteSubresourceDoesNotSpendToken(t *testing.T) {
 	if w := crossSiteGet(h, "/%5C%5Cevil.example/x?token="+r.token); w.Code != http.StatusForbidden {
 		t.Errorf("unsafe path: status=%d, want 403", w.Code)
 	}
-	tokenStillGood(t, h, "/setup?token="+r.token, "unsafe path")
+	tokenStillGood(t, h, "/setup?token="+r.token, "unsafe path") // not-a-secret: test fixture
 }
 
 func TestHopUnderLocalePrefixReloadsSamePath(t *testing.T) {
@@ -2009,5 +2011,64 @@ func TestSetupUnavailableUsesLocale(t *testing.T) {
 				t.Fatalf("locale %s: code=%d retry=%q body=%q want=%q", locale, w.Code, w.Header().Get("Retry-After"), w.Body.String(), want)
 			}
 		})
+	}
+}
+
+func TestHealthStepNamesEveryFailedCheck(t *testing.T) {
+	app := framework.NewApp()
+	app.RegisterReadiness("cache", func(context.Context) error { return nil })
+	step := HealthStep(app)
+	if step.Name != "Verify Adapters" || len(step.Fields) != 0 {
+		t.Fatalf("step = %q with %d fields", step.Name, len(step.Fields))
+	}
+	if err := step.Run(context.Background(), nil); err != nil {
+		t.Fatalf("Run with every check passing = %v", err)
+	}
+	app.RegisterReadiness("mailer", func(context.Context) error { return errors.New("smtp refused") })
+	app.RegisterReadiness("search", func(context.Context) error { return errors.New("index missing") })
+	err := step.Run(context.Background(), nil)
+	if err == nil || !strings.Contains(err.Error(), "readiness checks failed:\n  - mailer: ") || !strings.Contains(err.Error(), "\n  - search: ") || strings.Contains(err.Error(), "cache") {
+		t.Fatalf("Run with two failing checks = %v", err)
+	}
+}
+
+func TestSetupHandlerRoutesProbesAndRefusesWhatItCannotServe(t *testing.T) {
+	complete := false
+	h := buildTestRunner(t, true, &complete).Handler(func() {}, nil, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, "not ready: setup")
+	})
+	if w := doGet(h, "/readyz"); w.Code != http.StatusServiceUnavailable || w.Body.String() != "not ready: setup" {
+		t.Errorf("/readyz = %d %q, want the app's own probe", w.Code, w.Body.String())
+	}
+	if w := doGet(h, "/healthz"); w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "not ready: setup") {
+		t.Errorf("/healthz with no probe of its own = %d %q, want the setup 503", w.Code, w.Body.String())
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/setup", nil))
+	if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "GET, POST" {
+		t.Errorf("DELETE = %d with Allow %q", w.Code, w.Header().Get("Allow"))
+	}
+	if w := doPost(h, "/setup", "FOO=%zz", nil); w.Code != http.StatusBadRequest {
+		t.Errorf("a form that does not parse = %d, want 400", w.Code)
+	}
+	stepless := New(Config{DisableToken: true, Complete: func(context.Context) (bool, error) { return complete, nil }})
+	if w := doGet(stepless.Handler(func() {}, nil, nil), "/setup"); !strings.Contains(w.Body.String(), "The Complete predicate does not observe") || strings.Contains(w.Body.String(), "<form") {
+		t.Errorf("a wizard with no steps = %d, want the page that says setup is not wired", w.Code)
+	}
+	if complete {
+		t.Error("a refused request completed setup")
+	}
+}
+
+func TestSetupStylesheetFollowsTheConfiguredTheme(t *testing.T) {
+	complete := false
+	theme := style.DefaultTheme()
+	theme.Colors.Background.Value = "#0b7285"
+	own := New(Config{DisableToken: true, Theme: theme, Complete: func(context.Context) (bool, error) { return complete, nil }})
+	css := doGet(own.Handler(func() {}, nil, nil), "/__setup/style.css").Body.String()
+	plain := doGet(buildTestRunner(t, true, &complete).Handler(func() {}, nil, nil), "/__setup/style.css").Body.String()
+	if !strings.Contains(css, "#0b7285") || strings.Contains(plain, "#0b7285") {
+		t.Fatalf("stylesheet with a theme has the colour: %t; without: %t", strings.Contains(css, "#0b7285"), strings.Contains(plain, "#0b7285"))
 	}
 }

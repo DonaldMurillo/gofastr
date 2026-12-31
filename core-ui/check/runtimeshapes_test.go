@@ -1073,6 +1073,134 @@ func lintOneFinding(t *testing.T, lint func(roots ...string) (*Result, error), d
 	}
 }
 
+func TestSinkLintsReadADollarPrefixedNameAsAnotherFunction(t *testing.T) {
+	const shape = `function a(el, name, id) {
+  el.~querySelector('[data-x="' + name + '"]');
+  const s = el.getAttribute('data-node');
+  el.~closest(s);
+  ~fetch('/api/' + id).then((r) => r.text()).then((h) => { el.innerHTML = h; });
+  ~fetch('/api/' + el.getAttribute('data-id') + '/x');
+  xhr.~open('GET', '/api/' + el.getAttribute('data-id'));
+  ~localStorage.setItem(el.dataset.prefKey, '1');
+  ~localStorage[el.dataset.prefKey] = '1';
+  const v = ~decodeURIComponent(el.dataset.raw);
+}
+`
+	sinks := writeRuntimeFixture(t, "sinks.js", strings.ReplaceAll(shape, "~", ""))
+	lookalikes := writeRuntimeFixture(t, "lookalikes.js", strings.ReplaceAll(shape, "~", "$"))
+	for _, tc := range []struct {
+		lint   func(roots ...string) (*Result, error)
+		n      int
+		prefix string
+	}{
+		{LintSelectorInterpolation, 1, "[selector-interpolation]"},
+		{LintSelectorBareArgGuarded, 1, "[selector-bare-arg]"},
+		{LintResponseMountedAfterOK, 1, "[response-mounted-unchecked]"},
+		{LintAttributePathSegments, 2, "[attr-path-segment]"},
+		{LintStorageKeyRaw, 2, "[storage-key-raw]"},
+		{LintDecodeURIRaw, 1, "[decode-uri-raw]"},
+	} {
+		lintExpectFindings(t, tc.lint, sinks, tc.n, tc.prefix, tc.prefix)
+		lintExpectFindings(t, tc.lint, lookalikes, 0, tc.prefix+" on a $-prefixed name", tc.prefix)
+	}
+}
+
+func TestRuntimeShapeHelpers(t *testing.T) {
+	for op, want := range map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<=", "===": "==="} {
+		if got := mirrorCmp(op); got != want {
+			t.Errorf("mirrorCmp(%q) = %q, want %q", op, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		got  any
+		want any
+	}{
+		{"word inside a longer name", containsWord("rekey = 1; keys", "key"), false},
+		{"word at the end", containsWord("a.key", "key"), true},
+		{"digits and dots", isNumericDotToken("1.25"), true},
+		{"empty numeric token", isNumericDotToken(""), false},
+		{"hex is not a dot token", isNumericDotToken("0x1"), false},
+		{"upper bound under 300", lowerBoundConjoined("r.status >= 200 && r.status < 300) {", 0, 200), true},
+		{"upper bound at 299", lowerBoundConjoined("r.status >= 200 && r.status <= 299;", 0, 200), true},
+		{"upper bound too high", lowerBoundConjoined("r.status >= 200 && r.status < 400", 0, 200), false},
+		{"bound past the statement", lowerBoundConjoined("r.status >= 200; x && r.status < 300", 0, 200), false},
+		{"no conjunction", lowerBoundConjoined("r.status >= 200", 0, 200), false},
+		{"lower bound under 200", lowerBoundConjoined("r.status >= 100 && r.status < 300", 0, 100), false},
+		{"operator continues the line", closedExprTail("a +\nb", 3), false},
+		{"postfix increment closes it", closedExprTail("a++\nb", 3), true},
+		{"blank line closes it", closedExprTail("a\n \t\nb", 4), true},
+		{"only spaces before", closedExprTail("  \nb", 2), true},
+		{"identifier closes it", closedExprTail("a\nb", 1), true},
+		{"negated by a bang", gateNegated("if (!re.test(v))", 5, 15), true},
+		{"compared to false", gateNegated("if (re.test(v) === false)", 4, 13), true},
+		{"compared to true", gateNegated("if (re.test(v) !== true)", 4, 13), true},
+		{"equal to true is not negated", gateNegated("if (re.test(v) == true)", 4, 13), false},
+		{"compared to something else", gateNegated("if (re.test(v) === other)", 4, 13), false},
+		{"quote hides the brace", ifStillOpenAt("a('}'); b", 0, 9), true},
+		{"escaped quote in a string", ifStillOpenAt(`a('\'}'); b`, 0, 11), true},
+		{"closed before the position", ifStillOpenAt("a(); } b", 0, 8), false},
+		{"encoded argument", encodedCallArg("encodeURIComponent( id )"), "id"},
+		{"member encode call", encodedCallArg("window.encodeURIComponent(a.b)"), "a.b"},
+		{"not an encode call", encodedCallArg("escape(id)"), ""},
+		{"unclosed encode call", encodedCallArg("encodeURIComponent(id"), ""},
+		{"for-of identifier", strings.Join(forOfBindingNames("item"), ","), "item"},
+		{"for-of keyword", strings.Join(forOfBindingNames("await"), ","), ""},
+		{"for-of destructuring", strings.Join(forOfBindingNames("[k, v]"), ","), "k,v"},
+		{"for-of garbage", strings.Join(forOfBindingNames("a.b"), ","), ""},
+		{"stray closer inside a pair", matchDelimForward("(a]b)", 0), 4},
+		{"stray opener inside a pair", matchDelimBack("(a[b)", 4), 0},
+		{"closer without an opener", matchDelimBack("a)", 1), -1},
+		{"escaped backtick in a template", templateEnd("`a\\`b`", 0), 5},
+		{"arrow body runs to the end", exprArrowBodyEnd("a + b", 0), 5},
+		{"block at the start has no params", strings.Join(paramNames("{", 0), ","), ""},
+		{"class body has no params", strings.Join(paramNames("class A {", 8), ","), ""},
+		{"unbalanced parameter list", strings.Join(paramNames("a) {", 3), ","), ""},
+		{"function parameters", strings.Join(paramNames("function f(a, {b}) {", 19), ","), "a,b"},
+		{"arrow with nothing before it", strings.Join(arrowParams("=> {", 1), ","), ""},
+		{"keyword before an arrow", strings.Join(arrowParams("return => {", 8), ","), ""},
+		{"unbalanced arrow parameters", strings.Join(arrowParams("a) => {", 4), ","), ""},
+		{"single arrow parameter", strings.Join(arrowParams("x => {", 3), ","), "x"},
+		{"ternary condition from the start", ternaryCondition("a ? b", 2), "a "},
+		{"condition from the start", condStart("a.ok", 4), 0},
+		{"operand keeps a quoted comma", operandEnd(`'a,b' + c`, 0), 9},
+		{"operand ends at its closer", operandEnd("a)", 0), 1},
+		{"regex too short", regexGateAnchored("/a"), false},
+		{"regex without slashes", regexGateAnchored("x^a$"), false},
+		{"multiline flag unanchors", regexGateAnchored("/^a$/m"), false},
+		{"control character in a regex", regexGateAnchored("/^a\x01$/"), false},
+		{"anchored class regex", regexGateAnchored("/^[a-z]+$/i"), true},
+		{"block at the start opens no function", isFunctionOpener("{", 0), false},
+		{"unbalanced header opens no function", isFunctionOpener("a) {", 3), false},
+		{"arrow before a parenthesised body", isFunctionOpener("x => (a) {", 9), true},
+		{"optional chain is followed", chainEnd("f(x)?.then(a).catch(b); c", 3), 21},
+		{"spaced optional chain", chainEnd("f(x) ?. then(a)", 3), 14},
+		{"property read ends the chain", chainEnd("f(x).ok", 3), 3},
+		{"unclosed chained call", chainEnd("f(x).then(a", 3), 3},
+		{"unterminated template operands", strings.Join(templateOperands("`a${b}"), ","), "'a',b"},
+		{"unclosed branch rejects nothing", branchRejects("{ return"), false},
+		{"last statement returns", branchRejects("{ log(); return; }"), true},
+		{"return before the last statement", branchRejects("{ return; log() }"), false},
+		{"empty right-hand side", rhsSafeForm(""), false},
+		{"arrow is not an assignment", topLevelAssignIndex("a => b"), -1},
+		{"comparison is not an assignment", topLevelAssignIndex("a <= b"), -1},
+		{"assignment after an equality", topLevelAssignIndex("a == b ? c : d = 1"), 15},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, tc.got, tc.want)
+		}
+	}
+	if start, end := enclosingFunction("a { b", 4); start != 0 || end != 5 {
+		t.Errorf("a plain block is not a function: got [%d,%d), want the whole source", start, end)
+	}
+	if start, end := enclosingFunction("() => { a", 9); start != 6 || end != 9 {
+		t.Errorf("an unclosed arrow body runs to the end: got [%d,%d), want [6,9)", start, end)
+	}
+	if _, _, ok := branchSpan("if (a)   ", 6); ok {
+		t.Error("an if with nothing after its condition has no branch")
+	}
+}
+
 func TestLintRegistryOwnProps_HoistedGuardBoolean(t *testing.T) {
 	lintExpectFindings(t, LintRegistryOwnProps, writeRuntimeFixture(t, "hoisted.js", registryHoistedFixture),
 		2, "findMixed, findAny", "[registry-own-prop] catalog[")

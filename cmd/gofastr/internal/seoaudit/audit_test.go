@@ -1,16 +1,19 @@
 package seoaudit
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 )
 
 func TestBrowserSEO(t *testing.T) {
@@ -72,6 +75,31 @@ func wire(){ app.NewScreen("/unlinked",nil) }
 	}
 }
 
+func TestCrawlerEncodings(t *testing.T) {
+	body := "User-agent: *\nDisallow: /café*$\nDisallow: /%7Enews\nDisallow: /a%2fb$\nDisallow: /x%2A$\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
+	defer server.Close()
+	encoded, _ := newSite(server.URL)
+	if !encoded.robots() {
+		t.Fatal("invalid robots directives")
+	}
+	for path, want := range map[string]bool{"/caf%C3%A9": false, "/caf%c3%a9/menu": false, "/~news": false, "/%7enews": false, "/a%2Fb": false, "/a/b": true, "/x%2A": false, "/xy": true} {
+		if got := encoded.allowed(path); got != want {
+			t.Errorf("allowed(%q) = %v, want %v", path, got, want)
+		}
+	}
+	for _, tag := range []string{"otherbot:noindex", "otherbot: noindex, nofollow", "max-image-preview:none", "max-image-preview: none"} {
+		if noIndex([]string{tag}) {
+			t.Errorf("misread %q as noindex", tag)
+		}
+	}
+	for _, tag := range []string{"googlebot:noindex", "Googlebot:NONE, follow", "max-image-preview:none,noindex", "otherbot:follow\ngooglebot:noindex"} {
+		if !noIndex([]string{tag}) {
+			t.Errorf("missed %q", tag)
+		}
+	}
+}
+
 func TestTechnicalSEO(t *testing.T) {
 	body := "User-agent: BadBot\nDisallow: /\nUser-agent: *\nDisallow: /shop*\nAllow: /shop/public$\n"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
@@ -106,6 +134,39 @@ func TestTechnicalSEO(t *testing.T) {
 	for _, invalid := range []string{"", "/p", "https://elsewhere.example/p", "https://example.org/wrong", "https://example.org/p#fragment"} {
 		if s.canonical("/p", []string{invalid}) {
 			t.Errorf("accepted %q", invalid)
+		}
+	}
+	checkRobotsSitemapLines(t, s, &body)
+}
+
+func checkRobotsSitemapLines(t *testing.T, s *site, body *string) {
+	t.Helper()
+	const prod, local = "https://example.org", "http://127.0.0.1:8080"
+	for _, c := range []struct {
+		origin, lines string
+		want          bool
+	}{
+		{prod, "Sitemap: https://example.org/sitemap.xml\nSitemap: https://example.org/news.xml", true},
+		{prod, "Sitemap: https://cdn.example.net/maps/index.xml?site=1", true},
+		{prod, "Sitemap: https://news.example.com/sitemap.xml", true},
+		{prod, "Sitemap: https://news.example.com/sitemap.xml?edition=1", true},
+		{prod, "Sitemap: http://localhost:8080/sitemap.xml", false},
+		{prod, "Sitemap: http://localhost:8080/sitemap-index.xml", false},
+		{prod, "Sitemap: http://[::1]/news.xml", false},
+		{prod, "Sitemap: https://example.org/sitemap.xml?stale=1", false},
+		{prod, "Sitemap: http://example.org/sitemap.xml", false},
+		{prod, "Sitemap: https://EXAMPLE.org:8443/sitemap.xml", false},
+		{prod, "Sitemap: https://user:pass@example.org/news.xml", false},
+		{prod, "Sitemap: /news.xml", false},
+		{local, "Sitemap: http://127.0.0.1:8080/sitemap.xml\nSitemap: http://127.0.0.1:8080/news.xml", true},
+		{local, "Sitemap: http://127.0.0.1:9090/news.xml", false},
+		{local, "Sitemap: https://127.0.0.1:8080/sitemap.xml", false},
+		{"", "Sitemap: " + s.base + "/news.xml", true},
+		{"", "Sitemap: http://localhost:1/news.xml", false},
+	} {
+		s.origin, *body = c.origin, "User-agent: *\nAllow: /\n"+c.lines
+		if got := s.robots(); got != c.want {
+			t.Errorf("origin %q, robots with %q valid = %v, want %v", c.origin, c.lines, got, c.want)
 		}
 	}
 }
@@ -183,13 +244,17 @@ func TestIsolatedPublicPages(t *testing.T) {
 	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "session", Value: "demo", Path: "/"})
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, `<!doctype html><html lang="en"><head><title>Home</title></head><body><main><h1>Home</h1><p>Public</p><div><a href="/file.zip">Download</a></div></main></body></html>`)
+		fmt.Fprint(w, `<!doctype html><html lang="en"><head><title>Home</title></head><body><main><h1>Home</h1><p>Public</p><div><a href="/file.zip">Download</a><a href="/archive.zip">Archive</a></div></main></body></html>`)
 	})
 	mux.HandleFunc("/private", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := r.Cookie("session"); err == nil {
 			t.Error("cookie crossed page boundary")
 		}
 		http.Error(w, "private", 403)
+	})
+	mux.HandleFunc("/archive.zip", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/zip")
+		fmt.Fprint(w, "content")
 	})
 	mux.HandleFunc("/file.zip", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", "attachment; filename=file.zip")
@@ -202,6 +267,58 @@ func TestIsolatedPublicPages(t *testing.T) {
 	a, err := AuditInto(p, srv.URL, nil, t.TempDir())
 	if err != nil || len(a.Pages) != 2 || a.Pages[1].Problem == "" {
 		t.Fatalf("anonymous audit: %+v %v", a, err)
+	}
+}
+
+func TestFailedPageIsAFinding(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires Chrome")
+	}
+	html := func(open, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<!doctype html>`+open+`<head><title>Page</title></head><body><main><h1>Page</h1>`+body+`</main></body></html>`)
+		}
+	}
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/audit/pages", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"pages":["/","/empty","/nocontent","/busy"]}`)
+	})
+	mux.HandleFunc("/{$}", html(`<html lang="en">`, `<p>Public</p><div><a href="/gone">Gone</a></div>`))
+	mux.HandleFunc("/empty", status(http.StatusInternalServerError))
+	mux.HandleFunc("/nocontent", status(http.StatusNoContent))
+	mux.HandleFunc("/gone", status(http.StatusNotFound))
+	mux.HandleFunc("/busy", html(`<html lang="en" aria-busy="true">`, ""))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	a, err := AuditInto(browserPass(t), srv.URL, nil, t.TempDir())
+	if err != nil {
+		t.Fatalf("one failed page stopped the crawl: %v", err)
+	}
+	got := map[string]string{}
+	for _, page := range a.Pages {
+		got[page.Path] = page.Problem
+	}
+	if len(got) != 5 || got["/"] != "" {
+		t.Fatalf("pages = %q", got)
+	}
+	for path, want := range map[string]string{"/empty": "ERR_HTTP_RESPONSE_CODE_FAILURE", "/nocontent": "ERR_ABORTED", "/gone": "ERR_HTTP_RESPONSE_CODE_FAILURE", "/busy": "page ready not reached"} {
+		if !strings.Contains(got[path], want) {
+			t.Errorf("%s problem = %q, want %q", path, got[path], want)
+		}
+	}
+	browser, lose, err := axetest.NewBrowserContext(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lose()
+	mux.HandleFunc("/lost", func(w http.ResponseWriter, r *http.Request) { lose() })
+	site, _ := newSite(srv.URL)
+	if page, _, err := site.visit(browser, "/lost", true); err == nil {
+		t.Fatalf("a lost browser was recorded as a page problem: %+v", page)
 	}
 }
 
@@ -384,7 +501,7 @@ func TestAuditURLs(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"//away.invalid", "/../outside", "/p#heading", "https://away.invalid"} {
-		if _, err := cleanPath(bad); err == nil {
+		if _, err := contracts.SEOPagePath(bad); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
 	}

@@ -26,7 +26,7 @@ func FormatText(r *Report, opts TextOptions) string {
 	var b strings.Builder
 	c := colorizer{on: opts.Color}
 	if len(r.Diagnostics) == 0 {
-		if len(r.Deferred) == 0 && len(r.Errors) == 0 {
+		if len(r.Deferred) == 0 && len(r.Errors) == 0 && r.Unparsed == 0 {
 			fmt.Fprintf(&b, "  %s %s\n", c.green("✓"), "Contracts verified: no findings.")
 		}
 		writeQuietFooter(&b, r, c)
@@ -138,7 +138,7 @@ func writeQuietFooter(b *strings.Builder, r *Report, c colorizer) {
 		b.WriteString(r.FormatDeferred())
 	}
 	if r.Suppressed > 0 {
-		fmt.Fprintf(b, "\n  %s %d finding%s suppressed by //gofastr:allow directives\n", c.dim("·"), r.Suppressed, plural(r.Suppressed))
+		fmt.Fprintf(b, "\n  %s %d finding%s suppressed (//gofastr:allow or contracts.allow)\n", c.dim("·"), r.Suppressed, plural(r.Suppressed))
 	}
 	if r.Baselined > 0 {
 		fmt.Fprintf(b, "  %s %d pre-existing finding%s absorbed by the baseline\n", c.dim("·"), r.Baselined, plural(r.Baselined))

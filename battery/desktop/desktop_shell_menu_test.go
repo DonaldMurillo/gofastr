@@ -440,6 +440,63 @@ func TestPlanMenuBarSynthesizesAppAndEditMenus(t *testing.T) {
 	}
 }
 
+func TestPlanMacMenuBarAddsStandardRows(t *testing.T) {
+	shape := func(rows []MenuItemPlan) (out []string) {
+		for _, r := range rows {
+			out = append(out, fmt.Sprintf("%s|%s|%#x|%s%s", r.English, r.Key, r.Mask, r.FirstResponder, r.Role))
+		}
+		return out
+	}
+	plans, _ := PlanMacMenuBar(frShellCtx(), "Notes", nil, false)
+	if len(plans) != 3 || plans[2].English != "Window" {
+		t.Fatalf("plans = %+v", plans)
+	}
+	if got, want := shape(plans[0].Items), []string{
+		"About Notes||0x0|about", "||0x0|",
+		"Hide Notes|h|0x100000|hide:", "Hide Others|h|0x180000|hideOtherApplications:", "Show All||0x0|unhideAllApplications:", "||0x0|",
+		"Quit Notes|q|0x100000|quit",
+	}; !slices.Equal(got, want) {
+		t.Errorf("app menu = %q", got)
+	}
+	if got, want := shape(plans[2].Items), []string{"Minimize|m|0x100000|performMiniaturize:", "Close|w|0x100000|performClose:"}; !slices.Equal(got, want) {
+		t.Errorf("Window menu = %q", got)
+	}
+}
+
+func TestPlanMacMenuBarYieldsToTheApp(t *testing.T) {
+	m := &Menu{Items: []MenuItem{{Title: testPhrase("File"), Children: []MenuItem{
+		{Title: testPhrase("Tabs"), Children: []MenuItem{{Title: testPhrase("Close tab"), Navigate: "/close", Key: "Command+W"}}},
+	}}}}
+	plans, ids := PlanMacMenuBar(context.Background(), "Notes", m, false)
+	window := plans[len(plans)-1].Items
+	if len(ids) != 1 || window[1].Key != "" || window[1].Mask != 0 || window[1].FirstResponder != "performClose:" || window[0].Key != "m" {
+		t.Errorf("Window rows = %+v", window)
+	}
+	m.Items = append(m.Items, MenuItem{Title: testPhrase("Window"), Children: []MenuItem{{Title: testPhrase("Tile"), Navigate: "/tile"}}})
+	plans, _ = PlanMacMenuBar(context.Background(), "Notes", m, false)
+	if names := planTitles(plans); !slices.Equal(names, []string{"Notes", "File", "Window", "Edit"}) {
+		t.Errorf("menus = %q", names)
+	}
+}
+
+func planTitles(plans []MenuPlan) (names []string) {
+	for _, p := range plans {
+		names = append(names, p.English)
+	}
+	return names
+}
+
+func TestPlanCarriesCheckedRows(t *testing.T) {
+	items := []MenuItem{{Title: testPhrase("On"), Navigate: "/on", Checked: true}, {Title: testPhrase("Off"), Navigate: "/off"}}
+	plans, ids := PlanMenuBar(context.Background(), "Notes", &Menu{Items: []MenuItem{{Title: testPhrase("View"), Children: items}}}, false)
+	tray := PlanTrayMenu(context.Background(), &Tray{Menu: &Menu{Items: items}}, "Notes", &ids)
+	for name, rows := range map[string][]MenuItemPlan{"menu": plans[1].Items, "tray": tray} {
+		if len(rows) != 2 || !rows[0].Checked || rows[1].Checked {
+			t.Errorf("%s rows = %+v", name, rows)
+		}
+	}
+}
+
 func TestPlanMenuBarUserMenusAndTags(t *testing.T) {
 	validated, err := validateMenu(&Menu{Items: []MenuItem{
 		{Title: testPhrase("File"), Children: []MenuItem{
@@ -1963,4 +2020,106 @@ func TestSQLGrantStoreEnsureSchema_TransientDialectProbeFailsClosed(t *testing.T
 	sqltest.AssertTransientDialectProbeFailsClosed(t, func(ctx context.Context, db *sql.DB) error {
 		return newSQLGrantStore(db).ensureSchema(ctx)
 	})
+}
+
+func TestCheckNamesWhatIsWrongWithTheFeed(t *testing.T) {
+	feed := newUpdateFeedServer(t, "1.2.0")
+	unsigned := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".sig") {
+			http.NotFound(w, r)
+			return
+		}
+		feed.srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer unsigned.Close()
+	stranger, _, _ := ed25519.GenerateKey(nil)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx         context.Context
+		url, pubHex string
+		platformKey string
+		want        error
+	}{
+		"a feed with no signature beside it": {context.Background(), unsigned.URL, feed.pubHex, "", errUpdateFeedFetch},
+		"a feed another key signed":          {context.Background(), feed.srv.URL, hex.EncodeToString(stranger), "", errUpdateFeedBad},
+		"a feed with nothing for this OS":    {context.Background(), feed.srv.URL, feed.pubHex, "plan9-mips", errUpdateNoEntry},
+		"a caller that already gave up":      {cancelled, feed.srv.URL, feed.pubHex, "", ErrCancelled},
+	} {
+		b, _ := updateTestBattery(t, tc.url+"/manifest.json", tc.pubHex, "1.0.0", "Notes.app", t.TempDir())
+		b.dataDir = t.TempDir()
+		b.SetUpdatePlatformKey(tc.platformKey)
+		if _, err := b.CheckForUpdates(tc.ctx); err != tc.want {
+			t.Errorf("%s: check = %v, want %v", name, err, tc.want)
+		}
+		if err := b.InstallUpdate(tc.ctx); err != tc.want {
+			t.Errorf("%s: install = %v, want %v", name, err, tc.want)
+		}
+		if tc.want != ErrCancelled && b.updaterFor().checkAndNotify(tc.ctx) {
+			t.Errorf("%s: a failed scheduled check stopped the loop", name)
+		}
+	}
+	long := strings.Repeat("n", updateNotesLimit+1)
+	if got := clipNotes(long); got != long[:updateNotesLimit] || clipNotes("short") != "short" {
+		t.Errorf("clipNotes kept %d bytes of %d, want %d", len(got), len(long), updateNotesLimit)
+	}
+}
+
+func TestInstallNamesTheStepThatFailed(t *testing.T) {
+	good := installBundleZip(t, installTestID, "1.2.0")
+	other := buildUpdateZip(t, []string{"Other.app/"}, []struct{ name, body string }{{"Other.app/Contents/MacOS/Other", "#!other"}})
+	for name, tc := range map[string]struct {
+		signed, served []byte
+		arrange        func(t *testing.T, b *Battery)
+		want           error
+		log            string
+	}{
+		"an archive longer than the feed says": {good, append(bytes.Clone(good), 0), nil, errUpdateArchive, "update archive download failed"},
+		"an archive of another bundle":         {other, other, nil, errUpdateArchive, "update archive extraction refused"},
+		"a data directory that is a file": {good, good, func(t *testing.T, b *Battery) {
+			b.dataDir = filepath.Join(b.dataDir, "a-file")
+			mustWrite(t, b.dataDir, "x")
+		}, errUpdateApply, "the update lock could not be taken"},
+	} {
+		b, fp, bundleDir := installFixtureServing(t, "1.2.0", tc.signed, tc.served)
+		logs := &swapLogCapture{}
+		b.logger = slog.New(logs)
+		kept := b.dataDir
+		if tc.arrange != nil {
+			tc.arrange(t, b)
+		}
+		if err := b.InstallUpdate(context.Background()); err != tc.want {
+			t.Errorf("%s: install = %v, want %v", name, err, tc.want)
+		}
+		if !strings.Contains(logs.text(), tc.log) {
+			t.Errorf("%s: log = %q, want %q", name, logs.text(), tc.log)
+		}
+		b.dataDir = kept
+		if got := runningExe(t, bundleDir); got != "#!old 1.0.0" || len(fp.verified)+len(fp.relaunched) != 0 {
+			t.Errorf("%s: running bundle %q, apply steps %v %v", name, got, fp.verified, fp.relaunched)
+		}
+	}
+}
+
+type cannotRelaunch struct{ *fakeUpdatePlatform }
+
+func (cannotRelaunch) Relaunch(string) error { return errors.New("exec format error") }
+
+func TestInstallThatCannotRelaunchStaysInstalled(t *testing.T) {
+	b, fp, bundleDir := installFixture(t, "1.2.0", installBundleZip(t, installTestID, "1.2.0"))
+	logs := &swapLogCapture{}
+	b.logger = slog.New(logs)
+	b.updaterFor().platform = cannotRelaunch{fp}
+	if err := b.InstallUpdate(context.Background()); err != errUpdateApply {
+		t.Fatalf("install = %v, want %v", err, errUpdateApply)
+	}
+	if got := runningExe(t, bundleDir); got != "#!new 1.2.0" {
+		t.Fatalf("bundle in place = %q, want the new one", got)
+	}
+	if !strings.Contains(logs.text(), "relaunching the updated bundle failed error=exec format error") {
+		t.Fatalf("log = %q", logs.text())
+	}
+	if err := b.InstallUpdate(context.Background()); err != errUpdateInstalled {
+		t.Fatalf("a second install = %v, want %v", err, errUpdateInstalled)
+	}
 }

@@ -33,6 +33,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/crud"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
+	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/internal/fieldtext"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
@@ -2568,6 +2569,122 @@ func TestSweepCoreNewRefusesBuiltinTabKey(t *testing.T) {
 		if _, err := New(x.host, ext); err == nil {
 			t.Errorf("New accepted builtin tab key %q", key)
 		}
+	}
+}
+
+func TestNewNamesTheBrokenExtension(t *testing.T) {
+	onInvoices := func(x Extension) Extensions { return Extensions{Entities: map[string]Extension{"invoices": x}} }
+	build := func(TabContext) (component.Component, error) { return nil, nil }
+	run := func(context.Context, ActionContext) error { return nil }
+	cases := map[string]Extensions{
+		`kind "Bad Kind" is not a key`:                     {Kinds: map[string]Kind{"Bad Kind": {}}},
+		`kind "empty" has neither Input nor Cell`:          {Kinds: map[string]Kind{"empty": {}}},
+		`extension for unknown entity "ghosts"`:            {Entities: map[string]Extension{"ghosts": {}}},
+		`view func "ghost" names no view in Display.Views`: onInvoices(Extension{Views: map[string]ViewFunc{"ghost": {Show: func(context.Context) bool { return true }}}}),
+		`view func "open" sets neither Filter nor Show`:    onInvoices(Extension{Views: map[string]ViewFunc{"open": {}}}),
+		`tab key "Bad Key" is not a key`:                   onInvoices(Extension{Tabs: []Tab{{Key: "Bad Key", Build: build}}}),
+		`duplicate tab "extra"`:                            onInvoices(Extension{Tabs: []Tab{{Key: "extra", Build: build}, {Key: "extra", Build: build}}}),
+		`tab "extra" has no Build`:                         onInvoices(Extension{Tabs: []Tab{{Key: "extra"}}}),
+		`action key "Bad Key" is not a key`:                onInvoices(Extension{Actions: []Action{{Key: "Bad Key", Run: run}}}),
+		`action "resend" has no Run`:                       onInvoices(Extension{Actions: []Action{{Key: "resend"}}}),
+	}
+	for _, want := range slices.Sorted(maps.Keys(cases)) {
+		ents := invoiceEntities()
+		ents["invoices"].Display.Views = []entity.ListView{{Key: "open", Where: `status = "open"`}}
+		if _, err := New(newTestHost(t, ents, nil).host, cases[want]); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("New err = %v, want %q", err, want)
+		}
+	}
+}
+
+func TestNewAndCheckEntityRefuseUnknownInputsAndFilterlessViews(t *testing.T) {
+	plain := newInvoiceUI(t)
+	if err := plain.ui.CheckEntity(mustEntity(t, plain, "invoices")); err != nil {
+		t.Fatalf("CheckEntity refused the fixture: %v", err)
+	}
+	for want, tune := range map[string]func(*entity.DisplayConfig){
+		`field "memo": input "sparkle" names no kind`:            func(d *entity.DisplayConfig) { d.Fields["memo"] = entity.FieldDisplay{Input: "sparkle"} },
+		`view "mine" has no where and no registered filter func`: func(d *entity.DisplayConfig) { d.Views = []entity.ListView{{Key: "mine"}} },
+	} {
+		ents := invoiceEntities()
+		tune(ents["invoices"].Display)
+		x := newTestHost(t, ents, nil)
+		if _, err := New(x.host, Extensions{}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("New err = %v, want %q", err, want)
+		}
+		if err := plain.ui.CheckEntity(mustEntity(t, x, "invoices")); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("CheckEntity err = %v, want %q", err, want)
+		}
+	}
+}
+
+func TestBulkJobAPIsRefuseAMissingStoreAndReportFailures(t *testing.T) {
+	ctx, plain := context.Background(), newInvoiceUI(t)
+	_, resumeErr := plain.ui.ResumeBulkJobs(ctx, time.Minute)
+	_, pruneErr := plain.ui.PruneBulkJobs(ctx, time.Minute)
+	for want, err := range map[string]error{
+		"RunBulkJob needs Extensions.Jobs":                plain.ui.RunBulkJob(ctx, "j1"),
+		"ResumeBulkJobs needs Extensions.Jobs":            resumeErr,
+		"PruneBulkJobs needs a host that keeps snapshots": pruneErr,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+	r := newRemindJob(t)
+	if _, err := r.x.ui.PruneBulkJobs(ctx, -time.Second); err == nil || !strings.Contains(err.Error(), "keep -1s is negative") {
+		t.Errorf("negative keep: %v", err)
+	}
+	if err := r.x.ui.RunBulkJob(ctx, "absent"); err == nil || err.Error() != "no such job" {
+		t.Errorf("unknown job: %v", err)
+	}
+	r.mb.jobs["ghost"] = BulkJob{ID: "ghost", Entity: "ghosts", Status: BulkQueued}
+	if err := r.x.ui.RunBulkJob(ctx, "ghost"); err == nil || len(r.runs) != 0 {
+		t.Errorf("a job for an unknown entity ran: err=%v runs=%v", err, r.runs)
+	}
+	r.mb.failEnqueue = errors.New("queue down")
+	if n, err := r.x.ui.ResumeBulkJobs(ctx, 0); n != 0 || err == nil || !strings.Contains(err.Error(), "resume bulk job ghost: queue down") || r.mb.enqueued["ghost"] {
+		t.Errorf("failed enqueue: n=%d err=%v enqueued=%v", n, err, r.mb.enqueued)
+	}
+}
+
+func TestBulkBodyAndBooleanSetActions(t *testing.T) {
+	var body bulkBody
+	if err := json.Unmarshal([]byte(`{"ids":{"a":1}}`), &body); err == nil || !strings.Contains(err.Error(), "want a string or a list of strings") {
+		t.Errorf("ids object: %v", err)
+	}
+	if err := json.Unmarshal([]byte(`{"ids":"a","page":["b","c"]}`), &body); err != nil || !slices.Equal(body.IDs, []string{"a"}) || !slices.Equal(body.Page, []string{"b", "c"}) {
+		t.Errorf("ids=%v page=%v err=%v", body.IDs, body.Page, err)
+	}
+	if got := refuse(http.StatusUnprocessableEntity, reasonBulkOverCap, map[string]any{"cap": 7}).Error(); !strings.Contains(got, "7") {
+		t.Errorf("refusal text %q does not carry its cap", got)
+	}
+	ents := invoiceEntities()
+	inv := ents["invoices"]
+	inv.Fields = append(inv.Fields, schema.Field{Name: "flagged", Type: schema.Bool})
+	ents["invoices"] = inv
+	x := newTestUI(t, ents, invoiceRows(), withAPI(map[string]string{"invoices": "/api/invoices"}))
+	m, err := x.ui.meta("invoices")
+	if err != nil {
+		t.Fatal(err)
+	}
+	on, found := findBulkAction(bulkSetActions(context.Background(), m), "set:flagged:true")
+	off, _ := findBulkAction(bulkSetActions(context.Background(), m), "set:flagged:false")
+	if !found || on.value != true || off.value != false || !strings.Contains(on.label, i18nui.EntityYes.English()) || !strings.Contains(off.label, i18nui.EntityNo.English()) {
+		t.Errorf("boolean set actions: on=%+v off=%+v", on, off)
+	}
+	for scope, wantCode := range map[string]int{"page": http.StatusOK, "nowhere": http.StatusUnprocessableEntity} {
+		code, out := postBulk(t, x, bulkCtx("u1", nil), map[string]any{"action": "set:flagged:true", "scope": scope, "page": []string{"inv-1"}})
+		if code != wantCode {
+			t.Errorf("scope %q: status %d (%v), want %d", scope, code, out, wantCode)
+		}
+	}
+	var flagged bool
+	if err := x.db.QueryRow(`SELECT flagged FROM invoices WHERE id = 'inv-1'`).Scan(&flagged); err != nil || !flagged {
+		t.Errorf("flagged = %v, %v", flagged, err)
+	}
+	if code, out := postBulk(t, x, bulkCtx("u1", nil), map[string]any{"action": "set:flagged:true", "scope": "selected"}); code != http.StatusUnprocessableEntity {
+		t.Errorf("empty selection: status %d (%v)", code, out)
 	}
 }
 

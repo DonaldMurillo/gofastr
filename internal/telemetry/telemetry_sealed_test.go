@@ -2717,3 +2717,58 @@ func TestDefaultMemoryCapIs32MiB(t *testing.T) {
 	}
 	expect(t, most <= 32<<20 && most >= 32<<20-1024, "peak buffered = %d, want ~32 MiB", most)
 }
+
+func TestVisitorFlushRetryMergesMinutesAndDropForgetsThem(t *testing.T) {
+	vt := mustTracker(t, t.TempDir())
+	at := time.Date(2026, 11, 13, 9, 0, 30, 0, time.UTC)
+	later, diskFull := at.Add(2*time.Minute), errors.New("disk full")
+	observe := func(from, to int) {
+		for i := from; i < to; i++ {
+			h1, h2 := hmacPair([]byte("01234567890123456789012345678901"), "acct", fmt.Sprintf("user-%d", i))
+			vt.Observe(VisitorEvent{At: at, Kind: VisitorAccount, Hash1: h1, Hash2: h2, Failed: true, IssueID: "issue-1"})
+		}
+	}
+	failing := func([]byte) error { return diskFull }
+	observe(0, 10)
+	assert(t, errors.Is(vt.Flush(later, false, failing), diskFull), "a failed write must surface its error")
+	observe(10, 1100)
+	assert(t, errors.Is(vt.Flush(later, false, failing), diskFull), "a second failed write must surface its error")
+	observe(1100, 1105)
+	var wrote []byte
+	noErr(t, vt.Flush(later, false, func(p []byte) error { wrote = append(wrote, p...); return nil }))
+	var line struct {
+		Time    time.Time `json:"time"`
+		Acct    string    `json:"acct"`
+		Aff     string    `json:"aff"`
+		NewAcct int64     `json:"new_acct"`
+	}
+	noErr(t, json.Unmarshal(wrote, &line))
+	assert(t, bytes.Count(wrote, []byte("\n")) == 1 && line.Time.Equal(at.Truncate(time.Minute)), "three stagings of one minute wrote %q", wrote)
+	for name, got := range map[string]int64{"accounts": DecodeHLL(line.Acct).Count(), "affected": DecodeHLL(line.Aff).Count(), "new accounts": line.NewAcct, "issue-1": vt.IssueAffected("issue-1")} {
+		assert(t, math.Abs(float64(got-1105)) <= 60, "%s = %d after the merge, want about 1105", name, got)
+	}
+	noErr(t, vt.Flush(later, true, func(p []byte) error { return fmt.Errorf("wrote %q again", p) }))
+
+	observe(2000, 2003)
+	assert(t, errors.Is(vt.Flush(later, false, failing), diskFull), "a failed write must surface its error")
+	vt.Observe(VisitorEvent{At: at.Add(time.Minute), Kind: VisitorService, Hash1: 7})
+	assert(t, vt.Drop(at.Add(-time.Hour)) == 0, "Drop removed minutes newer than its cutoff")
+	assert(t, vt.Drop(later) == 2, "Drop must forget the pending minute and the live one")
+	noErr(t, vt.Flush(later, true, func(p []byte) error { return fmt.Errorf("wrote dropped minutes %q", p) }))
+	var none *VisitorTracker
+	assert(t, none.Drop(later) == 0 && none.Flush(later, true, failing) == nil, "a nil tracker must drop and flush nothing")
+}
+
+func TestSeenBloomMergeReportsChangesAndRotates(t *testing.T) {
+	var a, b SeenBloom
+	b.TestAndAdd(11, 13)
+	assert(t, a.Merge(&b) && !a.Merge(&b), "the first merge must report a change and a repeat must not")
+	assert(t, !a.TestAndAdd(11, 13), "the merged filter lost the other filter's entry")
+	var nilBloom *SeenBloom
+	assert(t, !a.Merge(nil) && !nilBloom.Merge(&b), "merging with a nil filter changed something")
+	var full, into SeenBloom
+	for i := range full.active {
+		full.active[i] = 0xff
+	}
+	assert(t, into.Merge(&full) && into.activeBits == 0 && into.prev == full.active, "a merge past the rotation threshold must move the active generation to prev")
+}

@@ -98,6 +98,7 @@ type UIHost struct {
 	catalogListed       atomic.Pointer[map[string]bool]
 	transitionWarned    map[*app.Layout]bool
 	manifests           perLocale[manifestEntry]
+	shared              sharedPages
 	standalone          *router.Router
 	standaloneOnce      sync.Once
 	firstRenderFreeOnce sync.Once

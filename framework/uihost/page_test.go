@@ -2,16 +2,21 @@ package uihost
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	stdhtml "html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
-
-	xhtml "golang.org/x/net/html"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
@@ -19,10 +24,17 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core/deploy"
+	"github.com/DonaldMurillo/gofastr/core/fanout"
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	fdb "github.com/DonaldMurillo/gofastr/framework/db"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	_ "github.com/DonaldMurillo/gofastr/framework/ui" // registers confirm dialog template
+	xhtml "golang.org/x/net/html"
 )
 
 // Preserved cross-worker fixtures and shared page/head/seed helpers.
@@ -1380,4 +1392,1009 @@ func TestInjectWidgetSSR_HiddenDeepLinkInlinedOnMatch(t *testing.T) {
 func TestInjectWidgetSSR_WrongDeepLinkValueSkips(t *testing.T) {
 	registerSSRCtxWidgets(t)
 	wantAbsent(t, injectFor(t, "/users?modal=other-dialog"), `data-cui-widget="ssrctx-dialog"`)
+}
+
+type sharedProbe struct {
+	load   func(ctx context.Context) error
+	render func() render.HTML
+	seen   string
+	host   string
+	ctx    context.Context
+	child  component.Component // rendered in a boundary that contains its panic
+	head   func(ctx context.Context)
+}
+
+func (p *sharedProbe) ScreenSEO(ctx context.Context) SEO {
+	if p.head != nil {
+		p.head(ctx)
+	}
+	return SEO{}
+}
+
+type panics struct{}
+
+func (panics) Render() render.HTML { panic("boom") }
+
+func (p *sharedProbe) Load(ctx context.Context) error {
+	r := app.RequestFromContext(ctx)
+	user, ok := handler.GetUser(ctx)
+	if !ok {
+		user = "nobody"
+	}
+	p.seen = fmt.Sprintf("user=%v cookies=%d q=%s locale=%s", user, len(r.Cookies()), r.URL.RawQuery, i18n.FromContext(ctx).Tag)
+	p.host, p.ctx = r.Host, ctx
+	if p.load != nil {
+		return p.load(ctx)
+	}
+	return nil
+}
+
+func (p *sharedProbe) Render() render.HTML {
+	if p.child != nil {
+		html, _ := component.SafeRenderCtx(p.ctx, p.child)
+		return html
+	}
+	if p.render != nil {
+		return p.render()
+	}
+	return render.HTML("<main>" + p.seen + " host=" + p.host + "</main>")
+}
+
+func sharedHost(t *testing.T, probe *sharedProbe, page app.SharedPage, opts ...Option) (*UIHost, http.Handler) {
+	t.Helper()
+	a := app.NewApp("shared")
+	a.Register("/p", probe, nil, app.Shared(page))
+	ds := New(a, opts...)
+	r := router.New()
+	ds.Mount(r)
+	return ds, r
+}
+
+func visit(h http.Handler, target string, edit ...func(*http.Request) *http.Request) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodGet, target, nil)
+	for _, e := range edit {
+		r = e(r)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec
+}
+
+func asUser(name string) func(*http.Request) *http.Request {
+	return func(r *http.Request) *http.Request {
+		r.AddCookie(&http.Cookie{Name: "auth", Value: name})
+		return r.WithContext(handler.SetUser(r.Context(), name))
+	}
+}
+
+func inLocale(tag string) func(*http.Request) *http.Request {
+	return func(r *http.Request) *http.Request {
+		return r.WithContext(i18n.WithContext(r.Context(), i18n.Locale{Tag: tag}))
+	}
+}
+
+func isShared(rec *httptest.ResponseRecorder) bool {
+	return rec.Code == 200 && rec.Header().Get("ETag") != "" && strings.Contains(rec.Body.String(), "data-cui-visitor=")
+}
+
+func TestSharedRenderSeesNoVisitor(t *testing.T) {
+	_, h := sharedHost(t, &sharedProbe{}, app.SharedPage{Query: []string{"page"}}, WithPublicLLMMD(), WithMarkdownNegotiation())
+	const want = "user=nobody cookies=0 q=page=2 locale=en"
+	for name, to := range map[string][3]string{
+		"document":   {"/p?utm=x&page=2", "X-None", "1"},
+		"navigation": {"/p?utm=x&page=2", "X-Gofastr-Navigate", "1"},
+		"markdown":   {"/p?utm=x&page=2", "Accept", "text/markdown"},
+		"llm.md":     {"/p/llm.md?utm=x&page=2", "X-None", "1"},
+	} {
+		rec := visit(h, to[0], asUser("ana"), inLocale("en"), func(r *http.Request) *http.Request {
+			r.Header.Set(to[1], to[2])
+			return r
+		})
+		body := rec.Body.String()
+		if rec.Code != 200 || !strings.Contains(body, want) {
+			t.Errorf("%s: %d, want %q in\n%s", name, rec.Code, want, body)
+		}
+		if to[2] == "text/markdown" && !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") {
+			t.Errorf("markdown came as %s", rec.Header().Get("Content-Type"))
+		}
+		if name != "document" && !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
+			t.Errorf("%s has Cache-Control %q", name, rec.Header().Get("Cache-Control"))
+		}
+	}
+}
+
+func TestSharedCopiesAreKeptApart(t *testing.T) {
+	_, h := sharedHost(t, &sharedProbe{}, app.SharedPage{Query: []string{"page"}})
+	visit(h, "/p?page=1", inLocale("en"))
+	for want, rec := range map[string]*httptest.ResponseRecorder{
+		"q=page=2 locale=en": visit(h, "/p?page=2", inLocale("en")),
+		"q=page=1 locale=de": visit(h, "/p?page=1", inLocale("de")),
+	} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("no %q in the page", want)
+		}
+	}
+	evil := func(r *http.Request) *http.Request { r.Host = "evil.example"; return r }
+	if other := visit(h, "/p?page=3", evil, inLocale("en")); !isShared(other) || !strings.Contains(other.Body.String(), "host=evil.example") {
+		t.Error("the page for another Host was not shared")
+	}
+	if own := visit(h, "/p?page=3", inLocale("en")); !strings.Contains(own.Body.String(), "host=example.com") {
+		t.Error("the copy made for another Host was answered")
+	}
+}
+
+// notShared visits probe's shared screen twice and wants a page per visitor, with one warning that
+// holds warns.
+func notShared(t *testing.T, probe *sharedProbe, edit func(*http.Request) *http.Request, warns string) {
+	t.Helper()
+	log := captureLog(t)
+	_, h := sharedHost(t, probe, app.SharedPage{Entities: []string{"posts"}})
+	if edit == nil {
+		edit = func(r *http.Request) *http.Request { return r }
+	}
+	for range 2 {
+		if rec := visit(h, "/p", edit); isShared(rec) || rec.Header().Get("ETag") != "" {
+			t.Error("the page was shared")
+		}
+	}
+	if warns != "" && strings.Count(log.String(), warns) != 1 {
+		t.Errorf("want one warning with %q in:\n%s", warns, log)
+	}
+}
+
+// Whoever comes first writes the request line, so nothing on it may reach the copy that the key
+// does not hold.
+func TestSharedCopyIsNotPoisonedByTheFirstRequest(t *testing.T) {
+	url := func(ctx context.Context) string { return app.RequestFromContext(ctx).URL.String() }
+	for _, first := range []string{"ftp://example.com/p", "http://ana:pw@example.com/p", "/p?", "/p?x=1", "//example.com/p"} {
+		var seen []string
+		probe := &sharedProbe{load: func(ctx context.Context) error { seen = append(seen, url(ctx)); return nil }}
+		_, h := sharedHost(t, probe, app.SharedPage{})
+		rec := visit(h, first)
+		if rec.Code == 200 && (len(seen) != 1 || seen[0] != "/p") {
+			t.Errorf("%s: the shared render sees the address %q", first, seen)
+		}
+	}
+}
+
+func TestMountRefusesASharedScreenWithAPolicy(t *testing.T) {
+	a := app.NewApp("x")
+	a.Register("/p", &sharedProbe{}, nil, app.Shared(app.SharedPage{}))
+	scr, _ := a.Router.ScreenByPattern("/p")
+	scr.WithPolicy(app.PolicyFunc(func(context.Context) app.Decision { return app.Decision{Kind: app.DecisionAllow} }))
+	defer func() {
+		if recover() == nil {
+			t.Error("Mount took a shared screen that has a policy")
+		}
+	}()
+	New(a).Mount(router.New())
+}
+
+func TestSharedScreenFallsBackToAPagePerVisitor(t *testing.T) {
+	html := func(s string) *sharedProbe {
+		return &sharedProbe{render: func() render.HTML { return render.HTML(s) }}
+	}
+	cases := []struct {
+		name  string
+		probe *sharedProbe
+		edit  func(*http.Request) *http.Request
+		warns string
+	}{
+		{"live data", html(`<p data-cui-live="x">1</p>`), nil, "live data"},
+		{"a fresh form value", html(`<input data-hui-carry="new">`), nil, "form value"},
+		{"an unlisted tag", &sharedProbe{load: func(ctx context.Context) error { app.TagPage(ctx, "authors:1"); return nil }}, nil, "authors:1"},
+		{"a panic", &sharedProbe{render: func() render.HTML { panic("boom") }}, nil, ""},
+		{"a contained panic", &sharedProbe{child: panics{}}, nil, ""},
+		{"a value only a request has", &sharedProbe{load: func(ctx context.Context) error {
+			if _, ok := handler.GetUser(ctx); !ok {
+				return errors.New("nobody is signed in")
+			}
+			return nil
+		}}, asUser("ana"), "nobody is signed in"},
+		{"a status", &sharedProbe{load: func(ctx context.Context) error { app.SetStatus(ctx, 404); return nil }}, nil, ""},
+		{"a tenant", &sharedProbe{}, func(r *http.Request) *http.Request {
+			return r.WithContext(tenant.SetTenantID(r.Context(), "acme"))
+		}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { notShared(t, tc.probe, tc.edit, tc.warns) })
+	}
+}
+
+// A page that is not shared is made for its visitor however the visitor asks for it.
+func TestUnsharedPageKnowsItsVisitorOnEveryRoute(t *testing.T) {
+	for name, load := range map[string]func(context.Context) error{
+		"not kept": func(ctx context.Context) error { app.TagPage(ctx, "authors:1"); return nil },
+		"needs its user": func(ctx context.Context) error {
+			if _, ok := handler.GetUser(ctx); !ok {
+				return errors.New("nobody is signed in")
+			}
+			return nil
+		},
+	} {
+		for route, to := range map[string][3]string{
+			"document":   {"/p", "X-None", "1"},
+			"navigation": {"/p", "X-Gofastr-Navigate", "1"},
+			"markdown":   {"/p", "Accept", "text/markdown"},
+			"llm.md":     {"/p/llm.md", "X-None", "1"},
+		} {
+			_, h := sharedHost(t, &sharedProbe{load: load}, app.SharedPage{}, WithPublicLLMMD(), WithMarkdownNegotiation())
+			for _, user := range []string{"ana", "bo"} {
+				rec := visit(h, to[0], asUser(user), func(r *http.Request) *http.Request {
+					r.Header.Set(to[1], to[2])
+					return r
+				})
+				if rec.Code != 200 || !strings.Contains(rec.Body.String(), "user="+user) || !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
+					t.Errorf("%s, %s, %s: %d, %q\n%s", name, route, user, rec.Code, rec.Header().Get("Cache-Control"), rec.Body)
+				}
+			}
+		}
+	}
+}
+
+func TestSharedStoreRefusesAnOvertakenRender(t *testing.T) {
+	var s sharedStore
+	entry := func(body string) *sharedEntry {
+		return &sharedEntry{key: "k", body: body, tags: []string{"posts"}, expires: time.Now().Add(time.Hour)}
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if _, overtaken := s.build("k", func() *sharedEntry { close(started); <-release; return entry("old") }); !overtaken {
+			t.Error("the render a bust overtook was kept")
+		}
+	})
+	<-started
+	s.bust([]string{"posts"}, false)
+	// Someone who arrives after the bust waits on no older render.
+	late := make(chan *sharedEntry, 1)
+	wg.Go(func() {
+		e, _ := s.build("k", func() *sharedEntry { return entry("new") })
+		late <- e
+	})
+	select {
+	case e := <-late:
+		if e.body != "new" {
+			t.Errorf("after the bust got %q", e.body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("a visitor who came after the bust waits on the render it overtook")
+	}
+	close(release)
+	wg.Wait()
+	if got := s.get("k", time.Now()); got == nil || got.body != "new" {
+		t.Errorf("the store holds %+v", got)
+	}
+	if len(s.renders) != 0 {
+		t.Errorf("%d renders are still marked as running", len(s.renders))
+	}
+}
+
+// A visitor who asks once a bust has returned gets a render that began after it, also when an older
+// render has just been kept and its flight is not over yet.
+func TestSharedStoreAnswersNothingOlderThanABust(t *testing.T) {
+	var s sharedStore
+	var row, saved atomic.Uint32 // what a render reads, and the last save that was answered
+	render := func() *sharedEntry {
+		return &sharedEntry{key: "k", crc: row.Load(), tags: []string{"posts"}, expires: time.Now().Add(time.Hour)}
+	}
+	ask := func() uint32 {
+		e, overtaken := s.get("k", time.Now()), false
+		for e == nil || overtaken {
+			e, overtaken = s.build("k", render)
+		}
+		return e.crc
+	}
+	var stale, asked atomic.Int64
+	var wg sync.WaitGroup
+	var done atomic.Bool
+	crowd := func(do func()) {
+		for range 8 {
+			wg.Go(func() {
+				for !done.Load() {
+					do()
+				}
+			})
+		}
+	}
+	crowd(func() {
+		asked.Add(1)
+		if want := saved.Load(); ask() < want {
+			stale.Add(1)
+		}
+	})
+	crowd(func() { s.flights.Forget("other") }) // keeps a finished call in the flight group for longer
+	for deadline := time.Now().Add(700 * time.Millisecond); time.Now().Before(deadline); {
+		n := row.Add(1)
+		s.bust([]string{"posts"}, false)
+		saved.Store(n)
+	}
+	done.Store(true)
+	wg.Wait()
+	if stale.Load() > 0 || asked.Load() < 1000 {
+		t.Errorf("%d of %d answers were older than a bust that had returned", stale.Load(), asked.Load())
+	}
+}
+
+func TestSharedStoreCountsTagsTowardsItsBound(t *testing.T) {
+	plain, tagged := &sharedEntry{key: "k"}, &sharedEntry{key: "k"}
+	for i := range 500 {
+		tagged.tags = append(tagged.tags, fmt.Sprint("posts:", i))
+	}
+	if more := tagged.size() - plain.size(); more < 500*100 {
+		t.Errorf("500 tags count as %d bytes, less than the maps that hold them", more)
+	}
+	var many []string
+	for i := range maxPageTags + 1 {
+		many = append(many, fmt.Sprint("posts:", i))
+	}
+	page := &app.SharedPage{Entities: []string{"posts"}, Tags: []string{"nav"}}
+	if tags, unlisted := sharedTags(page, many); unlisted != "" || !slices.Equal(tags, []string{"posts", "nav"}) {
+		t.Errorf("a page of %d records is kept under %d tags (%q unlisted), want its names", len(many), len(tags), unlisted)
+	}
+}
+
+func TestSharedStoreSurvivesAPanickingRender(t *testing.T) {
+	var s sharedStore
+	func() {
+		defer func() { _ = recover() }()
+		s.build("k", func() *sharedEntry { panic("boom") })
+	}()
+	if len(s.renders) != 0 {
+		t.Error("a render that panicked is still marked as running")
+	}
+}
+
+func TestSharedStoreIsBounded(t *testing.T) {
+	var s sharedStore
+	body := strings.Repeat("x", 8<<20)
+	for i := range 12 {
+		key := fmt.Sprint(i)
+		s.build(key, func() *sharedEntry {
+			return &sharedEntry{key: key, body: body, tags: []string{"t" + key}, expires: time.Now().Add(time.Hour)}
+		})
+	}
+	if s.bytes > 64<<20 || s.bytes < 48<<20 || len(s.entries) != s.lru.Len() || len(s.byTag) != s.lru.Len() || s.get("11", time.Now()) == nil || s.get("0", time.Now()) != nil {
+		t.Errorf("%d bytes, %d entries, %d in order, %d tags", s.bytes, len(s.entries), s.lru.Len(), len(s.byTag))
+	}
+	if s.get("11", time.Now().Add(2*time.Hour)) != nil {
+		t.Error("an entry past its MaxAge was answered")
+	}
+}
+
+func TestBustReachesEveryPageItShould(t *testing.T) {
+	page := &app.SharedPage{Entities: []string{"posts"}, Tags: []string{"nav"}}
+	record, _ := sharedTags(page, []string{"posts:1", "posts:2"})
+	all, _ := sharedTags(page, []string{"posts:1", "posts"})
+	missing, _ := sharedTags(page, []string{"posts:"})
+	for _, tc := range []struct {
+		bust  string
+		page  []string
+		drops bool
+	}{
+		{"posts:1", record, true}, {"posts:3", record, false}, {"posts", record, true}, {"nav", record, true},
+		{"posts:3", all, true}, {"posts:3", missing, true}, {"posts", all, true},
+	} {
+		hit := slices.ContainsFunc(dropTags(tc.bust), func(t string) bool { return slices.Contains(tc.page, t) })
+		if hit != tc.drops {
+			t.Errorf("busting %q drops the page tagged %q: %v, want %v", tc.bust, tc.page, hit, tc.drops)
+		}
+	}
+}
+
+func TestBustBatchWidensPastItsBound(t *testing.T) {
+	var b bustBatch
+	for i := range maxBustTags + 50 {
+		b.add([]string{"posts", fmt.Sprint("posts:", i)}, false)
+	}
+	b.add([]string{"nav", "nav:1"}, false)
+	tags, all := b.take()
+	if all || !slices.Equal(tags, []string{"nav", "nav:", "posts", "posts:"}) {
+		t.Errorf("take = %d tags, all %v", len(tags), all)
+	}
+}
+
+func TestBustNeedsACommitQueueInATransaction(t *testing.T) {
+	ds, _ := sharedHost(t, &sharedProbe{}, app.SharedPage{Tags: []string{"nav"}})
+	ctx := fdb.WithTx(context.Background(), &sql.Tx{})
+	if err := ds.BustPages(ctx, "nav"); !errors.Is(err, ErrBustNeedsCommitQueue) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func countedSharedHost(t *testing.T, loads *atomic.Int32) (*UIHost, http.Handler) {
+	t.Helper()
+	probe := &sharedProbe{load: func(context.Context) error { loads.Add(1); return nil }}
+	return sharedHost(t, probe, app.SharedPage{Tags: []string{"nav"}})
+}
+
+func TestBustInATransactionWaitsForItsCommit(t *testing.T) {
+	var loads atomic.Int32
+	ds, h := countedSharedHost(t, &loads)
+	visit(h, "/p")
+	ctx, q := fdb.WithTxQueue(context.Background(), &sql.Tx{})
+	for range 2 {
+		if err := ds.BustPages(ctx, "nav"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if visit(h, "/p"); loads.Load() != 1 {
+		t.Fatalf("%d renders before the commit, want the kept copy served", loads.Load())
+	}
+	q.RunAfterCommit()
+	if visit(h, "/p"); loads.Load() != 2 {
+		t.Errorf("%d renders after the commit, want one new render", loads.Load())
+	}
+	if err := ds.BustPages(context.Background(), "ghost:1"); err == nil || !strings.Contains(err.Error(), `no shared screen lists "ghost"`) {
+		t.Errorf("a tag no screen lists: %v", err)
+	}
+	if err := ds.BustPages(context.Background()); err != nil {
+		t.Errorf("no tags: %v", err)
+	}
+	if visit(h, "/p"); loads.Load() != 2 {
+		t.Errorf("a refused bust and an empty one dropped the page: %d renders", loads.Load())
+	}
+}
+
+func TestBustReachesAnotherServerThroughTheFanout(t *testing.T) {
+	f := fanout.NewInProcess()
+	var loads, own atomic.Int32
+	writer, _ := countedSharedHost(t, &own)
+	reader, h := countedSharedHost(t, &loads)
+	stopWriter, err := writer.SetFanout(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopReader, err := reader.SetFanoutContext(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reader.CheckDeployShape(deploy.Shape{Replicas: 2}); len(got) != 0 {
+		t.Errorf("two replicas on a fanout: %+v", got)
+	}
+	visit(h, "/p")
+	rendersAfterVisit := func(n int32) func() bool {
+		return func() bool { visit(h, "/p"); return loads.Load() == n }
+	}
+	if err := writer.BustPages(context.Background(), "nav"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the other server drops the page for a tag", rendersAfterVisit(2))
+	if err := writer.BustAllPages(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the other server drops every page", rendersAfterVisit(3))
+	stopWriter()
+	if err := stopReader(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.BustAllPages(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := reader.CheckDeployShape(deploy.Shape{Replicas: 2}); len(got) != 1 {
+		t.Errorf("two replicas after leaving the fanout: %+v", got)
+	}
+}
+
+func TestBustMessageStaysUnderTheNotifyLimit(t *testing.T) {
+	var sent []bustMessage
+	b := bustBus{nodeID: "a", send: func(raw []byte) {
+		_, body, ok := fanout.UnwrapForeign("b", raw)
+		var m bustMessage
+		if !ok || len(body) > maxBustBytes || json.Unmarshal(body, &m) != nil {
+			t.Errorf("sent %d bytes that another server cannot take", len(body))
+		}
+		sent = append(sent, m)
+	}}
+	var records, names []string
+	for i := range 900 {
+		records = append(records, fmt.Sprint("posts:", i))
+		names = append(names, fmt.Sprint("collection-", i))
+	}
+	b.publish([]string{"posts:1"}, false)
+	b.publish(records, false)
+	b.publish(names, false)
+	want := []bustMessage{{Tags: []string{"posts:1"}}, {Tags: []string{"posts", "posts:"}}, {All: true}}
+	if !slices.EqualFunc(sent, want, func(a, b bustMessage) bool { return a.All == b.All && slices.Equal(a.Tags, b.Tags) }) {
+		t.Errorf("sent %+v, want one record, then all records of the name, then every page", sent)
+	}
+}
+
+type noBustTopic struct{ fanout.Fanout }
+
+func (f noBustTopic) Subscribe(topic string, fn func([]byte)) (func(), error) {
+	if topic == bustTopic {
+		return nil, errors.New("topic refused")
+	}
+	return f.Fanout.Subscribe(topic, fn)
+}
+
+func TestSharedHostRefusesAFanoutThatCannotCarryBusts(t *testing.T) {
+	ds, _ := sharedHost(t, &sharedProbe{}, app.SharedPage{Tags: []string{"nav"}})
+	stop, err := ds.SetFanout(noBustTopic{fanout.NewInProcess()})
+	if stop != nil || err == nil || !strings.Contains(err.Error(), "subscribe to page busts: topic refused") {
+		t.Errorf("SetFanout = %v, want the subscribe error", err)
+	}
+	if got := ds.CheckDeployShape(deploy.Shape{Replicas: 2}); len(got) != 1 {
+		t.Errorf("a host that joined nothing reports %+v", got)
+	}
+}
+
+func TestSharedPageAnswersItsETagAndReadsTheSharedContext(t *testing.T) {
+	type siteKey struct{}
+	probe := &sharedProbe{}
+	probe.load = func(ctx context.Context) error {
+		if ctx.Value(siteKey{}) != "docs" {
+			return errors.New("the shared context is missing")
+		}
+		return nil
+	}
+	ds, h := sharedHost(t, probe, app.SharedPage{Entities: []string{"posts", "authors", "posts"}})
+	ds.AddSharedContext(func(ctx context.Context) context.Context { return context.WithValue(ctx, siteKey{}, "docs") })
+	if got := ds.SharedEntities(); !slices.Equal(got, []string{"authors", "posts"}) {
+		t.Errorf("SharedEntities = %q", got)
+	}
+	first := visit(h, "/p")
+	if !isShared(first) {
+		t.Fatalf("the page was not shared: %d\n%s", first.Code, first.Body)
+	}
+	again := visit(h, "/p", func(r *http.Request) *http.Request {
+		r.Header.Set("If-None-Match", first.Header().Get("ETag"))
+		return r
+	})
+	if again.Code != http.StatusNotModified || again.Body.Len() != 0 || again.Header().Get("ETag") != first.Header().Get("ETag") {
+		t.Errorf("a visit with the page's ETag got %d and %d bytes", again.Code, again.Body.Len())
+	}
+}
+
+func TestSharedAnswerDropsOnlyTheCSRFCookie(t *testing.T) {
+	h := http.Header{}
+	h.Add("Set-Cookie", "csrf=tok123; Path=/; SameSite=Lax")
+	h.Add("Set-Cookie", "theme=dark; Path=/")
+	dropCSRFCookie(h, "")
+	if got := h.Values("Set-Cookie"); len(got) != 2 {
+		t.Fatalf("no token: cookies = %q", got)
+	}
+	dropCSRFCookie(h, "tok123")
+	if got := h.Values("Set-Cookie"); !slices.Equal(got, []string{"theme=dark; Path=/"}) {
+		t.Errorf("cookies = %q, want only the theme cookie", got)
+	}
+}
+
+func TestSharedPageCountsWhatItsHeadReads(t *testing.T) {
+	for tag, want := range map[string]struct{ kept, dropped bool }{"posts:7": {true, true}, "authors:1": {false, false}} {
+		t.Run(tag, func(t *testing.T) {
+			captureLog(t)
+			renders := 0
+			probe := &sharedProbe{
+				load: func(ctx context.Context) error { renders++; app.TagPage(ctx, "posts:1"); return nil },
+				head: func(ctx context.Context) { app.TagPage(ctx, tag) },
+			}
+			ds, h := sharedHost(t, probe, app.SharedPage{Entities: []string{"posts"}})
+			if got := isShared(visit(h, "/p")); got != want.kept {
+				t.Fatalf("shared = %v, want %v", got, want.kept)
+			}
+			if !want.kept {
+				return
+			}
+			before := renders
+			if err := ds.BustPages(context.Background(), "posts:7"); err != nil {
+				t.Fatal(err)
+			}
+			if visit(h, "/p"); (renders > before) != want.dropped {
+				t.Errorf("a write to the record in the head: rendered again %v, want %v", renders > before, want.dropped)
+			}
+		})
+	}
+}
+
+// A screen may be shared after Mount, and SetFanout may come before it or after.
+// lateHost shares its screen after the Mount, and joins fo on the side of it that joinFirst names.
+func lateHost(t *testing.T, fo fanout.Fanout, joinFirst bool, load func(context.Context) error) (*UIHost, http.Handler) {
+	t.Helper()
+	a, r := app.NewApp("late"), router.New()
+	ds := New(a)
+	if !joinFirst {
+		ds.Mount(r)
+	}
+	stop, err := ds.SetFanoutContext(fo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.Background()) })
+	if joinFirst {
+		ds.Mount(r)
+	}
+	a.Register("/p", &sharedProbe{load: load}, nil,
+		app.Shared(app.SharedPage{Entities: []string{"posts"}, Tags: []string{"nav"}}))
+	ds.ValidateBoot()
+	ds.ValidateBoot()
+	return ds, r
+}
+
+func TestAScreenSharedAfterMountHearsTheOtherServers(t *testing.T) {
+	for _, order := range []string{"fanout, mount", "mount, fanout"} {
+		t.Run(order, func(t *testing.T) {
+			fo, renders := fanout.NewInProcess(), atomic.Int64{}
+			load := func(context.Context) error { renders.Add(1); return nil }
+			writer, _ := lateHost(t, fo, order == "fanout, mount", load)
+			reader, h := lateHost(t, fo, order == "fanout, mount", load)
+			if got := reader.SharedEntities(); !slices.Equal(got, []string{"posts"}) {
+				t.Errorf("SharedEntities = %q", got)
+			}
+			if !isShared(visit(h, "/p")) || !isShared(visit(h, "/p")) || renders.Load() != 1 {
+				t.Fatalf("two visits rendered the page %d times", renders.Load())
+			}
+			if err := writer.BustPages(context.Background(), "nav"); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the other server drops its copy", func() bool { visit(h, "/p"); return renders.Load() == 2 })
+		})
+	}
+}
+
+func TestStopSharedPagesLastKeepsBustsUntilThen(t *testing.T) {
+	fo := fanout.NewInProcess()
+	writer, _ := sharedHost(t, &sharedProbe{}, app.SharedPage{Tags: []string{"nav"}})
+	renders := 0
+	reader, h := sharedHost(t, &sharedProbe{load: func(context.Context) error { renders++; return nil }}, app.SharedPage{Tags: []string{"nav"}})
+	stopIslands, err := writer.SetFanoutContext(fo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.SetFanoutContext(fo); err != nil {
+		t.Fatal(err)
+	}
+	stopPages := writer.StopSharedPagesLast()
+	if err := stopIslands(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	visit(h, "/p")
+	if err := writer.BustPages(context.Background(), "nav"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a write after the islands stopped reaches the other server", func() bool { visit(h, "/p"); return renders == 2 })
+	if err := stopPages(context.Background()); err != nil || writer.shared.bus.send != nil {
+		t.Errorf("stop = %v, still publishing: %v", err, writer.shared.bus.send != nil)
+	}
+}
+
+func TestAPageForReadingNeedsNoVisitor(t *testing.T) {
+	widget.IsolateForTest(t)
+	ds, h := sharedHost(t, &sharedProbe{}, app.SharedPage{})
+	ds.ValidateBoot() // registers the toast stack, a widget on every page
+	body := visit(h, "/p").Body.String()
+	_, rest, _ := strings.Cut(body, `data-cui-visitor="`)
+	needs, _, _ := strings.Cut(rest, `"`)
+	_, rest, _ = strings.Cut(body, `data-cui-visitor-widgets="`)
+	catalog, _, _ := strings.Cut(rest, `"`)
+	var defs []struct{ Name string }
+	if err := json.Unmarshal([]byte(stdhtml.UnescapeString(catalog)), &defs); err != nil || needs != "no-widgets" {
+		t.Fatalf("the page needs %q with the catalog %q (%v)", needs, catalog, err)
+	}
+	session := visit(h, visitorPath).Result().Cookies()[0]
+	served := visit(h, "/__gofastr/widgets", func(r *http.Request) *http.Request { r.AddCookie(session); return r }).Body.String()
+	if stdhtml.UnescapeString(catalog) != strings.TrimSpace(served) || len(defs) == 0 {
+		t.Errorf("the page holds the catalog\n%s\nand the server answers\n%s", stdhtml.UnescapeString(catalog), served)
+	}
+}
+
+func TestSharedPagesSayTheyNeedAFanout(t *testing.T) {
+	ds, _ := sharedHost(t, &sharedProbe{}, app.SharedPage{})
+	if got := ds.CheckDeployShape(deploy.Shape{Replicas: 2}); len(got) != 1 || got[0].Refuse {
+		t.Errorf("two replicas: %+v", got)
+	}
+	if got := ds.CheckDeployShape(deploy.Shape{Replicas: 1}); len(got) != 0 {
+		t.Errorf("one replica: %+v", got)
+	}
+	plain := New(app.NewApp("x"))
+	plain.Mount(router.New())
+	if got := plain.CheckDeployShape(deploy.Shape{Replicas: 2}); len(got) != 0 {
+		t.Errorf("no shared screen: %+v", got)
+	}
+}
+
+func TestVisitorEndpointAnswersItsOwnOriginOnly(t *testing.T) {
+	_, h := sharedHost(t, &sharedProbe{}, app.SharedPage{})
+	own := visit(h, visitorPath)
+	if own.Code != 200 || own.Header().Get("Cache-Control") != "no-store" || len(own.Header().Values("Set-Cookie")) != 1 || !strings.Contains(own.Body.String(), "/__gofastr/sse?session=") {
+		t.Errorf("own origin: %d %v %s", own.Code, own.Header(), own.Body)
+	}
+	foreign := visit(h, visitorPath, func(r *http.Request) *http.Request {
+		r.Header.Set("Origin", "https://evil.example")
+		r.Header.Set("Sec-Fetch-Site", "cross-site")
+		return r
+	})
+	embed := visit(h, visitorPath, func(r *http.Request) *http.Request {
+		r.Header.Set("X-Gofastr-Embed", "grant")
+		return r
+	})
+	for name, rec := range map[string]*httptest.ResponseRecorder{"another origin": foreign, "an embed": embed} {
+		if rec.Code != 403 || len(rec.Header().Values("Set-Cookie")) != 0 {
+			t.Errorf("%s: %d %v", name, rec.Code, rec.Header())
+		}
+	}
+}
+
+type fakeCDN struct {
+	mu     sync.Mutex
+	fail   error
+	calls  int
+	purged []string
+}
+
+func (c *fakeCDN) TagHeader(tags []string) (string, string) {
+	return "Cache-Tag", strings.Join(tags, ",")
+}
+
+func (c *fakeCDN) Purge(_ context.Context, tags []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls++
+	if c.fail != nil {
+		return c.fail
+	}
+	c.purged = append(c.purged, tags...)
+	return nil
+}
+
+func (c *fakeCDN) set(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fail = err
+}
+
+func (c *fakeCDN) count(tag string) (n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, t := range c.purged {
+		if t == tag {
+			n++
+		}
+	}
+	return n
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("never happened: " + what)
+		}
+	}
+}
+
+func cdnHost(t *testing.T, probe *sharedProbe) (*UIHost, http.Handler, *fakeCDN) {
+	t.Helper()
+	cdn := &fakeCDN{}
+	ds, h := sharedHost(t, probe, app.SharedPage{Tags: []string{"nav"}}, WithPageCDN(PageCDNConfig{CDN: cdn, MaxAge: 10 * time.Minute}))
+	ds.shared.cdn.again, ds.shared.cdn.retry = 30*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { cdn.set(nil); _ = ds.StopPageCDN(context.Background()) })
+	return ds, h, cdn
+}
+
+func TestPageCDNPurgesTwiceAndRetries(t *testing.T) {
+	ds, h, cdn := cdnHost(t, &sharedProbe{})
+	age := func() string { return visit(h, "/p").Header().Get("Cache-Control") }
+	if got := age(); got != "public, max-age=0, s-maxage=600" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+	cdn.set(errors.New("down"))
+	if err := ds.BustPages(context.Background(), "nav"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a page leaves with a short s-maxage while purges fail", func() bool { return age() == "public, max-age=0, s-maxage=60" })
+	cdn.set(nil)
+	eventually(t, "the tag is purged, and once more for a page that was on its way", func() bool { return cdn.count("nav") == 2 })
+	eventually(t, "the full s-maxage is back", func() bool { return age() == "public, max-age=0, s-maxage=600" })
+	time.Sleep(80 * time.Millisecond)
+	if n := cdn.count("nav"); n != 2 {
+		t.Errorf("the tag was purged %d times", n)
+	}
+}
+
+type panicsOnce struct {
+	*fakeCDN
+	done atomic.Bool
+}
+
+func (c *panicsOnce) Purge(ctx context.Context, tags []string) error {
+	if c.done.CompareAndSwap(false, true) {
+		panic("boom")
+	}
+	return c.fakeCDN.Purge(ctx, tags)
+}
+
+func TestPageCDNPurgeThatPanicsIsTriedAgain(t *testing.T) {
+	ds, _, cdn := cdnHost(t, &sharedProbe{})
+	ds.shared.cdn.cdn = &panicsOnce{fakeCDN: cdn}
+	if err := ds.BustPages(context.Background(), "nav"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the purge after the panic", func() bool { return cdn.count("nav") > 0 })
+}
+
+func TestPageCDNPurgesEverythingAtStartAndStop(t *testing.T) {
+	ds, _, cdn := cdnHost(t, &sharedProbe{})
+	ds.StartPageCDN()
+	eventually(t, "the start purge", func() bool { return cdn.count(tagEveryPage) == 2 })
+	if err := ds.StopPageCDN(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := cdn.count(tagEveryPage); n != 3 {
+		t.Errorf("%d purges of every page by the end, want 3", n)
+	}
+	if err := ds.StopPageCDN(context.Background()); err != nil || cdn.count(tagEveryPage) != 3 {
+		t.Error("a second stop purged again")
+	}
+}
+
+func TestPurgerCollapsesAFlood(t *testing.T) {
+	p := newCDNPurger(&fakeCDN{})
+	p.running = true // hold the worker back
+	for i := range maxPurgeHeld + 10 {
+		p.purge([]string{fmt.Sprint("posts:", i)}, false)
+	}
+	if _, all := p.held[tagEveryPage]; !all || len(p.held) > 20 {
+		t.Errorf("%d tags held, every page among them: %v", len(p.held), all)
+	}
+}
+
+// A page written to more often than purges are gathered would otherwise never be purged.
+func TestPurgerDoesNotWaitForQuiet(t *testing.T) {
+	p := newCDNPurger(&fakeCDN{})
+	p.running = true // drive it by hand
+	for _, write := range []struct {
+		tag   string
+		purge func()
+	}{
+		{"posts:1", func() { p.purge([]string{"posts:1"}, false) }},
+		{tagEveryPage, func() { p.purge(nil, true) }},
+	} {
+		write.purge()
+		first := p.held[write.tag].at
+		time.Sleep(2 * time.Millisecond)
+		write.purge()
+		if got := p.held[write.tag].at; !got.Equal(first) {
+			t.Errorf("%s: a second write moved the purge by %v", write.tag, got.Sub(first))
+		}
+		batch, _ := p.due(first)
+		time.Sleep(2 * time.Millisecond)
+		write.purge() // while the first purge is on its way
+		if err := p.send(context.Background(), batch); err != nil {
+			t.Fatal(err)
+		}
+		if h := p.held[write.tag]; !h.first || !h.at.After(first) {
+			t.Errorf("%s: a write during a purge is held as %+v, want a purge of its own", write.tag, h)
+		}
+	}
+}
+
+func TestEdgeTagsFitEveryCDN(t *testing.T) {
+	cdn := &fakeCDN{}
+	got := edgeTags(cdn, []string{"posts:1", "posts:ü, x", "posts:" + strings.Repeat("9", 200)})
+	if len(got) != 4 || got[1] != "posts:1" || strings.ContainsAny(strings.Join(got, ""), " ,ü") || len(got[3]) > maxTagLen {
+		t.Errorf("tags = %q", got)
+	}
+	var many []string
+	for i := range 1000 {
+		many = append(many, fmt.Sprint("posts:", i))
+	}
+	if got := edgeTags(cdn, many); !slices.Equal(got, []string{tagEveryPage, tagManyTags}) {
+		t.Errorf("1000 tags became %d", len(got))
+	}
+	p := newCDNPurger(cdn)
+	p.running = true
+	p.purge([]string{"posts:3"}, false)
+	if _, ok := p.held[tagManyTags]; !ok {
+		t.Error("a purge does not name the pages with too many tags")
+	}
+}
+
+func TestOnlyAPageForEveryoneReachesTheCDN(t *testing.T) {
+	cases := []struct {
+		name string
+		add  http.Header
+		want string
+	}{
+		{"nothing", nil, "public, max-age=0, s-maxage=600"},
+		{"a cookie", http.Header{"Set-Cookie": {"seen=1"}}, "private, no-store"},
+		{"Vary by language", http.Header{"Vary": {"Accept-Encoding, Accept-Language"}}, "private, no-cache"},
+		{"one origin's CORS", http.Header{"Access-Control-Allow-Origin": {"https://a.example"}}, "private, no-cache"},
+		{"Vary by encoding", http.Header{"Vary": {"Accept-Encoding"}}, "public, max-age=0, s-maxage=600"},
+		{"Vary by cookie", http.Header{"Vary": {"Cookie"}}, "private, no-cache"},
+		{"no-store", http.Header{"Cache-Control": {"max-age=0, No-Store"}}, "private, no-store"},
+		{"private", http.Header{"Cache-Control": {"private, max-age=60"}}, "private, no-cache"},
+		{"a max-age", http.Header{"Cache-Control": {"max-age=60"}}, "public, max-age=0, s-maxage=600"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			captureLog(t)
+			_, h, _ := cdnHost(t, &sharedProbe{})
+			rec := visit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				for name, vals := range tc.add {
+					w.Header()[name] = vals
+				}
+				h.ServeHTTP(w, r)
+			}), "/p")
+			if got := rec.Header().Get("Cache-Control"); got != tc.want {
+				t.Errorf("Cache-Control = %q, want %q", got, tc.want)
+			}
+			if public := strings.HasPrefix(tc.want, "public"); (rec.Header().Get("Cache-Tag") != "") != public {
+				t.Errorf("Cache-Tag = %q", rec.Header().Get("Cache-Tag"))
+			}
+		})
+	}
+}
+
+func TestWithPageCDNRefusesABadConfig(t *testing.T) {
+	for name, cfg := range map[string]PageCDNConfig{"no CDN": {}, "a short MaxAge": {CDN: &fakeCDN{}, MaxAge: time.Millisecond}} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: no panic", name)
+				}
+			}()
+			WithPageCDN(cfg)
+		}()
+	}
+}
+
+// This test and the next run the numbers framework/docs/content/shared-pages.md quotes.
+func TestSharedPageDefaults(t *testing.T) {
+	cdn := &fakeCDN{}
+	ds, h := sharedHost(t, &sharedProbe{}, app.SharedPage{}, WithPageCDN(PageCDNConfig{CDN: cdn}))
+	before := time.Now()
+	if got := visit(h, "/p").Header().Get("Cache-Control"); got != "public, max-age=0, s-maxage=3600" {
+		t.Errorf("Cache-Control = %q, want an hour at the CDN", got)
+	}
+	for _, e := range ds.shared.store.entries {
+		if kept := e.Value.(*sharedEntry).expires.Sub(before); kept < 5*time.Minute || kept > 5*time.Minute+10*time.Second {
+			t.Errorf("a copy is kept for %v, want 5 minutes", kept)
+		}
+	}
+	if len(ds.shared.store.entries) != 1 {
+		t.Errorf("%d copies kept, want 1", len(ds.shared.store.entries))
+	}
+}
+
+func TestAPagesOwnMaxAgeBoundsTheCDN(t *testing.T) {
+	for page, want := range map[time.Duration]string{0: "600", 2 * time.Minute: "120", app.DefaultSharedMaxAge: "300", time.Hour: "600"} {
+		_, h := sharedHost(t, &sharedProbe{}, app.SharedPage{MaxAge: page}, WithPageCDN(PageCDNConfig{CDN: &fakeCDN{}, MaxAge: 10 * time.Minute}))
+		if got := visit(h, "/p").Header().Get("Cache-Control"); got != "public, max-age=0, s-maxage="+want {
+			t.Errorf("MaxAge %v: Cache-Control = %q, want s-maxage=%s", page, got, want)
+		}
+	}
+}
+
+func TestPurgerDefaults(t *testing.T) {
+	cdn := &fakeCDN{}
+	p := newCDNPurger(cdn)
+	p.running = true // drive it by hand
+	var tags []string
+	for i := range 150 {
+		tags = append(tags, fmt.Sprint("posts:", i))
+	}
+	now := time.Now()
+	p.purge(tags, false)
+	if batch, wait := p.due(now); len(batch) != 0 || wait < 40*time.Millisecond || wait > 60*time.Millisecond+time.Since(now) {
+		t.Errorf("%d tags due at once, the rest in %v; want none for 50 ms", len(batch), wait)
+	}
+	batch, _ := p.due(now.Add(time.Second))
+	if len(batch) != 100 {
+		t.Errorf("a call purges %d tags, want 100", len(batch))
+	}
+	if err := p.send(context.Background(), batch); err != nil {
+		t.Fatal(err)
+	}
+	for tag := range batch {
+		if again := p.held[tag].at.Sub(now); again < 5*time.Second || again > 6*time.Second {
+			t.Fatalf("%s is purged again after %v, want 5 seconds", tag, again)
+		}
+	}
+	cdn.set(errors.New("down"))
+	_ = p.send(context.Background(), batch)
+	if got := p.maxAge(time.Hour); got != 60*time.Second {
+		t.Errorf("while purges fail a page is kept for %v, want 60 seconds", got)
+	}
 }

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,11 +30,32 @@ import (
 // An application check is intentionally scoped to one runnable directory.
 // A module containing multiple commands has no single app to launch.
 func (o verifyOptions) fullApp(p *contracts.Pass) bool {
-	if o.noVet || o.changed || o.fix || o.baselineWrite || len(o.rules)+len(o.capabilities)+len(o.analyzers) != 0 || os.Getenv("GOFASTR_VERIFY_CHILD") == "1" {
+	if !o.canRunApp() {
 		return false
 	}
 	name, err := project.PackageName(context.Background(), p.Root, ".", 5*time.Second)
 	return err == nil && name == "main"
+}
+
+func (o verifyOptions) canRunApp() bool {
+	return !o.noVet && !o.changed && !o.fix && !o.baselineWrite && !o.suppress && len(o.rules)+len(o.capabilities)+len(o.analyzers) == 0 && os.Getenv("GOFASTR_VERIFY_CHILD") != "1"
+}
+
+func (v *verifyRun) selectPackage(pkg string) error {
+	if !v.opts.canRunApp() || pkg == "" || strings.HasPrefix(pkg, "-") || strings.Contains(pkg, "...") {
+		return fmt.Errorf("--pkg requires full verification and one main package")
+	}
+	dir, err := project.BuildTargetDirIn(context.Background(), v.pass.Root, pkg)
+	if err != nil {
+		return fmt.Errorf("--pkg: %w", err)
+	}
+	rel, err := filepath.Rel(v.pass.Root, dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("--pkg must be inside the project root")
+	}
+	v.pass.SEOPackage = filepath.ToSlash(rel)
+	project.SelectBrowserFiles(v.pass)
+	return nil
 }
 
 func verifyApp(p *contracts.Pass, quiet bool) error {
@@ -41,6 +63,10 @@ func verifyApp(p *contracts.Pass, quiet bool) error {
 		if !quiet {
 			cli.Info(format, args...)
 		}
+	}
+	if p.SEOPackage == "" {
+		p.SEOPackage = "."
+		project.SelectBrowserFiles(p)
 	}
 	info("Running go test ./...")
 	return runAppTests(p.Root, func(dir string) error { return verifyPages(p, dir, info) })
@@ -57,7 +83,7 @@ func verifyPages(p *contracts.Pass, dir string, info func(string, ...any)) error
 		info("Starting a temporary copy of the app for Chrome...")
 		var stop func()
 		var err error
-		base, stop, err = startPreview(p.Root)
+		base, stop, err = startPreview(p.Root, p.SEOPackage)
 		if err != nil {
 			return fmt.Errorf("start browser checks: %w. Set GOFASTR_SEO_URL to use an existing server", err)
 		}
@@ -157,7 +183,7 @@ func runningApp(root string, pid int, runs []localrun.Record) string {
 // Use an empty working directory and a fresh environment. In particular,
 // never load the project's .env, database credentials or existing SQLite DB.
 // Like go test, this executes trusted project code and is not a sandbox.
-func startPreview(root string) (string, func(), error) {
+func startPreview(root, pkg string) (string, func(), error) {
 	dir, err := os.MkdirTemp("", "gofastr-verify-")
 	if err != nil {
 		return "", nil, err
@@ -179,14 +205,26 @@ func startPreview(root string) (string, func(), error) {
 		}
 	}()
 	exe := filepath.Join(dir, "preview.exe")
-	if err := buildPreview(ctx, exe, dir, root); err != nil {
+	if err := buildPreview(ctx, exe, dir, root, pkg); err != nil {
 		return "", nil, err
 	}
 	child = exec.CommandContext(ctx, exe)
 	child.Dir = dir
-	child.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "GOFASTR_SERVICE_DATA_DIR=" + dir,
-		"GOFASTR_VERIFY_PREVIEW=1", "GOFASTR_DOTENV=off", "GOFASTR_DEV=1", "GOFASTR_DEV_MCP=0", "GOFASTR_ISOLATION=off", "GOFASTR_VERIFY_CHILD=1",
-		"APP_BASE_URL=" + os.Getenv("APP_BASE_URL"), "ADMIN_SEED_PASSWORD=" + rand.Text(), "PORT=127.0.0.1:0", "GOFASTR_RUNS=on"}
+	child.Env = []string{
+		"HOME=" + dir,
+		"TMPDIR=" + dir,
+		"GOFASTR_SERVICE_DATA_DIR=" + dir,
+		"GOFASTR_VERIFY_PREVIEW=1",
+		"GOFASTR_DOTENV=off",
+		"GOFASTR_DEV=1",
+		"GOFASTR_DEV_MCP=0",
+		"GOFASTR_ISOLATION=off",
+		"GOFASTR_VERIFY_CHILD=1",
+		"APP_BASE_URL=" + os.Getenv("APP_BASE_URL"),
+		"ADMIN_SEED_PASSWORD=" + rand.Text(), // not-a-secret: random for each preview
+		"PORT=127.0.0.1:0",
+		"GOFASTR_RUNS=on",
+	}
 	// Look up the bound port by the child PID. Never scan for open ports
 	// or race another server between picking a free port and binding it.
 	registry, err := localrun.Dir()
@@ -194,6 +232,8 @@ func startPreview(root string) (string, func(), error) {
 		return "", nil, err
 	}
 	child.Env = append(child.Env, localrun.EnvDir+"="+registry)
+	child.Env = append(child.Env, previewOSEnv(dir)...)
+	stderr := capturePreviewStderr(child)
 	if err := child.Start(); err != nil {
 		return "", nil, err
 	}
@@ -203,7 +243,7 @@ func startPreview(root string) (string, func(), error) {
 		exitErr = child.Wait()
 		close(done)
 	}()
-	base, err := waitPreview(ctx, dir, child.Process.Pid, done, &exitErr)
+	base, err := waitPreview(ctx, dir, child.Process.Pid, done, func() error { return previewExit(exitErr, stderr) })
 	if err != nil {
 		return "", nil, err
 	}
@@ -211,8 +251,8 @@ func startPreview(root string) (string, func(), error) {
 	return base, stop, nil
 }
 
-func buildPreview(ctx context.Context, exe, dir, root string) error {
-	build := exec.CommandContext(ctx, "go", "build", "-o", exe, ".")
+func buildPreview(ctx context.Context, exe, dir, root, pkg string) error {
+	build := exec.CommandContext(ctx, "go", "build", "-o", exe, "./"+pkg)
 	build.Dir = root
 	build.WaitDelay = 5 * time.Second
 	if out, err := build.CombinedOutput(); err != nil {
@@ -246,7 +286,7 @@ func copyPreviewAssets(dir, root string) error {
 	return nil
 }
 
-func waitPreview(ctx context.Context, dir string, pid int, done <-chan struct{}, exitErr *error) (string, error) {
+func waitPreview(ctx context.Context, dir string, pid int, done <-chan struct{}, exited func() error) (string, error) {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		runs, err := localrun.List()
@@ -258,7 +298,7 @@ func waitPreview(ctx context.Context, dir string, pid int, done <-chan struct{},
 		}
 		select {
 		case <-done:
-			return "", fmt.Errorf("app exited before registering a listener (%v)", *exitErr)
+			return "", exited()
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

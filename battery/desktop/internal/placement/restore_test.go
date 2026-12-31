@@ -64,6 +64,18 @@ func TestRestoreFitsSmallWorkArea(t *testing.T) {
 	}
 }
 
+func TestRestoreSkipsAScreenWithNoArea(t *testing.T) {
+	frame := desktop.Frame{X: 10, Y: 10, Width: 800, Height: 600}
+	flat, real := desktop.Frame{Width: 5000}, desktop.Frame{X: 2000, Width: 1440, Height: 900}
+	got := Restore(&frame, []desktop.Frame{flat, real}, 400, 300)
+	if got == nil || got.Width != 400 || got.Height != 300 || got.X < real.X || got.X+got.Width > real.X+real.Width {
+		t.Fatalf("restored %+v, want a 400x300 default on the screen that has area %+v", got, real)
+	}
+	if got := Restore(&frame, []desktop.Frame{flat, {Height: 900}}, 400, 300); got != nil {
+		t.Fatalf("screens with no area placed the window at %+v", *got)
+	}
+}
+
 // A frame meets a screen when at least 100 by 50 points of it lie there, scaled for the screen's units.
 func TestMeetsNeedsAHundredByFifty(t *testing.T) {
 	screen := Rect{X: 0, Y: 0, W: 1000, H: 800}

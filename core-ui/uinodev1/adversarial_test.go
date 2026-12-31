@@ -167,6 +167,49 @@ func TestValidatePropErrorPrecedence(t *testing.T) {
 	}
 }
 
+func TestValidateNamesTheRejectedProp(t *testing.T) {
+	tight := Limits{MaxPropString: 2}
+	for _, tc := range []struct {
+		json, want string
+		lim        Limits
+	}{
+		{`{"component":"stack","props":{"direction":"diagonal"}}`, `uinodev1: enum: stack.direction="diagonal" is not a permitted value`, Limits{}},
+		{`{"component":"stack","props":{"align":"middle"}}`, `uinodev1: enum: stack.align="middle" is not a permitted value`, Limits{}},
+		{`{"component":"cluster","props":{"align":"middle"}}`, `uinodev1: enum: cluster.align="middle" is not a permitted value`, Limits{}},
+		{`{"component":"grid","props":{"columns":13}}`, `uinodev1: range: grid.columns=13 out of range [0,12]`, Limits{}},
+		{`{"component":"grid","props":{"columns":-1}}`, `uinodev1: range: grid.columns=-1 out of range [0,12]`, Limits{}},
+		{`{"component":"heading","props":{"level":7,"text":"x"}}`, `uinodev1: range: heading.level=7 out of range [1,6]`, Limits{}},
+		{`{"component":"heading","props":{"level":1}}`, `uinodev1: required: heading.text is required`, Limits{}},
+		{`{"component":"paragraph"}`, `uinodev1: required: paragraph.text is required`, Limits{}},
+		{`{"component":"text","props":{}}`, `uinodev1: required: text.text is required`, Limits{}},
+		{`{"component":"strong","props":{"text":""}}`, `uinodev1: required: strong.text is required`, Limits{}},
+		{`{"component":"em"}`, `uinodev1: required: em.text is required`, Limits{}},
+		{`{"component":"code"}`, `uinodev1: required: code.text is required`, Limits{}},
+		{`{"component":"small"}`, `uinodev1: required: small.text is required`, Limits{}},
+		{`{"component":"badge","props":{"tone":"positive"}}`, `uinodev1: required: badge.text is required`, Limits{}},
+		{`{"component":"button","action_ref":"a"}`, `uinodev1: required: button.label is required`, Limits{}},
+		{`{"component":"detail-list","props":{"items":[]}}`, `uinodev1: required: detail-list.items is required`, Limits{}},
+		{`{"component":"detail-list","props":{"items":[{"label":"L","value":"V"},{"label":"L"}]}}`, `uinodev1: required: detail-list.items[1] missing required field`, Limits{}},
+		{`{"component":"key-value","props":{"items":[{"key":"long","value":"V"}]}}`, `uinodev1: cap: key-value too long: got 4 bytes, max 2`, tight},
+		{`{"component":"stat-card","props":{"label":"L"}}`, `uinodev1: required: stat-card.label/value is required`, Limits{}},
+		{`{"component":"stat-card","props":{"label":"L","value":"1","trend":"sideways"}}`, `uinodev1: enum: stat-card.trend="sideways" is not a permitted value`, Limits{}},
+		{`{"component":"data-table","props":{"columns":[]}}`, `uinodev1: required: data-table.columns is required`, Limits{}},
+		{`{"component":"data-table","props":{"columns":[{"key":"a"}]}}`, `uinodev1: required: data-table.columns[0] missing required field`, Limits{}},
+		{`{"component":"data-table","props":{"columns":[{"key":"long","label":"A"}]}}`, `uinodev1: cap: data-table.column too long: got 4 bytes, max 2`, tight},
+		{`{"component":"data-table","props":{"columns":[{"key":"a","label":"A"}],"rows":[{"cells":[{"text":"1"}]},{"cells":[]}]}}`,
+			`uinodev1: required: data-table.rows.cells[1] missing required field`, Limits{}},
+		{`{"component":"button","props":{"label":"x"},"action_ref":""}`, `uinodev1: action_ref: button requires an action_ref`, Limits{}},
+		{`{"component":"divider"} {"component":"divider"}`, `uinodev1: input: unexpected trailing JSON after root object`, Limits{}},
+	} {
+		if _, err := Validate([]byte(tc.json), tc.lim); err == nil || err.Error() != tc.want {
+			t.Errorf("%s\n got %v\nwant %s", tc.json, err, tc.want)
+		}
+	}
+	if tree, err := Validate([]byte(`{"component":"divider"}`+" \t\r\n"), Limits{}); err != nil || tree.Root.Component != CompDivider {
+		t.Errorf("trailing whitespace should be accepted: %v", err)
+	}
+}
+
 func TestValidateRejectsTotalTextBomb(t *testing.T) {
 	item := `{"component":"heading","props":{"level":1,"text":"` + strings.Repeat("x", 4096) + `"}}`
 	assertRejects(t, DefaultLimits(), nil, `{"component":"stack","props":{},"children":[`+repeatJSON(item, 65)+`]}`)

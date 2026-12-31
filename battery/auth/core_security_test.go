@@ -716,7 +716,7 @@ func TestMagicLink_DevModeDoesNotLogLiveURL(t *testing.T) {
 		BaseURL: "http://localhost:8080", OnSuccessURL: "/dashboard", TokenTTL: 15 * time.Minute, DevMode: true,
 	})))
 	wantCode(t, r.postJSON("/auth/magic-link/send", map[string]string{"email": "alice@example.com"}), http.StatusOK)
-	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost:8080") {
+	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost:8080") { // not-a-secret: test fixture
 		t.Fatalf("SECURITY: [auth-log] magic-link dev mode logged live takeover URL: %q", logs)
 	}
 }
@@ -727,7 +727,7 @@ func TestPasswordReset_DevModeDoesNotLogLiveURL(t *testing.T) {
 		rigPlugins(NewPasswordResetPlugin(PasswordResetConfig{BaseURL: "http://localhost", TokenTTL: time.Hour, DevMode: true})))
 	r.seedUser("reset@example.com", "oldpw123")
 	wantCode(t, r.postJSON("/auth/forgot-password", map[string]string{"email": "reset@example.com"}), http.StatusOK)
-	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost/auth/reset-password") {
+	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost/auth/reset-password") { // not-a-secret: test fixture
 		t.Fatalf("SECURITY: [auth-log] password-reset dev mode logged live takeover URL: %q", logs)
 	}
 }
@@ -739,7 +739,7 @@ func TestEmailVerification_DevModeDoesNotLogLiveURL(t *testing.T) {
 	r.seedUser("verify@example.com", "pwlong123")
 	c := r.loginCookie("verify@example.com", "pwlong123")
 	wantCode(t, r.do(http.MethodPost, "/auth/send-verification", nil, withCookie(c)), http.StatusOK)
-	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost/auth/verify-email") {
+	if logs := buf.String(); strings.Contains(logs, "token=") || strings.Contains(logs, "http://localhost/auth/verify-email") { // not-a-secret: test fixture
 		t.Fatalf("SECURITY: [auth-log] email-verification dev mode logged live takeover URL: %q", logs)
 	}
 }
@@ -1442,7 +1442,7 @@ func (u *testUser) GetEmail() string   { return u.email }
 func (u *testUser) GetRoles() []string { return u.roles }
 
 func TestHashAndCheckPassword(t *testing.T) {
-	const password = "super-secret-123!"
+	const password = "super-secret-123!" // not-a-secret: test fixture
 	hash, err := HashPassword(password)
 	if err != nil || hash == "" || hash == password {
 		t.Fatalf("HashPassword = (%q, %v)", hash, err)
@@ -2372,6 +2372,33 @@ func TestAuthFieldErrorIsTheHandlerEnvelope(t *testing.T) {
 		}
 		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
 			t.Errorf("%s: answered %d with Cache-Control %q", tc.field, w.Code, w.Header().Get("Cache-Control"))
+		}
+	}
+}
+
+func TestDecodeTokenRefusesWellSignedMalformedTokens(t *testing.T) {
+	const secret, issuer = "0123456789abcdef0123456789abcdef", "gofastr"
+	enc := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	sign := func(header, payload string) string {
+		return header + "." + payload + "." + signHMAC(secret, header+"."+payload)
+	}
+	header, payload := enc(`{"alg":"HS256","typ":"JWT"}`), enc(`{"sub":"u1","iss":"gofastr","exp":1700000000}`)
+	if c, err := decodeToken(secret, issuer, sign(header, payload)); err != nil || c.UserID != "u1" || c.ExpiresAt.Unix() != 1700000000 {
+		t.Fatalf("well-formed token: %+v %v", c, err)
+	}
+	for _, c := range []struct{ want, token string }{
+		{"invalid token format", header + "." + payload},
+		{"invalid signature", header + "." + payload + "." + signHMAC("another-secret", header+"."+payload)},
+		{"decode header", sign("!!", payload)},
+		{"unmarshal header", sign(enc("{"), payload)},
+		{"unexpected token type", sign(enc(`{"alg":"none","typ":"JWT"}`), payload)},
+		{"unexpected token type", sign(enc(`{"alg":"HS256","typ":"at+jwt"}`), payload)},
+		{"decode payload", sign(header, "!!")},
+		{"unmarshal payload", sign(header, enc(`["u1"]`))},
+		{"invalid issuer", sign(header, enc(`{"sub":"u1","iss":"another-app"}`))},
+	} {
+		if got, err := decodeToken(secret, issuer, c.token); err == nil || !strings.Contains(err.Error(), c.want) || got.UserID != "" {
+			t.Errorf("decodeToken = %+v, %v; want %q", got, err, c.want)
 		}
 	}
 }

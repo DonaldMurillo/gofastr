@@ -1945,3 +1945,74 @@ func TestResetRevokesIdPSessionMidUnlink(t *testing.T) {
 		t.Fatalf("SECURITY: %d session(s) minted during unlink survived reset", n)
 	}
 }
+
+func TestPasskeyAttrsCarryTheMarkersTheModulesRead(t *testing.T) {
+	id := []byte{0xfb, 0xff, 0xbf}
+	for _, c := range []struct {
+		marker string
+		got    map[string]string
+		want   map[string]string
+	}{
+		{"data-passkey-autofill", PasskeyAutofillAttrs("/auth"), map[string]string{"data-passkey-autofill": "/auth"}},
+		{"data-passkey-upgrade", PasskeyUpgradeAttrs("/auth"), map[string]string{"data-passkey-upgrade": "/auth"}},
+		{"data-passkey-rename", PasskeyRenameAttrs("/auth", id), map[string]string{"data-passkey-rename": "/auth", "data-passkey-id": "-_-_", "hidden": ""}},
+		{"data-passkey-reauth", PasskeyReauthAttrs("/auth"), map[string]string{"data-passkey-reauth": "/auth", "hidden": ""}},
+		{"data-passkey-list", PasskeyListAttrs("/auth"), map[string]string{"data-passkey-list": "/auth"}},
+		{"data-passkey-login", PasskeyLoginAttrs("/auth"), map[string]string{"data-passkey-login": "/auth", "hidden": ""}},
+		{"data-passkey-next", PasskeyNextAttrs("/home"), map[string]string{"data-passkey-next": "/home"}},
+		{"data-passkey-register", PasskeyRegisterAttrs("/auth"), map[string]string{"data-passkey-register": "/auth", "hidden": ""}},
+		{"data-passkey-name", PasskeyNameAttrs(), map[string]string{"data-passkey-name": ""}},
+		{"data-passkey-delete", PasskeyDeleteAttrs("/auth", id), map[string]string{"data-passkey-delete": "/auth", "data-passkey-id": "-_-_", "hidden": ""}},
+	} {
+		if fmt.Sprint(c.got) != fmt.Sprint(c.want) || !strings.Contains(passkeyJS+passkeyManageJS, c.marker) {
+			t.Errorf("%s: attrs %v, want %v; read by a passkey module: %v", c.marker, c.got, c.want, strings.Contains(passkeyJS+passkeyManageJS, c.marker))
+		}
+	}
+}
+
+func TestMemoryStoresNamesEachPluginsVolatileState(t *testing.T) {
+	durableTokens := struct{ MagicLinkTokenStore }{}
+	for name, c := range map[string]struct{ got, want []string }{
+		"passkey defaults":      {(&PasskeyPlugin{}).memoryStores(), []string{"passkeys", "passkey challenges"}},
+		"passkey memory stores": {(&PasskeyPlugin{config: PasskeyConfig{Store: NewMemoryPasskeyStore(), ChallengeStore: NewMemoryMagicLinkTokenStore()}}).memoryStores(), []string{"passkeys", "passkey challenges"}},
+		"passkey durable":       {(&PasskeyPlugin{config: PasskeyConfig{Store: struct{ PasskeyStore }{}, ChallengeStore: durableTokens}}).memoryStores(), nil},
+		"2fa default":           {(&TwoFAPlugin{}).memoryStores(), []string{"2FA enrollments"}},
+		"2fa durable":           {(&TwoFAPlugin{config: TwoFAConfig{Store: struct{ TwoFAStore }{}}}).memoryStores(), nil},
+		"verification default":  {(&EmailVerificationPlugin{}).memoryStores(), []string{"email verification tokens"}},
+		"verification durable":  {(&EmailVerificationPlugin{store: durableTokens}).memoryStores(), nil},
+		"reset default":         {(&PasswordResetPlugin{}).memoryStores(), []string{"password reset tokens"}},
+		"reset durable":         {(&PasswordResetPlugin{store: durableTokens}).memoryStores(), nil},
+	} {
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("%s: memoryStores = %q, want %q", name, c.got, c.want)
+		}
+	}
+}
+
+func TestWebAuthnDecodingNamesTheMalformedPart(t *testing.T) {
+	fmtNone := "\x63fmt\x64none"
+	for want, raw := range map[string]string{
+		"attestation object: cbor: truncated":          "\x18",
+		"attestation object: trailing bytes":           "\xa0\x00",
+		"attestation object is not a map":              "\x01",
+		"attestation object: fmt is not text":          "\xa0",
+		"attestation object: attStmt is not a map":     "\xa1" + fmtNone,
+		"attestation object: authData is not bytes":    "\xa2" + fmtNone + "\x67attStmt\xa0",
+		"attestation object: cbor: tags are not":       "\xc0\x00",
+		"attestation object: cbor: unsupported simple": "\xa1\x63fmt\xf7",
+	} {
+		if res, err := (webauthnRP{}).verifyAttestation([]byte(raw), false); err == nil || !strings.HasPrefix(err.Error(), want) || res.credID != nil {
+			t.Errorf("verifyAttestation(%x) = %+v, %v; want %q", raw, res, err, want)
+		}
+	}
+	for want, raw := range map[string]string{"COSE key: cbor: truncated": "\xa1\x01", "COSE key: trailing bytes": "\xa0\x00", "COSE key is not a map": "\x80"} {
+		if key, err := parseCOSEKey([]byte(raw)); err == nil || err.Error() != want || key.pub != nil {
+			t.Errorf("parseCOSEKey(%x) = %+v, %v; want %q", raw, key, err, want)
+		}
+	}
+	for raw, want := range map[string]any{"\xf4": false, "\xf5": true, "\xf6": nil} {
+		if got, n, err := cborDecode([]byte(raw)); err != nil || n != 1 || got != want {
+			t.Errorf("cborDecode(%x) = %v, %d, %v", raw, got, n, err)
+		}
+	}
+}

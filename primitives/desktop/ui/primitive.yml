@@ -7,6 +7,10 @@ docs:
 on_change:
   - A new CSS knob a desktop component reads is listed in desktop.md's knob table with its default.
   - Judge the look by screenshots of a desktop window, never by DOM probes.
+obligations:
+  - kind: manual_gate
+    surface: visual_browser
+    instruction: Judge the look by screenshots of a desktop window, never by DOM probes.
 invariants:
   - id: shell-states-are-html-classes
     rule: Glass goes opaque with no backdrop filter under html.desktop-reduce-transparency and flattens with a dimmed accent under html.desktop-inactive, the two classes the desktop runtime module sets because WebKit has no CSS signal for either state.

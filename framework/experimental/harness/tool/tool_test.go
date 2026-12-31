@@ -144,3 +144,68 @@ func mustOK(t testing.TB, err error) {
 		t.Fatal(err)
 	}
 }
+
+type (
+	failingSource struct{ err error }
+	echoSpawner   struct{}
+)
+
+func (failingSource) Name() string                            { return "broken" }
+func (s failingSource) Tools(context.Context) ([]Tool, error) { return nil, s.err }
+func (echoSpawner) Spawn(_ context.Context, hint, prompt string) (string, error) {
+	return hint + "|" + prompt, nil
+}
+
+func TestContextAccessorsRoundTripAndDefault(t *testing.T) {
+	empty, r := context.Background(), NewRegistry()
+	ctx := WithSpawner(WithSpawnDepth(WithRegistry(WithSession(empty, "sess-1"), r), 3), echoSpawner{})
+	if s, ok := SessionFromContext(ctx); !ok || s != "sess-1" {
+		t.Errorf("SessionFromContext = %q, %v", s, ok)
+	}
+	if got, ok := RegistryFromContext(ctx); !ok || got != r {
+		t.Errorf("RegistryFromContext = %p, %v; want %p", got, ok, r)
+	}
+	if d := SpawnDepthFromContext(ctx); d != 3 {
+		t.Errorf("SpawnDepthFromContext = %d, want 3", d)
+	}
+	sp, ok := SpawnerFromContext(ctx)
+	if !ok {
+		t.Fatal("SpawnerFromContext found no spawner")
+	}
+	if out, _ := sp.Spawn(ctx, "h", "p"); out != "h|p" {
+		t.Errorf("spawner from context answered %q, want the attached one's h|p", out)
+	}
+	_, hasSession := SessionFromContext(empty)
+	_, hasRegistry := RegistryFromContext(empty)
+	_, hasSpawner := SpawnerFromContext(empty)
+	if hasSession || hasRegistry || hasSpawner || SpawnDepthFromContext(empty) != 0 {
+		t.Error("a bare context reports attached values")
+	}
+}
+
+func TestRegistryRefusalsChangeNothing(t *testing.T) {
+	ctx, r := context.Background(), NewRegistry()
+	boom := errors.New("listing down")
+	if err := r.Register(ctx, failingSource{boom}); !errors.Is(err, boom) || !strings.Contains(err.Error(), `source "broken"`) {
+		t.Fatalf("Register of a failing source: %v", err)
+	}
+	mustOK(t, r.Register(ctx, failingSource{}))
+	mustOK(t, r.Register(ctx, src("a", "X")))
+	if err := r.Replace(ctx, "ghost", nil); err == nil || !strings.Contains(err.Error(), `"ghost" not registered`) {
+		t.Errorf("Replace of an unregistered source: %v", err)
+	}
+	if err := r.Replace(ctx, "broken", []Tool{fakeTool("Y"), fakeTool("X")}); err == nil || !strings.Contains(err.Error(), `collides with source "a"`) {
+		t.Errorf("Replace taking another source's tool: %v", err)
+	}
+	if names := toolNames(r); !slices.Equal(names, []string{"X"}) || r.SourceOf("X") != "a" || r.SourceOf("Y") != "" {
+		t.Errorf("after refused calls the registry lists %v, X from %q", names, r.SourceOf("X"))
+	}
+}
+
+func toolNames(r *Registry) []string {
+	var names []string
+	for _, tl := range r.List() {
+		names = append(names, tl.Name())
+	}
+	return names
+}

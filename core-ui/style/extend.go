@@ -140,16 +140,33 @@ func AppTokenPrefixes() []string {
 	return []string{"color-", "size-", "spacing-", "radii-", "stroke-", "leading-", "tracking-", "opacity-", "font-", "font-weight-", "shadow-", "z-", "duration-", "easing-", "text-"}
 }
 
-func copyTokenStruct(in any) reflect.Value {
+func tokenStruct(in any) (reflect.Value, error) {
 	v := reflect.ValueOf(in)
 	if v.Kind() == reflect.Pointer {
 		if v.IsNil() {
-			panic("style: Theme.Extend: nil token set")
+			return v, fmt.Errorf("nil token set")
 		}
 		v = v.Elem()
 	}
 	if v.Kind() != reflect.Struct {
-		panic(fmt.Sprintf("style: Theme.Extend: %T is not a struct of tokens", in))
+		return v, fmt.Errorf("%T is not a struct of tokens", in)
+	}
+	return v, nil
+}
+
+func validateExtensions(exts []any) error {
+	for i, e := range exts {
+		if _, err := tokenStruct(e); err != nil {
+			return fmt.Errorf("Theme.Extensions[%d]: %w; add a token set with Theme.Extend", i, err)
+		}
+	}
+	return nil
+}
+
+func copyTokenStruct(in any) reflect.Value {
+	v, err := tokenStruct(in)
+	if err != nil {
+		panic("style: Theme.Extend: " + err.Error())
 	}
 	p := reflect.New(v.Type())
 	p.Elem().Set(v)

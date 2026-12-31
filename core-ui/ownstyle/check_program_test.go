@@ -143,6 +143,11 @@ func TestCheckRawMediaWidthDirections(t *testing.T) {
 		{"768px < width", "(--above-md) if you mean at or above", "--below-"},
 		{"width = 768px", "no custom medium expresses equality", "--above-"},
 		{"max-width: 767.98px", "(--below-md)", "--above-"},
+		{"width: 768px", "768px is a raw width; no custom medium expresses equality", "--above-"},
+		{"width < 767.98px", "767.98px is the upper limit of (--below-md); use (--below-md) if you mean at or below that limit", "--above-"},
+		{"min-width: 50vw", "50vw is not a theme breakpoint", "; use"},
+		{"min-width: 100px", "100px is not a theme breakpoint; use (--above-sm) 640px", " or "},
+		{"min-width: 5000px", "5000px is not a theme breakpoint; use (--above-2xl) 1536px", " or "},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			ds := Check("card.style.css", "@media ("+tc.query+") { .a { color: inherit; } }", KindScoped, tok)
@@ -485,6 +490,7 @@ func TestKitClassReachedByAttrOrEscape(t *testing.T) {
 		`.col [class="x fui-card"]`, `.col [CLASS~="fui-card"]`, `.col [cl\61ss~="fui-card"]`,
 		`.col [class~="FUI-card" i]`, `.col [class~="\66 ui-card"]`, `.col .\66 ui-card-header`,
 		`.col .\66ui-card-header`, `.col .f\ui-card`, `.col [DATA-CUI-scope]`, `.col [data-\63 ui-scope]`,
+		`.col [*|class~="fui-card"]`, `.col [svg|class~="fui-card"]`,
 	} {
 		if kitSelectorHits(t, sel) != 1 {
 			t.Errorf("%s: want one GOFASTR1810", sel)
@@ -497,6 +503,7 @@ func TestAppClassAttrAndEscapePass(t *testing.T) {
 		`.col [class~="my-card"]`, `.col [class^="card"]`, `.col [class*="card"]`, `.col [class*="-"]`,
 		`.col [class~="my-fui-thing"]`, `.col [class~="FUI-card"]`, `.col [class]`,
 		`.col [title~="fui-card"]`, `.my-fui-thing`, `.col .\63 ard`, `.col .a\:b`,
+		`.col []`, `.col [class~=5]`, `.col [class~=""]`,
 	} {
 		if n := kitSelectorHits(t, sel); n != 0 {
 			t.Errorf("%s: %d GOFASTR1810, want none", sel, n)
@@ -1446,6 +1453,201 @@ func TestGenDocSkipsDescendantClass(t *testing.T) {
 	}
 }
 
+func TestGenerateFileRootVariantsAndGroups(t *testing.T) {
+	src, err := os.ReadFile("testdata/issuecard.style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := GenerateFile("issuecard", KindScoped, string(src), modelFile(t, "issuecard.style.css"), "issuecard", false)
+	if err != nil || GeneratedFileName("issuecard") != "issuecard_style.gen.go" {
+		t.Fatalf("generate: %v, file name %q", err, GeneratedFileName("issuecard"))
+	}
+	assertContainsAll(t, out,
+		`var Style = issuecardStyle{ownstyle.Must("issuecard", ownstyle.KindScoped, issuecardCSS)}`,
+		"//\n// One issue: key, title, meta.\nfunc (s issuecardStyle) Root() string { return \"\" }\n",
+		"type RootVariants struct {\n\t// Fresh reports whether the \"fresh\" flag class is set.\n\t//\n\t// A flag: changed since the viewer last looked.\n\tFresh bool\n",
+		"\t// Priority selects one \"priority\" group value.\n\t//\n\t// A group: one priority at a time.\n\tPriority Priority\n}\n",
+		"func (s issuecardStyle) RootWith(v RootVariants) string {\n\tvar classes []string\n\tif v.Fresh {\n\t\tclasses = append(classes, \"fresh\")\n\t}\n"+
+			"\tif v.Priority != \"\" {\n\t\tclasses = append(classes, string(v.Priority))\n\t}\n\treturn strings.Join(classes, \" \")\n}\n",
+		"//\n// A group: one priority at a time.\ntype Priority string\n",
+		"\tPriorityUrgent Priority = \"priority--urgent\"\n", "\tPriorityHigh Priority = \"priority--high\"\n", "\tPriorityLow Priority = \"priority--low\"\n",
+		"// ParsePriority parses a priority VALUE (\"urgent\"), not the class name, into its\n",
+		"func ParsePriority(s string) (Priority, bool) {\n\tswitch s {\n\tcase \"urgent\":\n\t\treturn PriorityUrgent, true\n\tcase \"high\":\n\t\treturn PriorityHigh, true\n"+
+			"\tcase \"low\":\n\t\treturn PriorityLow, true\n\t}\n\treturn \"\", false\n}\n",
+	)
+}
+
+func TestGenerateFileAppKindSharedPackageAndBackticks(t *testing.T) {
+	src := "/* a `tick` */\n.card { color: var(--color-text); }\n"
+	out, err := GenerateFile("side-nav", KindApp, src, mustModel(t, src), "site", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContainsAll(t, out,
+		"package site\n\nimport \"github.com/DonaldMurillo/gofastr/core-ui/ownstyle\"\n",
+		"const sideNavCSS = `/* a ` + \"`\" + `tick` + \"`\" + ` */\n.card { color: var(--color-text); }\n`\n",
+		"// exported as <Owner>Style; a package with exactly one exports it\n",
+		`var SideNavStyle = sideNavStyle{ownstyle.Must("side-nav", ownstyle.KindApp, sideNavCSS)}`,
+		`func (s sideNavStyle) Card() string { return "card" }`,
+	)
+}
+
+func TestGenerateFileRefusesCollidingAndInvalidIdentifiers(t *testing.T) {
+	for _, tc := range []struct{ name, css, want string }{
+		{"9lives", ".a {}", `9lives.style.css: "the handle type for owner \"9lives\"" becomes the invalid Go identifier "9livesStyle"; rename it`},
+		{"x", ".a.g--x-y {} .a.g-x--y {}", `"the group value \".g--x-y\"" and "the group value \".g-x--y\"" both become the Go identifier "GXY"; rename one`},
+		{"x", ".a.parse-g--x {} .a.g--x {}", `"the group \"parse-g\"" and "the parser for group \"g\"" both become the Go identifier "ParseG"`},
+		{"x", ".b.a-variants--v {} .a.x {}", `"the group \"a-variants\"" and "the variant struct for class \"a\"" both become the Go identifier "AVariants"`},
+		{"x", ".a.is-open {} .a.is_open {}", `variants "the flag \"is-open\"" and "the flag \"is_open\"" of the class "a" both become the field IsOpen; rename one`},
+		{"x", ":scope.is-open.is_open {}", `variants "the flag \"is-open\"" and "the flag \"is_open\"" of ":scope" both become the field IsOpen; rename one`},
+		{"x", ".a.tone {} .a.tone--quiet {}", `variants "the flag \"tone\"" and "the group \"tone\"" of the class "a" both become the field Tone; rename one`},
+		{"x", ".a-with {} .a.x {}", `"the class \"a-with\"" and "the variant selector for class \"a\"" both become the method xStyle.AWith; rename one`},
+		{"x", ":scope.on {} .root {}", `"the \":scope\" base" and "the class \"root\"" both become the method xStyle.Root; rename one`},
+		{"x", ".\\31 a {}", `becomes the invalid Go identifier "\\31 a"; rename it`},
+		{"x", ".a.\\31 x {}", `"the flag \"\\\\31 x\"" becomes the invalid Go identifier "\\31 x"; rename it`},
+		{"x", ".a.\\31 g--x {}", `"the group \"\\\\31 g\"" becomes the invalid Go identifier "\\31 g"; rename it`},
+		{"x", ".a.g--\\31 {}", `becomes the invalid Go identifier "G\\31 "; rename it`},
+	} {
+		m, diags := Model(mustParse(t, tc.css))
+		if len(diags) != 0 {
+			t.Fatalf("%s: model diags %v", tc.css, diags)
+		}
+		if _, err := GenerateFile(tc.name, KindScoped, tc.css, m, "x", false); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s:\n got %v\nwant %s", tc.css, err, tc.want)
+		}
+	}
+}
+
+func TestParseErrorsNameTheProblem(t *testing.T) {
+	for _, tc := range []struct {
+		src, want string
+		rules     int
+	}{
+		{"}", "1:1 error parse unexpected '}'", 0},
+		{".a", "1:1 error parse unexpected end of stylesheet inside a prelude", 1},
+		{".a } .b { color: red; }", "1:4 error parse expected '{' or ';' after prelude", 1},
+		{".a[title='x\n] { color: red; }", "1:10 error parse unterminated string: 'x", 1},
+		{".a[title='x", "1:10 error parse unterminated string: 'x", 1},
+		{".a { content: 'x", "1:15 error parse unterminated string: 'x", 1},
+		{".a url(x y) { color: red; }", "1:4 error parse invalid url(): url(x y)", 1},
+		{":is(a{b}) { color: red; }", "", 1},
+		{".a { ; color: red; }", "", 1},
+	} {
+		sheet, diags := Parse(tc.src)
+		if got := joinDiags(diags); len(sheet.Rules) != tc.rules || !strings.Contains(got, tc.want) || (tc.want == "") != (len(diags) == 0) {
+			t.Errorf("Parse(%q): %d rules, diags %q; want %d rules and %q", tc.src, len(sheet.Rules), got, tc.rules, tc.want)
+		}
+	}
+}
+
+func TestCompileEdgeShapes(t *testing.T) {
+	scoped := func(body string) string {
+		return `@scope ([data-cui-scope="card2"]) to (:scope [data-cui-scope]>*,[data-cui-internal]){` + body + "}"
+	}
+	for _, tc := range []cssCase{
+		{"@media (--above-md) { @keyframes pulse { from { opacity: 0; } } }", "@media (min-width: 768px){@keyframes card2-pulse{from{opacity:0}}}"},
+		{"@keyframes { from { opacity: 0; } }\n.a { color: red; }", scoped(".a{color:red}")},
+		{"@keyframes k { }\n.a { color: red; }", scoped(".a{color:red}")},
+		{"@media (--above-md) and { .a { color: red; } }", scoped("@media (min-width: 768px){.a{color:red}}")},
+		{"@media (--dark) { }", ""},
+		{"@layer base;\n.a { color: red; }", scoped("@layer base;.a{color:red}")},
+		{".a { color: red !important; }", scoped(".a{color:red!important}")},
+		{".a { animation: settle cubic-bezier(0.2, 0, 0, 1) 1s; }\n@keyframes settle { from { opacity: 0; } }",
+			scoped(".a{animation:card2-settle cubic-bezier(0.2,0,0,1) 1s}") + "@keyframes card2-settle{from{opacity:0}}"},
+	} {
+		if got := mustCompile(t, tc.src, "card2", KindScoped, nil); got != tc.want {
+			t.Errorf("Compile(%q)\n got %s\nwant %s", tc.src, got, tc.want)
+		}
+	}
+	dark := mustCompile(t, "@media (--dark) { @keyframes pulse { from { opacity: 0; } } .a { animation: pulse 1s; } }", "card2", KindScoped, nil)
+	if !strings.HasSuffix(dark, "@keyframes card2-pulse{from{opacity:0}}") || strings.Count(dark, ".a{animation:card2-pulse 1s}") != 2 || strings.Count(dark, "@keyframes") != 1 {
+		t.Errorf("keyframes inside a dark block should be emitted once and renamed:\n%s", dark)
+	}
+	if fmt.Sprint(KindApp, KindScoped) != "app scoped" {
+		t.Errorf("Kind prints %v %v", KindApp, KindScoped)
+	}
+}
+
+func TestCompileErrorsCarryThePosition(t *testing.T) {
+	const nope = "unknown custom media --nope (known: --above-<bp>, --below-<bp>, --reduced-motion, --dark)"
+	tok := defaultTokens(t)
+	for _, tc := range []cssCase{
+		{"@media (--dark) { @media (--dark) { color: red; } }", "1:1: a (--dark) block at the top level must hold rules, not declarations; there is no selector for them"},
+		{"@media (--dark) { @media (--nope) { .a { color: red; } } }", "1:19: " + nope},
+		{"@media (--above-md) { @media (--nope) { .a { color: red; } } }", "1:23: " + nope},
+		{".a { @media (--dark) { @media (--nope) { color: red; } } }", "1:24: " + nope},
+		{"@media (--dark) { @media (--above-md) { @media (--nope) { .a { color: red; } } } }", "1:41: " + nope},
+		{"@media (--dark) { .a { @media (--nope) { color: red; } } }", "1:24: " + nope},
+		{"@media not (--dark) { .a { color: red; } }", "1:1: custom medium --dark must stand alone or combine with `and`"},
+	} {
+		if out, err := Compile(mustParse(t, tc.src), "x", KindScoped, tok); err == nil || err.Error() != tc.want || out != "" {
+			t.Errorf("Compile(%q) = %q, %v; want error %q", tc.src, out, err, tc.want)
+		}
+	}
+	ds := Check("t.style.css", "@media not (--dark) { .a { color: inherit; } }", KindScoped, tok)
+	if !hasRuleContaining(ds, RuleInvalidMedia, "custom medium --dark must stand alone") {
+		t.Errorf("Check should report the same media error: %s", joinDiags(ds))
+	}
+}
+
+func TestSameScaleValueAndUnescape(t *testing.T) {
+	for pair, want := range map[[2]string]bool{
+		{"0.15s", "150ms"}: true, {"150ms", ".15s"}: true, {"1rem", "16px"}: true, {"16PX", " 16px "}: true, {"red", "red"}: true,
+		{"red", "blue"}: false, {"1s", "1px"}: false, {"1px", "1ms"}: false, {"2rem", "16px"}: false,
+	} {
+		if got := SameScaleValue(pair[0], pair[1]); got != want {
+			t.Errorf("SameScaleValue(%q, %q) = %v, want %v", pair[0], pair[1], got, want)
+		}
+	}
+	for raw, want := range map[string]string{
+		`plain`: "plain", `\41 b`: "Ab", "\\41\r\nb": "Ab", `\41b`: "\u041b", `\é`: "é", `a\`: `a\`,
+		`\0 x`: "\uFFFDx", `\D800`: "\uFFFD", `\110000`: "\uFFFD",
+	} {
+		if got := cssUnescape(raw); got != want {
+			t.Errorf("cssUnescape(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func tokenKinds(src string) string {
+	var out []string
+	for _, tk := range tokenize(src) {
+		if tk.Type != TokenWhitespace {
+			out = append(out, fmt.Sprintf("%s(%s)", tk.Type, tk.Text))
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+func TestTokenizeEdgeCases(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"1e3 2E-2 3e+1 4e 5e+", "number(1e3) number(2E-2) number(3e+1) dimension(4e) dimension(5e) delim(+)"},
+		{"unset u(", "ident(unset) function(u()"},
+		{"ur", "ident(ur)"}, {"urn:x", "ident(urn) colon(:) ident(x)"},
+		{"@ x", "delim(@) ident(x)"},
+		{"\\\nx", "delim(\\) ident(x)"}, {"a\\", "ident(a) delim(\\)"},
+		{"-\\41 b", "ident(-\\41 b)"}, {"é x", "ident(é) ident(x)"},
+		{"'a\\\nb'", "string('a\\\nb')"}, {"'a\\", "string('a\\)"},
+		{"url( a )", "url(url( a ))"}, {"url(a\\)b)", "url(url(a\\)b))"}, {"url(a", "bad-url(url(a)"},
+		{"url(a b)c", "bad-url(url(a b)) ident(c)"},
+		{"url('x' y)c", "bad-url(url('x' y)) ident(c)"},
+		{"url('x\n)c", "bad-url(url('x\n)) ident(c)"},
+		{"url(a\\\nb)c", "bad-url(url(a\\\nb)) ident(c)"},
+		{"url(a\"b)c", "bad-url(url(a\"b)) ident(c)"},
+		{"url(a b\\)c)d", "bad-url(url(a b\\)c)) ident(d)"},
+	} {
+		if got := tokenKinds(tc.src); got != tc.want {
+			t.Errorf("tokenize(%q)\n got %s\nwant %s", tc.src, got, tc.want)
+		}
+	}
+	if got := TokenType(99).String(); got != "token" {
+		t.Errorf("unknown token type prints %q", got)
+	}
+	if toks := tokenize("é x"); len(toks) != 3 || toks[2].Col != 3 {
+		t.Errorf("a multi-byte rune should take one column: %+v", toks)
+	}
+}
+
 func TestGenRefusesEverySheetMethodName(t *testing.T) {
 	typ := reflect.TypeFor[*Sheet]()
 	for i := range typ.NumMethod() {
@@ -1632,11 +1834,98 @@ func TestParseTokensRefuses(t *testing.T) {
 		"dark undeclared":    {`@media (--dark) { :root { --color-ink: #fff; } }`, "not declared"},
 		"other media":        {`@media (min-width: 40rem) { :root { --color-ink: #fff; } }`, "(--dark)"},
 		"unknown descriptor": {`@property --size-x { syntax: "<length>"; inherits: true; initial-value: 1rem; color: red; }`, "descriptor"},
+		"dark outside root":  {`@media (--dark) { --color-ink: #fff; }`, "write dark values inside :root { } in the @media (--dark) block"},
+		"dark non-root rule": {`@media (--dark) { .x { --color-ink: #fff; } }`, "in the @media (--dark) block; found .x"},
+		"two dark values":    {inkToken + "@media (--dark) { :root { --color-ink: #fff; --color-ink: #eee; } }", "--color-ink has two dark values"},
+		"bad dark value":     {inkToken + "@media (--dark) { :root { --color-ink: 12px; } }", "dark value: --color-ink: not a recognized color"},
+		"two names":          {`@property --size-x --size-y { syntax: "<length>"; inherits: true; initial-value: 1rem; }`, "@property takes one custom property name: @property --size-x --size-y"},
+		"no name":            {`@property { syntax: "<length>"; inherits: true; initial-value: 1rem; }`, "@property takes one custom property name: @property"},
+		"nested rule":        {`@property --size-x { syntax: "<length>"; inherits: true; initial-value: 1rem; .a { color: red; } }`, "--size-x: an @property rule holds only its descriptors"},
+		"missing syntax":     {`@property --size-x { inherits: true; initial-value: 1rem; }`, `--size-x: missing syntax; a Size token registers syntax: "<length>"`},
 	} {
 		if _, diags := ParseTokens(tc.src); !hasDiag(diags, tc.want) {
 			t.Errorf("%s: want %q, got %v", name, tc.want, diags)
 		}
 	}
+}
+
+const inkToken = "@property --color-ink { syntax: \"<color>\"; inherits: true; initial-value: #000; }\n" // not-a-secret: CSS color token for parser tests.
+
+const everyKindTokens = `/* The display face.
+   Loaded from /fonts. */
+@property --font-display { syntax: "*"; inherits: true; initial-value: "Fraunces", serif; }
+@property --shadow-lift { syntax: "*"; inherits: true; initial-value: 0 8px 24px rgb(0 0 0 / 12%); }
+@property --text-hero { syntax: "<length>"; inherits: true; initial-value: 3rem; }
+@property --spacing-gutter { syntax: "<length>"; inherits: true; initial-value: 24px; }
+@property --radii-card { syntax: "<length>"; inherits: true; initial-value: 12px; }
+@property --leading-loose { syntax: "<number>"; inherits: true; initial-value: 1.8; }
+@property --tracking-wide { syntax: "<length>"; inherits: true; initial-value: 0.02em; }
+@property --opacity-ghost { syntax: "<number>"; inherits: true; initial-value: 0.4; }
+@property --z-banner { syntax: "<integer>"; inherits: true; initial-value: 40; }
+@property --duration-slow { syntax: "<time>"; inherits: true; initial-value: 2s; }
+@property --duration-blink { syntax: "<time>"; inherits: true; initial-value: 0.5ms; }
+`
+
+func assertContainsAll(t *testing.T, out string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q\n%s", want, out)
+		}
+	}
+}
+
+func TestGenerateTokensFileWritesEveryTokenType(t *testing.T) {
+	f, diags := ParseTokens(everyKindTokens)
+	if len(diags) != 0 {
+		t.Fatal(diags)
+	}
+	out, err := GenerateTokensFile("acme", everyKindTokens, f, "acme", false)
+	if err != nil || GeneratedTokensFileName("acme") != "acme_tokens.gen.go" {
+		t.Fatalf("generate: %v, file name %q", err, GeneratedTokensFileName("acme"))
+	}
+	assertContainsAll(t, out,
+		`style.Font{Name: "display", Value: "\"Fraunces\", serif"},`,
+		`style.Shadow{Name: "lift", Value: "0 8px 24px rgb(0 0 0 / 12%)"},`,
+		`style.FontSize{Name: "hero", Value: "3rem"},`,
+		`style.Spacing{Name: "gutter", Value: 24},`,
+		`style.Radius{Name: "card", Value: 12},`,
+		`style.LineHeight{Name: "loose", Value: "1.8"},`,
+		`style.LetterSpacing{Name: "wide", Value: "0.02em"},`,
+		`style.Opacity{Name: "ghost", Value: "0.4"},`,
+		`style.ZIndexValue{Name: "banner", Value: 40},`,
+		`style.Duration{Name: "slow", Value: 2 * time.Second},`,
+		`style.Duration{Name: "blink", Value: time.Duration(500000)},`,
+		"\t// Display is --font-display. The display face.\n\t// Loaded from /fonts.\n\tDisplay style.Font\n",
+		"\tSlow style.Duration\n\n\t// Blink is --duration-blink.\n\tBlink style.Duration\n",
+	)
+}
+
+func TestGenerateTokensFileRefuses(t *testing.T) {
+	colors := func(keys ...string) *TokensFile {
+		f := &TokensFile{}
+		for _, k := range keys {
+			f.Tokens = append(f.Tokens, AppToken{Key: k, Value: style.Color{Name: k, Value: "#000"}})
+		}
+		return f
+	}
+	for _, tc := range []struct {
+		name, pkg string
+		f         *TokensFile
+		want      string
+	}{
+		{"acme", "my-pkg", colors("color-ink"), `acme.tokens.css: package "my-pkg" is not a Go identifier`},
+		{"9lives", "acme", colors("color-ink"), `9lives.tokens.css: "9lives" becomes the invalid Go identifier "9livesTokens"; rename the file`},
+		{"acme", "acme", colors("color-9"), `--color-9 becomes the invalid Go identifier "9"; rename it`},
+		{"acme", "acme", colors("color-a-b", "color-a_b"), "--color-a-b and --color-a_b both become the field AB; rename one"},
+	} {
+		if _, err := GenerateTokensFile(tc.name, "", tc.f, tc.pkg, false); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("GenerateTokensFile(%s, %s) = %v, want %q", tc.name, tc.pkg, err, tc.want)
+		}
+	}
+	assertPanicContains(t, func() {
+		_, _ = GenerateTokensFile("acme", "", &TokensFile{Tokens: []AppToken{{Key: "color-ink", Value: 42}}}, "acme", false)
+	}, "ownstyle: no Go literal for int")
 }
 
 func TestGenerateTokensFile(t *testing.T) {
@@ -2096,5 +2385,32 @@ func TestSameScaleValueFoldsASCIIOnly(t *testing.T) {
 	}
 	if SameScaleValue("İnherit", "inherit") || SameScaleValue("Keep", "keep") {
 		t.Error("a Unicode look-alike compared equal to an ASCII value")
+	}
+}
+
+func TestSuppressedCSSRangesAndBlock(t *testing.T) {
+	src := strings.Join([]string{
+		"/* gofastr:allow-begin(GOFASTR1811) legacy grid */",
+		".a { color: red; }",
+		".b { color: blue; }",
+		"/* gofastr:allow-end(GOFASTR1811) done */",
+		".c { color: green; }",
+		"/* gofastr:allow-block(GOFASTR1811) not supported in css */",
+		".d { color: yellow; }",
+		"/* gofastr:allow-begin(GOFASTR1811) bare end */",
+		".e { color: pink; }",
+		"/* gofastr:allow-end */",
+	}, "\n")
+	if !Suppressed(src, Diagnostic{Rule: "GOFASTR1811", Line: 2}) || !Suppressed(src, Diagnostic{Rule: "GOFASTR1811", Line: 3}) {
+		t.Error("allow-begin/end did not waive lines inside range")
+	}
+	if Suppressed(src, Diagnostic{Rule: "GOFASTR1811", Line: 5}) {
+		t.Error("allow-end must not waive line after range")
+	}
+	if Suppressed(src, Diagnostic{Rule: "GOFASTR1811", Line: 7}) {
+		t.Error("allow-block must not waive CSS line")
+	}
+	if !Suppressed(src, Diagnostic{Rule: "GOFASTR1811", Line: 9}) {
+		t.Error("bare allow-end did not close allow-begin")
 	}
 }

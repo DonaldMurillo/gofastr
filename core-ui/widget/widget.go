@@ -198,8 +198,10 @@ func AvailableOn(path string) []*Definition {
 // every page with no per-request listing or authentication gate. When true,
 // the browser catalog fetched at boot is identical for every route and soft
 // navigations need not re-fetch /__gofastr/widgets.
-func AllGlobal() bool {
-	for _, d := range allWidgets() {
+func AllGlobal() bool { return allGlobal(allWidgets()) }
+
+func allGlobal(defs []*Definition) bool {
+	for _, d := range defs {
 		if len(d.Routes) > 0 || d.ListedFor != nil || d.RequireAuthenticated || d.RequireSession {
 			return false
 		}
@@ -569,14 +571,41 @@ func MountBuilder(r *router.Router, b *Builder) {
 }
 
 // RuntimeTag returns the markup that loads the runtime and mounts every registered widget.
-func RuntimeTag() string {
-	return RuntimeModuleManifestScript() +
-		`<script src="/__gofastr/runtime.js?v=` + runtimeHash() + `"></script>`
+func RuntimeTag() string { return fullRuntime.tag() }
+
+// HydrationTag loads signals and demand modules once per document with HydrationHandler.
+func HydrationTag() string { return hydrationRuntime.tag() }
+
+// HydrationTagFor hydrates signals and root-aware controls inside the element with this ID.
+func HydrationTagFor(rootID string) string {
+	if strings.TrimSpace(rootID) == "" {
+		panic("widget.HydrationTagFor: missing root ID")
+	}
+	return rootTag(rootID)
+}
+
+// HydrationHandler serves scripts for HydrationTag and HydrationTagFor at "GET /__gofastr/".
+func HydrationHandler() http.Handler {
+	r := router.New()
+	mountScripts(r, hydrationRuntime)
+	r.Get(rootRuntime.path, rootRuntime)
+	return r
+}
+
+// RuntimeHandler serves scripts and the shared widget catalog at "GET /__gofastr/".
+func RuntimeHandler() http.Handler {
+	r := router.New()
+	MountRuntime(r)
+	return r
 }
 
 // MountRuntime registers the framework runtime endpoints on r.
 func MountRuntime(r *router.Router) {
-	r.Get("/__gofastr/runtime.js", http.HandlerFunc(serveRuntime))
+	mountScripts(r, fullRuntime)
 	r.Get("/__gofastr/widgets", http.HandlerFunc(serveWidgetList))
+}
+
+func mountScripts(r *router.Router, asset runtimeAsset) {
+	r.Get(asset.path, asset)
 	r.Get("/__gofastr/runtime/{name}", http.HandlerFunc(serveRuntimeModule))
 }

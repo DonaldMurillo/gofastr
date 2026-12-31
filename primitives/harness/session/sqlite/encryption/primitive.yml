@@ -29,6 +29,10 @@ invariants:
     enforced_by:
       - test: framework/experimental/harness/session/sqlite.TestEncryptedWrongKeyFails
       - test: framework/experimental/harness/session/sqlite.TestEncryptedRejectsBadKeyLength
+  - id: damaged-key-header-is-an-error
+    rule: A DEK header whose nonce is not 12 bytes makes LoadOrCreateDEK, RotateKEK, ExportDEK, ImportDEK and OpenWithKEK return an error instead of panicking, and no database is left behind.
+    enforced_by:
+      - test: framework/experimental/harness/session/sqlite.TestKeyOperationsNameTheKeyOrFileThatIsWrong
   - id: rotation-rewraps-only
     rule: RotateKEK rewrites only the .dek header, leaves <path>.enc untouched, and afterwards the old KEK no longer unwraps the DEK.
     enforced_by:

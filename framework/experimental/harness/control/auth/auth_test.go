@@ -285,3 +285,71 @@ func TestPrintTTYChannelScrubsDesc(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeNamesWhatIsWrongWithTheToken(t *testing.T) {
+	enc := newTestEncoder(t)
+	signed := func(payload string) string { return payload + "." + enc.sign(payload) }
+	good, err := enc.Encode(ClaimsFor("s1", control.IdentityHuman))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, token, want string }{
+		{"no separator", "payloadonly", "malformed token"},
+		{"three parts", good + ".extra", "malformed token"},
+		{"payload not base64", signed("!!!"), "decode body"},
+		{"payload not JSON", signed("bm90IGpzb24"), "parse claims"},
+	} {
+		if _, err := enc.Decode(tc.token); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: Decode = %v, want %q", tc.name, err, tc.want)
+		}
+		if _, err := Verify(enc, nil, tc.token, time.Now()); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: Verify = %v, want the decode error", tc.name, err)
+		}
+	}
+}
+
+func TestVerifyErrorsAndSnapshotCarryTheTokenDetails(t *testing.T) {
+	enc, rl := newTestEncoder(t), NewRevocationList()
+	at := time.Unix(1_700_000_000, 0)
+	c := ClaimsFor("s1", control.IdentityHuman)
+	c.JTI, c.ExpiresAt = "jti-1", at.Unix()
+	tok, _ := enc.Encode(c)
+	if got, err := Verify(enc, rl, tok, at.Add(-time.Second)); err != nil || got.JTI != "jti-1" {
+		t.Fatalf("Verify one second before exp = %+v, %v", got, err)
+	}
+	if _, err := Verify(enc, rl, tok, at); err == nil || err.Error() != "auth: token expired at "+at.Format(time.RFC3339) {
+		t.Errorf("Verify at exp = %v, want the expiry time named", err)
+	}
+	rl.Revoke("jti-1")
+	if _, err := Verify(enc, rl, tok, at.Add(-time.Second)); err == nil || err.Error() != "auth: token jti-1 revoked" {
+		t.Errorf("Verify of a revoked token = %v", err)
+	}
+	snap := rl.Snapshot()
+	snap["jti-2"] = 1
+	if len(snap) != 2 || snap["jti-1"] == 0 || rl.IsRevoked("jti-2") {
+		t.Errorf("Snapshot = %v, want a copy holding jti-1's revoke time", snap)
+	}
+}
+
+type refusingChannel struct{ err error }
+
+func (c refusingChannel) Show(context.Context, string, string) error { return c.err }
+
+func TestIssuerDropsAMintItsChannelCouldNotShow(t *testing.T) {
+	enc := newTestEncoder(t)
+	boom := errors.New("tty gone")
+	iss := NewIssuer(enc, refusingChannel{boom})
+	if id, err := iss.Begin(context.Background(), Claims{}, "d"); id != "" || !errors.Is(err, boom) || len(iss.pending) != 0 {
+		t.Fatalf("Begin = %q, %v with %d pending; want the channel error and nothing pending", id, err, len(iss.pending))
+	}
+	if err := (PrintTTYChannel{}).Show(context.Background(), "123456", "d"); err == nil || !strings.Contains(err.Error(), "no writer") {
+		t.Errorf("PrintTTYChannel with no writer = %v", err)
+	}
+	tok, err := iss.IssueDirect(Claims{Sessions: []ids.SessionID{"s9"}, ExpiresAt: time.Now().Add(time.Hour).Unix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Verify(enc, nil, tok, time.Now()); err != nil || !got.AllowsSession("s9") || got.AllowsSession("s1") || got.JTI == "" {
+		t.Errorf("IssueDirect token verified as %+v, %v", got, err)
+	}
+}

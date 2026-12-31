@@ -74,6 +74,8 @@ With `uihost.WithPublicLLMMD()`, every screen serves a per-URL markdown view (`/
 
 Concrete `/llm.md` URLs and negotiated Markdown use the page's error response when a screen fails. An ordinary `Load` error answers `404`. A panic in `Load` or an unhandled panic in `Render` answers `500`. Route resolver failures answer `404` for not-found and `500` for other errors.
 
+The Markdown of a [shared page](shared-pages.md) is rendered without the visitor, like its HTML, but is not kept. A CDN that ignores `Vary: Accept` answers a request for Markdown with the HTML it kept, so point agents at the `/llm.md` URL.
+
 #### Markdown content negotiation
 
 Add `uihost.WithMarkdownNegotiation()` (or `AgentReadyConfig.ContentNegotiation`) alongside `WithPublicLLMMD()` so any page URL serves markdown directly when a client sends `Accept: text/markdown` with weight at least as high as HTML. Both HTML and markdown variants emit `Vary: Accept` so shared caches never mix them.
@@ -231,6 +233,8 @@ framework.WithOAuthProtectedResource(framework.OAuthProtectedResourceConfig{
 ## Base URL & proxy trust
 
 `uihost` discovery URLs (`/llms.txt`, `/.well-known/agent-card.json`, `Link` headers) resolve in order: `WithAgentReady{BaseURL}`, then `WithSitemap{BaseURL}`, then request scheme + `r.Host`. Framework-owned well-known endpoints (`/.well-known/api-catalog`, `/.well-known/mcp.json`, `/.well-known/mcp/server-card.json`, `/.well-known/agent-skills/index.json`, `/.well-known/ucp`, etc.) read `AppConfig.BaseURL` (not `WithAgentReady.BaseURL`), then fall back to request scheme + `r.Host`.
+
+Apps from `gofastr init` and `gofastr generate app` pass `APP_BASE_URL` to `AppConfig.BaseURL`, so set it to the public origin when you deploy. Unset, the well-known endpoints use the request.
 
 Behind a TLS-terminating proxy, set `BaseURL` (on both `AppConfig.BaseURL` and `WithAgentReady` when using both layers) or list the proxy in `AppConfig.TrustedProxies` for framework-owned discovery endpoints (such as `/.well-known/mcp.json`) and `uihost.WithTrustedProxies` for `uihost` discovery surfaces so `X-Forwarded-Proto` is trusted. `X-Forwarded-Host` is deliberately **not** honored from any caller (reflecting it into `Link` headers or discovery docs enables cache poisoning); always set `BaseURL` when a proxy rewrites the host.
 

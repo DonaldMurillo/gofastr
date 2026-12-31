@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control"
 	"github.com/DonaldMurillo/gofastr/framework/experimental/harness/control/auth"
@@ -1196,5 +1197,98 @@ func TestHTTPRefusesPerRequestRevision(t *testing.T) {
 	}
 	if err := json.Unmarshal(raw, &body); err != nil || body.Error == nil || resp.StatusCode != 400 || body.Error.Code != mcp.ErrUnsupportedProtocolVersion || string(body.ID) != "1" || !slices.Equal(body.Error.Data.Supported, mcp.HandshakeProtocolVersions()) {
 		t.Fatalf("status %d body %s", resp.StatusCode, raw)
+	}
+}
+
+func TestMalformedRequestsAreRefusedWithTheirCause(t *testing.T) {
+	s, sess, _ := newTestServer(t)
+	gone := string(ids.NewSessionID())
+	numbered := map[string]any{"sessionId": 7, "prompt": "hi"}
+	for _, tc := range []struct {
+		req  map[string]any
+		code float64
+		want string
+	}{
+		{rpcReq(1, "tools/call", map[string]any{"name": 7}), -32602, "bad params: json: cannot unmarshal number"},
+		{callTool(1, "harness.cancel_turn", numbered), -32602, "json: cannot unmarshal number"},
+		{callTool(1, "harness.run_agent_with_shell_access", numbered), -32602, "json: cannot unmarshal number"},
+		{runShellMsg(1, "nope", "turn"), -32602, "ids: ulid: missing prefix or body"},
+		{runShellMsg(1, ids.SessionID(gone), "turn"), -32602, "unknown session " + gone},
+		{rpcReq(1, "resources/read", map[string]any{"uri": 7}), -32602, "json: cannot unmarshal number"},
+		{readEventsMsg(1, "harness/v1://session/"+gone+"/events"), -32602, "unknown session: " + gone},
+		{readEventsMsg(1, "harness/v1://session/nope/events"), -32602, "invalid session id in harness/v1://session/nope/events"},
+		{readEventsMsg(1, "harness/v1://session/"+string(sess)+"/events?since=1&since=2"), -32602, "events URI takes one since=<id> parameter"},
+		{readEventsMsg(1, "harness/v1://session/"+string(sess)+"/events?limit=3"), -32602, "events URI takes one since=<id> parameter"},
+		{readEventsMsg(1, "harness/v1://nothing"), -32602, "unknown URI: harness/v1://nothing"},
+	} {
+		errObj, _ := runMCPRequest(t, s, tc.req)["error"].(map[string]any)
+		if msg, _ := errObj["message"].(string); errObj["code"] != tc.code || !strings.Contains(msg, tc.want) {
+			t.Errorf("%v answered %v, want %v with %q", tc.req["params"], errObj, tc.code, tc.want)
+		}
+	}
+	quiet := readEventsMsg(2, "harness/v1://session/"+string(sess)+"/events")
+	if got := eventsText(t, runMCPRequest(t, s, quiet)); got == nil || len(got) != 0 {
+		t.Errorf("a session with no events read as %#v, want an empty list", got)
+	}
+}
+
+func TestPromptsListAndTurnSummaryReportWhatTheyWereGiven(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	s.Catalog.Skills = func() []skillmd.Tier1 {
+		return []skillmd.Tier1{{Name: "deploy", Description: "Ship it"}, {Name: "review", Description: "Read it"}}
+	}
+	prompts, _ := json.Marshal(runMCPRequest(t, s, rpcReq(1, "prompts/list", nil))["result"])
+	if string(prompts) != `{"prompts":[{"description":"Ship it","name":"deploy"},{"description":"Read it","name":"review"}]}` {
+		t.Errorf("prompts/list = %s", prompts)
+	}
+	var turn turnSummary
+	for _, ev := range []control.Event{
+		control.TextDelta{Text: "Do"}, control.ToolCallStarted{Tool: "bash"}, control.CostIncremented{USD: 0.25},
+		control.ToolCallStarted{Tool: "read"}, control.CostIncremented{USD: 0.5}, control.TextDelta{Text: "ne"},
+	} {
+		if done, err := turn.apply(ev); done || err != nil {
+			t.Fatalf("%T ended the turn: %v, %v", ev, done, err)
+		}
+	}
+	if turn.text.String() != "Done" || !slices.Equal(turn.toolCalls, []string{"bash", "read"}) || turn.cost != 0.75 {
+		t.Errorf("summary = %q, %v, %v", turn.text.String(), turn.toolCalls, turn.cost)
+	}
+	if done, err := turn.apply(control.TurnEnded{}); !done || err != nil {
+		t.Errorf("a clean TurnEnded gave %v, %v", done, err)
+	}
+	if got := requestKey(func() {}); !strings.HasPrefix(got, "0x") {
+		t.Errorf("requestKey of an unencodable id = %q, want its printed form", got)
+	}
+	cli := s.newClient()
+	if _, open := <-cli.Subscribe(t.Context()); open || cli.Send(t.Context(), control.CancelTurn{}) != nil || cli.Close() != nil {
+		t.Error("the MCP client stub delivered an event or failed a no-op")
+	}
+}
+
+func TestHTTPRefusesAForeignHostOriginTokenAndMethod(t *testing.T) {
+	e := newHTTPEnv(t, nil, func(h *HTTPHandler) {
+		h.AllowedHosts, h.AllowedOrigins = []string{"harness.test"}, []string{"https://app.test"}
+	})
+	for _, tc := range []struct {
+		name, method, host, origin, bearer string
+		code                               int
+		want                               string
+	}{
+		{"foreign host", "POST", "evil.test", "", e.bearer, 403, i18n.ReasonCrossOriginHost.Text(t.Context())},
+		{"foreign origin", "POST", "harness.test", "https://evil.test", e.bearer, 403, i18n.ReasonOriginRefused.Text(t.Context())},
+		{"forged token", "POST", "harness.test", "https://app.test", e.bearer + "x", 401, "Unauthorized"},
+		{"unsupported method", "PUT", "harness.test", "https://app.test", e.bearer, 405, "Method Not Allowed"},
+	} {
+		req, rec := httptest.NewRequest(tc.method, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)), httptest.NewRecorder()
+		req.Host = tc.host
+		req.Header.Set("Authorization", tc.bearer)
+		req.Header.Set("Content-Type", "application/json")
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		e.h.ServeHTTP(rec, req)
+		if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.want) || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %q (Cache-Control %q), want %d with %q", tc.name, rec.Code, rec.Body.String(), rec.Header().Get("Cache-Control"), tc.code, tc.want)
+		}
 	}
 }

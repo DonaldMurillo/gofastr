@@ -39,7 +39,7 @@ func (ds *UIHost) handlePartRequest(w http.ResponseWriter, r *http.Request, path
 		ds.writePartReset(w, partResetSession)
 		return
 	}
-	ctx := ds.requestCtx(r.Context(), r)
+	ctx := ds.pageCtx(w, r, path)
 	ctx = store.WithValues(ctx)
 	ctx = withRouteMatch(ctx, ds.App.Router, path)
 	fill, outcome := ds.App.RenderPartResult(ctx, path, addr)
@@ -110,7 +110,7 @@ func (ds *UIHost) handlePartialPage(w http.ResponseWriter, r *http.Request, path
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	ctx := ds.requestCtx(r.Context(), r)
+	ctx := ds.pageCtx(w, r, path)
 	ctx = store.WithValues(ctx)
 	ctx, recorded := app.TrackStatus(ctx)
 	ctx = withRouteMatch(ctx, ds.App.Router, path)

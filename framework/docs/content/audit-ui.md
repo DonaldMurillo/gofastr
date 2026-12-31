@@ -79,18 +79,25 @@ page at all. The report lists what did not run under **Not checked**:
 
 ```sh
 gofastr audit model status
-gofastr audit model install --file ./gofastr-audit-s1-q4_0.gguf [--sha256 <hex>]
+gofastr audit model install          # UI audit model (~219 MB Q4_0, SHA-256 verified)
+gofastr audit model install --code   # Code audit model (~369 MB Q8_0, SHA-256 verified)
 gofastr audit model verify
+gofastr audit model verify --code
 ```
 
-No default model is published yet, so `install` needs `--file` or `--url` and
-exits 2 without one. The audits work without a model.
+Without flags, `install` downloads the pinned `audit-s1-v1` release artifact and
+verifies its SHA-256 digest, GGUF headers, tensors, and tokenizer before placing
+it in the user cache. Pass `--file <path>` or `--url <https://...>` (with
+optional `--sha256 <hex>`) to install a custom GGUF instead. Both audits still
+work offline without installing a model.
 
 ### Checking the UI audit benchmark
 
 From the repository root, run `go run ./cmd/auditeval -validate-gold -eval-local-s1`
 to verify all 80 cases and score the local pipeline. The scores measure tag and
 rule agreement. They do not measure whether a model chose the exact DOM node.
+A `-gold` file with no cases is refused: the command prints
+`load gold <file>: the file holds no benchmark cases` and exits 1.
 
 `go run ./cmd/auditdatagen -write-gold` regenerates the benchmark along with
 the training and validation sets. The benchmark keeps its original desktop,
@@ -267,10 +274,11 @@ GoFastr packages and wiring snippets (`screens-layout`, `auth`, `multi-tenant`,
 
 **Optional local code model.** `gofastr audit code`, `gofastr verify --audit`,
 the post-edit hook and MCP `dev_verify` all look for the same GGUF model.
-Install a compatible file with `gofastr audit model install --code --file <path.gguf>`
-or set `GOFASTR_CODE_AUDIT_MODEL` to its absolute path. The environment setting
-takes precedence over the cache. Set it to `off` to keep the built-in Local S1
-checks without loading a model. For one run, `gofastr audit code --model <path>`
+Install the pinned one with `gofastr audit model install --code`, add
+`--file <path.gguf>` to install your own, or set `GOFASTR_CODE_AUDIT_MODEL` to
+a model's absolute path. The environment setting takes precedence over the
+cache. Set it to `off` to keep the built-in Local S1 checks without loading a
+model. For one run, `gofastr audit code --model <path>`
 overrides the environment. Its `--model off` and `--no-s1` flags disable both stages.
 
 Weights load only when there are candidates. The audit checks model decisions

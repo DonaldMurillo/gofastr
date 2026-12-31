@@ -742,6 +742,12 @@ var kitComponents = []kitComponent{
 	{name: "LinkButton", fn: LinkButton},
 	{name: "ListDetail", fn: ListDetail, prep: prepSet("MobileSinglePane", true)},
 	{name: "ListDetailPlaceholder", fn: ListDetailPlaceholder},
+	{name: "MarkdownHTML", fn: MarkdownHTML, prep: func(args []reflect.Value) {
+		args[0].FieldByName("Source").SetZero()
+		if args[1].Len() == 0 {
+			args[1].SetString("<p>prose</p>")
+		}
+	}, content: "the rendered document is the caller's prose, which a docs or article owner styles"},
 	{name: "Markdown", fn: Markdown, content: "the rendered document is the caller's prose, which a docs or article owner styles"},
 	// Avatar draws the trigger and refuses the other trigger fields, so
 	// the fill drops those and checks the avatar trigger.

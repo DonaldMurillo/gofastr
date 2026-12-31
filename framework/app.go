@@ -65,6 +65,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/routegroup"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
 	"github.com/DonaldMurillo/gofastr/internal/credheader"
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 	"github.com/DonaldMurillo/gofastr/internal/dsnredact"
 	"github.com/DonaldMurillo/gofastr/internal/retired"
 )
@@ -203,6 +204,7 @@ type App struct {
 	crudMounts       map[*entity.Entity]crudMount
 	grouped          map[*entity.Entity]bool
 	trustedProxies   clientip.Proxies
+	ownerExtractor   *owner.Extractor
 
 	migrationRoutines []migrate.Routine
 	migrationViews    []migrate.View
@@ -211,7 +213,8 @@ type App struct {
 
 	embedHost any
 
-	modules *ModuleManager
+	modules   *ModuleManager
+	noModules bool
 
 	access *access.GrantStore
 
@@ -255,6 +258,7 @@ type App struct {
 
 	fanout fanout.Fanout
 	live   liveState
+	pages  pageSink
 
 	secret          []byte
 	previousSecrets [][]byte
@@ -617,6 +621,10 @@ func WithImagePipelineFor(entityName, fieldName string, d file.ImageDeriver) App
 	}
 }
 
+// WithoutModules disables module registration and skips the module settings
+// table and fanout subscription. It leaves entity migrations and seeds alone.
+func WithoutModules() AppOption { return func(a *App) { a.noModules = true } }
+
 // WithoutAutoMigrate skips the entity DDL Start runs. Seeds still run, so a seeded entity with no table fails Start.
 func WithoutAutoMigrate() AppOption { return func(a *App) { a.noAutoMigrate = true } }
 
@@ -656,6 +664,14 @@ func WithFanout(f fanout.Fanout) AppOption {
 // WithGrantStore registers the RBAC GrantStore; with WithFanout a Grant or Revoke makes every replica
 // re-read that role from the DB. Run EnsureSchema and LoadInto on it before Start.
 func WithGrantStore(gs *access.GrantStore) AppOption { return func(a *App) { a.access = gs } }
+
+// WithOwnerExtractor overrides row ownership on this app's router. A nil fn disables lookup.
+func WithOwnerExtractor(fn owner.Extractor) AppOption {
+	return func(a *App) { a.ownerExtractor = &fn }
+}
+
+// HasOwnerExtractorOverride reports whether WithOwnerExtractor was set, even to nil.
+func (a *App) HasOwnerExtractorOverride() bool { return a.ownerExtractor != nil }
 
 // WithoutDefaultMiddleware skips DefaultMiddleware, leaving the chain to Use.
 func WithoutDefaultMiddleware() AppOption { return func(a *App) { a.noDefaults = true } }
@@ -933,6 +949,7 @@ func (a *App) Mount(m Mountable) *App {
 	a.wireMountFanout(m)
 	a.wireMountSessionKeys(m)
 	a.wireMountEmbedHost(m)
+	a.wireMountSharedPages(m)
 	return a
 }
 
@@ -1408,7 +1425,11 @@ func (a *App) attachEventFanout() {
 }
 
 func (a *App) wireModules() {
-	a.modules = NewModuleManager(a.DB, a.fanout)
+	db, bus := a.DB, a.fanout
+	if a.noModules {
+		db, bus = nil, nil
+	}
+	a.modules = NewModuleManager(db, bus)
 	a.router.SetRegistrationOwner(a.modules.currentModule, a.modules.Enabled)
 	a.router.SetRegisterHook(a.modules.recordRoute)
 	a.router.SetRouteGate(a.modules.routeAllowed)
@@ -1493,6 +1514,14 @@ func (a *App) stampTrustedProxies(next http.Handler) http.Handler {
 }
 
 func (a *App) installMiddleware() {
+	if a.ownerExtractor != nil {
+		fn := *a.ownerExtractor
+		a.router.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next.ServeHTTP(w, r.WithContext(owner.WithExtractor(r.Context(), fn)))
+			})
+		})
+	}
 	if !a.trustedProxies.Empty() {
 		a.router.Use(a.stampTrustedProxies)
 	}
@@ -1646,7 +1675,7 @@ func (a *App) wireCrudHandler(ent *entity.Entity) *crud.CrudHandler {
 		ch.Outbox = ob
 	}
 	ch.Registry = a.Registry
-	changesink.Set(ch, lazyLiveSink{s: &a.live.sink})
+	changesink.Set(ch, writeSink{live: lazyLiveSink{s: &a.live.sink}, app: a})
 	return ch
 }
 
@@ -2593,7 +2622,7 @@ func tcpNetwork(network string) bool {
 func (a *App) resolveListenAddr(addrp *string) error {
 	// A verification preview must stay local even when the app hardcodes
 	// a wildcard address instead of reading PORT.
-	if dev.Enabled() && os.Getenv("GOFASTR_VERIFY_PREVIEW") == "1" {
+	if devmode.VerifyPreview() {
 		*addrp = "127.0.0.1:0"
 		return nil
 	}
@@ -2783,6 +2812,9 @@ func (a *App) finalizeRoutes() (hasAPI, hasLLMMD bool, err error) {
 		a.checkLocaleRoutesFn()
 	}
 	a.validateMountables()
+	if err := a.syncSharedEntities(); err != nil {
+		return false, false, err
+	}
 	a.routesFinalized = true
 	a.routesFinalizedHasAPI = hasAPI
 	a.routesFinalizedHasLLMMD = hasLLMMD

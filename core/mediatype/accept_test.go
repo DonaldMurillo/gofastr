@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/http"
 	"slices"
 	"testing"
 )
@@ -39,6 +40,26 @@ func TestAcceptsAny(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := AcceptsAny(tc.field, "text/html"); got != tc.want {
 				t.Errorf("AcceptsAny(%q, text/html) = %t, want %t", tc.field, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAcceptsAnyHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		lines            []string
+		matches, present bool
+	}{
+		{"no header", nil, false, false},
+		{"only blank lines", []string{"", "  "}, false, false},
+		{"match on a later line", []string{" ", "application/json", "Text/HTML;q=0.5"}, true, true},
+		{"present without a match", []string{"application/json", "image/png"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			header := http.Header{"Accept": tc.lines}
+			if matches, present := AcceptsAnyHeader(header, "text/html"); matches != tc.matches || present != tc.present {
+				t.Errorf("AcceptsAnyHeader(%q) = %t, %t; want %t, %t", tc.lines, matches, present, tc.matches, tc.present)
 			}
 		})
 	}

@@ -510,6 +510,19 @@ func TestSecurityRulesFireOnEverySpelling(t *testing.T) {
 		{"render.HTML over a non-literal format, strings.Join and a built local", contracts.RuleHTMLConcat, "package main\nimport (\"fmt\"; \"strings\"; \"github.com/DonaldMurillo/gofastr/core/render\")\nfunc f(tmpl, name string, parts []string) []render.HTML {\n\ts := \"<p>\" + name + \"</p>\"\n\tvar t = fmt.Sprintf(\"<b>%s</b>\", name)\n\treturn []render.HTML{\n\t\trender.HTML(fmt.Sprintf(tmpl)),\n\t\trender.HTML(strings.Join(parts, \"\")),\n\t\trender.HTML(s),\n\t\trender.HTML(t),\n\t}\n}\n", []int{7, 8, 9, 10}},
 		{"render.HTML over a constant local, Join of literals and a plain variable stays quiet", contracts.RuleHTMLConcat, "package main\nimport (\"strings\"; \"github.com/DonaldMurillo/gofastr/core/render\")\nfunc f(trusted string) []render.HTML {\n\ts := \"<p>\" + \"</p>\"\n\treturn []render.HTML{render.HTML(s), render.HTML(strings.Join([]string{\"<p>\", \"</p>\"}, \"\")), render.HTML(trusted)}\n}\n", nil},
 		{"render.HTML over constants stays quiet", contracts.RuleHTMLConcat, "package main\nimport (\"fmt\"; \"github.com/DonaldMurillo/gofastr/core/render\")\nfunc f() []render.HTML { return []render.HTML{render.HTML(fmt.Sprintf(\"<p>%d</p>\", 3)), render.HTML(\"<p>\" +\n\"</p>\")} }\n", nil},
+		{"a secret-named literal passes the entropy gate only with three character classes and a digit", contracts.RuleHardcodedSecret, "package main\nvar dbPassword = \"Xk9$mQ2vLp8#nR4tZ\"\nvar apiToken = \"abcdefghijklmnopqrstuvwx\"\nvar sessionSecret = \"aaaa bbbb cccc 1234 XY\"\nvar clientSecret = \"ABCDEFGH-12345678-90\"\nvar privateKey = \"9f3c2a1b8e7d6c5f!!aa\"\nvar passwd = \"ONLYUPPER!!!!!!!!nodigits\"\nvar shortToken = \"aB3$\"\nvar pageTitle = \"Xk9$mQ2vLp8#nR4tZ\"\n", []int{2, 6}},
+		{"a forwarded proto reaches a scheme through a call, an index, a pointer hop and a URL builder", contracts.RuleForwardedProtoEnum, "package origin\nimport (\"net/http\"; \"net/url\"; \"strings\")\n" +
+			"func lowered(r *http.Request) *url.URL { p := r.Header.Get(\"X-Forwarded-Proto\"); return &url.URL{Scheme: strings.ToLower(p), Host: r.Host} }\n" +
+			"func indexed(r *http.Request) *url.URL { p := r.Header.Get(\"X-Forwarded-Proto\"); return &url.URL{Scheme: string(p[0]), Host: r.Host} }\n" +
+			"func hopped(r *http.Request) *url.URL { p := r.Header.Get(\"X-Forwarded-Proto\"); return &url.URL{Scheme: *(&p), Host: r.Host} }\n" +
+			"func built(r *http.Request) string { p := r.Header.Get(\"X-Forwarded-Proto\"); return buildURL(p, r.Host) }\n" +
+			"func unrelated(r *http.Request) *url.URL { p := r.Header.Get(\"X-Forwarded-Proto\"); _ = p; return &url.URL{Scheme: strings.ToLower(r.Host), Path: p} }\n", []int{3, 4, 5, 6}},
+		{"only an http/https enum over the header value quiets a reflected scheme", contracts.RuleForwardedProtoEnum, "package origin\nimport (\"net/http\"; \"strings\")\n" +
+			"func switched(r *http.Request) string { p := r.Header.Get(\"x-forwarded-proto\"); switch p { case \"http\", \"https\": return p + \"://\" + r.Host }; return \"\" }\n" +
+			"func folded(r *http.Request) string { p := r.Header.Get(\"X-Forwarded-Proto\"); if strings.EqualFold(p, \"https\") { return p + \"://\" + r.Host }; return \"\" }\n" +
+			"func foldedOther(r *http.Request) string { p := r.Header.Get(\"X-Forwarded-Proto\"); if strings.EqualFold(p, \"wss\") { return p + \"://\" + r.Host }; return \"\" }\n" +
+			"func otherTag(r *http.Request) string { p := r.Header.Get(\"X-Forwarded-Proto\"); switch r.Method { case \"https\": return p + \"://\" + r.Host }; return \"\" }\n" +
+			"func otherCases(r *http.Request) string { p := r.Header.Get(\"X-Forwarded-Proto\"); switch p { case \"ws\": return p + \"://\" + r.Host }; return \"\" }\n", []int{5, 6, 7}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

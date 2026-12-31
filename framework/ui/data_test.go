@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -290,6 +291,16 @@ func TestDataTableRendersHeadersAndRows(t *testing.T) {
 		{Cells: map[string]render.HTML{"name": render.Text("Bob"), "email": render.Text("b@x.com")}},
 	}))
 	mustContainS(t, h, `role="table"`, `role="rowgroup"`, `role="row"`, `role="cell"`, `scope="col"`, `>Name<`, `>Email<`, `>Alice<`, `>b@x.com<`)
+	mustNotContainS(t, h, `data-hui-table-row-click`)
+}
+
+func TestDataTableRowClick(t *testing.T) {
+	t.Parallel()
+	h := string(DataTableRows(DataTableConfig{RowClick: true}, []Column{{Key: "name", Header: "Name", RowHeader: true}}, []Row{
+		{Cells: map[string]render.HTML{"name": Link(LinkConfig{Href: "/p/1", Text: "Harbor"})}},
+	}))
+	mustContainS(t, h, `data-hui-table-row-click`)
+	mustContainS(t, dataTableStyle.Entry().CSSFor(style.DefaultTheme()), `[data-hui-table-row-click] > .fui-data-table__scroll > .fui-data-table__table > tbody > tr:has(> :is(th[scope="row"], td) > a[href], > :is(th[scope="row"], td) > :not(table, [data-hui-table]) a[href])`)
 }
 
 func TestDataTableSortableColumnRendersClickableLink(t *testing.T) {
@@ -1887,4 +1898,150 @@ func TestDetailListSpreadValueDoesNotClipFocusOutline(t *testing.T) {
 	if strings.Contains(block, "overflow: hidden") {
 		t.Fatalf("spread value container must not clip child focus outlines:\n%s", block)
 	}
+}
+
+func TestComponentsRefuseAnIncompleteConfigByName(t *testing.T) {
+	t.Parallel()
+	sel := SelectionConfig{Form: "bulk", Name: "ids"}
+	shot := []GalleryItem{{Src: "/a.png", Alt: "a"}}
+	toolbar := func(mut func(*FilterToolbarConfig)) func() {
+		cfg := FilterToolbarConfig{Action: "/orders"}
+		mut(&cfg)
+		return func() { FilterToolbar(cfg) }
+	}
+	for _, tc := range []struct {
+		want string
+		fn   func()
+	}{
+		{"ui: ActionList requires Items", func() { ActionList(ActionListConfig{}) }},
+		{"ui: ColumnPicker requires ID and Label", func() { ColumnPicker(ColumnPickerConfig{ID: "cols"}) }},
+		{"ui.CommandPaletteFunc: build is nil", func() { CommandPaletteFunc(nil) }},
+		{"ui.ShortcutSheetFunc: build is nil", func() { ShortcutSheetFunc(nil) }},
+		{"ui: FormField requires For", func() { FormField(FormFieldConfig{Label: "Name"}) }},
+		{"ui: Button requires Label", func() { Button(ButtonConfig{}) }},
+		{"ui: Button requires Label", func() { ButtonNode(ButtonConfig{}) }},
+		{"ui: LinkButton requires Label", func() { LinkButton(LinkButtonConfig{Href: "/x"}) }},
+		{"ui: StatCard requires Label", func() { StatCard(StatCardConfig{Value: "1"}) }},
+		{"ui: StatCard requires Label", func() { StatCardNode(StatCardConfig{Value: "1"}) }},
+		{"ui: StatCard requires Value", func() { StatCardNode(StatCardConfig{Label: "Orders"}) }},
+		{"ui: StatusBadge requires Label", func() { StatusBadgeNode(StatusBadgeConfig{}) }},
+		{"ui: Avatar requires Name", func() { Avatar(AvatarConfig{}) }},
+		{"ui: SidebarBrand requires Name", func() { SidebarBrand(SidebarBrandConfig{}) }},
+		{"ui: ConsentSettings has no notice mode", func() {
+			ConsentSettings(ConsentBannerConfig{Title: "Cookies", Action: "/consent", PolicyHref: "/policy", Notice: true})
+		}},
+		{"ui: DatePicker requires ID and Label", func() { DatePicker(DatePickerConfig{ID: "due"}) }},
+		{"ui: FilterRows requires ID, FieldName, OpName and ValueName", func() { FilterRows(FilterRowsConfig{ID: "f"}) }},
+		{"ui: FilterRows requires Legend", func() { FilterRows(FilterRowsConfig{ID: "f", FieldName: "a", OpName: "b", ValueName: "c"}) }},
+		{"ui: FilterToolbar Search requires Name", toolbar(func(c *FilterToolbarConfig) { c.Search = &FilterSearch{} })},
+		{"ui: FilterToolbar Facet requires Label", toolbar(func(c *FilterToolbarConfig) { c.Facets = []Facet{{Name: "status"}} })},
+		{"ui: FilterToolbar FacetOption requires Label", toolbar(func(c *FilterToolbarConfig) {
+			c.Facets = []Facet{{Name: "status", Label: "Status", Kind: FacetPills, Options: []FacetOption{{Value: "open"}}}}
+		})},
+		{"ui: FilterToolbar HiddenField requires Name", toolbar(func(c *FilterToolbarConfig) {
+			c.Search, c.Hidden = &FilterSearch{Name: "q"}, []HiddenField{{Value: "1"}}
+		})},
+		{"ui: FilterToolbar SortOption requires Label and Value", toolbar(func(c *FilterToolbarConfig) { c.Sort = []SortOption{{Label: "Newest"}} })},
+		{"ui: Gallery unknown CaptionMode sideways", func() { Gallery(GalleryConfig{Items: shot, CaptionMode: "sideways"}) }},
+		{"ui: Gallery unknown Gap huge", func() { Gallery(GalleryConfig{Items: shot, Gap: "huge"}) }},
+		{"ui: InlineEdit requires Display, Label and Control", func() { InlineEdit(InlineEditConfig{Label: "Name"}) }},
+		{"ui: ToggleAction requires Endpoint", func() { ToggleActionNode(ToggleActionConfig{}) }},
+		{"ui: ToggleAction requires IdleLabel", func() { ToggleActionNode(ToggleActionConfig{Endpoint: "/follow"}) }},
+		{"ui: ToggleAction requires CommittedLabel", func() { ToggleActionNode(ToggleActionConfig{Endpoint: "/follow", IdleLabel: "Follow"}) }},
+		{"ui: DataTable requires at least one Column", func() { DataTableNode(DataTableNodeConfig{}) }},
+		{"ui: DataTableNode row has more cells than declared columns", func() {
+			render.Render(DataTableNode(DataTableNodeConfig{Columns: []Column{{Key: "a", Header: "A"}},
+				Rows: []NodeRow{{Cells: []render.Node{render.Text("1"), render.Text("2")}}}}))
+		}},
+		{"ui: Picker requires Name, Label and Endpoint", func() { Picker(PickerConfig{Name: "owner"}) }},
+		{"ui: ProgressSteps step requires Label", func() { ProgressSteps(ProgressStepsConfig{Steps: []ProgressStep{{}}}) }},
+		{"ui: ProgressSteps unknown Orientation diagonal", func() {
+			ProgressSteps(ProgressStepsConfig{Steps: []ProgressStep{{Label: "Cart"}}, Orientation: "diagonal"})
+		}},
+		{"ui: Rating Max must be at least 1", func() { Rating(RatingDisplayConfig{Max: -1}) }},
+		{"ui: Rating unknown Shape blob", func() { Rating(RatingDisplayConfig{Shape: "blob"}) }},
+		{"ui: Rating unknown Size huge", func() { Rating(RatingDisplayConfig{Size: "huge"}) }},
+		{"ui: Resizable cannot set both HandleIcon and Handle", func() { Resizable(ResizableConfig{HandleIcon: "grip", Handle: "x"}) }},
+		{"ui: Resizable unknown Axis diagonal", func() { Resizable(ResizableConfig{Axis: "diagonal"}) }},
+		{"ui: SegmentedLinks requires Label and Items", func() { SegmentedLinks(SegmentedLinksConfig{Label: "View"}) }},
+		{"ui: SegmentedLinks item requires Text and Href", func() {
+			SegmentedLinks(SegmentedLinksConfig{Label: "View", Items: []SegmentLink{{Text: "Table"}}})
+		}},
+		{"ui: Select requires Name", func() { Select(SelectConfig{}) }},
+		{"ui: Select requires Label", func() { Select(SelectConfig{Name: "plan"}) }},
+		{"ui: Switch requires Name", func() { Switch(ToggleConfig{}) }},
+		{"ui: Switch requires Label", func() { Switch(ToggleConfig{Name: "beta"}) }},
+		{"ui: RadioGroup requires Name", func() { RadioGroup(RadioGroupConfig{}) }},
+		{"ui: CheckboxGroup requires Legend", func() { CheckboxGroup(CheckboxGroupConfig{Name: "tags"}) }},
+		{"ui: SelectionConfig.Item requires Form", func() { SelectionConfig{Name: "ids"}.Item("1", "One", "<b>1</b>") }},
+		{"ui: SelectionConfig.Item requires Name", func() { SelectionConfig{Form: "bulk"}.Item("1", "One", "<b>1</b>") }},
+		{"ui: SelectionConfig.Item requires value", func() { sel.Item("", "One", "<b>1</b>") }},
+		{"ui: SelectionConfig.Item requires label", func() { sel.Item("1", "", "<b>1</b>") }},
+		{"ui: SelectionConfig.Item requires content", func() { sel.Item("1", "One", " \n") }},
+		{"ui: ShortcutHint Chord parsed to zero parts: +", func() { ShortcutHint(ShortcutHintConfig{Chord: "+"}) }},
+		{"ui: Sparkline unknown Shape blob", func() { Sparkline(SparklineConfig{Values: []float64{1, 2, 3}, Shape: "blob"}) }},
+	} {
+		mustPanicSub(t, tc.want, tc.fn)
+	}
+}
+
+func TestAgoStepsFromMinutesToADate(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		back time.Duration
+		want string
+	}{
+		{-time.Hour, "just now"}, {59 * time.Second, "just now"},
+		{time.Minute, "1m ago"}, {59 * time.Minute, "59m ago"},
+		{time.Hour, "1h ago"}, {23 * time.Hour, "23h ago"},
+		{24 * time.Hour, "1d ago"}, {29 * 24 * time.Hour, "29d ago"},
+		{30 * 24 * time.Hour, "Feb 8, 2026"},
+	} {
+		if got := Ago(context.Background(), now, now.Add(-tc.back)); got != tc.want {
+			t.Errorf("Ago of %v back = %q, want %q", tc.back, got, tc.want)
+		}
+	}
+}
+
+func TestSmallVariantsRenderTheirOwnMarkup(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ chord, key, said string }{
+		{"Mod+Space", ">Space</kbd>", "Shortcut: Mod-Space"}, {"Shift+Down", ">↓</kbd>", "Shortcut: Shift-Down"},
+		{"Alt+Left", ">←</kbd>", "Shortcut: Alt-Left"}, {"Right", ">→</kbd>", "Shortcut: Right"},
+		{"Up", ">↑</kbd>", "Shortcut: Up"}, {"Enter", ">↵</kbd>", "Shortcut: Enter"}, {"Mod++k", ">K</kbd>", "Shortcut: Mod-K"},
+	} {
+		mustContain(t, ShortcutHint(ShortcutHintConfig{Chord: tc.chord}), tc.key, tc.said)
+	}
+	for shape, glyph := range map[RatingShape]string{
+		RatingShapeFire: `<path d="M13.5.67s`, RatingShapeDiamond: `<path d="M19 3H5L2 9l10 12L22 9l-3-6z`,
+		RatingShapeCircle: `<circle cx="12" cy="12" r="9"/>`, RatingShapeSquare: `<rect x="3" y="3" width="18" height="18" rx="2"/>`,
+	} {
+		h := string(Rating(RatingDisplayConfig{Value: 2, Max: 3, Shape: shape, Size: RatingSizeSmall}))
+		mustContainS(t, h, `class="fui-rating-display fui-rating--`+string(shape)+` fui-rating-display--small"`, `aria-label="2 out of 3"`)
+		fatalIf(t, strings.Count(h, glyph) != 3 || strings.Count(h, "is-on") != 2, "%s rating drew %d glyphs, %d on: %s", shape, strings.Count(h, glyph), strings.Count(h, "is-on"), h)
+	}
+	disabled := string(RatingInput(RatingConfig{Name: "r", Label: "Rate", Disabled: true}))
+	mustContainS(t, disabled, `class="fui-rating is-disabled"`)
+	fatalIf(t, strings.Count(disabled, `disabled=""`) != 5, "disabled rating left a choice enabled: %s", disabled)
+
+	mustContain(t, BackToTop(BackToTopConfig{Size: BackToTopLG, Variant: BackToTopGhost}), `class="fui-back-to-top fui-back-to-top--br fui-back-to-top--lg fui-back-to-top--ghost"`)
+	mustContain(t, PricingCard(PricingCardConfig{Name: "Pro", Price: "$9", Featured: true, CTAHref: "/buy"}),
+		`class="fui-pricing-card fui-pricing-card--featured"`, `<span class="fui-pricing-card__badge">Recommended</span><h3`, `class="fui-button fui-button--primary fui-pricing-card__cta" href="/buy"`, ">Choose Pro</a>")
+	mustNotContain(t, PricingCard(PricingCardConfig{Name: "Free", Price: "$0", CTAHref: "/buy"}), "featured", "Recommended", "fui-button--primary")
+	mustContain(t, Icon("check", IconConfig{ID: "ok", AriaLabel: "Done"}), `aria-label="Done"`, `id="ok"`, `role="img"`)
+	mustNotContain(t, Icon("check", IconConfig{ID: "ok", AriaLabel: "Done"}), "aria-hidden")
+	mustContain(t, SegmentedLinks(SegmentedLinksConfig{Label: "View", FullWidth: true, ExtraAttrs: map[string]string{"data-test": "seg", "role": "tablist"},
+		Items: []SegmentLink{{Text: "Table", Href: "/t"}}}), `<div aria-label="View" class="fui-seglinks fui-seglinks--full" data-test="seg" role="group"`)
+	fatalIf(t, DetailList(DetailListConfig{}) != "", "an empty DetailList rendered markup")
+
+	for in, want := range map[string]string{
+		"/a b,c\td\ne\rf.webp":          "/a%20b%2Cc%09d%0Ae%0Df.webp",
+		"data:image/png;base64,AA,B C":  "data:image/png;base64,AA%2CB%20C",
+		"/plain.webp":                   "/plain.webp",
+		"DATA:image/gif;base64,R0lGOD ": "DATA:image/gif;base64,R0lGOD%20",
+	} {
+		fatalIf(t, encodeSrcsetURL(in) != want, "encodeSrcsetURL(%q) = %q, want %q", in, encodeSrcsetURL(in), want)
+	}
+	fatalIf(t, resolveBuiltinTemplate("no-such-template"), "an unknown template name was claimed as built in")
 }

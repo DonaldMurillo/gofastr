@@ -1682,3 +1682,105 @@ func TestProjectEventRefusesUnknownEntity(t *testing.T) {
 		t.Errorf("custom event = %+v, %v", got, ok)
 	}
 }
+
+func TestBridgeReportsWhatItCouldNotMarshalOrPublish(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	mgr := New(store, Options{AllowPrivateNetworks: true})
+	sub, err := mgr.Subscribe(ctx, Subscriber{URL: "https://example.com/hook", Secret: "s"})
+	mustOK(t, err)
+	const unnameable = "order\x00paid"
+	var reports []string
+	note := func(kind string) func(string, error) {
+		return func(eventType string, err error) { reports = append(reports, kind+" "+eventType+": "+err.Error()) }
+	}
+	emit := func(bus *event.EventBus) {
+		_ = bus.Emit(ctx, event.Event{Type: "order.paid", Data: map[string]any{"reply": make(chan int)}})
+		_ = bus.Emit(ctx, event.Event{Type: unnameable, Data: map[string]any{"id": 1}})
+	}
+	quiet := event.NewEventBus()
+	defer Bridge(quiet, mgr, "order.paid", unnameable)()
+	emit(quiet)
+	if len(reports) != 0 {
+		t.Fatalf("a bridge with no callbacks reported %v", reports)
+	}
+	loud := event.NewEventBus()
+	defer BridgeWithOptions(loud, mgr, []string{"order.paid", unnameable}, WithBridgeMarshalError(note("marshal")), WithBridgePublishError(note("publish")))()
+	emit(loud)
+	if len(reports) != 2 || !strings.HasPrefix(reports[0], "marshal order.paid: json: unsupported type") ||
+		reports[1] != "publish "+unnameable+": webhook: event name contains forbidden control character" {
+		t.Fatalf("reports = %q", reports)
+	}
+	if ds, err := store.ListDeliveries(ctx, sub.ID, 10); err != nil || len(ds) != 0 {
+		t.Fatalf("events the bridge could not send were queued: %+v, %v", ds, err)
+	}
+}
+
+func TestScopedDeliveryCanBeReadReplayedAndNotTestedWhilePaused(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	m := New(store, Options{Scoped: true, AuthorizeScoped: func(context.Context, Subscriber, string) bool { return true }})
+	plain := New(NewMemoryStore(), Options{})
+	if !m.Scoped() || !m.AuthorizesScoped() || plain.Scoped() || plain.AuthorizesScoped() {
+		t.Fatalf("Scoped/AuthorizesScoped = %t/%t and %t/%t", m.Scoped(), m.AuthorizesScoped(), plain.Scoped(), plain.AuthorizesScoped())
+	}
+	alice := Scope{Owner: "alice", Tenant: "t1"}
+	sub, err := m.SubscribeIn(ctx, alice, Subscriber{URL: "https://example.com/h", Secret: "x"})
+	mustOK(t, err)
+	now := time.Now().UTC()
+	mustOK(t, store.AddDelivery(ctx, Delivery{ID: "d-dead", SubscriberID: sub.ID, Event: "order.paid", Payload: []byte(`{}`), Status: StatusDead, Attempts: 6, LastError: "410", CreatedAt: now, UpdatedAt: now, Owner: "alice"}))
+	got, err := m.DeliveryIn(ctx, alice, "d-dead")
+	if err != nil || got.ID != "d-dead" || got.Status != StatusDead || got.LastError != "410" {
+		t.Fatalf("DeliveryIn = %+v, %v", got, err)
+	}
+	if err := m.ReplayIn(ctx, Scope{Owner: "bob", Tenant: "t1"}, "d-dead"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another owner's ReplayIn = %v, want ErrNotFound", err)
+	}
+	mustOK(t, m.ReplayIn(ctx, alice, "d-dead"))
+	if again, _ := m.DeliveryIn(ctx, alice, "d-dead"); again.Status != StatusPending || again.Attempts != 0 || again.LastError != "" {
+		t.Fatalf("after ReplayIn the delivery is %+v, want pending with no attempts", again)
+	}
+	sub.Paused = true
+	_, err = m.SubscribeIn(ctx, alice, sub)
+	mustOK(t, err)
+	if _, err := m.TestIn(ctx, alice, sub.ID); !errors.Is(err, ErrPaused) {
+		t.Fatalf("TestIn on a paused subscriber = %v, want ErrPaused", err)
+	}
+	if ds, _ := store.ListDeliveries(ctx, sub.ID, 10); len(ds) != 1 {
+		t.Fatalf("a refused test queued a delivery: %+v", ds)
+	}
+}
+
+func TestMemoryStoresAnswerTheirEdges(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	if d, err := store.GetDelivery(ctx, "never-queued"); d != nil || err != nil {
+		t.Fatalf("GetDelivery of an unknown id = %+v, %v; want nil, nil", d, err)
+	}
+	now := time.Now().UTC()
+	for i := range 40 {
+		mustOK(t, store.AddDelivery(ctx, Delivery{ID: fmt.Sprintf("d%02d", i), SubscriberID: "s", Event: "order.paid", Status: StatusPending, NextAttemptAt: now.Add(-time.Minute), CreatedAt: now, UpdatedAt: now}))
+	}
+	claimed, err := store.ClaimDueDeliveries(ctx, now, 0, 0)
+	if err != nil || len(claimed) != 32 || !claimed[0].claimedUntil.Equal(now.Add(30*time.Second)) {
+		t.Fatalf("a claim with no limit or lease took %d, %v; want 32 leased for 30s", len(claimed), err)
+	}
+	if _, err := store.ClaimDueDeliveries(ctx, now, 1, -time.Second); err == nil || !strings.Contains(err.Error(), "leasePeriod must be >= 0") {
+		t.Fatalf("a claim with a negative lease = %v", err)
+	}
+
+	inbound := NewMemoryInboundStore()
+	for i, status := range []string{InboundStatusReceived, InboundStatusProcessed, InboundStatusReceived} {
+		mustOK(t, inbound.AddEnvelope(ctx, InboundEnvelope{ID: fmt.Sprintf("e%d", i), Source: "github", Status: status, ReceivedAt: now.Add(time.Duration(i) * time.Minute)}))
+	}
+	newest, err := inbound.ListEnvelopes(ctx, InboundStatusReceived, 1)
+	if err != nil || len(newest) != 1 || newest[0].ID != "e2" {
+		t.Fatalf("ListEnvelopes(received, 1) = %+v, %v; want the newest received one", newest, err)
+	}
+	if all, _ := inbound.ListEnvelopes(ctx, "", 0); len(all) != 3 || all[0].ID != "e2" || all[2].ID != "e0" {
+		t.Fatalf("ListEnvelopes of everything = %+v, want newest first", all)
+	}
+	if seen, err := inbound.SeenDedupeKey(ctx, "github", ""); seen || err != nil {
+		t.Fatalf("SeenDedupeKey of no key = %t, %v", seen, err)
+	}
+}

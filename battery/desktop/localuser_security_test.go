@@ -6,9 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/DonaldMurillo/gofastr/framework/localapp"
-
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/localapp"
 	"github.com/DonaldMurillo/gofastr/framework/owner"
 )
 
@@ -95,6 +95,18 @@ func TestAnonDecisionIsNotOverridden(t *testing.T) {
 		t.Fatalf("a request another battery marked ANONYMOUS reached the handler as roles=%v.\n"+
 			"battery/auth's SetUser(ctx, nil) is indistinguishable from \"no middleware ran\", so the desktop "+
 			"FALLBACK overrode auth's decision and made a signed-out window an administrator", roles)
+	}
+}
+
+func TestAppOwnerOverrideSkipsLocalUser(t *testing.T) {
+	prev := owner.GetExtractor()
+	owner.SetExtractor(nil)
+	t.Cleanup(func() { owner.SetExtractor(prev) })
+	b, _ := newTestBattery(t)
+	b.app = framework.NewApp(framework.WithOwnerExtractor(handler.GetUser))
+	b.installOwnerExtractor()
+	if !b.authOwnsIdentity || owner.GetExtractor() != nil {
+		t.Fatal("local identity installed despite app owner override")
 	}
 }
 

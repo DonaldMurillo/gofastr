@@ -49,6 +49,11 @@ func TestCSS(t *testing.T) {
 		{"escaped semicolon before brace", `a{content:x\;}`, `a{content:x\;}`},
 		{"escaped brace keeps descendant space", `.a\{ b{x:y}`, `.a\{ b{x:y}`},
 		{"non-ascii", "a{content:\"→\"}\n.é  b{c:d}", "a{content:\"→\"}.é b{c:d}"},
+		{"hex escape inside a string", `a::before{content: "\22  x"}`, `a::before{content:"\22  x"}`},
+		{"hex escape ended by CRLF", "a::before{content: \"\\41\r\n b\"}", "a::before{content:\"\\41\r\n b\"}"},
+		{"non-hex escape inside a string", "a{content: \"\\é  y\"}", "a{content:\"\\é  y\"}"},
+		{"unterminated string", `a{content: "x`, `a{content:"x`},
+		{"string cut off after a backslash", `a{content: "x\`, `a{content:"x\`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

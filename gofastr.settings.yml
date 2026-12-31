@@ -36,7 +36,7 @@ primitives:
       match: '(?i)\b(bold|muted gr[ae]y|font[- ]size|color|spacing|restyl\w*|stylesheet)\b'
       rule: ui.styling/one-styling-surface
       severity: guard
-      instead: "Compose an existing framework/ui component or add rules to an owned style sheet using var(--*) tokens; never add inline styles."
+      instead: "Compose an existing framework/ui component, extend it upstream with a --ui-* theme knob or config option in framework/ui/styles/ (repacking styles.tar.gz), or add rules to an owned style sheet using var(--*) tokens; never add inline styles or override kit classes."
       primitives: [ui.styling, ui]
     - effect: ephemeral_url_state
       surface: ui
@@ -222,6 +222,14 @@ contracts:
         # one-shot fixture load would teach the wrong shape.
         - examples/**
         - internal/testapps/**
+
+    # This repository already enforces cognitive complexity and clone
+    # detection through scripts/gocognit.sh (with its per-function edit
+    # ratchet in scripts/gocognit-baseline.txt) and scripts/dupl.sh (with
+    # per-group reasons in scripts/dupl-baseline.txt), so the built-in app
+    # contract rules stay off here rather than duplicating those baselines.
+    GOFASTR2201: off # quality/cognitive-complexity
+    GOFASTR2202: off # quality/duplicate-code
 
   coverage:
     # Route, permission, and entity coverage read

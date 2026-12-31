@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
@@ -23,6 +26,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
@@ -657,4 +661,40 @@ func TestFeatureConfigRefusals(t *testing.T) {
 		}
 	}
 	mustNoErr(t, (&Battery{cfg: ok}).checkFeatureConfig())
+}
+
+func TestSmallAdminWordsAndCells(t *testing.T) {
+	ctx := context.Background()
+	posts := postsConfig()
+	posts.Display = &entity.DisplayConfig{Singular: "Article", Plural: "Articles", Views: []entity.ListView{{Key: "live", Label: "Live", Where: `status = "published"`}}}
+	x := setup(t, map[string]entity.EntityConfig{"posts": posts, "notes": notesConfig()}, Config{Entities: []string{"posts", "notes"}}, nil)
+	post, _ := x.b.exposedNamed("posts")
+	note, _ := x.b.exposedNamed("notes")
+	sink := headerSink(http.Header{})
+	sink.WriteHeader(http.StatusTeapot)
+	n, err := sink.Write([]byte("dropped"))
+	for name, pair := range map[string][2]string{
+		"one of a named entity":       {entityNoun(ctx, post, 1), "article"},
+		"many of a named entity":      {entityNoun(ctx, post, 2), "articles"},
+		"a transition":                {activityVerb(ctx, "transition:publish"), i18nui.AdminVerbTransition.Text(ctx)},
+		"an op with no verb":          {activityVerb(ctx, "reindex"), "reindex"},
+		"a job with no status":        {string(jobStatusBadge(ctx, "")), "—"},
+		"a module with no version":    {string(moduleNameCell(framework.ProcessModuleInfo{Name: "queue"})), string(html.Code(html.TextConfig{}, render.Text("queue")))},
+		"no roles yet":                {rolesEmpty(ctx, false).Title, i18nui.AdminNoRoles.Text(ctx)},
+		"roles with no permissions":   {rolesEmpty(ctx, true).Title, i18nui.AdminNoPermissions.Text(ctx)},
+		"views an entity declares":    {fmt.Sprint(len(listViews(post)), len(listViews(note))), "1 0"},
+		"what a header sink swallows": {fmt.Sprint(n, err, len(sink.Header())), "7 <nil> 0"},
+		"the battery's name":          {x.b.Name(), "admin"},
+	} {
+		if pair[0] != pair[1] {
+			t.Errorf("%s: %q, want %q", name, pair[0], pair[1])
+		}
+	}
+	mustContain(t, string(jobStatusBadge(ctx, "parked")), "parked")
+	mustContain(t, string(moduleNameCell(framework.ProcessModuleInfo{Name: "queue", Version: "v1.4.2"})), "queue", "v1.4.2")
+	mustContain(t, string(permissionInput(ctx, nil, "editor")), `id="admin-perm-editor"`, `name="permission"`)
+	mustContain(t, string(permissionInput(ctx, []access.Permission{"posts:read"}, "")), `id="admin-perm"`, "<select", "posts:read")
+	if New(Config{}).logger() != slog.Default() {
+		t.Error("an admin with no Logger did not fall back to the default one")
+	}
 }

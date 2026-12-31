@@ -367,6 +367,19 @@ func TestMinify(t *testing.T) {
 		{"escaped quote in string", `x='a\'b';`, `x='a\'b';`},
 		{"newline in string via escape", `x='a\nb';`, `x='a\nb';`},
 		{"comment-looking text inside string", "x='// not a comment';", "x='// not a comment';"},
+		{"string cut off after a backslash", "x='a\\", "x='a\\"},
+		{"template escape keeps its payload", "x=`a\\`b  ${c}`;", "x=`a\\`b  ${c}`;"},
+		{"template cut off after a backslash", "x=`a\\", "x=`a\\"},
+		{"regex cut off after a backslash", "x=/a\\", "x=/a\\"},
+		{"hex literal with separators", "x = 0xFF_FF + 1", "x=0xFF_FF+1"},
+		{"binary and octal literals", "x = 0b1010 | 0O17", "x=0b1010|0O17"},
+		{"bigint literal", "x = 10n * 2n", "x=10n*2n"},
+		{"unicode escape in an identifier", `let \u0061b  =  1`, `let \u0061b=1`},
+		{"stray backslash is one token", "x = a\\", "x=a\\"},
+		{"division after a postfix increment", "x = a++ / 2", "x=a++/2"},
+		{"regex after a control paren", "if (a) /re/.test(b)", "if(a)/re/.test(b)"},
+		{"unary plus keeps its space", "x = a +  ++b", "x=a+ ++b"},
+		{"comment between const and its binding", "const// c\n a = 1", "let\na=1"},
 
 		// --- template literals ---
 		{"template basic", "x=`a  b`;", "x=`a  b`;"},
@@ -475,6 +488,14 @@ func TestMinify(t *testing.T) {
 				t.Errorf("\n  in:   %q\n  got:  %q\n  want: %q", c.in, got, c.want)
 			}
 		})
+	}
+	const js, css = "a  =  1", "a { b: c }"
+	wantJS, wantCSS := js, css
+	if Enabled() {
+		wantJS, wantCSS = "a=1", "a{b:c}"
+	}
+	if ServedJS(js) != wantJS || ServedCSS(css) != wantCSS {
+		t.Errorf("served forms %q, %q; want %q, %q with Enabled() = %v", ServedJS(js), ServedCSS(css), wantJS, wantCSS, Enabled())
 	}
 }
 

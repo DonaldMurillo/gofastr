@@ -524,7 +524,7 @@ func TestCompressSniffsAtFlush(t *testing.T) {
 }
 
 func TestCompressCachesOnSecondSighting(t *testing.T) {
-	body := []byte(bigHTML + "<!-- one-off -->")
+	body := []byte(bigHTML + "<!-- one-off " + rand.Text() + " -->")
 	before := compressCacheLen()
 	cachedGzip(body)
 	if compressCacheLen() != before {
@@ -1936,7 +1936,7 @@ func TestCSRF_FormBodyMaxSizeDefault(t *testing.T) {
 }
 
 func TestCSRFConfigCarries(t *testing.T) {
-	const token = "signed.token"
+	const token = "signed.token" // not-a-secret: test fixture
 	form := func(v string) string { return "a=1&_csrf=" + v }
 	large := "a=" + strings.Repeat("x", 1<<20) + "&_csrf=" + token
 	var cfg CSRFConfig
@@ -2410,4 +2410,30 @@ func TestNewSQLIdempotencyStore_TransientDialectProbeFailsClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestDevCSRFKeyFromFileReportsAnUnreadablePath(t *testing.T) {
+	dir := t.TempDir()
+	if key, err := DevCSRFKeyFromFile(dir); key != nil || err == nil || !strings.Contains(err.Error(), "reading dev CSRF key") {
+		t.Fatalf("DevCSRFKeyFromFile(directory) = %v, %v", key, err)
+	}
+}
+
+func TestParseFormFieldReadsOnlyFormBodies(t *testing.T) {
+	multipartBody := "--b\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\ntok\r\n--b--\r\n"
+	for _, tc := range []struct{ name, body, contentType, want string }{
+		{"urlencoded", "a=1&csrf=tok", "application/x-www-form-urlencoded; charset=utf-8", "tok"},
+		{"urlencoded without the field", "a=1", "application/x-www-form-urlencoded", ""},
+		{"urlencoded that does not parse", "csrf=%zz", "application/x-www-form-urlencoded", ""},
+		{"multipart", multipartBody, "multipart/form-data; boundary=b", "tok"},
+		{"multipart without the field", strings.Replace(multipartBody, "csrf", "other", 1), "multipart/form-data; boundary=b", ""},
+		{"multipart without a boundary", multipartBody, "multipart/form-data", ""},
+		{"multipart cut short", multipartBody[:20], "multipart/form-data; boundary=b", ""},
+		{"json", `{"csrf":"tok"}`, "application/json", ""},
+		{"unparseable content type", "csrf=tok", "application/x-www-form-urlencoded; =", ""},
+	} {
+		if got := parseFormField([]byte(tc.body), tc.contentType, "csrf"); got != tc.want {
+			t.Errorf("%s: parseFormField = %q, want %q", tc.name, got, tc.want)
+		}
+	}
 }

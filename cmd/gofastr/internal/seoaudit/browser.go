@@ -51,11 +51,18 @@ func (s *site) visit(browser context.Context, path string, required bool) (contr
 	defer closeTab()
 	ctx, cancel := context.WithTimeout(tab, 30*time.Second)
 	defer cancel()
-	var doc document
-	page := contracts.SEOPage{Path: path}
 	if err := s.prepareTab(ctx); err != nil {
+		return contracts.SEOPage{Path: path}, document{}, err
+	}
+	page, doc, err := s.load(ctx, path, required)
+	if err == nil || browser.Err() != nil {
 		return page, doc, err
 	}
+	return contracts.SEOPage{Path: path, Problem: err.Error()}, document{}, nil
+}
+
+func (s *site) load(ctx context.Context, path string, required bool) (contracts.SEOPage, document, error) {
+	var doc document
 	res, page, err := s.navigate(ctx, path, required)
 	if res == nil {
 		return page, doc, err
@@ -86,20 +93,6 @@ func (s *site) visit(browser context.Context, path string, required bool) (contr
 	return page, doc, nil
 }
 
-func cleanPath(raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") ||
-		strings.ContainsAny(raw, "?#\\") || u.Host != "" || strings.Contains(u.Path, "\\") {
-		return "", fmt.Errorf("expected a page path, got %q", raw)
-	}
-	for _, segment := range strings.Split(u.Path, "/") {
-		if segment == ".." || segment == "." {
-			return "", fmt.Errorf("invalid path %q", raw)
-		}
-	}
-	return pathOf(u), nil
-}
-
 func (s *site) prepareTab(ctx context.Context) error {
 	// A public page may redirect to an external login provider. Keep
 	// document navigation on the requested origin, including redirects.
@@ -127,7 +120,7 @@ func (s *site) prepareTab(ctx context.Context) error {
 	return nil
 }
 
-func (s *site) attachment(ctx context.Context, path string) bool {
+func (s *site) download(ctx context.Context, path string) bool {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+path, nil)
 	if err != nil {
 		return false
@@ -138,13 +131,14 @@ func (s *site) attachment(ctx context.Context, path string) bool {
 	}
 	defer response.Body.Close()
 	disposition, _, _ := mime.ParseMediaType(response.Header.Get("Content-Disposition"))
-	return response.StatusCode == http.StatusOK && disposition == "attachment"
+	kind, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	return response.StatusCode == http.StatusOK && (disposition == "attachment" || err == nil && strings.Contains(kind, "/") && kind != "text/html" && kind != "application/xhtml+xml")
 }
 
 func (s *site) navigate(ctx context.Context, path string, required bool) (*network.Response, contracts.SEOPage, error) {
 	page := contracts.SEOPage{Path: path}
 	res, err := chromedp.RunResponse(ctx, chromedp.Navigate(s.base+path))
-	if !required && err != nil && strings.Contains(err.Error(), "ERR_ABORTED") && s.attachment(ctx, path) {
+	if !required && err != nil && strings.Contains(err.Error(), "ERR_ABORTED") && s.download(ctx, path) {
 		return nil, contracts.SEOPage{}, nil
 	}
 	if err != nil && strings.Contains(err.Error(), "ERR_BLOCKED_BY_CLIENT") {

@@ -1690,3 +1690,31 @@ func TestSQLMachineStoresShareInit(t *testing.T) {
 		t.Run(tc.ctor, func(t *testing.T) { checkSQLMachineStoreInit(t, tc.ctor, tc.kind, tc.def, tc.open) })
 	}
 }
+
+func TestParseRolesAndCoerceTime(t *testing.T) {
+	for in, want := range map[string][]string{
+		"": {"user"}, `["admin","editor"]`: {"admin", "editor"}, "[]": {}, "admin, editor ,,": {"admin", "editor"}, " , ": {"user"}, "admin": {"admin"},
+	} {
+		if got := parseRoles(in); !slices.Equal(got, want) {
+			t.Errorf("parseRoles(%q) = %q, want %q", in, got, want)
+		}
+	}
+	at := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	for name, c := range map[string]struct {
+		src  any
+		want time.Time
+	}{
+		"time":           {at, at},
+		"pointer":        {&at, at},
+		"nil pointer":    {(*time.Time)(nil), time.Time{}},
+		"sqlite string":  {"2024-01-02 03:04:05", at},
+		"rfc3339 bytes":  {[]byte("2024-01-02T03:04:05Z"), at},
+		"nil":            {nil, time.Time{}},
+		"number":         {int64(1704164645), time.Time{}},
+		"unparsed bytes": {[]byte("yesterday"), time.Time{}},
+	} {
+		if got := coerceTime(c.src); !got.Equal(c.want) {
+			t.Errorf("coerceTime(%s) = %v, want %v", name, got, c.want)
+		}
+	}
+}

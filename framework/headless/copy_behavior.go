@@ -16,6 +16,6 @@ func ensureCopyBehavior() {
 	ensureFeedbackBehavior()
 	uiregistry.RegisterBuiltinsOnce(&ensureCopyBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(CopyBehaviorName, behaviorsFS.MustString("copy.js"),
-			uiregistry.Markers("[data-hui-copy]"))
+			uiregistry.Markers("[data-hui-copy]"), uiregistry.RootScoped())
 	})
 }

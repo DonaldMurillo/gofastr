@@ -20,6 +20,7 @@ Linux/arm64).
         [--pkg=<path>] [--version=<x.y.z>]
         [--sign=<identity>|--no-sign] [-o=<dir>]
         [--notarize] [--notary-profile=<name>] [--entitlements=<plist>]
+        [--mic-usage=<text>] [--camera-usage=<text>] (macOS only)
         [--timestamp-url=<url>|none] (Windows only)
         [--zip] (macOS and Windows)
         [--scheme=<scheme>] [--format=executable|deb|tar.gz (Linux only)]
@@ -64,6 +65,11 @@ Linux/arm64).
         carries the staple, and FAILS the build if any step fails.
         --zip writes <Name>.zip without notarizing; another Mac blocks
         the app until the person allows it in Privacy & Security.
+        --mic-usage and --camera-usage write the sentence macOS shows
+        when the app first asks for the microphone or the camera; macOS
+        ends an app that asks with no sentence. With --notarize, also pass
+        --entitlements with com.apple.security.device.audio-input or
+        com.apple.security.device.camera.
         On macOS, --scheme writes CFBundleURLTypes so the OS hands
         gofastr-notes://... links to the app (desktop.Config.DeepLink
         handles them).

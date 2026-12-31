@@ -27,9 +27,6 @@
 18 battery/auth/webauthn.go (webauthnRP).validate
 20 battery/auth/webauthn.go parseAuthData
 26 battery/auth/webauthn.go parseCOSEKey
-25 battery/cache/cache.go GetOrSet
-16 battery/cache/memory.go (*MemoryCache).Get
-28 battery/cache/memory.go (*MemoryCache).Set
 17 battery/desktop/appstate/appstate_test.go TestFlushRacingTimerWholeFile
 33 battery/desktop/appstate/persist_security_test.go TestRacingWritesNeverPartial
 32 battery/desktop/cap_appwindows.go (*Battery).windowsCapability
@@ -108,7 +105,6 @@
 52 battery/desktop/linux/tray_protocol_linux.go (*trayBroker).method
 43 battery/desktop/linux/tray_recovery_model_linux_test.go TestTrayModelHasOneRecoveryShow
 18 battery/desktop/macos/modal_wait_test.go TestModalsWaitForThePerson
-18 battery/desktop/macos/shell_darwin_menu.go (*darwinShell).buildMenu
 18 battery/desktop/macos/shell_darwin_native.go (*darwinShell).ActivateMenu
 18 battery/desktop/menu.go (*Battery).dispatchMenuMode
 23 battery/desktop/menu.go validMenuKey
@@ -216,7 +212,6 @@
 16 cmd/check-embed/embedcheck/fixtures_test.go mutatedFindings
 45 cmd/gofastr/agents_snippets_test.go TestAgentsMDSnippetsReferenceRealSymbols
 22 cmd/gofastr/agents_snippets_test.go extractStructLiteralFields
-41 cmd/gofastr/agents_snippets_test.go loadPackageAPI
 50 cmd/gofastr/appspec_test.go TestAppSpecCLIGeneratesEntireWorkingAppE2E
 32 cmd/gofastr/dev_live_test.go TestLivereloadFullLifecycle
 30 cmd/gofastr/examples_appspec_test.go exerciseGeneratedApp
@@ -262,7 +257,6 @@
 16 cmd/gofastr/internal/appgen/pack.go packFindEntityCall
 25 cmd/gofastr/internal/appgen/project_app.go projectShell
 30 cmd/gofastr/internal/appgen/unmount.go BuildUnmountCopy
-17 cmd/gofastr/internal/appgen/view_stubs_impl.go fillViewStubs
 18 cmd/gofastr/internal/appspec/casing.go ToSnakeCase
 17 cmd/gofastr/internal/appspec/lint_pii.go LintUnscopedPII
 18 cmd/gofastr/internal/appspec/screenroute.go screenRouteOnFrameworkRoute
@@ -483,7 +477,6 @@
 23 core-ui/ownstyle/tokensfile.go parseProperty
 29 core-ui/registry/inject.go walkTag
 17 core-ui/runtime/fragment_composition_test.go TestComposedRuntimeIsSymbolComplete
-21 core-ui/runtime/fragment_composition_test.go TestCompositionsShareByteIdenticalFragments
 19 core-ui/runtime/internal/treegate/attrdoc_test.go registrySources
 22 core-ui/runtime/internal/treegate/attrdoc_test.go stripGoLineComments
 48 core-ui/runtime/internal/treegate/treegate.go Interactions
@@ -501,11 +494,9 @@
 16 core-ui/runtime/navguard_history_e2e_test.go TestNavGuardHistorySupersedeAndDispose
 21 core-ui/runtime/navguard_history_e2e_test.go TestNavGuardHistoryTraverseToRefused
 19 core-ui/runtime/preload_test.go TestDemandLoadMarkersMatchRuntimeJS
-17 core-ui/runtime/runtime_security_test.go TestModuleSrcValidatesNameShape
 20 core-ui/runtime/runtime_security_test.go scanCookieConcat
 23 core-ui/runtime/runtime_security_test.go scanModuleURLShape
 32 core-ui/store/slice.go jsKeyOrder
-22 core-ui/store/slice.go valueString
 32 core-ui/style/classes.go resolveUtilityClass
 16 core-ui/style/component_sheet.go scopeSelector
 19 core-ui/style/component_sheet.go splitTopLevelCommas
@@ -549,6 +540,8 @@
 21 core/acp/server.go (*Server).Serve
 23 core/acp/server.go (*serverState).startPrompt
 18 core/acp/sessions.go (*serverState).recordSession
+16 core/cache/memory.go (*MemoryCache).Get
+28 core/cache/memory.go (*MemoryCache).Set
 62 core/cliplugin/config.go DecodeProjectPlugins
 41 core/cliplugin/config.go FormatUserConfig
 29 core/cliplugin/config.go ParseUserConfig
@@ -700,7 +693,6 @@
 47 framework/erase_data.go (*erasePlan).eraseBatteries
 17 framework/erase_data.go readObjectKeys
 24 framework/export_data.go (*App).ExportData
-64 framework/export_data.go (*App).ImportData
 34 framework/export_data.go (*App).collectSources
 24 framework/export_data.go canonicalTimes
 30 framework/export_data.go holdLaterRefs
@@ -851,7 +843,6 @@
 22 framework/ui/theme/options_test.go TestComponentOptionsStringParseRoundTrip
 24 framework/ui/theme/options_test.go TestOptionsCatalogueCoversTheFlattenedVocabulary
 19 framework/ui/toast.go AddToast
-16 framework/uihost/agentready.go (*UIHost).writeAgentLinkHeaders
 32 framework/uihost/agentready.go readAcceptPreferences
 32 framework/uihost/agentready.go renderLLMsTxt
 26 framework/uihost/asset_revision_linux_test.go TestAssetURLRewriteKeepingModTime
@@ -866,7 +857,6 @@
 25 framework/uihost/uinoderender/renderer_kinds_parity_test.go TestRendererCoversEveryComponentKind
 17 framework/uihost/uinoderender/renderer_security_test.go TestModuleStringsEscapeAtEveryProp
 64 internal/actionscan/actionscan.go scanCode
-24 internal/analyzers/allow/allow.go collect
 20 internal/analyzers/allow/scope_parity_test.go TestAllowScopeParity
 80 internal/analyzers/asciifold/asciifold.go asciiPinned
 25 internal/analyzers/asciifold/asciifold.go asciiPolarity
@@ -1168,7 +1158,6 @@
 33 internal/testapps/ecommerce/app/order_prices_security_test.go TestOrderPricesComeFromProducts
 34 internal/testapps/ecommerce/app/orderitem_relwrite_security_test.go TestOrderItemRelOwnTargetOnly
 51 internal/testapps/ecommerce/app/orders_total_security_test.go TestOrdersTotalServerDerived
-17 internal/testapps/ecommerce/app/view_stubs.go fillViewStubs
 18 internal/testapps/ecommerce/appspec_gate_test.go TestCommittedAppMatchesGeneratorOutput
 19 internal/testapps/ecommerce/flagship_test.go TestOrdersOwnerScoped
 20 internal/testapps/ecommerce/flagship_test.go assertOpenAPIEntityRouteParity

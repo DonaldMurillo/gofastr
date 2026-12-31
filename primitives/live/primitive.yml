@@ -185,6 +185,14 @@ invariants:
     applies:
       - framework/crud/live_seam.go
       - framework/crud/cascade_write.go
+  - id: deletes-tell-of-the-rows-they-take
+    rule: A hard delete tells the change sink about every entity whose rows the database deletes or unlinks with it by CASCADE or SET NULL, through each further CASCADE as well; a purge and Copy.Delete are hard deletes on an entity with soft delete too, and a soft delete tells of none.
+    enforced_by:
+      - test: framework/crud.TestOnlyAHardDeleteTakesRowsAlong
+      - test: framework/crud.TestDeleteNamesTheEntitiesItTakesAlong
+      - test: framework.TestSharedPagesFollowEveryKindOfWrite
+    applies:
+      - framework/crud/live_seam.go
   - id: tables-are-bounded
     rule: A stream joins at most 64 addresses of at most 256 bytes each, in a j parameter of at most 4 KiB, and a malformed or oversized j is refused before the stream takes a seat; a transaction's batch holds at most 256 specific changes, past which their entity goes wide, and 64 wide entities, past which the tenant's streams reset, and a transaction's envelope stays within 64 KiB as encoded, a released savepoint's wide entities counted, and past it every group it names resets, and when the resets do not fit the commit is one reset of every tenant, here, on every replica and in the writer's receipt; a released savepoint's batch merges into its parent's under the same bounds and a rolled-back one uses none; a sync body is at most 64 KiB, 256 regions and 1024 held records; a receipt's want list is at most 4 KiB and its header ASCII, every other character a \u escape, and at most 4 KiB once escaped; a replica tracks at most 1024 senders; closing a stream drops every index entry it held.
     enforced_by:

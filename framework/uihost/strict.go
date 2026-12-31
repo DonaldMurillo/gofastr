@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/axecov"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/internal/chromehref"
+	"github.com/DonaldMurillo/gofastr/internal/devmode"
 )
 
 // StrictLevel is the posture of one strict check. The zero value is
@@ -171,7 +172,7 @@ func (ds *UIHost) enforceStrict() {
 	var findings []strictFinding
 	findings = append(findings, ds.strictScreenFindings(cfg)...)
 	findings = append(findings, ds.strictSiteFindings()...)
-	if dev.Enabled() {
+	if dev.Enabled() && !devmode.VerifyPreview() {
 		findings = append(findings, ds.strictAxeCoverageFindings(cfg)...)
 	}
 	ds.enforceFindings(findings)
@@ -185,12 +186,14 @@ func (ds *UIHost) validateBootStrict() {
 }
 
 // ValidateBoot runs the boot checks that need the complete route and screen
-// tables: it compiles late screens' actions, refuses server actions on
+// tables: it compiles late screens' actions, takes in the late
+// [app.Shared] ones, refuses server actions on
 // embeddable screens, builds the behaviour registry and, under [WithStrict],
 // checks chrome links. framework.App.Start calls it after the last route
 // registration; it panics on a finding.
 func (ds *UIHost) ValidateBoot() {
 	ds.ensureToastStack()
+	ds.readyShared()
 	ds.AutoCompileActions()
 	if ds.enforceEmbedFn != nil {
 		ds.enforceEmbedFn()

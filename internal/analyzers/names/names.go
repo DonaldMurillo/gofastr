@@ -111,36 +111,73 @@ func SplitRuleList(list string) []string {
 	})
 }
 
-var marker = lazyre.Pattern{Expr: `^(?://|/\*)\s*gofastr:allow(-file)?\(([^)]*)\)([^\n]*)`}
+var (
+	marker    = lazyre.Pattern{Expr: `^(?://|/\*)\s*gofastr:allow(?:-(file|block|begin|end))?\(([^)]*)\)([^\n]*)`}
+	endMarker = lazyre.Pattern{Expr: `^(?://|/\*)\s*gofastr:allow-end(?:\s+([^\n]*)|\*/|\s*$)`}
+)
 
 // Marker is a parsed directive; the caller validates it and picks its lines.
 type Marker struct {
 	File   bool
+	Block  bool
+	Begin  bool
+	End    bool
 	Rules  []string
 	Reason string
 }
 
+// LineScoped reports whether m is a plain line-level `gofastr:allow(...)` directive.
+func (m Marker) LineScoped() bool { return !m.File && !m.Block && !m.Begin && !m.End }
+
+// DirectiveName returns the canonical directive prefix without leading comment tokens.
+func (m Marker) DirectiveName() string {
+	switch {
+	case m.File:
+		return "gofastr:allow-file"
+	case m.Block:
+		return "gofastr:allow-block"
+	case m.Begin:
+		return "gofastr:allow-begin"
+	case m.End:
+		return "gofastr:allow-end"
+	default:
+		return "gofastr:allow"
+	}
+}
+
 // ParseMarker recognizes a directive at the start of a comment token.
 func ParseMarker(comment string) (Marker, bool) {
-	m := marker.FindStringSubmatch(comment)
-	if m == nil {
-		return Marker{}, false
+	if m := marker.FindStringSubmatch(comment); m != nil {
+		out := Marker{
+			File:   m[1] == "file",
+			Block:  m[1] == "block",
+			Begin:  m[1] == "begin",
+			End:    m[1] == "end",
+			Reason: cleanMarkerReason(comment, m[3]),
+		}
+		for _, rule := range SplitRuleList(m[2]) {
+			if rule = strings.TrimSpace(rule); rule != "" {
+				out.Rules = append(out.Rules, rule)
+			}
+		}
+		return out, true
 	}
-	reason := strings.TrimSpace(m[3])
+	if m := endMarker.FindStringSubmatch(comment); m != nil {
+		return Marker{
+			End:    true,
+			Reason: cleanMarkerReason(comment, m[1]),
+		}, true
+	}
+	return Marker{}, false
+}
+
+func cleanMarkerReason(comment, raw string) string {
+	reason := strings.TrimSpace(raw)
 	if strings.HasPrefix(comment, "/*") {
 		reason = strings.TrimSuffix(reason, "*/")
 	}
 	reason = strings.TrimLeftFunc(reason, func(r rune) bool {
 		return unicode.IsSpace(r) || strings.ContainsRune("-—:", r)
 	})
-	out := Marker{
-		File:   m[1] != "",
-		Reason: strings.TrimSpace(reason),
-	}
-	for _, rule := range SplitRuleList(m[2]) {
-		if rule = strings.TrimSpace(rule); rule != "" {
-			out.Rules = append(out.Rules, rule)
-		}
-	}
-	return out, true
+	return strings.TrimSpace(reason)
 }

@@ -11,7 +11,7 @@ function recordPage() {
   const IDLE_MS = 75000, BOX_MS = 3000;
   const BOXED = [String, Number, Boolean];
   const EVENTS = [
-    'gofastr:beforenavigate', 'gofastr:navigate', 'gofastr:navigateblocked', 'gofastr:transition', 'gofastr:fill',
+    'gofastr:beforenavigate', 'gofastr:requestnavigate', 'gofastr:navigate', 'gofastr:navigateblocked', 'gofastr:transition', 'gofastr:fill',
     'gofastr:widgets-synced', 'gofastr:formresult', 'gofastr:sse-status', 'gofastr:local-saved', 'gofastr:dictate',
     'gofastr:live-status', 'gofastr:localdb',
     'action:start', 'action:committed', 'action:rolled-back', 'action:untoggle',

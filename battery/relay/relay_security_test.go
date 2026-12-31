@@ -611,3 +611,45 @@ func TestQuotedLinkCrossOriginStripped(t *testing.T) {
 	res, _ := getURL(t, base+"/__gofastr/t/e/x")
 	expect(t, res.Header.Get("Link") == good, "valid quoted Link dropped: %q", res.Header.Get("Link"))
 }
+
+func TestLinkValuesAndDialGuardEdges(t *testing.T) {
+	for v, want := range map[string]bool{
+		`</a>; rel="next", </b>; rel="prev"`:       true,
+		`,, </a>; rel=next`:                        true,
+		`</a>; title="one, \"two\" <three>"`:       true,
+		`rel=next`:                                 false,
+		`</a; rel=next`:                            false,
+		`</a>; title="unterminated, <b`:            false,
+		`</a>; rel=next <https://evil.example/x>`:  false,
+		`</a>, <https://evil.example/x>; rel=next`: false,
+	} {
+		expect(t, linkValueSameOrigin(v) == want, "linkValueSameOrigin(%q) != %v", v, want)
+	}
+	dialed := ""
+	resolve := map[string][]net.IPAddr{"localhost": {{IP: net.ParseIP("::1"), Zone: "lo0"}}, "empty.example": {}}
+	dial := guardedDialContext(
+		func(_ context.Context, host string) ([]net.IPAddr, error) {
+			if ips, ok := resolve[host]; ok {
+				return ips, nil
+			}
+			return nil, errors.New("no such host")
+		},
+		func(_ context.Context, _, addr string) (net.Conn, error) {
+			dialed = addr
+			return nil, errors.New("dialed")
+		},
+	)
+	for addr, want := range map[string][2]string{
+		"no-port.example": {"missing port in address", ""}, "missing.example:443": {"no such host", ""},
+		"empty.example:443": {"relay: upstream host resolved to no addresses", ""}, "localhost:80": {"dialed", "[::1%lo0]:80"},
+	} {
+		dialed = ""
+		_, err := dial(context.Background(), "tcp", addr)
+		expect(t, err != nil && strings.Contains(err.Error(), want[0]) && dialed == want[1], "dial(%q) = %v after dialing %q, want %q", addr, err, dialed, want)
+	}
+	for raw, want := range map[string]string{"http://[::1": "parse URL", "https:///cdn": "URL missing host"} {
+		err := validateUpstreamURL(raw, nil)
+		expect(t, err != nil && strings.Contains(err.Error(), want), "validateUpstreamURL(%q) = %v, want %q", raw, err, want)
+	}
+	expect(t, remoteAddrHost(&http.Request{RemoteAddr: "203.0.113.9:5123"}) == "203.0.113.9" && remoteAddrHost(&http.Request{RemoteAddr: "@unix"}) == "@unix", "remoteAddrHost does not fall back to the raw address")
+}

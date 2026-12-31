@@ -196,7 +196,7 @@ func TestLogSenderScrubsHeaders(t *testing.T) {
 	out := sendLog(t, Email{
 		From: "a\x1b]0;x\x07@app.test", To: []string{"b@app.test"}, Subject: "reset\x1b[2J",
 		TextBody: "https://app.test/reset?token=" + secret,
-		Headers:  map[string]string{"X-Reset-Link": "https://app.test/reset?token=" + secret, "X-Note": "a\x1b[2Jb", "X-\x1bKey": "v"},
+		Headers:  map[string]string{"X-Reset-Link": "https://app.test/reset?token=" + secret, "X-Note": "a\x1b[2Jb", "X-\x1bKey": "v"}, // not-a-secret: test fixture
 	})
 	assertContainsAll(t, out, "X-Note")
 	assertContainsNone(t, out, secret, "\x1b", "\x07")
@@ -213,7 +213,7 @@ func TestLogSenderRedactsObfuscatedSecrets(t *testing.T) {
 		To:      []string{"user@app.test"},
 		Subject: "Reset https://app.test/reset?token=" + secrets[6] + " Bearer " + secrets[7], // not-a-secret: built from fake secrets
 		TextBody: "https://app.test/reset?to\u200bken=" + secrets[0] + "\nBe\u200barer " + secrets[2] +
-			"\nhttps://app.test/cb#access_token=" + secrets[8] + "\nhttps://app.test/docs?page=2",
+			"\nhttps://app.test/cb#access_token=" + secrets[8] + "\nhttps://app.test/docs?page=2", // not-a-secret: test fixture
 		HTMLBody: `<a href="https://app.test/reset?to` + "\x00" + `ken=` + secrets[1] + `">reset</a>`,
 		Headers: map[string]string{
 			"X-API-Key\u200b": secrets[3], "Authorization\u009b": "Basic " + secrets[4],

@@ -978,6 +978,7 @@ func wire() { app.NewScreen("/pricing",nil) }`,
 	if !buildContractsGate(dir) {
 		t.Fatal("resolved page still blocked")
 	}
+	checkAuditPackage(t, dir, &audit, save)
 	audit.Pages[0].LocalCanonical = true
 	save()
 	if buildContractsGate(dir) {
@@ -998,12 +999,58 @@ func wire() { app.NewScreen("/pricing",nil) }`,
 	delete(checks, contracts.RuleSEORobots)
 	audit.Source = "invalid"
 	save()
-	if checkBuildContracts(dir, cfg, true) {
+	if checkBuildContracts(dir, dir, cfg, true) {
 		t.Fatal("unverified entry bypassed the gate")
 	}
 }
 
+func checkAuditPackage(t *testing.T, dir string, audit *contracts.SEOAudit, save func()) {
+	t.Helper()
+	if buildContractChecks(dir, filepath.Join(dir, "cmd", "server"), false) {
+		t.Fatal("an audit without package identity cannot cover a nested app")
+	}
+	audit.Package = "cmd/server"
+	save()
+	if buildContractsGate(dir) || !buildContractChecks(dir, filepath.Join(dir, "cmd", "server"), false) {
+		t.Fatal("production evidence must match the selected app")
+	}
+	audit.Package = ""
+}
+
+func TestBuildInheritsProjectEvidence(t *testing.T) {
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_SEO_URL", "")
+	const covered = `{"version":1,"routes":{"/orders":["GET"]}}`
+	dir := clitest.WriteModule(t, map[string]string{
+		"cmd/server/main.go": `package main
+import "github.com/DonaldMurillo/gofastr/core/router"
+func wire(r *router.Router){r.Get("/orders",nil)}
+func main(){}`,
+		settings.FileName: `contracts:
+  defer:
+    - rule: GOFASTR1101
+      route: GET /orders
+      reason: Pending test
+`,
+		".gofastr/semantic-coverage.json":            `{"version":1,"routes":{}}`,
+		"cmd/server/.gofastr/semantic-coverage.json": covered,
+	})
+	child := filepath.Join(dir, "cmd", "server")
+	t.Chdir(child)
+	for _, skip := range []bool{false, true} {
+		if buildContractChecks(".", child, skip) {
+			t.Errorf("child evidence cleared parent obligation, skip=%t", skip)
+		}
+	}
+	addFile(t, dir, ".gofastr/semantic-coverage.json", covered)
+	if !buildContractChecks(".", child, true) {
+		t.Fatal("parent coverage ignored")
+	}
+}
+
 func TestBuildPackageChecksTargetSettings(t *testing.T) {
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
 	root := covT_tinyModule(t)
 	dir := filepath.Join(root, "cmd", "server")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -1081,7 +1128,7 @@ func wire(r *router.Router){ r.Handle("GET","/orders",nil) }
 	check := func(want bool) {
 		t.Helper()
 		for _, skip := range []bool{true, false} {
-			if got := checkBuildContracts(dir, cfg, skip); got != want {
+			if got := checkBuildContracts(dir, dir, cfg, skip); got != want {
 				t.Fatalf("skip=%v got %v want %v", skip, got, want)
 			}
 		}
@@ -1102,7 +1149,7 @@ func wire(r *router.Router){ r.Handle("GET","/orders",nil) }
 func checkBlockedSEO(t *testing.T, dir string, cfg *contracts.Config) {
 	t.Helper()
 	for _, skip := range []bool{true, false} {
-		if checkBuildContracts(dir, cfg, skip) {
+		if checkBuildContracts(dir, dir, cfg, skip) {
 			t.Fatal("deferring a production error unblocked the build")
 		}
 	}

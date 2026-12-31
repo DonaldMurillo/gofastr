@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 )
 
 //gofastr:test-reads /scripts/merge-gate.sh /.claude/settings.json /.codex/hooks.json /.agents/hooks.json
@@ -187,6 +189,9 @@ func TestRepoFromURL(t *testing.T) {
 			t.Errorf("%s: got %q", url, got)
 		}
 	}
+	if got := repoFromURL("gofastr"); got != "" {
+		t.Errorf("a remote with no owner: got %q", got)
+	}
 }
 
 const activity = "repos/someone/fork/activity?per_page=100&ref=refs%2Fheads%2Fa%2Fb"
@@ -239,6 +244,7 @@ func TestAdviceNamesAnUnfinishedReview(t *testing.T) {
 	}
 	for _, c := range []struct{ name, command, status, want string }{
 		{"approved", "gh pr merge 5", of("success"), ""},
+		{"pending", "gh pr merge 5", of("pending"), "has not finished"},
 		{"not finished", "gh pr merge 5", `{"statuses":[{"context":"other","state":"success"}]}`, "has not finished"},
 		{"broke off", "gh pr merge 5", of("error"), `comment "@gofastr-agent-review review"`},
 		{"not approved", "gh pr merge 5", of("failure"), "did not approve this commit"},
@@ -523,6 +529,7 @@ func main() {
 		}
 		return string(out)
 	}
+	checkSkippedStop(t, name("mergegate"))
 	const cmd = "gh pr merge 5 -R " + here
 	if got := run(cmd); !strings.Contains(got, "#5: it has the agent-working label") || !strings.Contains(got, "MERGE_PERMISSION=") {
 		t.Errorf("got %q", got)
@@ -541,6 +548,15 @@ func main() {
 	err := json.Unmarshal([]byte(run(permitted)), &advice)
 	if got := advice.HookSpecificOutput; err != nil || got.HookEventName != "PreToolUse" || !strings.Contains(got.AdditionalContext, "#5: the GoFastr Agent Review of this commit has not finished") {
 		t.Errorf("permitted: %+v, %v", got, err)
+	}
+}
+
+func checkSkippedStop(t *testing.T, binary string) {
+	t.Helper()
+	stop := exec.Command(binary, "-stop")
+	stop.Stdin = strings.NewReader(`{"hookEventName":"Stop","fullyIdle":false}`)
+	if out, err := stop.Output(); err != nil || strings.TrimSpace(string(out)) != "{}" {
+		t.Errorf("idle check returned %q, %v", out, err)
 	}
 }
 
@@ -650,6 +666,7 @@ func TestStopNudge(t *testing.T) {
 	pull := func(labels string) string {
 		return `[{"number":5,"labels":[{"name":"` + strings.ReplaceAll(labels, " ", `"},{"name":"`) + `"}],"head":{"sha":"abc"}}]`
 	}
+	full := `{"total_count":101,"check_runs":[` + strings.Repeat(`{"status":"completed","conclusion":"success"},`, 99) + `{"status":"completed","conclusion":"success"}]}`
 	green := `{"check_runs":[{"status":"completed","conclusion":"success"},{"status":"completed","conclusion":"skipped"}]}`
 	for _, c := range []struct {
 		name   string
@@ -658,6 +675,11 @@ func TestStopNudge(t *testing.T) {
 		want   string
 	}{
 		{name: "green and never handed over", want: "--remove-label agent-working --add-label ready-to-merge"},
+		{name: "draft", set: fake{pulls: `[{"number":5,"draft":true,"head":{"sha":"abc"}}]`}},
+		{name: "later check running", set: fake{runs: full, runs + "&page=2": `{"total_count":101,"check_runs":[{"status":"queued"}]}`}},
+		{name: "later check failed", set: fake{runs: full, runs + "&page=2": `{"total_count":101,"check_runs":[{"status":"completed","conclusion":"failure"}]}`}},
+		{name: "all pages passed", set: fake{runs: full, runs + "&page=2": green}, want: "ready-to-merge"},
+		{name: "missing page", set: fake{runs: full}},
 		{name: "already ready", set: fake{pulls: pull("ready-to-merge")}},
 		{name: "changes needed", set: fake{pulls: pull("agent-working changes-needed")}},
 		{name: "waits for the owner", set: fake{pulls: pull("needs-owner")}},
@@ -686,5 +708,111 @@ func TestStopNudge(t *testing.T) {
 	dir := t.TempDir()
 	if !firstTime(dir, "k") || firstTime(dir, "k") || !firstTime(dir, "other") {
 		t.Error("a nudge is told once for each key")
+	}
+}
+
+func TestAdvisePrintsHookOutputOnlyWhenThereIsAdvice(t *testing.T) {
+	if out := outputtest.Stdout(t, func() { advise(nil) }); out != "" {
+		t.Fatalf("no advice printed %q", out)
+	}
+	var got struct {
+		Hook struct {
+			Event   string `json:"hookEventName"`
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	out := outputtest.Stdout(t, func() { advise([]string{"wait for the review", "read what it found"}) })
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("%q: %v", out, err)
+	}
+	if got.Hook.Event != "PreToolUse" || got.Hook.Context != "The merge may go ahead. Afterwards:\n- wait for the review\n- read what it found" {
+		t.Fatalf("hook output = %+v", got.Hook)
+	}
+}
+
+func TestStopNudgeSpeaksOncePerPushedCommit(t *testing.T) {
+	for _, key := range []string{"XDG_CACHE_HOME", "HOME", "LocalAppData"} {
+		t.Setenv(key, t.TempDir())
+	}
+	g, _ := fake{
+		"repos/" + here + "/pulls?state=open&head=DonaldMurillo%3Aa%2Fb": `[{"number":5,"labels":[{"name":"agent-working"}],"head":{"sha":"abc"}}]`,
+		"repos/" + here + "/commits/abc/check-runs?per_page=100":         `{"check_runs":[{"status":"completed","conclusion":"success"}]}`,
+		"repos/" + here + "/commits/abc/status?per_page=100":             `{"statuses":[]}`,
+	}.gate("")
+	git := func(_ string, args ...string) ([]byte, error) {
+		switch args[len(args)-2] {
+		case "status":
+			return nil, nil
+		case "--abbrev-ref":
+			return []byte("a/b\n"), nil
+		}
+		return []byte("abc\n"), nil
+	}
+	noGit := func(string, ...string) ([]byte, error) { return nil, errors.New("no git") }
+	for _, tc := range []struct {
+		name, payload string
+		run           func(string, ...string) ([]byte, error)
+		want          string
+	}{
+		{"a stop hook that is already running", `{"stop_hook_active":true}`, git, ""},
+		{"an unreadable event", `{`, git, ""},
+		{"a checkout git cannot read", `{}`, noGit, ""},
+		{"a green pull request", `{}`, git, "gh pr edit 5 -R " + here + " --remove-label agent-working --add-label ready-to-merge"},
+		{"the same commit again", `{}`, git, ""},
+	} {
+		var code int
+		out := outputtest.Stdout(t, func() { code = stopNudge(g, []byte(tc.payload), tc.run) })
+		if code != 0 || (out == "") != (tc.want == "") || !strings.Contains(out, tc.want) {
+			t.Errorf("%s: exit %d, stdout %q, want %q", tc.name, code, out, tc.want)
+		}
+	}
+	if told, err := os.ReadDir(nudgeDir()); err != nil || len(told) != 1 || filepath.Base(nudgeDir()) != "review-nudge" {
+		t.Errorf("%s holds %d records (%v), want the one nudge", nudgeDir(), len(told), err)
+	}
+}
+
+func TestMainRefusesAMergeItCannotCheck(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	oldIn, oldArgs := os.Stdin, os.Args
+	t.Cleanup(func() { os.Stdin, os.Args = oldIn, oldArgs })
+	run := func(command string, args ...string) string {
+		payload, _ := json.Marshal(map[string]any{"cwd": ".", "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+		path := filepath.Join(t.TempDir(), "event.json")
+		if err := os.WriteFile(path, payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		os.Stdin, os.Args = in, append([]string{"mergegate"}, args...)
+		return outputtest.Stdout(t, main)
+	}
+	if out := run("ls"); out != "" {
+		t.Errorf("a command that merges nothing printed %q", out)
+	}
+	refused := run("gh pr merge 5")
+	if !strings.HasPrefix(refused, "Merge refused:\n- ") || !strings.Contains(refused, "Do not work around this check.") {
+		t.Errorf("merge with no gh or git on PATH: %q", refused)
+	}
+	var deny map[string]string
+	if err := json.Unmarshal([]byte(run("gh pr merge 5", "-json")), &deny); err != nil || deny["decision"] != "deny" || deny["reason"]+"\n" != refused {
+		t.Errorf("-json answer = %v (%v), want a deny carrying the same reason", deny, err)
+	}
+}
+
+func TestStopNudgeNeedsCleanTree(t *testing.T) {
+	g := gate{origin: func(string) string {
+		t.Error("looked up a pull request with unverified local changes")
+		return ""
+	}}
+	for _, err := range []error{nil, errors.New("status failed")} {
+		stopNudge(g, []byte(`{"hook_event_name":"Stop"}`), func(_ string, args ...string) ([]byte, error) {
+			if err != nil || !slices.Equal(args, []string{"status", "--porcelain"}) {
+				return nil, err
+			}
+			return []byte("?? local.go"), nil
+		})
 	}
 }

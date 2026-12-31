@@ -1990,3 +1990,373 @@ func TestBusyRefreshDoesNotDeferNext(t *testing.T) {
 		t.Error("with the slots free again, the next request did not fetch the rotated key")
 	}
 }
+
+func TestSFParserEdgeCases(t *testing.T) {
+	for _, in := range []string{"", "a b", `"abc`, `"a\x"`, "\"a\x01\"", "-", "-a", "1.", "1.2345", "12345678901234.5", "12345678901234567", ":!!!:", ":aGk=", "?", "a;x=", "a;1", "%"} {
+		if it, err := parseSFItem(in); !errors.Is(err, errSF) {
+			t.Errorf("parseSFItem(%q) = %+v, %v; want errSF", in, it, err)
+		}
+	}
+	for _, in := range []string{"(a ", "(a", "(a,b)", "(a);1", `("a`} {
+		if list, err := parseSFList(in); !errors.Is(err, errSF) {
+			t.Errorf("parseSFList(%q) = %+v, %v; want errSF", in, list, err)
+		}
+	}
+	if d, err := parseSFDictionary("a;1"); !errors.Is(err, errSF) {
+		t.Errorf("parseSFDictionary(a;1) = %+v, %v; want errSF", d, err)
+	}
+	for in, want := range map[string]string{
+		`"a\"b\\c";p="q"`: `"a\"b\\c";p="q"`, ":aGk=:": ":aGk=:", "-12": "-12", "?0": "?0",
+		" tok/en:x;flag ": "tok/en:x;flag", "1234567890123.125": "1234567890123.125", "1234567890123456": "1234567890123456",
+	} {
+		if it, err := parseSFItem(in); err != nil || serializeItem(*it) != want {
+			t.Errorf("parseSFItem(%q) = %+v, %v; want it to serialize as %q", in, it, err, want)
+		}
+	}
+	d, err := parseSFDictionary("b=1, a, b=2")
+	if err != nil || strings.Join(d.keys(), ",") != "b,a" {
+		t.Fatalf("dictionary keys = %v, %v; want b then a", d.keys(), err)
+	}
+	if got, err := serializeSFList([]sfMember{{key: "x"}}); !errors.Is(err, errSF) {
+		t.Errorf("serializeSFList of a member with no value = %q, %v", got, err)
+	}
+}
+
+func TestSignatureComponentValues(t *testing.T) {
+	req := &requestCtx{
+		method: "GET", scheme: "https", authority: "app.example", requestTarget: "/p?a=1", query: "a=1&b=2&b=3&c=x+y",
+		header: http.Header{"X-Dict": {"a=1, b=(x y);q"}, "X-Plain": {" v1 ", "v2"}, "X-Bad": {"=;"}},
+	}
+	resp := &responseCtx{req: req, status: 201, header: http.Header{"Content-Type": {"text/plain"}}}
+	orphan := &responseCtx{status: 204, header: http.Header{}}
+	for _, tc := range []struct {
+		comp    string
+		resp    *responseCtx
+		want    string
+		wantErr string
+	}{
+		{`"@method"`, nil, "GET", ""},
+		{`"@scheme"`, nil, "https", ""},
+		{`"@request-target"`, nil, "/p?a=1", ""},
+		{`"@path"`, nil, "/", ""},
+		{`"@query"`, nil, "?a=1&b=2&b=3&c=x+y", ""},
+		{`"@query-param";name="a"`, nil, "1", ""},
+		{`"@query-param";name="c"`, nil, "x%20y", ""},
+		{`"@query-param";name="b"`, nil, "", `query parameter "b" occurs 2 times`},
+		{`"@query-param";name="zz"`, nil, "", `query parameter "zz" not present`},
+		{`"@query-param"`, nil, "", "@query-param requires a name string parameter"},
+		{`"@query-param";name="a b"`, nil, "", "is not a percent-encoded parameter name"},
+		{`"@status"`, nil, "", "@status is response-only"},
+		{`"@nope"`, nil, "", `unknown derived component "@nope"`},
+		{`"@method";req`, nil, "", `req parameter on a request message component "@method"`},
+		{`"@method";sf`, nil, "", `unknown parameter "sf" on derived component "@method"`},
+		{`"x-plain"`, nil, "v1, v2", ""},
+		{`"x-plain";bs`, nil, ":djE=:, :djI=:", ""},
+		{`"x-plain";req`, nil, "", "req parameter on a request message component"},
+		{`"x-plain";tr`, nil, "", "trailer fields are not available to this verifier"},
+		{`"x-plain";zz`, nil, "", `unknown parameter "zz" on field component`},
+		{`"x-missing"`, nil, "", `field "x-missing" not present in message`},
+		{`"x-dict";key="b"`, nil, "(x y);q", ""},
+		{`"x-dict";key="zz"`, nil, "", `dictionary member "zz" not present in "x-dict"`},
+		{`"x-dict";key=1`, nil, "", `key parameter on "x-dict" is not a string`},
+		{`"x-bad";key="a"`, nil, "", `field "x-bad" is not a parseable dictionary`},
+		{`"@status"`, resp, "201", ""},
+		{`"@method";req`, resp, "GET", ""},
+		{`"@query-param";name="a";req`, resp, "1", ""},
+		{`"@method"`, resp, "", `derived component "@method" requires the req flag on a response`},
+		{`"@method";zz`, resp, "", `unknown parameter "zz" on derived component "@method"`},
+		{`"content-type"`, resp, "text/plain", ""},
+		{`"x-dict";req;key="a"`, resp, "1", ""},
+		{`"content-type";tr`, resp, "", "trailer fields are not available to this verifier"},
+		{`"@method";req`, orphan, "", `req parameter with no request context for "@method"`},
+		{`"x-plain";req`, orphan, "", `req parameter with no request context for field "x-plain"`},
+	} {
+		comp, err := parseSFItem(tc.comp)
+		if err != nil {
+			t.Fatalf("parse %s: %v", tc.comp, err)
+		}
+		var got string
+		if tc.resp != nil {
+			got, err = responseComponentValue(tc.resp, *comp)
+		} else {
+			got, err = componentValue(req, *comp)
+		}
+		if got != tc.want || (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+			t.Errorf("%s (response=%v) = %q, %v; want %q, error containing %q", tc.comp, tc.resp != nil, got, err, tc.want, tc.wantErr)
+		}
+	}
+}
+
+func TestSignatureBaseRefusesBadCoverage(t *testing.T) {
+	req := &requestCtx{method: "GET", authority: "app.example", header: http.Header{"X-Name": {"caf\u00e9"}}}
+	resp := &responseCtx{status: 200, req: req}
+	item := func(s string) sfItem { return sfItem{typ: sfString, str: s} }
+	for _, tc := range []struct {
+		wantErr    string
+		onResponse bool
+		req        *requestCtx
+		resp       *responseCtx
+		covered    []sfItem
+	}{
+		{"covered component is not a string identifier", false, req, nil, []sfItem{{typ: sfToken, str: "@method"}}},
+		{`duplicate covered component "@method"`, false, req, nil, []sfItem{item("@method"), item("@method")}},
+		{"@signature-params must not be a covered component", false, req, nil, []sfItem{item("@signature-params")}},
+		{`unknown derived component "@nope"`, false, req, nil, []sfItem{item("@nope")}},
+		{"signature base contains non-ASCII bytes", false, req, nil, []sfItem{item("x-name")}},
+		{"@target-uri requires a non-empty authority", false, &requestCtx{}, nil, []sfItem{item("@target-uri")}},
+		{"@authority is absent", false, &requestCtx{}, nil, []sfItem{item("@authority")}},
+		{"no request context for signature base", false, nil, nil, nil},
+		{"no response context for signature base", true, nil, nil, nil},
+		{`derived component "@authority" requires the req flag`, true, nil, resp, []sfItem{item("@authority")}},
+	} {
+		var err error
+		if tc.onResponse {
+			_, err = buildResponseSignatureBase(tc.resp, tc.covered, sfParams{})
+		} else {
+			_, err = buildSignatureBase(tc.req, tc.covered, sfParams{})
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("signature base error = %v, want %q", err, tc.wantErr)
+		}
+	}
+	base, err := buildResponseSignatureBase(resp, []sfItem{item("@status")}, sfParams{list: []sfParam{{key: "created", val: sfItem{typ: sfInt, i: 7}}}})
+	if want := "\"@status\": 200\n\"@signature-params\": (\"@status\");created=7"; err != nil || base != want {
+		t.Errorf("response signature base = %q, %v; want %q", base, err, want)
+	}
+	for o, want := range map[Outcome]string{OutcomeVerified: "verified", OutcomeInvalid: "invalid", OutcomeUnverified: "unverified", Outcome(99): "unverified"} {
+		if o.String() != want {
+			t.Errorf("Outcome(%d).String() = %q, want %q", o, o.String(), want)
+		}
+	}
+}
+
+func TestJWKSRefusalsAndKeyValidityWindow(t *testing.T) {
+	const okp = `{"kty":"OKP","crv":"Ed25519"`
+	const x = "JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"
+	for body, wantErr := range map[string]string{
+		`not json`:                           "jwks: invalid character",
+		`{}`:                                 "jwks: no keys array",
+		`{"keys":[` + okp + `}]}`:            "jwks key 0: missing x",
+		`{"keys":[` + okp + `,"x":"AAAA"}]}`: "jwks key 0: x is not a 32-byte base64url value",
+		`{"keys":[` + okp + `,"x":"` + x + `","nbf":"soon"}]}`: "jwks key 0: nbf: ",
+		`{"keys":[` + okp + `,"x":"` + x + `","exp":[]}]}`:     "jwks key 0: exp: ",
+	} {
+		if set, err := parseJWKS([]byte(body)); set != nil || err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("parseJWKS(%s) = %+v, %v; want %q", body, set, err, wantErr)
+		}
+	}
+	set, err := parseJWKS([]byte(`{"keys":[` + okp + `,"x":"` + x + `","alg":"ES256"},` + okp + `,"x":"` + x + `","nbf":100,"exp":200}]}`))
+	if err != nil || len(set.keys) != 1 {
+		t.Fatalf("set = %+v, %v; want only the EdDSA key", set, err)
+	}
+	thumb := okpThumbprint("Ed25519", "OKP", x)
+	for unix, usable := range map[int64]bool{99: false, 100: true, 199: true, 200: false} {
+		if got := set.selectKey(thumb, time.Unix(unix, 0)) != nil; got != usable {
+			t.Errorf("key usable at %d = %v, want %v", unix, got, usable)
+		}
+	}
+}
+
+func TestAgentRefForReadsTheLabelledMember(t *testing.T) {
+	for header, wantErr := range map[string]string{
+		"  ":                           "signed request carries no Signature-Agent header",
+		`"unterminated`:                "malformed legacy Signature-Agent header",
+		`"http://bot.example"`:         "legacy Signature-Agent: signature-agent URL scheme must be https",
+		`sig1=`:                        "malformed Signature-Agent header",
+		`other="https://bot.example"`:  `Signature-Agent has no member for label "sig1"`,
+		`sig1=("https://bot.example")`: `Signature-Agent has no member for label "sig1"`,
+		`sig1=token`:                   `Signature-Agent member "sig1" is not a string item`,
+		`sig1="https://bot.example";type="directory"`: `Signature-Agent member "sig1" has a non-token type parameter`,
+		`sig1="https://bot.example";type=dns`:         `Signature-Agent member "sig1" uses unsupported discovery type "dns"`,
+		`sig1="https://bot.example/k";type=directory`: "directory-type signature-agent must be an origin",
+	} {
+		if ref, _, err := agentRefFor(t.Context(), header, "sig1"); ref != nil || err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("agentRefFor(%s) = %+v, %v; want %q", header, ref, err, wantErr)
+		}
+	}
+	for header, want := range map[string]agentRef{
+		`"https://Bot.example"`: {"https://bot.example" + directoryWellKnown, "https://bot.example" + directoryWellKnown, discoveryDirectory},
+		`a="https://x.example", sig1="https://bot.example/keys.json";type=jwks_uri`: {"https://bot.example/keys.json", "https://bot.example/keys.json", discoveryJWKS},
+	} {
+		ref, legacy, err := agentRefFor(t.Context(), header, "sig1")
+		if err != nil || *ref != want || legacy != strings.HasPrefix(header, `"`) {
+			t.Errorf("agentRefFor(%s) = %+v, legacy=%v, %v; want %+v", header, ref, legacy, err, want)
+		}
+	}
+}
+
+func TestReboundRefreshFailsClosed(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := base64.RawURLEncoding.EncodeToString(pub)
+	thumb := okpThumbprint("Ed25519", "OKP", x)
+	dirBody := fmt.Sprintf(`{"keys":[{"kty":"OKP","crv":"Ed25519","x":%q,"use":"sig"}]}`, x)
+
+	now := time.Unix(1735689600, 0)
+	res, _ := directoryServer(t, "bot.example", dirBody)
+	res.now = func() time.Time { return now }
+	ver := New(false, nil)
+	ver.resolver, ver.now = res, func() time.Time { return now }
+
+	makeReq := func(ts time.Time) *http.Request {
+		params := fmt.Sprintf(`created=%d;expires=%d;keyid=%q;alg="ed25519";tag="web-bot-auth"`, ts.Unix(), ts.Unix()+60, thumb)
+		covered := `"@authority" "signature-agent";key="sig1"`
+		base := fmt.Sprintf("\"@authority\": app.example\n\"signature-agent\";key=\"sig1\": \"https://bot.example\"\n\"@signature-params\": (%s);%s", covered, params)
+		r := httptest.NewRequest(http.MethodGet, "/orders", nil)
+		r.Host = "app.example"
+		r.Header.Set("Signature-Agent", `sig1="https://bot.example"`)
+		r.Header.Set("Signature-Input", fmt.Sprintf("sig1=(%s);%s", covered, params))
+		r.Header.Set("Signature", "sig1=:"+base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(base)))+":")
+		return r
+	}
+
+	if got := ver.VerifyRequest(makeReq(now)); got.Outcome != OutcomeVerified {
+		t.Fatalf("initial verify: %s (%s)", got.Outcome, got.Reason)
+	}
+
+	ref, err := parseAgentRef(context.Background(), "https://bot.example", discoveryDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(25 * time.Hour)
+	var checkCalls atomic.Int32
+	res.checkHost = func(_ context.Context, host string) error {
+		checkCalls.Add(1)
+		return fmt.Errorf("webbotauth: loopback 127.0.0.1 not allowed (via %q): %w", host, netguard.ErrInternalTarget)
+	}
+
+	if got := ver.VerifyRequest(makeReq(now)); got.Outcome != OutcomeInvalid {
+		t.Fatalf("rebound refresh outcome = %s (%s), want invalid", got.Outcome, got.Reason)
+	}
+	if _, ok := res.pos.get(ref.identifier); ok {
+		t.Fatal("stale positive entry was kept after DNS rebinding to an internal target")
+	}
+	if _, err := res.resolve(context.Background(), ref); !errors.Is(err, netguard.ErrInternalTarget) {
+		t.Fatalf("cached rebound resolve err = %v, want netguard.ErrInternalTarget", err)
+	}
+	if got := ver.VerifyRequest(makeReq(now)); got.Outcome != OutcomeInvalid {
+		t.Fatalf("cached rebound verify outcome = %s (%s), want invalid", got.Outcome, got.Reason)
+	}
+	if calls := checkCalls.Load(); calls != 1 {
+		t.Fatalf("checkHost called %d times within negativeTTL, want 1", calls)
+	}
+}
+
+func TestCoalescedRefreshLeaderCancelSetsBackoff(t *testing.T) {
+	const dirBody = `{"keys":[{"kty":"OKP","crv":"Ed25519","x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs","use":"sig"}]}`
+	now := time.Unix(1735689600, 0)
+	res, _ := directoryServer(t, "bot.example", dirBody)
+	res.now = func() time.Time { return now }
+
+	ref, err := parseAgentRef(context.Background(), "https://bot.example", discoveryDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := res.resolve(context.Background(), ref); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(25 * time.Hour)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var hits atomic.Int32
+	res.client = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		if hits.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return &http.Response{
+			StatusCode: http.StatusInternalServerError,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("upstream down")),
+		}, nil
+	})}
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderDone := make(chan error, 1)
+	go func() {
+		_, err := res.resolve(leaderCtx, ref)
+		leaderDone <- err
+	}()
+	<-entered
+
+	joinerDone := make(chan error, 1)
+	go func() {
+		_, err := res.resolve(context.Background(), ref)
+		joinerDone <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancelLeader()
+	close(release)
+
+	<-leaderDone
+	if err := <-joinerDone; err != nil {
+		t.Fatalf("coalesced joiner failed: %v", err)
+	}
+
+	// Subsequent requests within negativeTTL must honor retryAt backoff and not hammer the failing origin.
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("post-failure resolve = (%v, %v), want held keys", set != nil, err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("origin hit %d times within negativeTTL after leader cancel, want 1", got)
+	}
+
+	// Once negativeTTL passes, the resolver retries.
+	now = now.Add(defaultNegativeTTL + time.Second)
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("post-backoff resolve = (%v, %v), want held keys", set != nil, err)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("origin hit %d times after negativeTTL elapsed, want 2", got)
+	}
+}
+
+func TestRefreshFetchTimeoutSetsBackoff(t *testing.T) {
+	const dirBody = `{"keys":[{"kty":"OKP","crv":"Ed25519","x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs","use":"sig"}]}`
+	now := time.Unix(1735689600, 0)
+	res, _ := directoryServer(t, "bot.example", dirBody)
+	res.now = func() time.Time { return now }
+
+	ref, err := parseAgentRef(context.Background(), "https://bot.example", discoveryDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := res.resolve(context.Background(), ref); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(25 * time.Hour)
+	var hits atomic.Int32
+	res.client = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		return nil, context.DeadlineExceeded
+	})}
+
+	// Active caller whose upstream fetch times out must receive held keys and install retryAt backoff.
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("timed-out refresh = (%v, %v), want held keys", set != nil, err)
+	}
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("post-timeout resolve = (%v, %v), want held keys", set != nil, err)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("origin hit %d times within negativeTTL after fetch timeout, want 1", got)
+	}
+
+	// After negativeTTL passes, an abandoned caller (caller's own deadline already expired) must not install retryAt.
+	now = now.Add(defaultNegativeTTL + time.Second)
+	expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if _, err := res.resolve(expiredCtx, ref); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expired caller resolve err = %v, want context.DeadlineExceeded", err)
+	}
+	if set, err := res.resolve(context.Background(), ref); err != nil || set == nil {
+		t.Fatalf("retry after abandoned refresh = (%v, %v), want held keys", set != nil, err)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("origin hit %d times after negativeTTL + abandoned caller, want 2", got)
+	}
+}

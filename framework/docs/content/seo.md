@@ -68,10 +68,15 @@ one page. Deferring it leaves other pages and checks in force.
 | `GOFASTR2102` · `seo/missing-description` | A non-empty meta description |
 | `GOFASTR2103` · `seo/missing-canonical` | One absolute HTTP(S) canonical matching the page path and sitemap origin when available |
 | `GOFASTR2104` · `seo/missing-sitemap` | The page appears in a URL set, including parts of a sitemap index |
-| `GOFASTR2105` · `seo/missing-robots` | Readable robots.txt with a crawler group and allow or disallow rule. Any Sitemap directive points to the site's sitemap |
+| `GOFASTR2105` · `seo/missing-robots` | Readable robots.txt with a crawler group and allow or disallow rule. Each Sitemap directive is an absolute `http` or `https` URL. One on the site's own host at `/sitemap.xml` uses the site's exact origin with no query. A sitemap on another host is accepted, but not one on `localhost` or a loopback address unless that is the site's origin |
 | `GOFASTR2106` · `seo/indexing-conflict` | Listed URLs allow crawling and have no noindex directive in robots or googlebot meta tags or the X-Robots-Tag header |
 | `GOFASTR2107` · `seo/unreachable` | Advertised URLs serve HTML directly to an anonymous visitor |
 | `GOFASTR2108` · `seo/audit-required` | A current audit exists for a detected screen app |
+
+A page that does not load, never becomes ready or cannot be scanned is
+reported as `GOFASTR2107` and the other pages are still checked. The audit
+stops only when Chrome itself is lost. An audit that was interrupted counts
+as missing (`GOFASTR2108`) until the next full run.
 
 The first six checks and the Core Web Vitals below support
 [deferrals](contracts.md#deferring-work-until-production).
@@ -143,6 +148,11 @@ or pass an explicit audit or production contract check.
 
 The latest scan replaces `.gofastr/seo-coverage.json`. Version 4 records page
 paths, check results and whether the canonical points to loopback.
+When GoFastr selects a main package, the optional `package` field records
+its directory relative to the project root. A build for a different package
+requires a fresh audit. Nested builds also reject scans without a package.
+Use the same `--pkg` for verification and build. The browser audit and
+deferrals use `contracts.SEOPagePath` to preserve escaped path separators.
 Run `gofastr verify` to refresh older results. The fingerprint follows HTML file links inside the project.
 For linked assets that the temporary preview cannot copy, run the app
 and supply its URL with `GOFASTR_SEO_URL`. Changes to discovered non-test Go, CSS, HTML,

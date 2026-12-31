@@ -39,6 +39,11 @@ invariants:
     rule: Every planned menu and row carries its English title, rendered under a translator whose locale is en, whatever the process default translator falls back to.
     enforced_by:
       - test: battery/desktop.TestPlanEnglishIgnoresDefault
+  - id: mac-rows-yield-to-the-app
+    rule: PlanMacMenuBar adds Hide, Hide Others and Show All before Quit and a Window menu with Minimize and Close at the end, drops its own shortcut when the app's menu uses the same keys, and adds no Window menu when the app declares one; PlanMenuBar is unchanged for the other shells.
+    enforced_by:
+      - test: battery/desktop.TestPlanMacMenuBarAddsStandardRows
+      - test: battery/desktop.TestPlanMacMenuBarYieldsToTheApp
 decisions:
   - id: plan-is-pure-go
     date: 2026-11-20

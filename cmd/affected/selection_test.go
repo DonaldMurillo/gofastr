@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"flag"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/coverageroot"
+	"github.com/DonaldMurillo/gofastr/internal/outputtest"
 	"github.com/DonaldMurillo/gofastr/internal/treetest"
 
 	"github.com/DonaldMurillo/gofastr/internal/testscope"
@@ -25,6 +28,58 @@ func TestTestReadsMatchSelectsOnlyTheReader(t *testing.T) {
 		"y/y.go":      "package y\n\nimport \"example.com/m/w\"\n\nvar Y = w.W()\n",
 	})
 	want(t, run(t, options{root: root, files: []string{"README.md"}}), "w")
+}
+
+func TestPrimitiveExtraTestsObligationsSelected(t *testing.T) {
+	root := newRepo(t)
+	treetest.Write(t, root, map[string]string{
+		"primitives/f/primitive.yml": `primitive: f
+summary: F.
+code: [f/]
+obligations:
+  - kind: extra_tests
+    targets: [e/]
+    why: Downstream package E tests F.
+  - kind: run_gen
+    command: go generate ./f
+    verified_by: d.TestD
+`,
+		"d/d_test.go": "package d\n\nimport \"testing\"\n\nfunc TestD(t *testing.T) {}\n",
+	})
+	want(t, run(t, options{root: root, files: []string{"f/f.go"}}), "d", "e", "f")
+	want(t, run(t, options{root: root, direct: true, files: []string{"f/f.go"}}), "f")
+
+	assertFallbackAll := func(label string) {
+		t.Helper()
+		pkgs, changed, err := selectPackages(options{root: root, files: []string{"f/f.go"}, stderr: io.Discard})
+		if err != nil {
+			t.Fatalf("%s: selectPackages: %v", label, err)
+		}
+		if changed != nil {
+			t.Fatalf("%s: fallback returned narrow changed set %v, want nil for GOFASTR_TEST_ALL=1", label, changed)
+		}
+		got := make([]string, len(pkgs))
+		for i, p := range pkgs {
+			got[i] = strings.TrimPrefix(p.ImportPath, "example.com/m/")
+		}
+		want(t, got, "a", "b", "c", "d", "e", "f")
+	}
+
+	treetest.Write(t, root, map[string]string{
+		"primitives/f/primitive.yml": "primitive: f\nobligations: [unterminated\n",
+	})
+	assertFallbackAll("malformed yaml")
+
+	outside := filepath.Join(t.TempDir(), "escape.yml")
+	if err := os.WriteFile(outside, []byte("primitive: bad\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "primitives/bad"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "primitives/bad/primitive.yml")); err == nil {
+		assertFallbackAll("unreadable symlink")
+	}
 }
 
 // -direct leaves out importers and test-reads, and nothing widens it.
@@ -201,4 +256,56 @@ func TestFilesDifferFromCountsCgoFiles(t *testing.T) {
 	t.Setenv("GOARCH", "amd64")
 	t.Setenv("CGO_ENABLED", "0")
 	want(t, run(t, options{root: root, all: true, differFrom: []string{"CGO_ENABLED=1"}}), "k")
+}
+
+func mainInProcess(t *testing.T, stdin string, args ...string) (stdout, stderr string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stdin")
+	if err := os.WriteFile(path, []byte(stdin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldIn, oldArgs, oldFlags := os.Stdin, os.Args, flag.CommandLine
+	defer func() {
+		os.Stdin, os.Args, flag.CommandLine = oldIn, oldArgs, oldFlags
+		in.Close()
+	}()
+	os.Stdin, os.Args = in, append([]string{"affected"}, args...)
+	flag.CommandLine = flag.NewFlagSet("affected", flag.ExitOnError)
+	stderr = outputtest.Stderr(t, func() { stdout = outputtest.Stdout(t, main) })
+	return stdout, stderr
+}
+
+func TestMainSpellsTheSelectionOrRunsTheCommand(t *testing.T) {
+	t.Chdir(newRepo(t))
+	t.Setenv(coverageroot.AxeDirEnv, "/elsewhere")
+	const m = "example.com/m/"
+	for _, tc := range []struct {
+		name, stdin  string
+		args         []string
+		stdout, note string
+	}{
+		{"files flag", "", []string{"-files", "a/a.go,f/f.go"}, m + "a\n" + m + "b\n" + m + "e\n" + m + "f\n", ""},
+		{"files on stdin", "  c/c.go \n\n  \n", []string{"-files", "-"}, m + "c\n" + m + "d\n", ""},
+		{"dir format without an excluded path", "", []string{"-files", "c/c.go", "-format", "dir", "-exclude", "/d$"}, "./c\n", ""},
+		{"match", "", []string{"-files", "c/c.go", "-match", "/d$"}, m + "d\n", ""},
+		{"all-if-changed widens", "", []string{"-files", "scripts/run.sh", "-all-if-changed", "scripts/", "-match", "/[af]$"}, m + "a\n" + m + "f\n", ""},
+		{"coverage dir", "", []string{"-coverage-dir"}, "/elsewhere\n", ""},
+		{"no package differs from its own environment", "", []string{"-all", "-files-differ-from", "GOOS=" + runtime.GOOS}, "", ""},
+		{"wrapped command", "", []string{"-files", "f/f.go", "go", "list", "-f", "{{.Name}}"}, "f\n", "affected: 1 package(s)\n"},
+		{"wrapped command with nothing selected", "", []string{"-base", "HEAD", "go", "list"}, "", "affected: no packages affected, skipping: go list\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr := mainInProcess(t, tc.stdin, tc.args...)
+			if stdout != tc.stdout || !strings.Contains(stderr, tc.note) {
+				t.Errorf("stdout %q, stderr %q; want stdout %q and stderr containing %q", stdout, stderr, tc.stdout, tc.note)
+			}
+		})
+	}
+	if runtime.GOOS != "windows" && defaultMaxLine() != 0 {
+		t.Errorf("defaultMaxLine = %d off Windows, want no limit", defaultMaxLine())
+	}
 }

@@ -145,10 +145,97 @@ Set `PasswordResetConfig.LinkPath` (same-origin path, e.g., `"/reset-password"`)
 
 ## Session middleware, SSR policies & BFF posture
 
-Mount `auth.SessionMiddleware(mgr)` globally to resolve the session cookie into `auth.GetCurrentUser(ctx)` and populate `framework/owner` automatically (note: `battery/auth` registers a process-global owner extractor in `init()`; override with `owner.SetExtractor` after import if needed). Invalid, expired, or pending-2FA cookies clear any outer context user and 2FA assurance.
+Mount `auth.SessionMiddleware(mgr)` globally to resolve the session cookie into `auth.GetCurrentUser(ctx)` and populate `framework/owner` automatically. Importing `battery/auth` installs the process-wide owner extractor. Invalid, expired, or pending-2FA cookies clear any outer context user and 2FA assurance.
 
 - **Route middleware:** `auth.RequireSession()` (or `auth.RequireSession(auth.WithRedirectOnFail("/login"))`) requires a browser session (refuses scoped API tokens). `auth.RequireAuth(mgr.JWT())` accepts Bearer JWTs (re-resolved against `UserStore` on every request so deletions and role downgrades take effect immediately) and clears any outer `SessionMiddleware` 2FA assurance when it binds a JWT.
 - **Custom tenant-partitioned stores:** Resolve the tenant before `SessionMiddleware`, or set `AuthConfig.GlobalSessionLookup: true` if your custom stores ignore tenant context (the built-in `EntityUserStore` + `EntitySessionStore` / `MemorySessionStore` are recognized as global automatically).
+
+### Use an existing login for row ownership
+
+If your middleware already authenticates callers, pass the verified user to
+`handler.SetUser` and tell GoFastr how to read that user's ID. For example,
+if the user value is a string ID, pass `framework.WithOwnerExtractor(handler.GetUser)`
+to `framework.NewApp`. For a richer user value, supply a function that returns
+the ID and whether the caller is signed in. Read only trusted server-side
+identity. Never take the owner ID from a request field or header.
+The extractor can run several times during a single operation. Read the
+same verified identity each time. Perform live session checks in the
+authentication middleware or principal refresh callback.
+
+The option applies to requests through that app's router, including with
+`WithoutDefaultMiddleware`. The desktop and service batteries skip their local
+user fallback when `app.HasOwnerExtractorOverride()` reports an explicit
+option. An extractor does not authenticate requests or grant permissions.
+
+For a standalone handler or a direct Go call outside the router, use
+`ctx = owner.WithExtractor(ctx, lookup)` from `framework/owner`.
+`owner.Get(ctx)` uses the most recent extractor on the context and calls it
+with the current context on every lookup. When refreshing a session with
+`handler.WithPrincipalCheck`, derive the refreshed context from the supplied
+one so it retains the extractor and reads the refreshed user.
+
+A nil extractor, a refused lookup, or a nil or blank string ID gives no owner.
+There is no retry with the process-wide extractor. Requests and calls without
+an override keep using the process default. Change that default only at
+startup with `owner.SetExtractor`.
+
+### Keep sessions with your identity provider
+
+Use `auth.ExternalSessionMiddleware` on routes where the host owns the
+session. Install it before `RequireSession`, role checks and the app
+handler. Use one session authority per route. Keep sign-in, sign-out,
+MFA, cookie policy and CSRF protection with the host. GoFastr installs
+no login endpoints and mints no local session in this setup.
+
+The source identifies a single sign-in. Its resolver checks the session
+and loads the current user and roles, both for the initial request and
+when a stream rechecks its principal. Capture an immutable session
+reference in the closure. Verify the provider credentials using your
+existing integration. Never trust a client-supplied user ID or roles.
+
+<!-- gofastr:compile
+-->
+```go
+package example
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+)
+
+type HostSessions interface {
+	VerifiedSessionID(*http.Request) (string, error)
+	CurrentUser(context.Context, string) (auth.User, error)
+}
+
+func members(s HostSessions, next http.Handler) http.Handler {
+	sessions := auth.ExternalSessionMiddleware(func(r *http.Request) (auth.ExternalSession, error) {
+		id, err := s.VerifiedSessionID(r)
+		if err != nil || id == "" {
+			return auth.ExternalSession{}, err
+		}
+		return auth.ExternalSession{
+			ID: id,
+			Resolve: func(ctx context.Context) (auth.User, error) {
+				return s.CurrentUser(ctx, id)
+			},
+		}, nil
+	})
+	return sessions(auth.RequireSession()(next))
+}
+```
+
+Use a stable issuer-specific sign-in ID. Map the account to the same
+user ID as your owner columns. Return an empty session for absent or
+invalid credentials and `(nil, nil)` from the resolver for expired or
+revoked sessions. A provider error or incomplete session returns HTTP 503.
+A stream stops on revocation, lookup failure or a change of user.
+Use `auth.WithSessionLogger(logger)` to direct warnings to your logger.
+Warnings identify the failed step and omit session IDs and raw provider
+errors. Pass `auth.WithSessionLogger(nil)` to disable them.
+GoFastr does not infer two-factor assurance from the external session.
 
 ### A link from another site into a guarded page
 

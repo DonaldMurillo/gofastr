@@ -327,25 +327,32 @@ func cloneAttrs(attrs map[string]string) map[string]string {
 	return out
 }
 
-func valueString(v any) string {
+func plainValueString(v any) (string, bool) {
 	const maxSafe = 1 << 53
 	switch t := v.(type) {
 	case string:
-		return t
+		return t, true
 	case bool:
-		return strconv.FormatBool(t)
+		return strconv.FormatBool(t), true
 	case int:
 		if n := int64(t); n >= -maxSafe && n <= maxSafe {
-			return strconv.Itoa(t)
+			return strconv.Itoa(t), true
 		}
 	case int64:
 		if t >= -maxSafe && t <= maxSafe {
-			return strconv.FormatInt(t, 10)
+			return strconv.FormatInt(t, 10), true
 		}
 	case float64:
-		if math.IsNaN(t) || math.IsInf(t, 0) {
-			return strconv.FormatFloat(t, 'f', -1, 64)
-		}
+		return jsNonFinite(t)
+	case float32:
+		return jsNonFinite(float64(t))
+	}
+	return "", false
+}
+
+func valueString(v any) string {
+	if s, ok := plainValueString(v); ok {
+		return s
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -372,13 +379,24 @@ func valueString(v any) string {
 	return string(out)
 }
 
+func jsNonFinite(f float64) (string, bool) {
+	switch {
+	case math.IsNaN(f):
+		return "NaN", true
+	case math.IsInf(f, 1):
+		return "Infinity", true
+	case math.IsInf(f, -1):
+		return "-Infinity", true
+	}
+	return "", false
+}
+
 func jsNumber(num string) string {
 	f, err := strconv.ParseFloat(num, 64)
+	if s, ok := jsNonFinite(f); ok {
+		return s
+	}
 	switch {
-	case math.IsInf(f, 1):
-		return "Infinity"
-	case math.IsInf(f, -1):
-		return "-Infinity"
 	case err != nil:
 		return num
 	case f == 0:

@@ -930,3 +930,75 @@ func BenchmarkEmbed_Stub_Embed(b *testing.B) {
 		_, _ = emb.Embed(bg, []string{text})
 	}
 }
+
+func TestConstructorsClampTheirArguments(t *testing.T) {
+	for _, c := range []struct{ size, overlap, wantSize, wantOverlap int }{
+		{0, -3, 512, 0}, {10, 10, 10, 9}, {10, 25, 10, 9}, {10, 3, 10, 3},
+	} {
+		w := NewFixedWindow(c.size, c.overlap)
+		mustLogIf(t, w.Size != c.wantSize || w.Overlap != c.wantOverlap, "NewFixedWindow(%d, %d) = %+v", c.size, c.overlap, *w)
+	}
+	mustLogIf(t, NewStubEmbedder(0).Dim() != 128 || NewStubEmbedder(-1).Dim() != 128 || NewStubEmbedder(7).Dim() != 7, "stub embedder dims not clamped to 128")
+}
+
+func TestMMRBoundsItsArgumentsAndPrefersUnlikeHits(t *testing.T) {
+	hit := func(id string, x, y float32) Hit {
+		return Hit{Chunk: Chunk{ID: id, Vec: []float32{x, y}}, Score: 0.5, Reason: "vec"}
+	}
+	hits, qv := []Hit{hit("a", 1, 0), hit("twin", 1, 0), hit("other", 0, 1)}, []float32{1, 0}
+	mustIf(t, mmr(qv, hits, 0.5, 0) != nil || mmr(qv, nil, 0.5, 3) != nil, "mmr answered with no room or no hits")
+	plain := mmr(qv, hits, 0, 9)
+	mustIf(t, !slices.Equal(hitIDs(plain), []string{"a", "twin", "other"}) || plain[0].Reason != "vec", "lambda 0 reordered: %v", plain)
+	plain[0].Score = 99
+	mustIf(t, hits[0].Score != 0.5, "lambda 0 returned the caller's slice")
+	diverse := mmr(qv, hits, 5, 9)
+	mustIf(t, !slices.Equal(hitIDs(diverse), []string{"a", "other", "twin"}) || diverse[2].Score != -1 || diverse[1].Reason != "mmr", "lambda past 1 = %v", diverse)
+	mustIf(t, len(mmr(qv, hits, 0.5, 2)) != 2, "k did not cap the picks")
+}
+
+func TestMetaMatchComparesJSONValues(t *testing.T) {
+	c := &Chunk{Metadata: map[string]any{"tags": []string{"a", "b"}, "size": map[string]int{"w": 2, "h": 3}, "n": "3", "kind": metaKind("doc")}}
+	for name, tc := range map[string]struct {
+		want  map[string]any
+		match bool
+	}{
+		"equal list":          {map[string]any{"tags": []any{"a", "b"}}, true},
+		"reordered list":      {map[string]any{"tags": []any{"b", "a"}}, false},
+		"shorter list":        {map[string]any{"tags": []any{"a"}}, false},
+		"list against string": {map[string]any{"tags": "a"}, false},
+		"equal map":           {map[string]any{"size": map[string]any{"w": 2, "h": 3}}, true},
+		"map, another value":  {map[string]any{"size": map[string]any{"w": 2, "h": 4}}, false},
+		"map, another key":    {map[string]any{"size": map[string]any{"w": 2, "d": 3}}, false},
+		"smaller map":         {map[string]any{"size": map[string]any{"w": 2}}, false},
+		"string, not number":  {map[string]any{"n": 3}, false},
+		"another string":      {map[string]any{"n": "4"}, false},
+		"named string":        {map[string]any{"kind": "doc"}, true},
+		"no JSON form":        {map[string]any{"n": make(chan int)}, false},
+		"absent key":          {map[string]any{"missing": nil}, false},
+	} {
+		mustLogIf(t, newFilterMatcher(Filter{MetaMatch: tc.want}).matches(c) != tc.match, "%s: match != %v", name, tc.match)
+	}
+}
+
+func TestAuthFailLimiterShedsUnblockedKeysFirstAtTheCap(t *testing.T) {
+	now, lowWater := time.Now(), authFailMaxKeys*9/10
+	for _, blocked := range []int{10, authFailMaxKeys} {
+		l := &authFailLimiter{states: make(map[string]*authFailState, authFailMaxKeys), lastSweep: now}
+		for i := range authFailMaxKeys {
+			st := &authFailState{attempts: []time.Time{now}}
+			if i < blocked {
+				st.blockedUntil = now.Add(time.Hour)
+			}
+			l.states[fmt.Sprint(i)] = st
+		}
+		l.recordFailure("newcomer", now)
+		kept := 0
+		for i := range 10 {
+			if b, _ := l.checkBlocked(fmt.Sprint(i), now); b {
+				kept++
+			}
+		}
+		mustLogIf(t, len(l.states) != lowWater+1 || l.states["newcomer"] == nil, "%d blocked: %d keys left, want %d", blocked, len(l.states), lowWater+1)
+		mustLogIf(t, blocked == 10 && kept != 10, "shed %d blocked keys while unblocked ones remained", 10-kept)
+	}
+}

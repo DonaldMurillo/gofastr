@@ -44,29 +44,56 @@ var (
 )
 
 // Register adds analyzers to the process-wide set. It panics on a missing
-// name or Run, no rules, a duplicate name, or a rule the catalog lacks.
+// name or Run, no rules, a duplicate name, or a rule the catalog lacks,
+// without partially registering earlier entries in the same call.
 func Register(as ...*Analyzer) {
 	analyzerMu.Lock()
 	defer analyzerMu.Unlock()
+	seen := make(map[string]bool, len(as))
 	for _, a := range as {
-		if a == nil || a.Name == "" {
-			panic("contracts: analyzer needs a name")
-		}
-		if a.Run == nil {
-			panic("contracts: analyzer " + a.Name + " has no Run")
-		}
-		if len(a.Rules) == 0 {
-			panic("contracts: analyzer " + a.Name + " declares no rules")
-		}
-		if _, dup := analyzers[a.Name]; dup {
+		validateAnalyzer(a)
+		if _, dup := analyzers[a.Name]; dup || seen[a.Name] {
 			panic("contracts: duplicate analyzer " + a.Name)
 		}
-		for _, id := range a.Rules {
-			if _, ok := LookupRule(id); !ok {
-				panic(fmt.Sprintf("contracts: analyzer %s declares unknown rule %s", a.Name, id))
-			}
-		}
+		seen[a.Name] = true
+	}
+	for _, a := range as {
 		analyzers[a.Name] = a
+	}
+}
+
+// Replace registers each analyzer, replacing any existing analyzer with the
+// same Name. Callers embedding framework/contracts can use this to plug in
+// their own implementation for a built-in analyzer such as "complexity" or
+// "duplication" while keeping config, waivers, baselines, and output formats.
+// Like Register, it panics on a missing name or Run, no rules, or an unknown
+// or non-canonical rule ID, without mutating earlier entries in the batch.
+func Replace(as ...*Analyzer) {
+	analyzerMu.Lock()
+	defer analyzerMu.Unlock()
+	for _, a := range as {
+		validateAnalyzer(a)
+	}
+	for _, a := range as {
+		analyzers[a.Name] = a
+	}
+}
+
+func validateAnalyzer(a *Analyzer) {
+	if a == nil || a.Name == "" {
+		panic("contracts: analyzer needs a name")
+	}
+	if a.Run == nil {
+		panic("contracts: analyzer " + a.Name + " has no Run")
+	}
+	if len(a.Rules) == 0 {
+		panic("contracts: analyzer " + a.Name + " declares no rules")
+	}
+	for _, id := range a.Rules {
+		rule, ok := LookupRule(id)
+		if !ok || rule.ID != id {
+			panic(fmt.Sprintf("contracts: analyzer %s declares unknown rule %s", a.Name, id))
+		}
 	}
 }
 
@@ -248,6 +275,9 @@ func (s settlement) keep(d Diagnostic) (Diagnostic, bool) {
 
 func (s settlement) waived(d Diagnostic, rule Rule) bool {
 	reason, ok := s.sup.waive(d, rule)
+	if !ok {
+		reason, ok = s.pass.Config.AllowFor(s.pass, d, rule)
+	}
 	if ok {
 		s.report.noteSuppressed(d, reason, s.pass.Config.Deferrals)
 	}

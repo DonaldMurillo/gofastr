@@ -250,7 +250,7 @@ func decodeStandaloneConfigBytes(rel string, data []byte, findings *[]Finding) (
 		if !d.mapping(root, rel, "version", "primitives") {
 			return cfg, false, false
 		}
-		if v := root.Map["version"]; v != nil && (v.Kind != coreyaml.Scalar || (v.Value != 1 && v.Value != "1")) {
+		if v := root.Map["version"]; v != nil && (v.Kind != coreyaml.Scalar || (v.Value != int64(1) && v.Value != "1")) {
 			d.errf(v.Line, "version must be 1")
 			return cfg, false, false
 		}
@@ -406,6 +406,12 @@ func (d decoder) decodeDirectivePrefixes(root *coreyaml.Node) []string {
 		out = append(out, r.Value)
 	}
 	return out
+}
+
+// ParseSafeCommand splits a shell-free command line into argv tokens,
+// rejecting shell metacharacters and control characters.
+func ParseSafeCommand(raw string) ([]string, error) {
+	return parseSafeToolCommand(raw)
 }
 
 func parseSafeToolCommand(raw string) ([]string, error) {
