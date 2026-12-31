@@ -1,0 +1,174 @@
+# Manual workflow to publish verified GoFastr Audit S1 pure-Go GGUF models to
+# a dedicated `audit-*` GitHub Release (never marked Latest, never touching v*
+# framework release tags).
+name: publish-audit-models
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag for audit models (must start with audit-, e.g. audit-s1-v1)'
+        required: true
+        default: 'audit-s1-v1'
+      ui_url:
+        description: 'HTTPS URL for gofastr-audit-s1-q4_0.gguf'
+        required: true
+      ui_sha256:
+        description: 'Expected 64-hex SHA-256 digest for gofastr-audit-s1-q4_0.gguf'
+        required: true
+      code_url:
+        description: 'HTTPS URL for gofastr-code-audit-s1-q8_0.gguf'
+        required: true
+      code_sha256:
+        description: 'Expected 64-hex SHA-256 digest for gofastr-code-audit-s1-q8_0.gguf'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download, verify, and publish GGUF models
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          UI_URL: ${{ inputs.ui_url }}
+          UI_SHA256: ${{ inputs.ui_sha256 }}
+          CODE_URL: ${{ inputs.code_url }}
+          CODE_SHA256: ${{ inputs.code_sha256 }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            audit-*) ;;
+            *) echo "::error::tag must start with audit-: $TAG"; exit 1 ;;
+          esac
+          if printf '%s' "$TAG" | grep -q '[^A-Za-z0-9._-]'; then
+            echo "::error::invalid characters in tag: $TAG"
+            exit 1
+          fi
+          for digest in "$UI_SHA256" "$CODE_SHA256"; do
+            if ! printf '%s' "$digest" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+              echo "::error::invalid sha256 digest: $digest"
+              exit 1
+            fi
+          done
+          for url in "$UI_URL" "$CODE_URL"; do
+            case "$url" in
+              https://*) ;;
+              *) echo "::error::model URL must use https://: $url"; exit 1 ;;
+            esac
+          done
+
+          UI_SHA_LC=$(printf '%s' "$UI_SHA256" | tr 'A-F' 'a-f')
+          CODE_SHA_LC=$(printf '%s' "$CODE_SHA256" | tr 'A-F' 'a-f')
+
+          # Read the compiled default release tag and SHA-256 pins from internal/auditgguf.
+          PIN_INFO=$(python3 - <<'PY'
+          import re, pathlib
+          ui_src = pathlib.Path("internal/auditgguf/auditor.go").read_text()
+          code_src = pathlib.Path("internal/auditgguf/code_auditor.go").read_text()
+          def extract(src, var):
+              m = re.search(rf"var {var} = ReleaseModelSpec\{{([^}}]+)\}}", src)
+              if not m:
+                  raise SystemExit(f"missing {var}")
+              block = m.group(1)
+              url = re.search(r'URL:\s*"([^"]+)"', block).group(1)
+              sha = re.search(r'SHA256:\s*"([^"]+)"', block).group(1).lower()
+              tag = re.search(r"/releases/download/([^/]+)/", url).group(1)
+              return tag, sha
+          ui_tag, ui_sha = extract(ui_src, "DefaultReleaseModel")
+          code_tag, code_sha = extract(code_src, "DefaultCodeReleaseModel")
+          print(f"{ui_tag} {ui_sha} {code_tag} {code_sha}")
+          PY
+          )
+          read -r PIN_UI_TAG PIN_UI_SHA PIN_CODE_TAG PIN_CODE_SHA <<< "$PIN_INFO"
+
+          if [ "$TAG" = "$PIN_UI_TAG" ] && [ "$UI_SHA_LC" != "$PIN_UI_SHA" ]; then
+            echo "::error::UI_SHA256 ($UI_SHA_LC) does not match compiled DefaultReleaseModel.SHA256 ($PIN_UI_SHA) for pinned tag $TAG"
+            exit 1
+          fi
+          if [ "$TAG" = "$PIN_CODE_TAG" ] && [ "$CODE_SHA_LC" != "$PIN_CODE_SHA" ]; then
+            echo "::error::CODE_SHA256 ($CODE_SHA_LC) does not match compiled DefaultCodeReleaseModel.SHA256 ($PIN_CODE_SHA) for pinned tag $TAG"
+            exit 1
+          fi
+
+          STAGE=$(mktemp -d)
+          trap 'rm -rf "$STAGE"' EXIT
+
+          UI_FILE="$STAGE/gofastr-audit-s1-q4_0.gguf"
+          CODE_FILE="$STAGE/gofastr-code-audit-s1-q8_0.gguf"
+          SUMS_FILE="$STAGE/SHA256SUMS.txt"
+
+          curl -fsSL "$UI_URL" -o "$UI_FILE"
+          curl -fsSL "$CODE_URL" -o "$CODE_FILE"
+
+          {
+            printf '%s  gofastr-audit-s1-q4_0.gguf\n' "$UI_SHA_LC"
+            printf '%s  gofastr-code-audit-s1-q8_0.gguf\n' "$CODE_SHA_LC"
+          } > "$SUMS_FILE"
+
+          (cd "$STAGE" && sha256sum -c SHA256SUMS.txt)
+          go run ./cmd/gofastr audit model verify --path "$UI_FILE" --sha256 "$UI_SHA_LC"
+          go run ./cmd/gofastr audit model verify --code --path "$CODE_FILE" --sha256 "$CODE_SHA_LC"
+
+          if [ "$TAG" = "$PIN_UI_TAG" ]; then
+            UI_INSTALL_CMD="gofastr audit model install"
+          else
+            UI_INSTALL_CMD="gofastr audit model install --url https://github.com/$REPO/releases/download/$TAG/gofastr-audit-s1-q4_0.gguf --sha256 $UI_SHA_LC"
+          fi
+          if [ "$TAG" = "$PIN_CODE_TAG" ]; then
+            CODE_INSTALL_CMD="gofastr audit model install --code"
+          else
+            CODE_INSTALL_CMD="gofastr audit model install --code --url https://github.com/$REPO/releases/download/$TAG/gofastr-code-audit-s1-q8_0.gguf --sha256 $CODE_SHA_LC"
+          fi
+
+          NOTES_FILE="$STAGE/NOTES.md"
+          cat > "$NOTES_FILE" <<EOF
+          Optional pure-Go GGUF models for GoFastr offline auditing (SmolLM2-360M-Instruct fine-tunes, zero CGo).
+
+          ### UI Audit S1 (\`gofastr-audit-s1-q4_0.gguf\`)
+          - **Install:** \`$UI_INSTALL_CMD\`
+          - **Format:** hybrid Q4_0 / Q8_0 embeddings (~218.5 MB)
+          - **SHA-256:** \`$UI_SHA_LC\`
+
+          ### Code Audit S1 (\`gofastr-code-audit-s1-q8_0.gguf\`)
+          - **Install:** \`$CODE_INSTALL_CMD\`
+          - **Format:** Q8_0 (~368.5 MB, preserves full FP16/BF16 parity)
+          - **SHA-256:** \`$CODE_SHA_LC\`
+          EOF
+
+          if ASSETS=$(gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[] | "\(.name) \(.digest // .state)"' 2>/dev/null); then
+            # --clobber deletes the old asset before the new upload succeeds,
+            # so an asset that already matches is left alone. One that finished
+            # uploading but has no digest can't be compared, so stop there.
+            for file in "$UI_FILE" "$CODE_FILE" "$SUMS_FILE"; do
+              digest=$(sha256sum "$file" | cut -d' ' -f1)
+              if grep -qxF "$(basename "$file") sha256:$digest" <<< "$ASSETS"; then
+                echo "already published: $(basename "$file")"
+              elif grep -qxF "$(basename "$file") uploaded" <<< "$ASSETS"; then
+                echo "::error::GitHub reports no digest for $(basename "$file"); check it by hand before replacing it"
+                exit 1
+              else
+                gh release upload "$TAG" "$file" --clobber -R "$REPO"
+              fi
+            done
+            # An interrupted first run leaves a draft, whose assets nobody can download.
+            gh release edit "$TAG" --notes-file "$NOTES_FILE" --draft=false --latest=false -R "$REPO"
+          else
+            gh release create "$TAG" "$UI_FILE" "$CODE_FILE" "$SUMS_FILE" \
+              -R "$REPO" \
+              --latest=false \
+              --title "GoFastr Audit S1 Local Models ($TAG)" \
+              --notes-file "$NOTES_FILE"
+          fi

@@ -25,6 +25,13 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Changed
+
+- **`gofastr audit model install` needs no `--file` or `--url`.** It downloads
+  the UI audit model, or the code audit model with `--code`, from a pinned
+  release and checks its SHA-256. Passing both flags now exits 2. See
+  [the UI audit guide](framework/docs/content/audit-ui.md).
+
 ## [0.109.1] - 2026-12-31
 
 ### Fixed

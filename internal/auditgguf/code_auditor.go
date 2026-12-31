@@ -15,9 +15,19 @@ const (
 )
 
 // DefaultCodeModelFilenames lists code-audit GGUF filenames searched in precedence order.
+// Q8_0 is preferred because 4-bit Q4_0 degrades accuracy on the 360M LoRA code-audit model.
 var DefaultCodeModelFilenames = []string{
-	DefaultCodeQ4Filename,
 	DefaultCodeQ8Filename,
+	DefaultCodeQ4Filename,
+}
+
+// DefaultCodeReleaseModel holds the default coordinates for `gofastr audit model install --code`.
+var DefaultCodeReleaseModel = ReleaseModelSpec{
+	Name:        "smollm2-360m-gofastr-code-audit-s1-lora-v1",
+	Filename:    DefaultCodeQ8Filename,
+	URL:         "https://github.com/DonaldMurillo/gofastr/releases/download/audit-s1-v1/gofastr-code-audit-s1-q8_0.gguf",
+	SHA256:      "42e202164f50ad3dd49aad2bb2f94fa808e7408d474a71b8e7602adc6d3203b3",
+	Description: "SmolLM2-360M-Instruct LoRA fine-tuned on code-audit-prompt-v1 -> code-audit-output-v1 (Q8_0 GGUF, 368.5 MB)",
 }
 
 // CodeAuditor wraps a loaded pure-Go GGUF model and implements codeaudit.NeuralCodeAuditor.
@@ -79,7 +89,7 @@ func OpenCodeAuditorContext(ctx context.Context, path string) (*CodeAuditor, err
 		model:        m,
 		name:         name,
 		systemPrompt: codeaudit.CodeSystemPrompt,
-		maxNewTokens: 128,
+		maxNewTokens: 256,
 	}, nil
 }
 
@@ -106,13 +116,13 @@ func (a *CodeAuditor) AuditCode(ctx context.Context, prompt string) (codeaudit.N
 	}, nil
 }
 
-// DefaultCodeModelPath returns the preferred Q4_0 GGUF path for `gofastr audit code`.
+// DefaultCodeModelPath returns the preferred Q8_0 GGUF path for `gofastr audit code`.
 func DefaultCodeModelPath() (string, error) {
 	dir, err := ModelCacheDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, DefaultCodeQ4Filename), nil
+	return filepath.Join(dir, DefaultCodeQ8Filename), nil
 }
 
 // ResolveCodeModelPath finds a local code-audit GGUF model path from flag, env, or cache.

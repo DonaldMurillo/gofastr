@@ -79,12 +79,17 @@ page at all. The report lists what did not run under **Not checked**:
 
 ```sh
 gofastr audit model status
-gofastr audit model install --file ./gofastr-audit-s1-q4_0.gguf [--sha256 <hex>]
+gofastr audit model install          # UI audit model (~219 MB Q4_0, SHA-256 verified)
+gofastr audit model install --code   # Code audit model (~369 MB Q8_0, SHA-256 verified)
 gofastr audit model verify
+gofastr audit model verify --code
 ```
 
-No default model is published yet, so `install` needs `--file` or `--url` and
-exits 2 without one. The audits work without a model.
+Without flags, `install` downloads the pinned `audit-s1-v1` release artifact and
+verifies its SHA-256 digest, GGUF headers, tensors, and tokenizer before placing
+it in the user cache. Pass `--file <path>` or `--url <https://...>` (with
+optional `--sha256 <hex>`) to install a custom GGUF instead. Both audits still
+work offline without installing a model.
 
 ### Checking the UI audit benchmark
 
@@ -266,8 +271,8 @@ GoFastr packages and wiring snippets (`screens-layout`, `auth`, `multi-tenant`,
 - **Post-edit agent hook**: scaffolded `.codex/hooks.json` and `.claude/settings.json`
   run `gofastr audit code hook` alongside `gofastr primitives hook` on Go edits,
   emitting compact non-blocking recipe nudges with zero noise on clean files.
-- **Optional Pass 2 pure-Go GGUF**: install a fine-tuned `gofastr-code-audit-s1-q4_0.gguf`
-  via `gofastr audit model install --code --file <path.gguf>` (or pass `--model <path>`).
+- **Optional Pass 2 pure-Go GGUF**: install the pinned `gofastr-code-audit-s1-q8_0.gguf`
+  via `gofastr audit model install --code` (or pass `--file <path.gguf>` / `--model <path>`).
   It loads lazily via `sync.Once` (0 ms / 0 MB RAM on clean apps), verifies every
   emitted slot/recipe through the deterministic AST gate, and falls back seamlessly to
   the built-in zero-download calibrated Local S1 engine.
