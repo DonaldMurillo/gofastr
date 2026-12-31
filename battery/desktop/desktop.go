@@ -888,6 +888,7 @@ func (b *Battery) windowConfig() WindowConfig {
 		},
 		OnWindowClosed:      b.handleWindowClosed,
 		AllowNavigation:     b.allowNavigation,
+		AppOrigin:           b.onAppOrigin,
 		OnDeepLink:          b.handleDeepLink,
 		OnNotificationClick: b.handleNotificationClick,
 		Frame:               b.rememberedFrame(MainWindowID),
