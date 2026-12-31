@@ -231,6 +231,8 @@ func TestDesktopBuildRefusesMisplacedSigningFlags(t *testing.T) {
 		{"deb without a maintainer", "linux", []string{"--format=deb"}, "go together"},
 		{"maintainer without an address", "linux", []string{"--format=deb", "--maintainer=Ada"}, "must be a name and an address"},
 		{"deb of an id no package can have", "linux", []string{"--format=deb", "--maintainer=A <a@example.com>", "--id=-dev.example"}, "must start with a letter or a digit"},
+		{"mic-usage on linux", "linux", []string{"--mic-usage=Record"}, "are macOS build flags"},
+		{"camera-usage on windows", "windows", []string{"--camera-usage=Scan"}, "are macOS build flags"},
 		{"notarize on windows", "windows", []string{"--notarize", "--sign=Acme"}, "Notarization is macOS-only"},
 		{"entitlements on windows", "windows", []string{"--entitlements=e.plist"}, "Notarization is macOS-only"},
 		{"timestamp-url without sign", "windows", []string{"--timestamp-url=http://ts.example"}, "--timestamp-url needs --sign"},
@@ -515,6 +517,41 @@ func TestInfoPlistEmitsURLTypesForScheme(t *testing.T) {
 func TestInfoPlistOmitsURLTypesWithoutScheme(t *testing.T) {
 	if plist := renderTestPlist(""); strings.Contains(plist, "CFBundleURLTypes") {
 		t.Fatalf("plist without scheme mentions CFBundleURLTypes:\n%s", plist)
+	}
+}
+
+func TestDesktopBuildWritesUsageSentences(t *testing.T) {
+	mic, camera := "Record voice notes & memos", "Scan <labels>"
+	fakeRunTool(t, nil)
+	captured, code, out := buildFixtureBundle(t, "Media", "--mic-usage", mic, "--camera-usage="+camera)
+	if code != -1 || strings.Contains(captured, "--entitlements") {
+		t.Fatalf("desktop build exited %d:\n%s", code, captured)
+	}
+	keys := parsePlistKeys(t, must(os.ReadFile(filepath.Join(out, "Media.app", "Contents", "Info.plist")))(t))
+	if keys["NSMicrophoneUsageDescription"] != mic || keys["NSCameraUsageDescription"] != camera {
+		t.Fatalf("usage sentences = %q, %q", keys["NSMicrophoneUsageDescription"], keys["NSCameraUsageDescription"])
+	}
+	if plist := renderTestPlist(""); strings.Contains(plist, "UsageDescription") {
+		t.Fatalf("plist without the flags has a usage sentence:\n%s", plist)
+	}
+}
+
+func TestDesktopBuildNamesMissingMediaEntitlements(t *testing.T) {
+	const mic, camera = "com.apple.security.device.audio-input", "com.apple.security.device.camera"
+	for _, c := range []struct {
+		name        string
+		flags       desktopBuildFlags
+		mic, camera bool
+	}{
+		{"both", desktopBuildFlags{micUsage: "a", cameraUsage: "b"}, true, true},
+		{"microphone", desktopBuildFlags{micUsage: "a"}, true, false},
+		{"own entitlements", desktopBuildFlags{micUsage: "a", cameraUsage: "b", entitlements: "e.plist"}, false, false},
+		{"neither", desktopBuildFlags{}, false, false},
+	} {
+		out, _ := verbOutput(t, func() { warnMissingMediaEntitlements(c.flags) })
+		if strings.Contains(out, mic) != c.mic || strings.Contains(out, camera) != c.camera {
+			t.Errorf("%s: %q", c.name, out)
+		}
 	}
 }
 

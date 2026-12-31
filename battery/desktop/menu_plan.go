@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"slices"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
@@ -36,6 +37,8 @@ type MenuItemPlan struct {
 	Tag    int
 	// FirstResponder is a selector sent to the responder chain with no target.
 	FirstResponder string
+	// Checked draws a check mark beside the row.
+	Checked bool
 	// Submenu holds nested rows; nil for leaf rows.
 	Submenu []MenuItemPlan
 }
@@ -113,8 +116,64 @@ func editMenu(ctx context.Context) MenuPlan {
 
 // PlanMenuBar plans the app menu, m's menus and the Edit menu, and returns the action-ID table their Tags index.
 func PlanMenuBar(ctx context.Context, appTitle string, m *Menu, hasSettings bool) (plans []MenuPlan, actionIDs []string) {
-	plans, actionIDs = planMenuBar(ctx, appTitle, m, hasSettings)
-	en, _ := planMenuBar(englishContext, appTitle, m, hasSettings)
+	return planWithEnglish(ctx, func(ctx context.Context) ([]MenuPlan, []string) {
+		return planMenuBar(ctx, appTitle, m, hasSettings)
+	})
+}
+
+// PlanMacMenuBar is PlanMenuBar with the rows a macOS app has besides: Hide,
+// Hide Others and Show All in the app menu, and a Window menu with Minimize and
+// Close, left out when m declares its own. A shortcut m uses stays m's.
+func PlanMacMenuBar(ctx context.Context, appTitle string, m *Menu, hasSettings bool) (plans []MenuPlan, actionIDs []string) {
+	return planWithEnglish(ctx, func(ctx context.Context) ([]MenuPlan, []string) {
+		plans, actionIDs := planMenuBar(ctx, appTitle, m, hasSettings)
+		return addMacRows(ctx, appTitle, m, plans), actionIDs
+	})
+}
+
+func addMacRows(ctx context.Context, appTitle string, m *Menu, plans []MenuPlan) []MenuPlan {
+	hide := []MenuItemPlan{
+		{Title: menuHide.Text(ctx, map[string]any{"app": appTitle}), Key: "h", Mask: nsModifierCommand, FirstResponder: "hide:"},
+		{Title: menuHideOthers.Text(ctx), Key: "h", Mask: nsModifierCommand | nsModifierOption, FirstResponder: "hideOtherApplications:"},
+		{Title: menuShowAll.Text(ctx), FirstResponder: "unhideAllApplications:"},
+		{Sep: true},
+	}
+	window := []MenuItemPlan{
+		{Title: menuMinimize.Text(ctx), Key: "m", Mask: nsModifierCommand, FirstResponder: "performMiniaturize:"},
+		{Title: menuClose.Text(ctx), Key: "w", Mask: nsModifierCommand, FirstResponder: "performClose:"},
+	}
+	ownWindowMenu := false
+	if m != nil {
+		freeShortcuts(m.Items, hide)
+		freeShortcuts(m.Items, window)
+		ownWindowMenu = slices.ContainsFunc(m.Items, func(it MenuItem) bool {
+			return itemTitle(englishContext, it) == menuWindow.English()
+		})
+	}
+	app := &plans[0]
+	app.Items = slices.Insert(app.Items, len(app.Items)-1, hide...)
+	if ownWindowMenu {
+		return plans
+	}
+	return append(plans, MenuPlan{Title: menuWindow.Text(ctx), Items: window})
+}
+
+// freeShortcuts takes the shortcut off every row whose keys items already use.
+func freeShortcuts(items []MenuItem, rows []MenuItemPlan) {
+	for _, it := range items {
+		key, mask := keyEquivalent(it.Key)
+		for i := range rows {
+			if key != "" && rows[i].Key == key && rows[i].Mask == mask {
+				rows[i].Key, rows[i].Mask = "", 0
+			}
+		}
+		freeShortcuts(it.Children, rows)
+	}
+}
+
+func planWithEnglish(ctx context.Context, plan func(context.Context) ([]MenuPlan, []string)) (plans []MenuPlan, actionIDs []string) {
+	plans, actionIDs = plan(ctx)
+	en, _ := plan(englishContext)
 	for i := range plans {
 		plans[i].English = en[i].Title
 		withEnglish(plans[i].Items, en[i].Items)
@@ -170,7 +229,7 @@ func planRows(ctx context.Context, items []MenuItem, appTitle string, actionIDs 
 			continue
 		}
 		eq, mask := keyEquivalent(it.Key)
-		row := MenuItemPlan{Title: itemTitle(ctx, it), Key: eq, Mask: mask, Role: it.Role}
+		row := MenuItemPlan{Title: itemTitle(ctx, it), Key: eq, Mask: mask, Role: it.Role, Checked: it.Checked}
 		switch {
 		case it.Role == RoleQuit || it.Role == RoleAbout || it.Role == RoleSettings || it.Role == RoleShow:
 			row.Title = defaultRoleTitle(ctx, it, appTitle)
