@@ -901,15 +901,24 @@ func TestPrePushHookSkipsRemovedPackages(t *testing.T) {
 	runProjectCommand(t, root, true, "git", "commit", "-q", "-m", "remove oldpkg and update keeppkg")
 
 	binDir := filepath.Dir(clitest.BuildGofastrBinary(t))
-	cmd := exec.Command("sh", filepath.Join(root, ".githooks", "pre-push"))
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("pre-push hook failed after package removal: %v\n%s", err, out)
-	}
-	if !strings.Contains(string(out), "keeppkg") {
-		t.Errorf("expected pre-push hook to test surviving keeppkg, output:\n%s", out)
+	for _, tc := range []struct {
+		name    string
+		extra   []string
+		wantSub string
+	}{
+		{name: "default", wantSub: "keeppkg"},
+		{name: "cgo disabled", extra: []string{"CGO_ENABLED=0"}, wantSub: "skipping -race"},
+	} {
+		cmd := exec.Command("sh", filepath.Join(root, ".githooks", "pre-push"))
+		cmd.Dir = root
+		cmd.Env = append(append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH")), tc.extra...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: pre-push hook failed after package removal: %v\n%s", tc.name, err, out)
+		}
+		if !strings.Contains(string(out), tc.wantSub) || !strings.Contains(string(out), "keeppkg") {
+			t.Errorf("%s: expected %q and keeppkg in output:\n%s", tc.name, tc.wantSub, out)
+		}
 	}
 }
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Local pre-push guardrail installed by GoFastr (runs full vettool + contracts + race tests locally, $0 CI cost).
+# Local pre-push guardrail installed by GoFastr (runs full vettool + contracts + tests locally, $0 CI cost).
 # Enable after cloning with: git config core.hooksPath .githooks
 set -eu
 
@@ -8,6 +8,16 @@ has_go_files() {
     [ -f "$f" ] && return 0
   done
   return 1
+}
+
+run_go_test() {
+  if [ "$(go env CGO_ENABLED 2>/dev/null || echo 0)" = "1" ]; then
+    echo "  -> go test -race $*"
+    go test -race "$@"
+  else
+    echo "  -> go test $* (skipping -race: CGO_ENABLED!=1)"
+    go test "$@"
+  fi
 }
 
 base=""
@@ -27,13 +37,11 @@ if [ -n "$base" ]; then
     fi
   done
   if [ -n "$changed_pkgs" ]; then
-    echo "  -> go test -race on changed packages"
     # shellcheck disable=SC2086
-    go test -race $changed_pkgs
+    run_go_test $changed_pkgs
   fi
 else
   echo "  -> gofastr verify --strict"
   gofastr verify --strict
-  echo "  -> go test -race ./..."
-  go test -race ./...
+  run_go_test ./...
 fi
