@@ -6,51 +6,154 @@
 (function () {
   'use strict';
   const G = window.__gofastr = window.__gofastr || {};
-  const EDITABLE = '[contenteditable]:not([contenteditable="false"])';
-  const FALLBACK_FOCUS = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),' + EDITABLE;
+  const FALLBACK_FOCUS = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]';
+  const MEDIA = 'audio[controls],video[controls]';
+  const nativeTab = new WeakSet(), guards = new WeakSet(), guarded = new WeakMap();
+
+  function deepActive() {
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    return el;
+  }
+
+  // Some browsers give overflowing regions without tabbable descendants
+  // a native stop even though their tabIndex still reads -1.
+  function scrollable(el) {
+    const x = el.scrollWidth > el.clientWidth, y = el.scrollHeight > el.clientHeight;
+    if (!x && !y) return false;
+    const style = getComputedStyle(el);
+    return x && /auto|scroll/.test(style.overflowX) || y && /auto|scroll/.test(style.overflowY);
+  }
 
   function tabbables(root, active) {
-    if (!root || !root.querySelectorAll) return [];
-    const base = G._focusSel || FALLBACK_FOCUS;
-    const sel = base.includes('[contenteditable]') ? base : base + ',' + EDITABLE;
-    const isStop = G._isTabStop || (() => true);
+    const items = [], groups = new Map();
+    const sel = (G._focusSel || FALLBACK_FOCUS) + ',iframe,' + MEDIA;
+    const isStop = G._isTabStop || (el => el.tabIndex >= 0);
     const rendered = G._rendered || (() => true);
-    const items = Array.from(root.querySelectorAll(sel)).filter(el =>
-      isStop(el) || (el.isContentEditable && !el.parentElement?.isContentEditable && !(el.hasAttribute('tabindex') && parseInt(el.getAttribute('tabindex'), 10) < 0) && rendered(el))
-    );
-    const groups = new Map();
+
+    // Follow the rendered order, including light DOM distributed through slots.
+    function visit(parent) {
+      const children = parent instanceof HTMLSlotElement ? parent.assignedElements({ flatten: true }) : parent.children;
+      for (const el of children) {
+        if (el.inert || guards.has(el)) continue;
+        const start = items.length;
+        const negative = el.tabIndex < 0 && Element.prototype.hasAttribute.call(el, 'tabindex');
+        // WebKit reports -1 for media with native controls even when Tab enters them.
+        const editable = el.isContentEditable && !el.parentElement?.isContentEditable;
+        if (!negative && (Element.prototype.matches.call(el, sel) && isStop(el) ||
+          (el instanceof HTMLMediaElement && el.controls || editable) && rendered(el))) items.push(el);
+        if (el.shadowRoot && negative) continue;
+        visit(el.shadowRoot || el);
+        if (!negative && items.length === start && el instanceof HTMLElement &&
+          scrollable(el) && !Element.prototype.matches.call(el, ':disabled') && rendered(el)) items.push(el);
+      }
+    }
+    if (root?.children) visit(root.shadowRoot || root);
     for (const el of items) {
       if (el.type !== 'radio' || !el.name) continue;
-      if (!groups.has(el.form)) groups.set(el.form, new Map());
-      const group = groups.get(el.form);
+      const owner = el.form || el.getRootNode();
+      if (!groups.has(owner)) groups.set(owner, new Map());
+      const group = groups.get(owner);
       const stop = group.get(el.name);
       if (!stop || el === active || (el.checked && stop !== active)) group.set(el.name, el);
     }
-    return groups.size ? items.filter(el => el.type !== 'radio' || !el.name || groups.get(el.form).get(el.name) === el) : items;
+    return groups.size ? items.filter(el => el.type !== 'radio' || !el.name || groups.get(el.form || el.getRootNode()).get(el.name) === el) : items;
+  }
+
+  function segmented(el) {
+    return el instanceof HTMLMediaElement && el.controls || el.localName === 'input' && /^(date|time|datetime-local|month|week)$/.test(el.type);
+  }
+
+  // Frame and media keys need not bubble out. Keep a stop on either side
+  // while the browser owns focus and resume explicit stepping on exit.
+  function guardNative(root, items, index, reverse) {
+    const existing = guarded.get(items[index]);
+    if (existing && !reverse) return;
+    existing?.();
+
+    // Keep adjacent segmented controls together. Native Shift+Tab enters
+    // the previous field at its last segment, whereas focus() selects its first.
+    let first = index, last = index;
+    if (segmented(items[index])) {
+      while (first && segmented(items[first - 1])) first--;
+      while (last + 1 < items.length && segmented(items[last + 1])) last++;
+    }
+    const range = items.slice(first, last + 1);
+    function guard(el, back) {
+      const span = document.createElement('span');
+      guards.add(span);
+      span.tabIndex = Math.max(0, el.tabIndex);
+      if (el.slot) span.slot = el.slot;
+      if (back) el.before(span);
+      else el.after(span);
+      if (reverse && !back) span.focus({ preventScroll: true });
+      span.onfocus = () => { clear(); step(root, el, back); };
+      return span;
+    }
+    const before = guard(items[first], true), after = guard(items[last], false);
+    function clear() {
+      before.remove();
+      after.remove();
+      for (const el of range) {
+        guarded.delete(el);
+        el.removeEventListener('blur', blur);
+      }
+    }
+    // Blur precedes focus on a guard. Leave both in place for that handoff.
+    function blur() {
+      setTimeout(() => {
+        if (guarded.get(items[index]) === clear && !range.includes(deepActive())) clear();
+      });
+    }
+    for (const el of range) {
+      guarded.set(el, clear);
+      el.addEventListener('blur', blur);
+    }
   }
 
   function focusFirst(root, last) {
-    const items = tabbables(root);
-    const el = items[last ? items.length - 1 : 0];
-    if (el) { try { el.focus({ preventScroll: true }); } catch (_) {} }
-    return el || null;
+    try { return step(root, null, last); } catch (_) { return null; }
+  }
+
+  function step(root, active, back, e) {
+    const items = tabbables(root, active);
+    const idx = items.indexOf(active);
+    // Native segments share one activeElement. Let the browser step inside
+    // the control, intercepting only the Tab that actually leaves it.
+    if (e && idx >= 0 && segmented(active)) {
+      nativeTab.add(e);
+      guardNative(root, items, idx);
+      return;
+    }
+    const advance = i => (i + (back ? -1 : 1) + items.length) % items.length;
+    let index = idx < 0 ? -1 : advance(idx);
+    if (idx < 0 && active && root.contains(active)) {
+      index = back
+        ? items.findLastIndex(el => el.compareDocumentPosition(active) & 4)
+        : items.findIndex(el => el.compareDocumentPosition(active) & 2);
+    }
+    if (index < 0) index = back ? items.length - 1 : 0;
+    if (e && back && items.length && segmented(items[index])) {
+      nativeTab.add(e);
+      guardNative(root, items, index, true);
+      return;
+    }
+    e?.preventDefault();
+    // Engines without implicit scroll stops ignore focus() on those regions.
+    for (let left = items.length; left; left--, index = advance(index)) {
+      const next = items[index];
+      next.focus(active ? undefined : { preventScroll: true });
+      if (deepActive() === next) {
+        if (next.localName === 'iframe' || segmented(next)) guardNative(root, items, index);
+        return next;
+      }
+    }
+    return null;
   }
 
   function trapTab(e, root) {
-    if (!root || e.defaultPrevented || root.closest('[inert]')) return false;
-    const active = document.activeElement;
-    const items = tabbables(root, active);
-    e.preventDefault();
-    if (!items.length) return true;
-    const idx = items.indexOf(active);
-    if (idx < 0) {
-      const next = root.contains(active) && (e.shiftKey
-        ? items.findLast(el => el.compareDocumentPosition(active) & 4)
-        : items.find(el => el.compareDocumentPosition(active) & 2));
-      (next || items[e.shiftKey ? items.length - 1 : 0]).focus();
-    } else {
-      items[(idx + (e.shiftKey ? -1 : 1) + items.length) % items.length].focus();
-    }
+    if (!root || e.defaultPrevented || nativeTab.has(e) || root.closest('[inert]')) return false;
+    step(root, deepActive(), e.shiftKey, e);
     return true;
   }
 

@@ -54,6 +54,81 @@ func TestInterceptTabSteps(t *testing.T) {
 	}
 }
 
+func TestInterceptEmbeddedControls(t *testing.T) {
+	chromedptest.Parallel(t)
+	_, ctx := interceptOpenRecord(t)
+	tab := wrapTab(t, ctx)
+	tab.waitJS("window.__gofastr._overlay")
+	tab.eval(`
+		document.getElementById('rec-a').innerHTML =
+			'<button id="start">Start</button><div id="scroll" style="height:16px;overflow:auto"><div style="height:80px"></div></div>' +
+			'<x-card></x-card><iframe id="pay" srcdoc="<input id=number>"></iframe>';
+		const card = document.querySelector('x-card').attachShadow({mode:'open'});
+		card.innerHTML = '<input id="name"><button tabindex="-2">Skip</button><x-more></x-more>';
+		card.querySelector('x-more').attachShadow({mode:'open'}).innerHTML = '<button id="more">More</button>';
+		document.getElementById('start').focus();
+	`)
+	tab.waitJS("document.getElementById('pay').contentDocument?.getElementById('number')")
+	for _, tc := range []struct {
+		mod   chromedp.Modifier
+		order string
+	}{
+		{chromedp.ModifierNone, "scroll name more pay number start"},
+		{chromedp.ModifierShift, "pay number more name scroll start"},
+	} {
+		for _, want := range strings.Fields(tc.order) {
+			tab.do(chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(tc.mod)))
+			got := tab.evalStr(`(() => {
+				let el = document.activeElement;
+				while (el.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+				return el.contentDocument?.activeElement.id || el.id;
+			})()`)
+			if got != want {
+				t.Fatalf("Tab (modifier %v) focused %q, want %q", tc.mod, got, want)
+			}
+		}
+	}
+}
+
+func TestInterceptNativeTabStops(t *testing.T) {
+	chromedptest.Parallel(t)
+	_, ctx := interceptOpenRecord(t)
+	tab := wrapTab(t, ctx)
+	tab.waitJS("window.__gofastr._overlay")
+	// Chromium exposes several segments per date. Count visits instead of
+	// assuming a particular locale, picker button or time precision.
+	tab.eval(`
+		document.getElementById('rec-a').innerHTML =
+			'<button id="start">Start</button><input id="day" type="date"><input id="when" type="datetime-local">' +
+			'<audio id="sound" controls></audio><video id="movie" controls></video>';
+		document.getElementById('start').focus();
+	`)
+	for _, tc := range []struct {
+		mod   chromedp.Modifier
+		order string
+	}{
+		{chromedp.ModifierNone, "day when sound movie start"},
+		{chromedp.ModifierShift, "movie sound when day start"},
+	} {
+		var order []string
+		visits := make(map[string]int)
+		for range 32 {
+			tab.do(chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(tc.mod)))
+			got := tab.evalStr("document.activeElement.id")
+			if len(order) == 0 || order[len(order)-1] != got {
+				order = append(order, got)
+			}
+			visits[got]++
+			if got == "start" {
+				break
+			}
+		}
+		if strings.Join(order, " ") != tc.order || visits["day"] < 3 || visits["when"] < 3 {
+			t.Fatalf("Tab (modifier %v) visited %v (%v), want %s with date segments", tc.mod, order, visits, tc.order)
+		}
+	}
+}
+
 func TestInterceptBackground(t *testing.T) {
 	chromedptest.Parallel(t)
 	tab := openTab(t, startInterceptStackServer(t).srv.URL+"/list")
