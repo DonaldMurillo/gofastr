@@ -90,6 +90,11 @@ var Analyzers = []string{
 	"guardbypass",
 	"nilmapwrite",
 	"readscopebuilder",
+	"txmultiwrite",
+	"atomicwrite",
+	"wireomitempty",
+	"wallclockdate",
+	"globalstate",
 }
 
 // Lints is every source lint outside the vettool that honours the same

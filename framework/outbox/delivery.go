@@ -254,6 +254,7 @@ func (o *Outbox) purgeExpired(ctx context.Context) error {
 		cutoff); err != nil {
 		return err
 	}
+	//gofastr:allow(txmultiwrite) child-first retention purge is idempotent and retried on the next relay sweep
 	_, err := o.db.ExecContext(ctx,
 		fmt.Sprintf(`DELETE FROM %s WHERE status='dispatched' AND created_at <= $1
 		  AND NOT EXISTS (
