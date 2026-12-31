@@ -105,7 +105,6 @@
 52 battery/desktop/linux/tray_protocol_linux.go (*trayBroker).method
 43 battery/desktop/linux/tray_recovery_model_linux_test.go TestTrayModelHasOneRecoveryShow
 18 battery/desktop/macos/modal_wait_test.go TestModalsWaitForThePerson
-18 battery/desktop/macos/shell_darwin_menu.go (*darwinShell).buildMenu
 18 battery/desktop/macos/shell_darwin_native.go (*darwinShell).ActivateMenu
 18 battery/desktop/menu.go (*Battery).dispatchMenuMode
 23 battery/desktop/menu.go validMenuKey
@@ -258,7 +257,6 @@
 16 cmd/gofastr/internal/appgen/pack.go packFindEntityCall
 25 cmd/gofastr/internal/appgen/project_app.go projectShell
 30 cmd/gofastr/internal/appgen/unmount.go BuildUnmountCopy
-17 cmd/gofastr/internal/appgen/view_stubs_impl.go fillViewStubs
 18 cmd/gofastr/internal/appspec/casing.go ToSnakeCase
 17 cmd/gofastr/internal/appspec/lint_pii.go LintUnscopedPII
 18 cmd/gofastr/internal/appspec/screenroute.go screenRouteOnFrameworkRoute
@@ -859,7 +857,6 @@
 25 framework/uihost/uinoderender/renderer_kinds_parity_test.go TestRendererCoversEveryComponentKind
 17 framework/uihost/uinoderender/renderer_security_test.go TestModuleStringsEscapeAtEveryProp
 64 internal/actionscan/actionscan.go scanCode
-24 internal/analyzers/allow/allow.go collect
 20 internal/analyzers/allow/scope_parity_test.go TestAllowScopeParity
 80 internal/analyzers/asciifold/asciifold.go asciiPinned
 25 internal/analyzers/asciifold/asciifold.go asciiPolarity
@@ -1161,7 +1158,6 @@
 33 internal/testapps/ecommerce/app/order_prices_security_test.go TestOrderPricesComeFromProducts
 34 internal/testapps/ecommerce/app/orderitem_relwrite_security_test.go TestOrderItemRelOwnTargetOnly
 51 internal/testapps/ecommerce/app/orders_total_security_test.go TestOrdersTotalServerDerived
-17 internal/testapps/ecommerce/app/view_stubs.go fillViewStubs
 18 internal/testapps/ecommerce/appspec_gate_test.go TestCommittedAppMatchesGeneratorOutput
 19 internal/testapps/ecommerce/flagship_test.go TestOrdersOwnerScoped
 20 internal/testapps/ecommerce/flagship_test.go assertOpenAPIEntityRouteParity

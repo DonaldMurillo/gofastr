@@ -60,14 +60,13 @@ for the life of the service and call `Shutdown` with a fresh deadline
 before closing the database. The example declares the existing table
 unmanaged and configures no seeds.
 
-**Database changes.** The first two steps leave only the original `notes`
-table. The third step uses `WithDB`. Even with `WithoutAutoMigrate`,
-`NewApp` runs `CREATE TABLE IF NOT EXISTS` for `gofastr_modules` to
-persist module settings. The table remains after shutdown. Include it in
-your migration and rollback plan. Dropping a shared module table can lose
-disabled-module settings. If your service cannot issue DDL, use the first
-two steps. See [application hosts](../framework/docs/content/application-hosts.md)
-for the lifecycle and routing rules.
+**Database changes.** All three steps leave only the original `notes` table.
+The embedded app starts with the database connection set to read-only.
+`WithoutAutoMigrate` skips entity DDL and `WithoutModules` skips the
+`gofastr_modules` settings table. The test restores writes for the host.
+Use the default module manager if the app registers modules. See
+[application hosts](../framework/docs/content/application-hosts.md) for
+the lifecycle and routing rules.
 
 An operation can call the owner extractor several times. For a given
 context, always return the same verified identity. For sessions that can

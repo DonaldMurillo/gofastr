@@ -35,6 +35,7 @@ type ResizableConfig struct {
 	Handle       render.HTML
 	Presets      []ResizablePreset
 	ShowSize     bool
+	PersistKey   string
 
 	Class      string
 	ExtraAttrs html.Attrs
@@ -108,6 +109,7 @@ func Resizable(cfg ResizableConfig, children ...render.HTML) render.HTML {
 		HandleContent: handleContent,
 		Presets:       cfg.Presets,
 		ShowSize:      cfg.ShowSize,
+		PersistKey:    cfg.PersistKey,
 		ExtraAttrs:    headless.Safe(cfg.ExtraAttrs, "class", "id"),
 		Parts:         headless.Parts{Attrs: partAttrs},
 		Strings:       stringsForReadOnly(ctx),

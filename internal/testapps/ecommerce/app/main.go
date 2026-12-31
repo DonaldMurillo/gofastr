@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=5138c006a1328a71
+//gofastr:generated generator=app kind=scaffold version=dev sum=6dbe702aaeba44ea
 
 package main
 
@@ -60,7 +60,7 @@ func buildApp() (*framework.App, string, error) {
 		return nil, "", err
 	}
 	options := []framework.AppOption{
-		framework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix}),
+		framework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix, BaseURL: os.Getenv("APP_BASE_URL")}),
 		// The app's translations (i18n.go): locales/<tag>.json, picked
 		// by the browser's Accept-Language.
 		translator,

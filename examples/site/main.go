@@ -125,6 +125,8 @@ func setupServer() *framework.App {
 		uihost.WithAgentReady(uihost.AgentReadyConfig{
 			Title:              "GoFastr",
 			Summary:            "Full-stack web apps in Go for one developer working with coding agents. Write the UI and server in plain Go, start small with progressive hydration and shared layouts, and ship one binary with SQLite or Postgres, auth, and MCP.",
+			WhenToUse:          llmsWhenToUse(),
+			CLI:                llmsCLI(),
 			Sections:           llmsSections(),
 			FullTextFunc:       llmsFullText,
 			AllowAIBots:        &allowAIBots,
@@ -154,10 +156,11 @@ func setupServer() *framework.App {
 		securityHeaders.MediaSources = []string{siteradio.MediaSource}
 	}
 	fwApp := framework.NewUIHostApp(host,
-		framework.WithConfig(framework.AppConfig{Name: "site", SecurityHeaders: securityHeaders}),
+		framework.WithConfig(framework.AppConfig{Name: "site", BaseURL: publicURL(), SecurityHeaders: securityHeaders}),
 		framework.WithMCPIntrospection(),
 		framework.WithMCPTools(mcptools.Register),
 		framework.WithMCP(),
+		framework.WithAgentSkills(agentSkills()),
 	)
 	fwApp.RegisterPlugin(gflog.New(gflog.Config{}))
 	fwApp.RegisterReadiness("docs-embed", func(context.Context) error {
@@ -189,6 +192,7 @@ func setupServer() *framework.App {
 	}
 
 	registerDocMarkdownRoutes(r)
+	mountAgentSkill(r)
 	registerGuideSuggestions(fwApp)
 	registerGuidePalette(fwApp)
 	registerGuideFilters(fwApp)

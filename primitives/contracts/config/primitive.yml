@@ -2,6 +2,7 @@ primitive: contracts.config
 summary: What relaxes a contract rule - the config file, the inline suppression markers, the per-file baseline and the changed-files scope.
 code:
   - framework/contracts/config.go
+  - framework/contracts/allow.go
   - framework/contracts/suppress.go
   - framework/contracts/baseline.go
   - framework/contracts/changed.go
@@ -49,6 +50,12 @@ invariants:
     rule: "`enabled: false` wins over severity within the same rule or capability map."
     enforced_by:
       - test: framework/contracts.TestDisabledSettingWinsOverSeverityInTheSameMap
+  - id: quality-config-validation-and-relaxations
+    rule: contracts.complexity and contracts.duplication (alias dupl) default to max 15, tokens 80, and include_tests true, refuse negative or non-integer thresholds, empty or non-string commands, and unknown keys, disable their rule when set to 0 or off, gate discovered commands behind explicit opt-in, and report any non-default threshold, include_tests false, or command in Relaxations.
+    enforced_by:
+      - test: framework/contracts.TestQualityConfigTuningAndDisabling
+      - test: framework/contracts.TestReplaceAnalyzerAndCommandConfig
+      - test: cmd/gofastr/internal/verifycmd.TestVerifyQualityFlagsTuneAndSkip
   - id: one-allow-marker-parser
     rule: Contracts, vettool and the source lints parse allow markers through names.ParseMarker, which strips a block comment's closing delimiter and reads a name list through names.SplitRuleList.
     enforced_by:
@@ -134,6 +141,16 @@ invariants:
     enforced_by:
       - test: framework/contracts.TestStaleSuppressionIsWaivableLikeAnyFinding
       - test: framework/contracts.TestSweepEngineLineWaiverOfAStaleDirectiveIsNotItselfStale
+  - id: scoped-and-range-directives
+    rule: A line `allow` inside a Go function doc comment covers the `func` declaration line without widening into the function body; `allow-block` covers the targeted declaration or block; `allow-begin`/`allow-end` covers an arbitrary range (autofixing both lines when stale); unclosed/unmatched range markers and vet analyzers in non-line directives are reported as GOFASTR0004.
+    enforced_by:
+      - test: internal/analyzers/names.TestParseMarker
+      - test: framework/contracts.TestScopedAndRangeSuppressions
+  - id: config-allowlist-is-explicit-and-atomic
+    rule: contracts.allow entries require a valid rule (never all or *), a non-empty reason, and at least one target selector (file, files, function, functions, or match), match line-number-independently (requiring all duplicate peers to match `files`), appear in Relaxations, never waive unwaivable findings, and are appended atomically and idempotently by `gofastr verify --suppress`.
+    enforced_by:
+      - test: framework/contracts.TestConfigAllowEntriesAndWriter
+      - test: cmd/gofastr/internal/verifycmd.TestVerifySuppressCLI
   - id: baseline-counts-per-rule-and-file
     rule: A baseline absorbs up to its recorded count of waivable findings per (rule, file), wherever they move in the file, and the next one fails.
     enforced_by:

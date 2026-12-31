@@ -183,7 +183,7 @@ func writeAppSpecMainOptions(sb *strings.Builder, bp appspec.AppSpec) {
 	sb.WriteString("\ttranslator, err := translatorOption()\n")
 	sb.WriteString("\tif err != nil {\n\t\treturn nil, \"\", err\n\t}\n")
 	sb.WriteString("\toptions := []framework.AppOption{\n")
-	sb.WriteString("\t\tframework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix")
+	sb.WriteString("\t\tframework.WithConfig(framework.AppConfig{Name: appName, APIPrefix: apiPrefix, BaseURL: os.Getenv(\"APP_BASE_URL\")")
 	if bp.App.EntityLLMMD != nil {
 		fmt.Fprintf(sb, ", NoLLMMD: %t", !*bp.App.EntityLLMMD)
 	}

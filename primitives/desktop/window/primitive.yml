@@ -24,6 +24,11 @@ invariants:
     enforced_by:
       - test: battery/desktop.TestWindowsStayOnTheAppOrigin
       - test: battery/desktop.TestStoppedBatteryRefusesEmptyHost
+  - id: app-origin-ignores-the-opt-in
+    rule: WindowConfig.AppOrigin answers true only for http on the app's own host, also under Config.DangerouslyAllowForeignNavigation, so a page allowed to be shown is not thereby trusted with a device.
+    enforced_by:
+      - test: battery/desktop.TestWindowsStayOnTheAppOrigin
+      - test: battery/desktop.TestForeignNavigationOptIn
   - id: refused-navigation-logs-host-only
     rule: NavigationHost returns only the URL's host, control bytes scrubbed, never its path or query.
     enforced_by:
