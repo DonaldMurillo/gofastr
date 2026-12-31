@@ -172,20 +172,27 @@ func (p *Pass) discoverOneDir(root *os.Root, relDir string) {
 		return
 	}
 	for _, entry := range entries {
-		if entry.IsDir() || !isAnalysablePath(entry.Name()) {
-			continue
-		}
-		relPath := entry.Name()
-		if dirName != "." {
-			relPath = filepath.Join(dirName, entry.Name())
-		}
-		body, err := root.ReadFile(relPath)
-		if err != nil {
-			p.readFailures[filepath.ToSlash(relPath)] = err.Error()
-			continue
-		}
-		p.appendSourceFile(filepath.ToSlash(relPath), filepath.Join(p.Root, relPath), body)
+		p.discoverOneEntry(root, dirName, entry)
 	}
+}
+
+func (p *Pass) discoverOneEntry(root *os.Root, dirName string, entry fs.DirEntry) {
+	if entry.IsDir() || !isAnalysablePath(entry.Name()) {
+		return
+	}
+	relPath := entry.Name()
+	if dirName != "." {
+		relPath = filepath.Join(dirName, entry.Name())
+	}
+	if info, statErr := root.Stat(relPath); statErr == nil && info.IsDir() {
+		return
+	}
+	body, err := root.ReadFile(relPath)
+	if err != nil {
+		p.readFailures[filepath.ToSlash(relPath)] = err.Error()
+		return
+	}
+	p.appendSourceFile(filepath.ToSlash(relPath), filepath.Join(p.Root, relPath), body)
 }
 
 func resolvePassRoot(root string) (string, error) {

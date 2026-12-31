@@ -646,6 +646,35 @@ func TestNewPassForFiles(t *testing.T) {
 	if _, err := NewPassForFiles(filepath.Join(dir, "missing"), nil, []string{"a.go"}); err == nil {
 		t.Error("NewPassForFiles(missing root) succeeded, want error")
 	}
+
+	assertNewPassForFilesSymlinks(t)
+}
+
+func assertNewPassForFilesSymlinks(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	symDir := t.TempDir()
+	writeTemp(t, symDir, "go.mod", "module example.com/sym\n\ngo 1.26\n")
+	writeTemp(t, symDir, "app.go", "package main\n")
+	writeTemp(t, symDir, "lib/real.go", "package lib\n")
+	if err := os.Symlink("lib", filepath.Join(symDir, "lib.go")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("app.go", filepath.Join(symDir, "alias.go")); err != nil {
+		t.Fatal(err)
+	}
+	symPass, err := NewPassForFiles(symDir, nil, []string{"app.go"})
+	if err != nil {
+		t.Fatalf("NewPassForFiles(symlink) error: %v", err)
+	}
+	if len(symPass.Unparsed()) != 0 {
+		t.Errorf("symlinked dir caused Unparsed: %v", symPass.Unparsed())
+	}
+	if got := strings.Join(relPaths(symPass.Files()), ","); got != "alias.go,app.go" {
+		t.Errorf("symlink Files() = %q, want alias.go,app.go", got)
+	}
 }
 
 func assertScopedUnparsed(t *testing.T, root string, relFiles []string, wantKey string) *Pass {

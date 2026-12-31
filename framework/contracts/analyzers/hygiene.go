@@ -1,8 +1,10 @@
 package analyzers
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -33,12 +35,15 @@ func runHygiene(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	var out []contracts.Diagnostic
 	out = append(out, checkPassSourceHygiene(p)...)
 	out = append(out, checkTestFileSprawl(p)...)
-	if !p.Scoped() {
-		out = append(out, checkRepoTreeHygiene(p)...)
-		out = append(out, checkEmptyMakefileTest(p)...)
-		out = append(out, checkDeployProxyTrust(p)...)
+	if p.Scoped() {
+		return out, nil
 	}
-	return out, nil
+	treeDiags, treeErr := checkRepoTreeHygiene(p)
+	out = append(out, treeDiags...)
+	makeDiags, makeErr := checkEmptyMakefileTest(p)
+	out = append(out, makeDiags...)
+	out = append(out, checkDeployProxyTrust(p)...)
+	return out, errors.Join(treeErr, makeErr)
 }
 
 func checkPassSourceHygiene(p *contracts.Pass) []contracts.Diagnostic {
@@ -116,28 +121,30 @@ func checkTestFileSprawl(p *contracts.Pass) []contracts.Diagnostic {
 	return out
 }
 
-func checkRepoTreeHygiene(p *contracts.Pass) []contracts.Diagnostic {
-	out := walkHygieneDir(p.Root, p.Root)
-	out = append(out, scanCheckedInDotDirs(p.Root)...)
-	return out
+func checkRepoTreeHygiene(p *contracts.Pass) ([]contracts.Diagnostic, error) {
+	out, errs := walkHygieneDir(p.Root, p.Root)
+	dotOut, dotErrs := scanCheckedInDotDirs(p.Root)
+	return append(out, dotOut...), errors.Join(append(errs, dotErrs...)...)
 }
 
 // scanCheckedInDotDirs inspects checked-in CI configuration under .github while
 // reusing sourcewalk.Walk so nested dependencies (e.g. node_modules) and dot
 // directories remain excluded.
-func scanCheckedInDotDirs(root string) []contracts.Diagnostic {
+func scanCheckedInDotDirs(root string) ([]contracts.Diagnostic, []error) {
 	ghDir := filepath.Join(root, ".github")
 	if info, err := os.Stat(ghDir); err != nil || !info.IsDir() {
-		return nil
+		return nil, nil
 	}
 	return walkHygieneDir(root, ghDir)
 }
 
-func walkHygieneDir(repoRoot, walkRoot string) []contracts.Diagnostic {
+func walkHygieneDir(repoRoot, walkRoot string) ([]contracts.Diagnostic, []error) {
 	var out []contracts.Diagnostic
+	var errs []error
 	_ = sourcewalk.Walk(walkRoot, func(full string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			errs = appendHygieneWalkErr(errs, repoRoot, full, err)
+			return skipHygieneDir(d)
 		}
 		if d.IsDir() {
 			if full != walkRoot && isHygieneSkipDir(d.Name()) {
@@ -145,18 +152,40 @@ func walkHygieneDir(repoRoot, walkRoot string) []contracts.Diagnostic {
 			}
 			return nil
 		}
-		out = append(out, scanRepoTreeFile(repoRoot, full, d.Name())...)
+		diags, fileErr := scanRepoTreeFile(repoRoot, full, d.Name())
+		out = append(out, diags...)
+		if fileErr != nil {
+			errs = append(errs, fileErr)
+		}
 		return nil
 	})
-	return out
+	return out, errs
 }
 
-func scanRepoTreeFile(root, full, name string) []contracts.Diagnostic {
+func appendHygieneWalkErr(errs []error, repoRoot, full string, err error) []error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return errs
+	}
+	return append(errs, fmt.Errorf("walk %s: %w", hygieneRelPath(repoRoot, full), err))
+}
+
+func skipHygieneDir(d fs.DirEntry) error {
+	if d != nil && d.IsDir() {
+		return fs.SkipDir
+	}
+	return nil
+}
+
+func hygieneRelPath(root, full string) string {
 	rel, err := filepath.Rel(root, full)
 	if err != nil {
-		return nil
+		return filepath.ToSlash(full)
 	}
-	rel = filepath.ToSlash(rel)
+	return filepath.ToSlash(rel)
+}
+
+func scanRepoTreeFile(root, full, name string) ([]contracts.Diagnostic, error) {
+	rel := hygieneRelPath(root, full)
 	var out []contracts.Diagnostic
 	if repohygiene.IsProcessArtifactMarkdown(name) {
 		out = append(out, contracts.Diagnostic{
@@ -168,17 +197,17 @@ func scanRepoTreeFile(root, full, name string) []contracts.Diagnostic {
 		})
 	}
 	if !isExtraHygieneTextFile(rel) {
-		return out
+		return out, nil
 	}
 	body, err := os.ReadFile(full)
 	if err != nil {
-		return out
+		return out, fmt.Errorf("read %s: %w", rel, err)
 	}
 	out = append(out, conflictDiagnostics(rel, body, "merge conflict marker left in "+rel)...)
 	if !isHygieneFixturePath(rel) {
 		out = append(out, leakDiagnostics(rel, body, true, rel)...)
 	}
-	return out
+	return out, nil
 }
 
 func isHygieneSkipDir(name string) bool {
@@ -204,14 +233,17 @@ func isExtraHygieneTextFile(rel string) bool {
 	}
 }
 
-func checkEmptyMakefileTest(p *contracts.Pass) []contracts.Diagnostic {
+func checkEmptyMakefileTest(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 	body, err := os.ReadFile(filepath.Join(p.Root, "Makefile"))
 	if err != nil {
-		return nil
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read Makefile: %w", err)
 	}
 	line := repohygiene.EmptyMakefileTestLine(body)
 	if line == 0 {
-		return nil
+		return nil, nil
 	}
 	return []contracts.Diagnostic{{
 		RuleID:  contracts.RuleEmptyTestRecipe,
@@ -219,7 +251,7 @@ func checkEmptyMakefileTest(p *contracts.Pass) []contracts.Diagnostic {
 		Line:    line,
 		Column:  1,
 		Message: "Makefile `test:` target runs no executable test command (empty or echo-only recipe)",
-	}}
+	}}, nil
 }
 
 func checkDeployProxyTrust(p *contracts.Pass) []contracts.Diagnostic {
@@ -343,7 +375,7 @@ func collectProxyConfigVars(file *ast.File, aliases proxyImportAliases) map[stri
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.ValueSpec:
-			recordTypedProxyVars(x.Type, x.Names, aliases, vars)
+			recordValueSpecProxyVars(x, aliases, vars)
 		case *ast.Field:
 			recordTypedProxyVars(x.Type, x.Names, aliases, vars)
 		case *ast.AssignStmt:
@@ -352,6 +384,20 @@ func collectProxyConfigVars(file *ast.File, aliases proxyImportAliases) map[stri
 		return true
 	})
 	return vars
+}
+
+func recordValueSpecProxyVars(spec *ast.ValueSpec, aliases proxyImportAliases, vars map[string]bool) {
+	if isProxyConfigTypeExpr(spec.Type, aliases) {
+		for _, id := range spec.Names {
+			vars[id.Name] = true
+		}
+		return
+	}
+	for i, val := range spec.Values {
+		if i < len(spec.Names) && isProxyConfigValueExpr(val, aliases) {
+			vars[spec.Names[i].Name] = true
+		}
+	}
 }
 
 func recordTypedProxyVars(typ ast.Expr, names []*ast.Ident, aliases proxyImportAliases, vars map[string]bool) {
@@ -379,11 +425,16 @@ func recordProxyConfigAssigns(assign *ast.AssignStmt, aliases proxyImportAliases
 }
 
 func isProxyConfigValueExpr(expr ast.Expr, aliases proxyImportAliases) bool {
-	if u, ok := expr.(*ast.UnaryExpr); ok && u.Op.String() == "&" {
+	if u, ok := expr.(*ast.UnaryExpr); ok && u.Op == token.AND {
 		expr = u.X
 	}
 	if lit, ok := expr.(*ast.CompositeLit); ok {
 		return isProxyConfigTypeExpr(lit.Type, aliases)
+	}
+	if call, ok := expr.(*ast.CallExpr); ok && len(call.Args) == 1 {
+		if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "new" {
+			return isProxyConfigTypeExpr(call.Args[0], aliases)
+		}
 	}
 	return false
 }
