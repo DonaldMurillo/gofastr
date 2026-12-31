@@ -19,25 +19,16 @@ func FormatReport(g *CodeGraph) string {
 		g.Usage.UI.Kit, g.Usage.UI.Elements,
 		g.Usage.Auth.Configured, g.Usage.Auth.Mounted)
 
+	writeErrors(&b, g.Errors)
 	if len(g.VerifyFindings) == 0 && len(g.AuditFindings) == 0 && len(g.Escalations) == 0 {
-		b.WriteString("\nClean: zero verify errors and zero recipe/hygiene nudges.\n")
+		if len(g.Errors) == 0 {
+			b.WriteString("\nClean: zero verify errors and zero recipe/hygiene nudges.\n")
+		}
 		return b.String()
 	}
 
-	if len(g.VerifyFindings) > 0 {
-		b.WriteString("\nBlocking Contract Errors (`gofastr verify` lane):\n")
-		for _, f := range g.VerifyFindings {
-			writeFinding(&b, f)
-		}
-	}
-
-	if len(g.AuditFindings) > 0 {
-		b.WriteString("\nOptional Best Practices & Recipe Nudges (`gofastr audit code` advisory lane):\n")
-		for _, f := range g.AuditFindings {
-			writeFinding(&b, f)
-		}
-	}
-
+	writeFindings(&b, "\nBlocking Contract Errors (`gofastr verify` lane):\n", g.VerifyFindings)
+	writeFindings(&b, "\nOptional Best Practices & Recipe Nudges (`gofastr audit code` advisory lane):\n", g.AuditFindings)
 	if len(g.Escalations) > 0 {
 		b.WriteString("\nNeeds Architectural Review (ESCALATE — re-run with --llm-url/--llm-model or annotate explicitly):\n")
 		for _, e := range g.Escalations {
@@ -79,5 +70,25 @@ func writeFinding(b *strings.Builder, f CodeFinding) {
 	fmt.Fprintf(b, "  HOW:      %s\n", f.FixHint)
 	if f.LaneHint != "" {
 		fmt.Fprintf(b, "  LANE:     %s\n", f.LaneHint)
+	}
+}
+
+func writeErrors(b *strings.Builder, errs []string) {
+	if len(errs) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n%d analyzer(s) did not run, so this audit is incomplete:\n", len(errs))
+	for _, msg := range errs {
+		fmt.Fprintf(b, "  - %s\n", msg)
+	}
+}
+
+func writeFindings(b *strings.Builder, heading string, list []CodeFinding) {
+	if len(list) == 0 {
+		return
+	}
+	b.WriteString(heading)
+	for _, f := range list {
+		writeFinding(b, f)
 	}
 }

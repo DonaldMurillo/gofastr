@@ -439,14 +439,37 @@ func TestVerifyExternalQualityCommandOptIn(t *testing.T) {
 	clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/app\n\ngo 1.27\n")
 	clitest.WriteTestFile(t, filepath.Join(dir, "a.go"), "package app\nfunc F() {}\n")
 	settingsPath := filepath.Join(dir, "gofastr.settings.yml")
-	clitest.WriteTestFile(t, settingsPath, `version: 1
+	const externalSettings = `version: 1
 contracts:
   complexity:
     command: ["/bin/sh", "-c", "printf 'a.go:2:1: plugged complexity finding\\n'; exit 1"]
-`)
-	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--root", dir}); code != 1 || !strings.Contains(out, "discovered config declares an external analyzer command") {
+`
+	clitest.WriteTestFile(t, settingsPath, externalSettings)
+	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--root", dir}); code != 1 || !strings.Contains(out, "discovered config declares an external analyzer command") ||
+		!strings.Contains(out, "Pass --allow-commands, --config "+cli.ShellWord(settingsPath)+", or set "+contracts.AllowCommandsEnv+"=1") {
 		t.Fatalf("discovered without opt-in: code=%d\n%s", code, out)
 	}
+	// defer takes neither flag, so its refusal names the variable alone.
+	clitest.WriteTestFile(t, settingsPath, `version: 1
+contracts:
+  complexity:
+    command: ["/bin/sh", "-c", "exit 0"]
+  defer:
+    - rule: GOFASTR1101
+      route: GET /orders
+      reason: Pending orders test
+`)
+	for _, mode := range []string{"--list", "--clean"} {
+		err := runDefer([]string{mode, "--root", dir})
+		if err == nil || !strings.Contains(err.Error(), "Set "+contracts.AllowCommandsEnv+"=1") || strings.Contains(err.Error(), "--allow-commands") || strings.Contains(err.Error(), "--config") {
+			t.Errorf("defer %s refusal = %v, want the variable and no verify flag", mode, err)
+		}
+	}
+	if out, code := captureVerify(t, []string{"--deferred", "--json", "--root", dir}); code != 2 || strings.Contains(out, "--allow-commands") ||
+		!strings.Contains(out, "Pass --config "+cli.ShellWord(settingsPath)+", or set "+contracts.AllowCommandsEnv+"=1") {
+		t.Errorf("--deferred refusal: code=%d, want --config and the variable\n%s", code, out)
+	}
+	clitest.WriteTestFile(t, settingsPath, externalSettings)
 	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--allow-commands", "--root", dir}); code != 1 || !strings.Contains(out, "plugged complexity finding") {
 		t.Fatalf("--allow-commands run: code=%d\n%s", code, out)
 	}

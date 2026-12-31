@@ -62,7 +62,7 @@ func runDefer(args []string) error {
 		return fmt.Errorf("invalid combination of arguments. See gofastr defer --help")
 	}
 	if *list {
-		return listDeferred(*root, "", *machine)
+		return listDeferred(*root, "", *machine, false)
 	}
 	if *clean {
 		return editDeferrals(*root, nil)
@@ -91,10 +91,15 @@ func scanDeferred(root string, cfg *contracts.Config) (*contracts.Report, error)
 	return r, nil
 }
 
-func listDeferred(root, path string, machine bool) error {
+// listDeferred prints the deferred requirements. takesConfig reports whether
+// the running command has a --config flag to name in a refusal.
+func listDeferred(root, path string, machine, takesConfig bool) error {
 	cfg, err := contracts.LoadConfig(root, path)
 	if err != nil {
 		return err
+	}
+	if takesConfig {
+		cfg.CommandFlags = []string{"--config " + cli.ShellWord(cfg.Path)}
 	}
 	if path == "" && cfg.Path != "" {
 		root = filepath.Dir(cfg.Path)

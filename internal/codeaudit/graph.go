@@ -72,6 +72,7 @@ type CodeGraph struct {
 	Escalations    []CodeEscalation `json:"escalations,omitempty"`    // borderline items needing visual/LLM review
 	PromotedRules  []string         `json:"promoted_rules,omitempty"` // audit -> verify
 	DemotedRules   []string         `json:"demoted_rules,omitempty"`  // verify -> audit
+	Errors         []string         `json:"errors,omitempty"`         // contract analyzers that did not run, with the reason
 	HygieneScore   float64          `json:"hygiene_score"`            // 0..100
 	RecipeScore    float64          `json:"recipe_score"`             // 0..100
 	Traces         []CodeTrace      `json:"traces,omitempty"`

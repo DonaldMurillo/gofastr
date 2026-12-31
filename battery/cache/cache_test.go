@@ -937,8 +937,6 @@ func serveTwice(t *testing.T, h http.Handler, req func() *http.Request) string {
 	return last
 }
 
-// stubRedisClient stands in for one Redis server shared by several RedisCache instances.
-
 type closingCache struct {
 	Cache
 	err    error

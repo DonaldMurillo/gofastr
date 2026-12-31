@@ -390,6 +390,24 @@ func TestBuildContractsGatePassesWarnings(t *testing.T) {
 	}
 }
 
+func TestBuildNamesTheAnalyzerCommandVariable(t *testing.T) {
+	t.Setenv(contracts.AllowCommandsEnv, "")
+	dir := clitest.WriteModule(t, map[string]string{
+		"main.go":              "package main\n\nfunc main() {}\n",
+		"gofastr.settings.yml": "contracts:\n  complexity:\n    command: [\"gocognit\"]\n",
+	})
+	var pass bool
+	stdout := clitest.CovT_capStdout(t, func() { pass = buildContractsGate(dir) })
+	if pass || !strings.Contains(stdout, "Set "+contracts.AllowCommandsEnv+"=1") {
+		t.Errorf("pass = %t, want a refusal that names the variable\n%s", pass, stdout)
+	}
+	for _, flag := range []string{"--allow-commands", "--config"} {
+		if strings.Contains(stdout, flag) {
+			t.Errorf("the refusal names %s, which gofastr build does not take\n%s", flag, stdout)
+		}
+	}
+}
+
 // TestEachGateStopsTheBuild gives each gate a file only that one refuses.
 func TestEachGateStopsTheBuild(t *testing.T) {
 	for _, c := range []struct{ name, file, body, says string }{
@@ -1006,6 +1024,11 @@ func wire() { app.NewScreen("/pricing",nil) }`,
 
 func checkAuditPackage(t *testing.T, dir string, audit *contracts.SEOAudit, save func()) {
 	t.Helper()
+	// The build passes a resolved target; a macOS temp directory is a symlink.
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if buildContractChecks(dir, filepath.Join(dir, "cmd", "server"), false) {
 		t.Fatal("an audit without package identity cannot cover a nested app")
 	}

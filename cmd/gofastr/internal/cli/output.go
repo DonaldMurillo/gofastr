@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
@@ -18,8 +19,11 @@ var StdoutIsTTY = func() bool {
 	return (fi.Mode() & os.ModeCharDevice) != 0
 }()
 
-// ShellWord prepares one argument for a printed POSIX shell command.
-func ShellWord(s string) string {
+// ShellWord prepares one argument for a printed shell command. Windows gets
+// double quotes: cmd.exe passes single quotes on as part of the argument.
+func ShellWord(s string) string { return shellWord(s, runtime.GOOS == "windows") }
+
+func shellWord(s string, windows bool) string {
 	plain := s != ""
 	for i := 0; i < len(s) && plain; i++ {
 		c := s[i]
@@ -27,6 +31,9 @@ func ShellWord(s string) string {
 	}
 	if plain {
 		return s
+	}
+	if windows {
+		return `"` + s + `"`
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

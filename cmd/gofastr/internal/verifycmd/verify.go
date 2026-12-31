@@ -89,7 +89,7 @@ func runDeferredList(opts verifyOptions) {
 		cli.OsExit(2)
 		return
 	}
-	if err := listDeferred(opts.root, opts.configPath, opts.json); err != nil {
+	if err := listDeferred(opts.root, opts.configPath, opts.json, true); err != nil {
 		failRun(opts.json, "%v", err)
 		cli.OsExit(2)
 	}
@@ -380,9 +380,8 @@ func (v *verifyRun) applyQualityFlags() error {
 	if v.opts.noDupl {
 		v.cfg.Duplication.Tokens = 0
 	}
-	if v.opts.allowCommands {
-		v.cfg.AllowCommands = true
-	}
+	v.cfg.AllowCommands = v.cfg.AllowCommands || v.opts.allowCommands
+	v.cfg.CommandFlags = []string{"--allow-commands", "--config " + cli.ShellWord(v.cfg.Path)}
 	return nil
 }
 

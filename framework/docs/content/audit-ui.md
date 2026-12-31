@@ -288,6 +288,11 @@ edited modules. MCP reuses the model across calls, so restart `gofastr dev mcp`
 after installing or replacing it. Verification, hooks and `dev_verify` stay
 local even when an external LLM is configured for `gofastr audit code`.
 
+If a contract analyzer fails, or is refused because it runs a command nobody
+allowed, the report lists it with the reason, under `errors` in the JSON. The
+exit code still follows the findings, so read the list before you trust a
+report with none.
+
 To see what ran, inspect `traces` in `gofastr audit code --json` or
 `code_audit.traces` in `gofastr verify --audit --json`. The `neural_gguf`
 decision shows whether the model verified a result, skipped a clean project

@@ -77,6 +77,7 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 		AuditFindings:  auditFindings,
 		PromotedRules:  sortedKeys(promotedSet),
 		DemotedRules:   sortedKeys(demotedSet),
+		Errors:         rep.Errors,
 		Traces: []CodeTrace{{
 			Stage:      StageContractAST,
 			Model:      "tier0:contracts",
