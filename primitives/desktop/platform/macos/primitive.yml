@@ -80,6 +80,10 @@ invariants:
     enforced_by:
       - test: battery/desktop/macos.TestPageRequestsReachTheShell
       - test: battery/desktop/macos.TestWebKitAlwaysGetsAnAnswer
+  - id: download-replaces-only-when-whole
+    rule: A download is written into a private .gofastr-download- folder beside the path the save panel returned and renamed over that path only in downloadDidFinish, so a download that fails, is cancelled or is running when the app quits leaves the chosen file as it was; the folder is removed on every one of those ends.
+    enforced_by:
+      - test: battery/desktop/macos.TestPageRequestsReachTheShell
   - id: media-granted-to-the-app-only
     rule: The camera and microphone are granted only when both the asking origin and its frame are WindowConfig.AppOrigin, are put to the person when AllowNavigation accepts both, and are denied otherwise.
     enforced_by:

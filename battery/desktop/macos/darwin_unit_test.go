@@ -136,6 +136,20 @@ func TestPageRequestsReachTheShell(t *testing.T) {
 	runNativeCheck(t, "GOFASTR_TEST_PAGE_REQUESTS", "page requests", 90*time.Second, "")
 }
 
+func TestDownloadNameIsCheckedBeforeTheSavePanel(t *testing.T) {
+	for suggested, want := range map[string]string{
+		"":                     "download",
+		"report.csv":           "report.csv",
+		"../../etc/report.csv": "report.csv",
+		"invoice\u202etxt.app": "invoicetxt.app",
+		"not UTF-8 \xff.csv":   "download",
+	} {
+		if got := downloadName(suggested); got != want {
+			t.Errorf("downloadName(%q) = %q, want %q", suggested, got, want)
+		}
+	}
+}
+
 func TestWebKitAlwaysGetsAnAnswer(t *testing.T) {
 	nativeCheck(t, "GOFASTR_TEST_WEBKIT_ANSWERS", "WebKit answers")
 }
@@ -597,6 +611,7 @@ const requestsPage = `<!doctype html><title>home</title>
 <a id="named" download="named.txt" href="/plain">x</a>
 <a id="attached" href="/attached">x</a>
 <a id="binary" href="/binary">x</a>
+<a id="stalled" href="/stalled">x</a>
 <form id="post" method="post" target="_blank" action="https://example.com/"></form>
 <input id="one" type="file"><input id="many" type="file" multiple><input id="folder" type="file" webkitdirectory>
 <script>
@@ -618,6 +633,15 @@ func requestsServer() *httptest.Server {
 			"/report.pdf": {"application/pdf", "", "%PDF-1.4 report body"},
 			"/second":     {"text/html", "", "<!doctype html><title>second</title>"},
 		}[r.URL.Path]
+		if r.URL.Path == "/stalled" {
+			w.Header().Set("Content-Type", "text/csv") // WebKit holds a text/plain response until it has sniffed enough of it
+			w.Header().Set("Content-Length", "1000")
+			w.Header().Set("Content-Disposition", `attachment; filename="stalled.csv"`)
+			fmt.Fprint(w, "half a file")
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+			return
+		}
 		if file[0] == "" {
 			file = [3]string{"text/html", "", requestsPage}
 		}
@@ -639,6 +663,7 @@ type pageRequests struct {
 	url     string
 	dir     string
 	browsed chan string
+	hangUp  func() // drops every connection to the app
 	*panels
 }
 
@@ -658,6 +683,7 @@ func (p *panels) opens(panel objc.ID) {
 func pageRequestCheck() int {
 	server := requestsServer()
 	defer server.Close()
+	defer server.CloseClientConnections()
 	dir, err := os.MkdirTemp("", "gofastr-page-requests-")
 	if err != nil {
 		fmt.Println(err)
@@ -678,15 +704,13 @@ func pageRequestCheck() int {
 	defer cancel()
 	own := func(raw string) bool { return raw == server.URL || strings.HasPrefix(raw, server.URL+"/") }
 	result := make(chan error, 1)
+	page := pageRequests{ctx: ctx, shell: shell, url: server.URL, dir: dir, browsed: browsed, hangUp: server.CloseClientConnections, panels: asked}
 	err = shell.Run(ctx, desktop.WindowConfig{Title: "Page requests", Width: 500, Height: 350, AllowNavigation: own, AppOrigin: own}, func(main desktop.Window) {
 		go func() {
 			defer shell.Quit()
 			secondary, err := shell.OpenWindow("w2", desktop.WindowSpec{Width: 400, Height: 300}, server.URL)
-			for _, window := range []desktop.Window{main, secondary} {
-				if err == nil {
-					p := &pageRequests{ctx: ctx, shell: shell, window: window, url: server.URL, dir: dir, browsed: browsed, panels: asked}
-					err = p.run()
-				}
+			if err == nil {
+				err = page.runThenQuitMidDownload(main, secondary)
 			}
 			result <- err
 		}()
@@ -694,11 +718,25 @@ func pageRequestCheck() int {
 	if err == nil {
 		err = <-result
 	}
+	if err == nil {
+		err = savedFile(filepath.Join(dir, "stalled.csv"), "older file")
+	}
 	if err != nil {
 		fmt.Println(err)
 		return 1
 	}
 	return 0
+}
+
+// runThenQuitMidDownload runs every step in each window and leaves the last one replacing stalled.csv.
+func (p pageRequests) runThenQuitMidDownload(windows ...desktop.Window) error {
+	for _, window := range windows {
+		p.window = window
+		if err := p.run(); err != nil {
+			return err
+		}
+	}
+	return p.stall(filepath.Join(p.dir, "stalled.csv"))
 }
 
 // webKitStub plays the frame, origin, action, request and panel parameters WebKit hands the bridge.
@@ -818,6 +856,7 @@ func (p *pageRequests) run() error {
 		{"new windows", p.checkNewWindows},
 		{"downloads", p.checkDownloads},
 		{"cancelled download", p.checkCancelledDownload},
+		{"failed download", p.checkFailedDownload},
 		{"file inputs", p.checkFileInputs},
 	} {
 		began := time.Now()
@@ -998,10 +1037,54 @@ func (p *pageRequests) download(script, name, body string) error {
 	if err := p.noDownloadsLeft(); err != nil {
 		return err
 	}
+	return savedFile(path, body)
+}
+
+const stagedDownloads = ".gofastr-download-*"
+
+// savedFile reports a file that does not hold body, and anything a download left beside it.
+func savedFile(path, body string) error {
 	if got, err := os.ReadFile(path); err != nil || string(got) != body {
-		return fmt.Errorf("saved %q (%v)", got, err)
+		return fmt.Errorf("%s holds %q (%v), want %q", filepath.Base(path), got, err, body)
+	}
+	if left, err := filepath.Glob(filepath.Join(filepath.Dir(path), stagedDownloads)); err != nil || len(left) > 0 {
+		return fmt.Errorf("a download left %q (%v)", left, err)
 	}
 	return nil
+}
+
+// stall starts replacing the file at path with a download that stops halfway, and waits until part of it is on disk.
+func (p *pageRequests) stall(path string) error {
+	if err := os.WriteFile(path, []byte("older file"), 0o600); err != nil {
+		return err
+	}
+	if err := p.click("stalled"); err != nil {
+		return err
+	}
+	if _, err := p.answerPanel(nsModalOK); err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if staged, _ := filepath.Glob(filepath.Join(p.dir, stagedDownloads, "*")); len(staged) == 1 {
+			return nil
+		}
+	}
+	return errors.New("the stalled download never reached the disk")
+}
+
+func (p *pageRequests) checkFailedDownload() error {
+	path := filepath.Join(p.dir, "stalled.csv")
+	if err := p.stall(path); err != nil {
+		return err
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "older file" {
+		return fmt.Errorf("a running download left the chosen file with %q (%v)", got, err)
+	}
+	p.hangUp()
+	if err := p.noDownloadsLeft(); err != nil {
+		return err
+	}
+	return savedFile(path, "older file")
 }
 
 func (p *pageRequests) noDownloadsLeft() error {

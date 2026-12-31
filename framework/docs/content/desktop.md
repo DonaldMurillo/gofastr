@@ -193,7 +193,7 @@ The macOS window answers what a browser tab would, within the app's own origin:
 | Has an `<input type="file">`, with or without `multiple` or `webkitdirectory` | Opens the file panel |
 | Asks for the camera or microphone | Allows its own pages; macOS still asks the person the first time |
 
-A download from another site or a `data:` URL is refused; use a `blob:` URL for a file made in the page. The Tab key also stops on links.
+A download from another site or a `data:` URL is refused; use a `blob:` URL for a file made in the page. A download that replaces a file is written to a hidden folder beside it first, so the old file stays until the new one is complete. The Tab key also stops on links.
 
 A bundle that uses the microphone or camera needs the sentence macOS shows with its question, or macOS ends the app when it asks:
 

@@ -245,7 +245,7 @@ type darwinShell struct {
 	windowsByUCC map[objc.ID]*darwinWindow
 	// newWindowLoads marks the web views loading a page asked for in a new window.
 	newWindowLoads map[objc.ID]bool
-	downloads      map[objc.ID]bool
+	downloads      map[objc.ID]stagedDownload
 	closeHides     bool
 	hideDock       bool
 
@@ -407,6 +407,7 @@ func (s *darwinShell) Run(ctx context.Context, cfg desktop.WindowConfig, ready f
 	s.running = false
 	s.mu.Unlock()
 
+	s.abandonDownloads()
 	s.closeAllWindows()
 	activeShell.Store(nil)
 	return nil

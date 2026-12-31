@@ -44,7 +44,8 @@ few lines, and link the PR or the docs page for the rest.
   camera and microphone.** File inputs, downloads and new windows did nothing
   before. A link to another site that opens a new window now goes to the
   default browser; one in the same tab is still refused. The app's own pages
-  get the camera and microphone, other sites do not. Tab also stops on links. See
+  get the camera and microphone, other sites do not. Tab also stops on links. A
+  download replaces an existing file only once it is complete. See
   [the desktop guide](framework/docs/content/desktop.md#links-downloads-uploads-and-the-camera-on-macos).
 
 ## [0.108.0] - 2026-12-30

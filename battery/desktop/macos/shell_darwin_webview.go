@@ -4,8 +4,11 @@ package macos
 
 import (
 	"cmp"
+	"maps"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -342,22 +345,78 @@ func (s *darwinShell) keepDownload(download objc.ID) {
 	objc.Send(download, objc.Sel("retain"))
 	s.mu.Lock()
 	if s.downloads == nil {
-		s.downloads = map[objc.ID]bool{}
+		s.downloads = map[objc.ID]stagedDownload{}
 	}
-	s.downloads[download] = true
+	s.downloads[download] = stagedDownload{}
 	bridge := s.bridge
 	s.mu.Unlock()
 	objc.Send(download, objc.Sel("setDelegate:"), uintptr(bridge))
 }
 
-func (s *darwinShell) dropDownload(download objc.ID) {
+// stagedDownload is where a download is written and the file it replaces once whole; empty until the person picks one.
+type stagedDownload struct{ dir, tempPath, finalPath string }
+
+// stageDownload reserves a private folder beside finalPath: WKDownload refuses a path that exists, and the rename stays on one volume.
+func (s *darwinShell) stageDownload(download objc.ID, finalPath string) (string, error) {
+	info, err := os.Lstat(finalPath)
+	if err == nil && info.IsDir() {
+		return "", &os.PathError{Op: "replace", Path: finalPath, Err: os.ErrExist}
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(finalPath), ".gofastr-download-*")
+	if err != nil {
+		return "", err
+	}
+	staged := stagedDownload{dir: dir, tempPath: filepath.Join(dir, filepath.Base(finalPath)), finalPath: finalPath}
 	s.mu.Lock()
-	kept := s.downloads[download]
+	defer s.mu.Unlock()
+	s.downloads[download] = staged
+	return staged.tempPath, nil
+}
+
+// endDownload replaces the chosen file when the download is whole, removes what was staged and releases the download.
+func (s *darwinShell) endDownload(download objc.ID, whole bool) {
+	s.mu.Lock()
+	staged, kept := s.downloads[download]
+	s.mu.Unlock()
+	if !kept {
+		return
+	}
+	if whole {
+		if err := os.Rename(staged.tempPath, staged.finalPath); err != nil {
+			s.logger.Error("desktop: a finished download could not be moved into place", "error", err)
+		}
+	}
+	if err := os.RemoveAll(staged.dir); err != nil {
+		s.logger.Warn("desktop: a download's temporary folder was not removed", "error", err)
+	}
+	s.mu.Lock()
 	delete(s.downloads, download)
 	s.mu.Unlock()
-	if kept {
-		objc.Send(download, objc.Sel("autorelease"))
+	objc.Send(download, objc.Sel("autorelease"))
+}
+
+// abandonDownloads ends the downloads still running when the app quits.
+func (s *darwinShell) abandonDownloads() {
+	s.mu.Lock()
+	running := slices.Collect(maps.Keys(s.downloads))
+	s.mu.Unlock()
+	for _, download := range running {
+		objc.Send(download, objc.Sel("setDelegate:"), 0)
+		objc.Send(download, objc.Sel("cancel:"), 0)
+		s.endDownload(download, false)
 	}
+}
+
+// downloadName turns the name a page suggests into one the save panel may show.
+func downloadName(suggested string) string {
+	name := upload.SanitizeFilename(cmp.Or(suggested, "download"))
+	if _, err := desktop.CheckFileDialog(desktop.OpenOptions{}, name); err != nil {
+		return "download"
+	}
+	return name
 }
 
 func bridgeDownloadDestination(a *ffi.Args) uintptr {
@@ -368,40 +427,26 @@ func bridgeDownloadDestination(a *ffi.Args) uintptr {
 		}
 		defer func() {
 			if destination == 0 {
-				s.dropDownload(download)
+				s.endDownload(download, false)
 			}
 		}()
-		path, err := s.runSavePanel(upload.SanitizeFilename(cmp.Or(objc.GoString(suggested), "download")))
+		path, err := s.runSavePanel(downloadName(objc.GoString(suggested)))
 		if err != nil {
 			return 0
 		}
-		if err := clearDestination(path); err != nil {
-			s.logger.Error("desktop: the download cannot replace the chosen file", "error", err)
+		tempPath, err := s.stageDownload(download, path)
+		if err != nil {
+			s.logger.Error("desktop: the download cannot be saved to the chosen file", "error", err)
 			return 0
 		}
-		return objc.Send(objc.Class("NSURL"), objc.Sel("fileURLWithPath:"), uintptr(objc.NSString(path)))
+		return objc.Send(objc.Class("NSURL"), objc.Sel("fileURLWithPath:"), uintptr(objc.NSString(tempPath)))
 	})
 	return 0
 }
 
-// clearDestination removes the file the person agreed to replace: WKDownload refuses a path that exists.
-func clearDestination(path string) error {
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if info.IsDir() {
-		return &os.PathError{Op: "replace", Path: path, Err: os.ErrExist}
-	}
-	return os.Remove(path)
-}
-
 func bridgeDownloadFinished(a *ffi.Args) uintptr {
 	if s := activeShell.Load(); s != nil {
-		s.dropDownload(objc.ID(a.Int[2]))
+		s.endDownload(objc.ID(a.Int[2]), true)
 	}
 	return 0
 }
@@ -414,6 +459,6 @@ func bridgeDownloadFailed(a *ffi.Args) uintptr {
 	if e := objc.ID(a.Int[3]); int(objc.Send(e, objc.Sel("code"))) != urlErrorCancelled {
 		s.logger.Warn("desktop: a download failed", "error", objc.GoString(objc.ID(objc.Send(e, objc.Sel("localizedDescription")))))
 	}
-	s.dropDownload(objc.ID(a.Int[2]))
+	s.endDownload(objc.ID(a.Int[2]), false)
 	return 0
 }
