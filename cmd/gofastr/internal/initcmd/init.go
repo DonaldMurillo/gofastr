@@ -1063,10 +1063,15 @@ func runReinitWithOptions(dir string, force, withGuardrails, withCI bool) {
 		cli.OsExit(1)
 	}
 	if withGuardrails {
-		if handled, err := primitives.EnableTrackedHooks(dir); handled && err == nil {
+		switch handled, err := primitives.EnableTrackedHooks(dir); {
+		case err != nil:
+			cli.Warn("  ⚠ guardrails synced, but tracked hooks were NOT enabled: %v", err)
+			cli.Info("    Review your existing hook(s), then run: git config core.hooksPath .githooks")
+		case handled:
 			cli.Info("  ✓ .githooks/ enabled via git config core.hooksPath .githooks")
-		} else {
+		default:
 			cli.Info("  ✓ guardrails synced (.githooks/, scripts/pr-review-findings.sh, agent hooks)")
+			cli.Info("    Run inside a git checkout: git config core.hooksPath .githooks")
 		}
 	}
 	if withCI {

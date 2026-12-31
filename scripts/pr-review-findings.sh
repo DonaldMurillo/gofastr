@@ -94,9 +94,9 @@ cr_reviewers=$(jq -r '
   | .[] | "  ! [\(.user.login)] CHANGES_REQUESTED on \(.commit_id // "unknown" | .[0:10])"' <<<"$reviews_json")
 cr_count=$(printf '%s\n' "$cr_reviewers" | grep -c '^  ! ' || true)
 
-# Check latest GoFastr Agent Review summary comment for body-dumped "### Must be fixed".
+# Check latest GoFastr Agent Review bot summary comment for body-dumped "### Must be fixed".
 body_mustfix=$(jq -r --arg sha "$head_sha" '
-  map(select((.body // "") | contains("<!-- gofastr-agent-review summary -->")))
+  map(select(.user.type == "Bot" and ((.body // "") | startswith("<!-- gofastr-agent-review summary -->"))))
   | last // empty
   | select((.body // "") | contains("### Must be fixed"))
   | select(($sha != "" and ((.body // "") | contains($sha))) or ((.body // "") | contains("Changes requested")))

@@ -287,6 +287,9 @@ func existingLocalGitHook(root *os.Root) (string, error) {
 			continue
 		}
 		if name == "pre-commit" {
+			if isOwnPreCommitHook(root) {
+				continue
+			}
 			return name, nil
 		}
 		names = append(names, name)
@@ -296,6 +299,15 @@ func existingLocalGitHook(root *os.Root) (string, error) {
 	}
 	slices.Sort(names)
 	return names[0], nil
+}
+
+func isOwnPreCommitHook(root *os.Root) bool {
+	check, err := hookCheckCommandFromRoot(root)
+	if err != nil {
+		return false
+	}
+	script := "#!/bin/sh\nexec " + check + "\n"
+	return checkInstalledHook(root, ".git/hooks/pre-commit", script) == nil
 }
 
 func checkInstallPrereq(root *os.Root) error {

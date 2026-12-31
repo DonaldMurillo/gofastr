@@ -1932,3 +1932,27 @@ func TestEnableTrackedHooksPreservesExistingLocalHooks(t *testing.T) {
 	write(t, fileHooks, ".git/hooks", "not a dir\n")
 	assertTrackedHooksState(t, fileHooks, "read .git/hooks")
 }
+
+func TestEnableTrackedHooksUpgradesOwnPreCommit(t *testing.T) {
+	const goMod = "module example.test/upgrade\n\ntool " + ToolPath + "\n"
+	root := gitRepo(t)
+	write(t, root, "go.mod", goMod)
+	if err := InstallHook(root); err != nil {
+		t.Fatalf("legacy InstallHook: %v", err)
+	}
+	write(t, root, ".githooks/pre-commit", "#!/bin/sh\nexit 0\n")
+	assertTrackedHooksState(t, root, "")
+	if got := git(t, root, "config", "--get", "core.hooksPath"); got != ".githooks" {
+		t.Fatalf("core.hooksPath = %q, want .githooks", got)
+	}
+
+	// Legacy gofastr pre-commit + another custom hook still refuses to override core.hooksPath.
+	withOther := gitRepo(t)
+	write(t, withOther, "go.mod", goMod)
+	if err := InstallHook(withOther); err != nil {
+		t.Fatalf("legacy InstallHook: %v", err)
+	}
+	write(t, withOther, ".git/hooks/pre-push", "#!/bin/sh\nexit 0\n")
+	write(t, withOther, ".githooks/pre-commit", "#!/bin/sh\nexit 0\n")
+	assertTrackedHooksState(t, withOther, ".git/hooks/pre-push")
+}

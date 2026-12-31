@@ -852,6 +852,33 @@ func TestReinitGuardrailsAndOptInCI(t *testing.T) {
 	}
 }
 
+func TestReinitGuardrailsUpgradesLegacyHookAndWarnsOnCustomHook(t *testing.T) {
+	// Legacy gofastr pre-commit hook upgrades cleanly to .githooks/.
+	legacy := inPlaceDir(t, "legacy-hook-upgrade")
+	clitest.WriteFileAll(t, filepath.Join(legacy, "go.mod"), "module example.test/legacy\n\ngo 1.26\n\ntool "+primitives.ToolPath+"\n")
+	runProjectCommand(t, legacy, true, "git", "init", "-q")
+	noErr(t, primitives.InstallHook(legacy))
+	if code := runInitCode(t, ".", "--reinit", "--guardrails"); code != -1 {
+		t.Fatalf("reinit --guardrails on legacy hook exited %d", code)
+	}
+	if got := strings.TrimSpace(runProjectCommand(t, legacy, true, "git", "config", "--get", "core.hooksPath")); got != ".githooks" {
+		t.Errorf("core.hooksPath = %q, want .githooks after upgrading legacy hook", got)
+	}
+
+	// Custom local hook warns loudly instead of claiming hooks are enabled.
+	custom := inPlaceDir(t, "custom-hook-warn")
+	clitest.WriteFileAll(t, filepath.Join(custom, "go.mod"), "module example.test/custom\n\ngo 1.26\n")
+	runProjectCommand(t, custom, true, "git", "init", "-q")
+	clitest.WriteFileAll(t, filepath.Join(custom, ".git/hooks/pre-push"), "#!/bin/sh\necho custom\n")
+	out, code := capExitStdout(t, func() { RunInit([]string{".", "--reinit", "--guardrails"}) })
+	if code != -1 {
+		t.Fatalf("reinit --guardrails with custom hook exited %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "tracked hooks were NOT enabled") || !strings.Contains(out, "git config core.hooksPath .githooks") {
+		t.Errorf("expected explicit warning and hooksPath command, got:\n%s", out)
+	}
+}
+
 func TestPrePushHookSkipsRemovedPackages(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("pre-push hook uses POSIX sh")
