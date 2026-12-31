@@ -70,6 +70,9 @@ const (
 	RuleHeaderWrapBloat     = "header_wrap_bloat"
 	RuleCardMediaMisaligned = "card_media_misaligned"
 	RuleBrokenMedia         = "broken_media"
+	RuleFocusRingClipped    = "focus_ring_clipped"
+	RuleViewportDVHOverlay  = "viewport_dvh_overlay"
+	RuleErrorRecoveryWedge  = "error_recovery_wedge"
 	RuleA11yViolation       = "a11y_violation"
 	RuleUnreachablePage     = "unreachable_page"
 )
@@ -93,6 +96,9 @@ func CanonicalRuleIDs() []string {
 		RuleHeaderWrapBloat,
 		RuleCardMediaMisaligned,
 		RuleBrokenMedia,
+		RuleFocusRingClipped,
+		RuleViewportDVHOverlay,
+		RuleErrorRecoveryWedge,
 	}
 }
 
@@ -115,6 +121,9 @@ func ValidRuleID(id string) bool {
 		RuleHeaderWrapBloat,
 		RuleCardMediaMisaligned,
 		RuleBrokenMedia,
+		RuleFocusRingClipped,
+		RuleViewportDVHOverlay,
+		RuleErrorRecoveryWedge,
 		RuleA11yViolation,
 		RuleUnreachablePage:
 		return true
@@ -258,23 +267,29 @@ type HierarchyMeasurement struct {
 	IOSZoomInputCount        int     `json:"ios_zoom_input_count"`
 	FirstIOSZoomIdx          int     `json:"first_ios_zoom_idx"`
 	CrushedTextCount         int     `json:"crushed_text_count,omitempty"`
-	FirstCrushedTextIdx      int     `json:"first_crushed_text_idx,omitempty"`
+	FirstCrushedTextIdx      int     `json:"first_crushed_text_idx,omitempty"` //gofastr:allow(wireomitempty) paired with CrushedTextCount and frozen ml/audit/benchmark.jsonl schema
 	OcclusionCount           int     `json:"occlusion_count,omitempty"`
-	FirstOcclusionIdx        int     `json:"first_occlusion_idx,omitempty"`
+	FirstOcclusionIdx        int     `json:"first_occlusion_idx,omitempty"` //gofastr:allow(wireomitempty) paired with OcclusionCount and frozen ml/audit/benchmark.jsonl schema
 	OverlayCoverageRatio     float64 `json:"overlay_coverage_ratio,omitempty"`
 	SqueezedInputCount       int     `json:"squeezed_input_count,omitempty"`
-	FirstSqueezedInputIdx    int     `json:"first_squeezed_input_idx,omitempty"`
+	FirstSqueezedInputIdx    int     `json:"first_squeezed_input_idx,omitempty"` //gofastr:allow(wireomitempty) paired with SqueezedInputCount and frozen ml/audit/benchmark.jsonl schema
 	DesktopTableClipPx       float64 `json:"desktop_table_clip_px,omitempty"`
-	DesktopTableClipIdx      int     `json:"desktop_table_clip_idx,omitempty"`
+	DesktopTableClipIdx      int     `json:"desktop_table_clip_idx,omitempty"` //gofastr:allow(wireomitempty) paired with DesktopTableClipPx and frozen ml/audit/benchmark.jsonl schema
 	DesktopTableClipActs     bool    `json:"desktop_table_clip_actions,omitempty"`
 	TextClipCount            int     `json:"text_clip_count,omitempty"`
-	FirstTextClipIdx         int     `json:"first_text_clip_idx,omitempty"`
+	FirstTextClipIdx         int     `json:"first_text_clip_idx,omitempty"` //gofastr:allow(wireomitempty) paired with TextClipCount and frozen ml/audit/benchmark.jsonl schema
 	HeaderWrapCount          int     `json:"header_wrap_count,omitempty"`
-	FirstHeaderWrapIdx       int     `json:"first_header_wrap_idx,omitempty"`
+	FirstHeaderWrapIdx       int     `json:"first_header_wrap_idx,omitempty"` //gofastr:allow(wireomitempty) paired with HeaderWrapCount and frozen ml/audit/benchmark.jsonl schema
 	CardMediaStaggerCount    int     `json:"card_media_stagger_count,omitempty"`
-	FirstCardMediaStaggerIdx int     `json:"first_card_media_stagger_idx,omitempty"`
+	FirstCardMediaStaggerIdx int     `json:"first_card_media_stagger_idx,omitempty"` //gofastr:allow(wireomitempty) paired with CardMediaStaggerCount and frozen ml/audit/benchmark.jsonl schema
 	BrokenMediaCount         int     `json:"broken_media_count,omitempty"`
-	FirstBrokenMediaIdx      int     `json:"first_broken_media_idx,omitempty"`
+	FirstBrokenMediaIdx      int     `json:"first_broken_media_idx,omitempty"` //gofastr:allow(wireomitempty) paired with BrokenMediaCount and frozen ml/audit/benchmark.jsonl schema
+	FocusRingClipCount       int     `json:"focus_ring_clip_count,omitempty"`
+	FirstFocusRingClipIdx    int     `json:"first_focus_ring_clip_idx,omitempty"` //gofastr:allow(wireomitempty) paired with FocusRingClipCount and frozen ml/audit/benchmark.jsonl schema
+	DVHOverlayCount          int     `json:"dvh_overlay_count,omitempty"`
+	FirstDVHOverlayIdx       int     `json:"first_dvh_overlay_idx,omitempty"` //gofastr:allow(wireomitempty) paired with DVHOverlayCount and frozen ml/audit/benchmark.jsonl schema
+	ErrorRecoveryWedgeCount  int     `json:"error_recovery_wedge_count,omitempty"`
+	FirstErrorWedgeIdx       int     `json:"first_error_wedge_idx,omitempty"` //gofastr:allow(wireomitempty) paired with ErrorRecoveryWedgeCount and frozen ml/audit/benchmark.jsonl schema
 }
 
 // PageSnapshot is the deterministic geometry & interaction snapshot of one page × viewport × scheme.

@@ -1,0 +1,25 @@
+primitive: tools.analyzers.appguard
+summary: The txmultiwrite, atomicwrite, wireomitempty, wallclockdate, and globalstate analyzers in internal/analyzers/appguard, targeting production bug classes observed across GoFastr applications.
+code:
+  - internal/analyzers/appguard/
+invariants:
+  - id: sequential-db-writes-use-transaction
+    rule: Two or more sequential INSERT, UPDATE, DELETE, or REPLACE writes directly on *sql.DB in one block are reported; *sql.Tx writes, DDL statements, mutually exclusive dialect branches, RowsAffected-gated CAS fallbacks, and _test.go files stay quiet.
+    enforced_by:
+      - test: internal/analyzers/appguard.TestTxMultiWrite
+  - id: durable-files-written-atomically
+    rule: Direct os.WriteFile calls targeting state, config, manifest, baseline, checkpoint, ledger, or JSON/YAML/TOML/lock/db paths outside temp paths, os.MkdirTemp directories, test helpers, and atomicfile/fileperm helpers are reported.
+    enforced_by:
+      - test: internal/analyzers/appguard.TestAtomicWrite
+  - id: zero-meaningful-wire-ints-omit-omitempty
+    rule: Exported non-pointer integer fields named index, idx, position, pos, sortorder, slot, seat, rank, priority, exitcode, or statuscode tagged json omitempty or omitzero are reported; pointer fields, 1-based column/order fields, counts, non-integers, and _test.go files stay quiet.
+    enforced_by:
+      - test: internal/analyzers/appguard.TestWireOmitEmpty
+  - id: calendar-dates-name-timezone
+    rule: Calendar-date Format layouts (2006-01-02, 20060102, 01/02/2006), Weekday, YearDay, ISOWeek, and Truncate(24*time.Hour) directly on time.Now() without .UTC() or .In(loc) are reported; full timestamps, explicit timezones, and _test.go files stay quiet.
+    enforced_by:
+      - test: internal/analyzers/appguard.TestWallClockDate
+  - id: handler-global-map-writes-are-synchronized
+    rule: Direct index assignments, increments, or deletes on a package-level map inside an http.HandlerFunc-shaped function without a sync.Mutex or sync.RWMutex Lock in that body are reported; locked handlers, local maps, and _test.go files stay quiet.
+    enforced_by:
+      - test: internal/analyzers/appguard.TestGlobalState

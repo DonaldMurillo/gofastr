@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/DonaldMurillo/gofastr/internal/atomicfile"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
@@ -24,10 +25,12 @@ func Freeze(w *world.World, dir string) error {
 	if err != nil {
 		return fmt.Errorf("freeze: app spec: %w", err)
 	}
+	//gofastr:allow(worldreadable) graduated project directory holds committed gofastr.yml; world.json stays 0600
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("freeze: mkdir: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "gofastr.yml"), spec, 0o644); err != nil {
+	//gofastr:allow(worldreadable) gofastr.yml is a non-secret app-spec file readable by team tooling
+	if err := atomicfile.WriteFile(filepath.Join(dir, "gofastr.yml"), spec, func(f *os.File) error { return f.Chmod(0o644) }); err != nil {
 		return fmt.Errorf("freeze: app spec: %w", err)
 	}
 	if err := writeWorldSnapshot(w, dir); err != nil {

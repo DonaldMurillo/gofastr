@@ -85,6 +85,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/ratelimitkey"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/rsakeysize"
 
+	"github.com/DonaldMurillo/gofastr/internal/analyzers/appguard"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/combinedparse"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/growmap"
 	"github.com/DonaldMurillo/gofastr/internal/analyzers/guardbypass"
@@ -186,6 +187,11 @@ var repoAnalyzers = []*analysis.Analyzer{
 	allow.Guard(reqparamlimit.Analyzer),
 	allow.Guard(discardmutator.Analyzer),
 	allow.Guard(readscopebuilder.Analyzer),
+	allow.Guard(appguard.TxMultiWriteAnalyzer),
+	allow.Guard(appguard.AtomicWriteAnalyzer),
+	allow.Guard(appguard.WireOmitEmptyAnalyzer),
+	allow.Guard(appguard.WallClockDateAnalyzer),
+	allow.Guard(appguard.GlobalStateAnalyzer),
 
 	// Held back: fixture-tested and not registered, for the reason after
 	// each name.
