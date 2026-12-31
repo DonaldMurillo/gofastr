@@ -440,6 +440,63 @@ func TestPlanMenuBarSynthesizesAppAndEditMenus(t *testing.T) {
 	}
 }
 
+func TestPlanMacMenuBarAddsStandardRows(t *testing.T) {
+	shape := func(rows []MenuItemPlan) (out []string) {
+		for _, r := range rows {
+			out = append(out, fmt.Sprintf("%s|%s|%#x|%s%s", r.English, r.Key, r.Mask, r.FirstResponder, r.Role))
+		}
+		return out
+	}
+	plans, _ := PlanMacMenuBar(frShellCtx(), "Notes", nil, false)
+	if len(plans) != 3 || plans[2].English != "Window" {
+		t.Fatalf("plans = %+v", plans)
+	}
+	if got, want := shape(plans[0].Items), []string{
+		"About Notes||0x0|about", "||0x0|",
+		"Hide Notes|h|0x100000|hide:", "Hide Others|h|0x180000|hideOtherApplications:", "Show All||0x0|unhideAllApplications:", "||0x0|",
+		"Quit Notes|q|0x100000|quit",
+	}; !slices.Equal(got, want) {
+		t.Errorf("app menu = %q", got)
+	}
+	if got, want := shape(plans[2].Items), []string{"Minimize|m|0x100000|performMiniaturize:", "Close|w|0x100000|performClose:"}; !slices.Equal(got, want) {
+		t.Errorf("Window menu = %q", got)
+	}
+}
+
+func TestPlanMacMenuBarYieldsToTheApp(t *testing.T) {
+	m := &Menu{Items: []MenuItem{{Title: testPhrase("File"), Children: []MenuItem{
+		{Title: testPhrase("Tabs"), Children: []MenuItem{{Title: testPhrase("Close tab"), Navigate: "/close", Key: "Command+W"}}},
+	}}}}
+	plans, ids := PlanMacMenuBar(context.Background(), "Notes", m, false)
+	window := plans[len(plans)-1].Items
+	if len(ids) != 1 || window[1].Key != "" || window[1].Mask != 0 || window[1].FirstResponder != "performClose:" || window[0].Key != "m" {
+		t.Errorf("Window rows = %+v", window)
+	}
+	m.Items = append(m.Items, MenuItem{Title: testPhrase("Window"), Children: []MenuItem{{Title: testPhrase("Tile"), Navigate: "/tile"}}})
+	plans, _ = PlanMacMenuBar(context.Background(), "Notes", m, false)
+	if names := planTitles(plans); !slices.Equal(names, []string{"Notes", "File", "Window", "Edit"}) {
+		t.Errorf("menus = %q", names)
+	}
+}
+
+func planTitles(plans []MenuPlan) (names []string) {
+	for _, p := range plans {
+		names = append(names, p.English)
+	}
+	return names
+}
+
+func TestPlanCarriesCheckedRows(t *testing.T) {
+	items := []MenuItem{{Title: testPhrase("On"), Navigate: "/on", Checked: true}, {Title: testPhrase("Off"), Navigate: "/off"}}
+	plans, ids := PlanMenuBar(context.Background(), "Notes", &Menu{Items: []MenuItem{{Title: testPhrase("View"), Children: items}}}, false)
+	tray := PlanTrayMenu(context.Background(), &Tray{Menu: &Menu{Items: items}}, "Notes", &ids)
+	for name, rows := range map[string][]MenuItemPlan{"menu": plans[1].Items, "tray": tray} {
+		if len(rows) != 2 || !rows[0].Checked || rows[1].Checked {
+			t.Errorf("%s rows = %+v", name, rows)
+		}
+	}
+}
+
 func TestPlanMenuBarUserMenusAndTags(t *testing.T) {
 	validated, err := validateMenu(&Menu{Items: []MenuItem{
 		{Title: testPhrase("File"), Children: []MenuItem{

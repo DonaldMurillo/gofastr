@@ -170,7 +170,8 @@ Every HTTP bridge call goes through one POST route (`/__gofastr/desktop/call/{ca
 ## Chrome, menus, widgets, and deep links
 
 - **Native chrome & `desktopui`:** set `WindowStyle.Chrome` (`ChromeUnified`, `ChromeHiddenTitle`, `ChromeNone`) and `Material` (`MaterialSidebar`, `MaterialWindow`, `MaterialGlass` on macOS/Windows 11). Mark borderless drag regions with `data-cui-window-drag` (and clickable controls inside them with `data-cui-window-no-drag`). Pair with `battery/desktop/ui` (`desktopui.ThemeFor`, `desktopui.Layout`, `WindowLayout`, `WidgetLayout`).
-- **Menus & tray:** declare native menu bars and tray menus in `Config`. Use `Role: "quit"` for Quit rather than writing a custom quit handler.
+- **Menus & tray:** declare native menu bars and tray menus in `Config`. Use `Role: "quit"` for Quit rather than writing a custom quit handler. `Checked: true` on a `MenuItem` draws a check mark beside it on macOS; it is fixed when `desktop.New` runs, and the other shells ignore it.
+- **Standard macOS menus:** the app menu has Hide (⌘H), Hide Others (⌥⌘H) and Show All, and a Window menu has Minimize (⌘M) and Close (⌘W). The page no longer sees those keys. Give one of your own menu items the same `Key` to take it over; a menu you title `Window` replaces the standard one. Closing the main window quits the app unless `Tray.CloseHidesWindow` is set.
 - **Dock icon (macOS):** a click on the Dock icon shows a hidden main window and restores a minimised one. It changes nothing while the main window or another window is visible; floating widgets (`Style.Panel`) do not count. An app with `Tray.HideDock` has no icon to click.
 - **Cross-window events:** `Battery.Emit(name, payload)` broadcasts to every open window (guarded to the app's own origin); `Battery.EmitTo(id, name, payload)` targets one window. Pages listen with `__gofastr.desktop.on(name, fn)` and know their own ID via `__gofastr.desktop.windowID`.
 - **Deep links:** set `Config.DeepLink` (`Scheme: "my-app"`, optional `OnDeepLink`) and pass `--scheme=my-app` to `gofastr desktop build` to route custom URL schemes into client-side navigation and `deep_link` events. A link waits until the page's runtime and desktop module have loaded, then navigates and emits `deep_link` once; the event is not replayed, so register `__gofastr.desktop.on('deep_link', ...)` as soon as the page loads.
@@ -178,12 +179,37 @@ Every HTTP bridge call goes through one POST route (`/__gofastr/desktop/call/{ca
 - **Auto-update (macOS, Windows & Linux):** configure `Config.Update` (`FeedURL`, ed25519 `PublicKey`). Updates verify feed signature, expiry, SHA-256 and bundle version/ID, and on macOS and Windows the code signature, before swapping and relaunching. An unsigned Windows app, and a macOS app with no signing identity that sets `Config.Update.MacOSAllowAdHoc`, rely on the feed signature alone. One install runs at a time across every open instance of the app; an instance that started before another one updated the app answers that it must restart.
 - **Auto-update on Linux:** only an app installed with `gofastr desktop install` updates; a plain executable or an extracted archive answers `unsupported`. Publish the `--format=tar.gz` archive with `gofastr desktop feed --platform linux-amd64` (or `linux-arm64`). The update replaces the whole installed directory, verifies every file against the archive's `manifest.json`, writes a fresh install receipt, and relaunches, so `gofastr desktop uninstall` still removes it. ELF binaries carry no signature: the feed's ed25519 signature, which pins the archive's SHA-256, is the publisher check. An update that changes `--name` or `--scheme` is refused, because the installed desktop entry carries both; reinstall to change them. The previous version stays beside the installation as `<id>~old` until the next launch, and `gofastr desktop uninstall` removes it too. The download is capped at 256 MiB and the executable inside at 1 GiB. Linux versions are `--version` numbers such as `1.4.2`, so a pre-release such as `1.5.0-beta.1` cannot ship on Linux. A damaged installation turns updates off and logs why; reinstall it to turn them back on.
 
+## Links, downloads, uploads and the camera on macOS
+
+The macOS window answers what a browser tab would, within the app's own origin:
+
+| The page does | The window does |
+| --- | --- |
+| Follows a link to another site in the same tab | Refuses it, as before |
+| Opens another `http` or `https` site in a new window (`target="_blank"`, or `window.open` from a click) | Opens it in the default browser |
+| Opens one of its own pages in a new window | Loads it in the same window. A response that is not HTML, such as a PDF, is downloaded instead |
+| Opens a new window with a form post, a blank URL or another scheme such as `mailto:` | Refuses it |
+| Links to its own file or `blob:` URL with `download`, or gets a response marked as an attachment or of a type WebKit cannot show | Asks where to save it, then downloads it |
+| Has an `<input type="file">`, with or without `multiple` or `webkitdirectory` | Opens the file panel |
+| Asks for the camera or microphone | Allows its own pages; macOS still asks the person the first time |
+
+A download from another site or a `data:` URL is refused; use a `blob:` URL for a file made in the page. A download that replaces a file is written to a hidden folder beside it first, so the old file stays until the new one is complete. The Tab key also stops on links.
+
+A bundle that uses the microphone or camera needs the sentence macOS shows with its question, or macOS ends the app when it asks:
+
+```sh
+gofastr desktop build --id dev.example.notes --name Notes \
+  --mic-usage "Record voice notes" --camera-usage "Scan labels"
+```
+
+With `--notarize`, also pass `--entitlements` with a plist that sets `com.apple.security.device.audio-input` or `com.apple.security.device.camera` to true. The build warns when they are missing.
+
 ## The `gofastr desktop` verbs
 
 | Verb | Purpose |
 | --- | --- |
 | `gofastr desktop run` | Build and launch the desktop app in dev mode |
-| `gofastr desktop build --id <rev.dns> --name <Name>` | Package a `.app` bundle (macOS, ad-hoc signed by default; `--sign`, `--notarize`, `--zip`, `--scheme`), `.exe` + `WebView2Loader.dll` (Windows; `--sign`, `--zip`), or ELF / `--format=deb` / `--format=tar.gz` (Linux). See [what a person can install without a terminal](#files-a-person-can-install-without-a-terminal). `--resources=<dir>` packages [files and helper programs](#shipping-files-and-helper-programs-with-the-app). Use `--launch-args` + `desktop.LaunchArgs` when desktop mode is a subcommand. |
+| `gofastr desktop build --id <rev.dns> --name <Name>` | Package a `.app` bundle (macOS, ad-hoc signed by default; `--sign`, `--notarize`, `--zip`, `--scheme`, `--mic-usage`, `--camera-usage`), `.exe` + `WebView2Loader.dll` (Windows; `--sign`, `--zip`), or ELF / `--format=deb` / `--format=tar.gz` (Linux). See [what a person can install without a terminal](#files-a-person-can-install-without-a-terminal). `--resources=<dir>` packages [files and helper programs](#shipping-files-and-helper-programs-with-the-app). Use `--launch-args` + `desktop.LaunchArgs` when desktop mode is a subcommand. |
 | `gofastr desktop install / uninstall` | Per-user Linux install/uninstall of an extracted `tar.gz` bundle; an installed app can auto-update |
 | `gofastr desktop types` | Generate `desktop.d.ts` TypeScript definitions for registered capabilities |
 | `gofastr desktop keygen -o <path>` | Mint an ed25519 keypair for signed update feeds |
