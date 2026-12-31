@@ -31,21 +31,25 @@
     const isStop = G._isTabStop || (el => el.tabIndex >= 0);
     const rendered = G._rendered || (() => true);
 
+    let focusable = 0;
     // Follow the rendered order, including light DOM distributed through slots.
     function visit(parent) {
       const children = parent instanceof HTMLSlotElement ? parent.assignedElements({ flatten: true }) : parent.children;
       for (const el of children) {
         if (el.inert || guards.has(el)) continue;
-        const start = items.length;
+        const start = focusable;
         const negative = el.tabIndex < 0 && Element.prototype.hasAttribute.call(el, 'tabindex');
         // WebKit reports -1 for media with native controls even when Tab enters them.
         const editable = el.isContentEditable && !el.parentElement?.isContentEditable;
-        if (!negative && (Element.prototype.matches.call(el, sel) && isStop(el) ||
-          (el instanceof HTMLMediaElement && el.controls || editable) && rendered(el))) items.push(el);
+        const matched = Element.prototype.matches.call(el, sel);
+        const media = el instanceof HTMLMediaElement && el.controls;
+        if (matched || media || editable) focusable++;
+        if (!negative && (matched && isStop(el) || (media || editable) && rendered(el))) items.push(el);
         if (el.shadowRoot && negative) continue;
         visit(el.shadowRoot || el);
-        if (!negative && items.length === start && el instanceof HTMLElement &&
-          scrollable(el) && !Element.prototype.matches.call(el, ':disabled') && rendered(el)) items.push(el);
+        if (!negative && focusable === start && el instanceof HTMLElement &&
+          !Element.prototype.matches.call(el, ':disabled,[role=listbox],[role=menu]') &&
+          scrollable(el) && rendered(el)) items.push(el);
       }
     }
     if (root?.children) visit(root.shadowRoot || root);
