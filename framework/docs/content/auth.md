@@ -356,8 +356,10 @@ matching accounts again. A service with no signed token gets a type of its own
 with a `Session` method.
 
 To trade the token for a session of your own, such as one `MintSession` makes,
-check it with `sessions.Verify(ctx, token)`. `auth.ErrSessionTokenRefused`
-means the token proves nothing, and any other error that nobody can tell now.
+check it with `Verify(ctx, token)`. It is a method of the `*auth.JWTSessions`
+that `NewJWTSessions` returns, so keep that value: the interface does not have
+it. `auth.ErrSessionTokenRefused` means the token proves nothing, and any other
+error that nobody can tell now.
 
 **What is refused.** `NewJWTSessions` returns an error, in development too,
 without an issuer, a JWKS URL, a cookie or header, and `Audiences` or
@@ -373,9 +375,10 @@ for another app.
 
 **Key rotation** needs no restart. The keys are fetched again after
 `JWKSCacheTTL` (5 minutes), and when a token names an unknown key, at most
-every 10 seconds. After a failed fetch the next one waits a minute. Meanwhile
-known keys work for up to one more hour. Without a usable key requests get
-503, and a fetch is tried at most every 5 seconds.
+every 10 seconds. A request with a known key waits for that at most a second.
+After a failed fetch the next one waits a minute. Meanwhile known keys work for
+up to one more hour. Without a usable key requests get 503, and a fetch is
+tried at most every 5 seconds.
 
 **Signing out.** The token is proof until it expires: one minute with Clerk,
 and as set in the dashboard with WorkOS. A session revoked at the service lasts

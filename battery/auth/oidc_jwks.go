@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 const (
@@ -28,6 +30,8 @@ const (
 	jwksMaxStale = time.Hour
 	// jwksColdRetryBackoff replaces jwksRetryBackoff for requestKey while it has no set it may use.
 	jwksColdRetryBackoff = 5 * time.Second
+	// jwksKnownKeyWait is how long a request with a usable key waits for a refresh, which may withdraw that key.
+	jwksKnownKeyWait = time.Second
 	// jwksRequestTimeout bounds a fetch no visitor can cancel.
 	jwksRequestTimeout = 10 * time.Second
 )
@@ -166,7 +170,7 @@ func (c *jwksCache) getKey(ctx context.Context, jwksURI, kid string) (oidcKey, e
 func (c *jwksCache) requestKey(ctx context.Context, jwksURI, kid string) (oidcKey, error) {
 	key, known, due := c.heldKey(kid)
 	if due {
-		c.loadForRequest(ctx, jwksURI, kid, !known)
+		c.loadForRequest(ctx, jwksURI, kid, known)
 		key, known, _ = c.heldKey(kid)
 	}
 	if known {
@@ -196,18 +200,46 @@ func (c *jwksCache) heldKey(kid string) (key oidcKey, known, due bool) {
 	return key, known, age >= gap && !now.Before(c.retryAt)
 }
 
-// loadForRequest fetches unless another request just did. A visitor who hangs up does not stop the fetch the others wait for.
-func (c *jwksCache) loadForRequest(ctx context.Context, jwksURI, kid string, wait bool) {
-	release, err := c.turn(ctx, wait)
+// loadForRequest fetches unless another request just did. The fetch goes on without a visitor who hangs up or whose
+// key is known and who waited long enough.
+func (c *jwksCache) loadForRequest(ctx context.Context, jwksURI, kid string, known bool) {
+	release, err := c.turn(ctx, !known)
 	if err != nil {
 		return
 	}
-	defer release()
-	if _, _, due := c.heldKey(kid); due {
-		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jwksRequestTimeout)
-		defer cancel()
-		_ = c.load(fetchCtx, jwksURI)
+	if _, _, due := c.heldKey(kid); !due {
+		release()
+		return
 	}
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jwksRequestTimeout)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer release()
+		defer cancel()
+		set, err := c.fetchRecovered(fetchCtx, jwksURI)
+		_ = c.record(fetchCtx, set, err)
+	}()
+	waitCtx := ctx
+	if known {
+		short, stop := context.WithTimeout(ctx, jwksKnownKeyWait)
+		defer stop()
+		waitCtx = short
+	}
+	select {
+	case <-done:
+	case <-waitCtx.Done():
+	}
+}
+
+// fetchRecovered is fetch for a goroutine of its own, where a panic in the app's HTTP client would end the process.
+func (c *jwksCache) fetchRecovered(ctx context.Context, jwksURI string) (set *jwksSet, err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			set, err = nil, fmt.Errorf("oidc: jwks fetch panicked: %s", textsafe.Recovered(rec))
+		}
+	}()
+	return c.fetch(ctx, jwksURI)
 }
 
 func (c *jwksCache) awaitInFlight(ctx context.Context) error {
@@ -260,7 +292,10 @@ func (c *jwksCache) refresh(ctx context.Context, jwksURI string, wait, reuse boo
 // load fetches the set and records the outcome. The caller holds the turn.
 func (c *jwksCache) load(ctx context.Context, jwksURI string) error {
 	set, err := c.fetch(ctx, jwksURI)
+	return c.record(ctx, set, err)
+}
 
+func (c *jwksCache) record(ctx context.Context, set *jwksSet, err error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {

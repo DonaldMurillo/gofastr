@@ -1008,16 +1008,23 @@ func TestJWTSessionKnownKeyWaitsForNoRefresh(t *testing.T) {
 	go visit()
 	entered()
 	go visit()
-	select {
-	case code := <-answers:
-		if code != http.StatusNoContent {
-			t.Errorf("answered %d during the refresh", code)
+	for range 2 {
+		select {
+		case code := <-answers:
+			if code != http.StatusNoContent {
+				t.Errorf("answered %d during the refresh", code)
+			}
+		case <-time.After(jwksRequestTimeout / 2):
+			t.Fatal("waited for the refresh")
 		}
-	case <-time.After(5 * time.Second):
-		t.Error("waited for the refresh")
 	}
 	release()
-	<-answers
+	if err := s.keys.awaitInFlight(ctxBg()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, due := s.keys.heldKey(f.rsaKID); due {
+		t.Error("the refresh nobody waited for was lost")
+	}
 }
 
 type jwksTransport func(*http.Request) (*http.Response, error)
@@ -1039,6 +1046,18 @@ func TestJWTSessionKeyFetchStaysOnItsURL(t *testing.T) {
 	code, _ := hostedVisit(jwtSessions(t, cfg), "org:admin", withBearer(f.mintIDToken(t)))
 	if code != http.StatusServiceUnavailable || !slices.Equal(asked, []string{cfg.JWKSURL}) {
 		t.Errorf("answered %d after asking %q", code, asked)
+	}
+}
+
+// The fetch runs outside the request, where nothing else would catch a panic.
+func TestJWTSessionKeyFetchPanicIsAnOutage(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	cfg.HTTPClient = &http.Client{Transport: jwksTransport(func(*http.Request) (*http.Response, error) { panic("broken transport") })}
+	s := jwtSessions(t, cfg)
+	for range 2 {
+		if code, _ := hostedVisit(s, "org:admin", withBearer(f.mintIDToken(t))); code != http.StatusServiceUnavailable {
+			t.Errorf("answered %d, want 503", code)
+		}
 	}
 }
 
@@ -1103,6 +1122,20 @@ func TestJWTSessionIDNamesOneSignIn(t *testing.T) {
 	}
 	if a, b := idOf("sess_1"), idOf("sess_2"); a == b || a != idOf("sess_1") || !strings.Contains(a, f.issuer) {
 		t.Errorf("IDs %q and %q", a, b)
+	}
+}
+
+// The keys can take longer to come than the token has left.
+func TestJWTSessionExpiresDuringTheKeyFetch(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	s, advance := clockedSessions(t, cfg)
+	keys := f.defaultJWKS()
+	f.jwksFn = func(int) []map[string]any {
+		advance(2 * time.Minute)
+		return keys
+	}
+	if user, err := s.Verify(ctxBg(), f.mintIDToken(t)); user != nil || !errors.Is(err, ErrSessionTokenRefused) {
+		t.Errorf("a token that expired during the fetch: %+v, %v", user, err)
 	}
 }
 

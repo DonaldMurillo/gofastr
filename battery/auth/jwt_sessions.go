@@ -73,7 +73,8 @@ type JWTSessionConfig struct {
 	Header string
 	// ClockSkew is how far the two clocks may differ (default 5 seconds).
 	ClockSkew time.Duration
-	// JWKSCacheTTL is how long a key the service withdrew can still be accepted (default 5 minutes).
+	// JWKSCacheTTL is how long the keys are used before they are fetched again (default 5 minutes). While that fetch
+	// fails, a known key, also one the service withdrew, is accepted for up to an hour more.
 	JWKSCacheTTL time.Duration
 	// HTTPClient replaces the default 10-second client; redirects are never followed.
 	HTTPClient *http.Client
@@ -258,7 +259,11 @@ func (s *JWTSessions) checkOrigin(ctx context.Context, token *signedJWT) error {
 	if err != nil {
 		return err
 	}
-	return token.verifySignature(key)
+	if err := token.verifySignature(key); err != nil {
+		return err
+	}
+	// The key can take longer to come than the token had left.
+	return checkTokenTimes(token.claims, s.keys.clock(), s.cfg.ClockSkew)
 }
 
 func (s *JWTSessions) checkRecipient(claims map[string]any) error {

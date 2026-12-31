@@ -118,8 +118,9 @@ invariants:
       - test: battery/auth.TestOrgRolesNeedTheirOrganization
     judge: Does this change map a role someone holds in an organization to a role name without the org prefix?
   - id: hosted-session-ends-with-its-token
-    rule: The Resolve of a JWTSessions session verifies the token again and asks MapUser again, so an expired token, a withdrawn key or a removed account ends an open stream.
+    rule: The Resolve of a JWTSessions session verifies the token again and asks MapUser again, so an expired token, a withdrawn key or a removed account ends an open stream. JWTSessions checks the times once more after the key came, as a slow fetch can outlast the token.
     enforced_by:
+      - test: battery/auth.TestJWTSessionExpiresDuringTheKeyFetch
       - test: battery/auth.TestJWTSessionKeyRotation
       - test: battery/auth.TestJWTSessionMapUser
   - id: hosted-refusal-logs-no-token
