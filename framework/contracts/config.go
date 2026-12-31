@@ -1,15 +1,18 @@
 package contracts
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/settings"
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	coreyaml "github.com/DonaldMurillo/gofastr/core/yaml"
 )
 
@@ -61,12 +64,58 @@ type ArchitectureConfig struct {
 // without one the architecture analyzer reports nothing.
 func (a ArchitectureConfig) Configured() bool { return len(a.Layers) > 0 || len(a.Forbid) > 0 }
 
+// DefaultMaxComplexity is the default cognitive complexity ceiling enforced by
+// GOFASTR2201. Setting max: 0 disables the check.
+const DefaultMaxComplexity = 15
+
+// DefaultDuplicationTokens is the default minimum AST node count enforced by
+// GOFASTR2202. Setting tokens: 0 disables the check.
+const DefaultDuplicationTokens = 80
+
+// AllowCommandsEnv is the environment opt-in that permits running external
+// analyzer commands declared in a discovered gofastr.settings.yml.
+const AllowCommandsEnv = "GOFASTR_CONTRACTS_ALLOW_COMMANDS"
+
+// ErrExternalCommandNotAllowed is returned when a discovered config declares an
+// external analyzer command without explicit operator opt-in.
+var ErrExternalCommandNotAllowed = errors.New("contracts: discovered config declares an external analyzer command")
+
+// ComplexityConfig governs the cognitive-complexity contract (GOFASTR2201).
+type ComplexityConfig struct {
+	// Max is the maximum cognitive complexity allowed per function (default 15).
+	// Zero disables the check.
+	Max int
+	// IncludeTests controls whether *_test.go files are checked (default true).
+	IncludeTests bool
+	// Command optionally replaces the built-in complexity analyzer with an
+	// external binary/script argv (e.g. ["gocognit", "-over", "{threshold}", "{files}"]).
+	Command []string
+}
+
+// DuplicationConfig governs the duplicate-code contract (GOFASTR2202).
+type DuplicationConfig struct {
+	// Tokens is the minimum AST node count for a clone match (default 80).
+	// Zero disables the check.
+	Tokens int
+	// IncludeTests controls whether *_test.go files are checked (default true).
+	IncludeTests bool
+	// Command optionally replaces the built-in duplication analyzer with an
+	// external binary/script argv (e.g. ["dupl", "-t", "{threshold}", "-plumbing", "{files}"]).
+	Command []string
+}
+
 // Config is the resolved configuration for a verify run. [DefaultConfig]
 // enforces every rule at its declared severity; config may move a
 // severity either way.
 type Config struct {
 	// Path is the file this came from, "" when defaults.
 	Path string
+	// Discovered is true when Path was found by walking up from root rather
+	// than named explicitly with --config.
+	Discovered bool
+	// AllowCommands permits executing external analyzer commands declared in
+	// a discovered config (set via --allow-commands or programmatically).
+	AllowCommands bool
 	// Exempt are path globs no analyzer looks at.
 	Exempt []string
 	// FailOn is the severity floor that makes a run fail. Default
@@ -75,8 +124,13 @@ type Config struct {
 
 	Coverage     CoverageConfig
 	Architecture ArchitectureConfig
+	Complexity   ComplexityConfig
+	Duplication  DuplicationConfig
 	// Deferrals are temporary obligations checked again by gofastr build.
 	Deferrals []Deferral
+	// Allow holds config-level suppressions (`contracts.allow`) keyed by rule
+	// and file/function/message selectors instead of line numbers.
+	Allow []AllowEntry
 
 	capSeverity  map[Capability]Severity
 	capExempt    map[Capability][]string
@@ -90,6 +144,8 @@ func DefaultConfig() *Config {
 	return &Config{
 		FailOn:       SeverityError,
 		Coverage:     CoverageConfig{Routes: true, Permissions: true, Entities: true},
+		Complexity:   ComplexityConfig{Max: DefaultMaxComplexity, IncludeTests: true},
+		Duplication:  DuplicationConfig{Tokens: DefaultDuplicationTokens, IncludeTests: true},
 		capSeverity:  map[Capability]Severity{},
 		capExempt:    map[Capability][]string{},
 		ruleSeverity: map[string]Severity{},
@@ -111,14 +167,24 @@ func LoadConfig(root, explicit string) (*Config, error) {
 	if !ok {
 		return DefaultConfig(), nil
 	}
-	return ConfigFromSettings(f)
+	cfg, err := ConfigFromSettings(f)
+	if err != nil {
+		return nil, err
+	}
+	if explicit != "" {
+		cfg.Discovered = false
+	}
+	return cfg, nil
 }
 
 // ConfigFromSettings checks a parsed document, including proposed edits
-// that have not yet been written to disk.
+// that have not yet been written to disk. Callers loading a discovered file
+// inherit Discovered=true (fail-closed for external analyzer commands) unless
+// LoadConfig loaded an explicit --config path or AllowCommands is set.
 func ConfigFromSettings(f settings.File) (*Config, error) {
 	cfg := DefaultConfig()
 	cfg.Path = f.Path
+	cfg.Discovered = true
 	if err := cfg.applyContractsSection(f); err != nil {
 		return nil, err
 	}
@@ -210,6 +276,10 @@ func (c *Config) applyRootKey(path, key string, node *coreyaml.Node) error {
 		defs, err := parseDeferrals(path, node)
 		c.Deferrals = defs
 		return err
+	case "allow":
+		entries, err := parseAllowEntries(path, node)
+		c.Allow = entries
+		return err
 	case "exempt", "exclude":
 		list, err := stringList(path, node)
 		c.Exempt = list
@@ -226,6 +296,10 @@ func (c *Config) applyRootKey(path, key string, node *coreyaml.Node) error {
 		return c.applyCoverage(path, node)
 	case "architecture", "layers":
 		return c.applyArchitecture(path, node)
+	case "complexity":
+		return c.applyComplexity(path, node)
+	case "duplication", "dupl":
+		return c.applyDuplication(path, node)
 	case "capabilities":
 		return c.applyCapabilities(path, node)
 	case "rules":
@@ -275,7 +349,7 @@ type scopeOverrideSpec struct {
 	sevPrefix   string
 	setSeverity func(Severity)
 	setExempt   func([]string)
-	extraKey    func(key string, child *coreyaml.Node) error
+	extraKey    func(key string, child *coreyaml.Node) (handled bool, err error)
 }
 
 func applyScopeOverride(path string, node *coreyaml.Node, spec scopeOverrideSpec) error {
@@ -328,9 +402,12 @@ func applyScopeOverrideKey(path, key string, child *coreyaml.Node, spec scopeOve
 		}
 		spec.setExempt(list)
 	default:
-		if spec.extraKey == nil || spec.extraKey(key, child) != nil {
-			return fmt.Errorf("%s:%d: unknown key %q under %s", path, child.Line, key, spec.targetLabel)
+		if spec.extraKey != nil {
+			if handled, err := spec.extraKey(key, child); handled {
+				return err
+			}
 		}
+		return fmt.Errorf("%s:%d: unknown key %q under %s", path, child.Line, key, spec.targetLabel)
 	}
 	return nil
 }
@@ -348,9 +425,15 @@ func parseSeverityNode(path string, child *coreyaml.Node, prefix string) (Severi
 }
 
 func (c *Config) applyCapability(path string, cap Capability, node *coreyaml.Node) error {
-	var extra func(string, *coreyaml.Node) error
+	var extra func(string, *coreyaml.Node) (bool, error)
 	if cap == CapTesting {
-		extra = func(key string, child *coreyaml.Node) error { return c.applyCoverageKey(path, key, child) }
+		extra = func(key string, child *coreyaml.Node) (bool, error) {
+			switch key {
+			case "minimum", "min", "line-minimum", "profile", "routes", "permissions", "entities":
+				return true, c.applyCoverageKey(path, key, child)
+			}
+			return false, nil
+		}
 	}
 	return applyScopeOverride(path, node, scopeOverrideSpec{
 		targetLabel: fmt.Sprintf("capability %q", cap),
@@ -358,6 +441,96 @@ func (c *Config) applyCapability(path string, cap Capability, node *coreyaml.Nod
 		setSeverity: func(sev Severity) { c.capSeverity[cap] = sev },
 		setExempt:   func(list []string) { c.capExempt[cap] = list },
 		extraKey:    extra,
+	})
+}
+
+type qualityRuleTarget struct {
+	label        string
+	ruleID       string
+	limitKey     string
+	limit        *int
+	includeTests *bool
+	command      *[]string
+}
+
+func (c *Config) applyQualityRule(path string, node *coreyaml.Node, target qualityRuleTarget) error {
+	return applyScopeOverride(path, node, scopeOverrideSpec{
+		targetLabel: target.label,
+		sevPrefix:   target.label,
+		setSeverity: func(sev Severity) { c.ruleSeverity[target.ruleID] = sev },
+		setExempt:   func(list []string) { c.ruleExempt[target.ruleID] = list },
+		extraKey: func(key string, child *coreyaml.Node) (bool, error) {
+			return applyQualityExtraKey(path, key, child, target)
+		},
+	})
+}
+
+func applyQualityExtraKey(path, key string, child *coreyaml.Node, target qualityRuleTarget) (bool, error) {
+	switch key {
+	case target.limitKey, "threshold":
+		v, err := nonNegIntValue(path, child, target.label+" "+key)
+		if err != nil {
+			return true, err
+		}
+		*target.limit = v
+		return true, nil
+	case "include_tests", "include-tests":
+		v, err := boolValue(path, child)
+		if err != nil {
+			return true, err
+		}
+		*target.includeTests = v
+		return true, nil
+	case "command":
+		argv, err := commandArgv(path, child, target.label+".command")
+		if err != nil {
+			return true, err
+		}
+		*target.command = argv
+		return true, nil
+	}
+	return false, nil
+}
+
+func commandArgv(path string, node *coreyaml.Node, label string) ([]string, error) {
+	if node == nil || node.Kind != coreyaml.List {
+		line := 0
+		if node != nil {
+			line = node.Line
+		}
+		return nil, fmt.Errorf("%s:%d: %s must be a non-empty list of strings", path, line, label)
+	}
+	if len(node.List) == 0 {
+		return nil, fmt.Errorf("%s:%d: %s must not be empty", path, node.Line, label)
+	}
+	out := make([]string, 0, len(node.List))
+	for i, item := range node.List {
+		if item == nil || item.Kind != coreyaml.Scalar {
+			return nil, fmt.Errorf("%s:%d: %s[%d] must be a string", path, node.Line, label, i)
+		}
+		s, ok := item.Value.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s:%d: %s[%d] must be a string", path, item.Line, label, i)
+		}
+		if i == 0 && strings.TrimSpace(s) == "" {
+			return nil, fmt.Errorf("%s:%d: %s[0] must not be empty", path, item.Line, label)
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func (c *Config) applyComplexity(path string, node *coreyaml.Node) error {
+	return c.applyQualityRule(path, node, qualityRuleTarget{
+		label: "complexity", ruleID: RuleCognitiveComplexity, limitKey: "max",
+		limit: &c.Complexity.Max, includeTests: &c.Complexity.IncludeTests, command: &c.Complexity.Command,
+	})
+}
+
+func (c *Config) applyDuplication(path string, node *coreyaml.Node) error {
+	return c.applyQualityRule(path, node, qualityRuleTarget{
+		label: "duplication", ruleID: RuleDuplicateCode, limitKey: "tokens",
+		limit: &c.Duplication.Tokens, includeTests: &c.Duplication.IncludeTests, command: &c.Duplication.Command,
 	})
 }
 
@@ -522,9 +695,16 @@ func parseLayers(path string, node *coreyaml.Node) ([]LayerRule, error) {
 
 // SeverityFor is the effective severity of a rule after configuration:
 // a rule override beats a capability override beats the declared default.
+// Setting complexity.max or duplication.tokens to 0 disables that rule.
 func (c *Config) SeverityFor(r Rule) Severity {
 	if c == nil {
 		return r.Severity
+	}
+	if r.ID == RuleCognitiveComplexity && c.Complexity.Max == 0 {
+		return SeverityOff
+	}
+	if r.ID == RuleDuplicateCode && c.Duplication.Tokens == 0 {
+		return SeverityOff
 	}
 	if s, ok := c.ruleSeverity[r.ID]; ok {
 		return s
@@ -555,7 +735,8 @@ func (c *Config) ExemptFor(r Rule, rel string) bool {
 }
 
 // Relaxations lists, sorted, every severity override (escalations
-// included) and every global, capability and rule path exemption.
+// included), quality threshold or scope change, and every global, capability
+// and rule path exemption.
 func (c *Config) Relaxations() []string {
 	if c == nil {
 		return nil
@@ -580,7 +761,92 @@ func (c *Config) Relaxations() []string {
 			out = append(out, fmt.Sprintf("rule %s exempt at %s", id, g))
 		}
 	}
+	for _, entry := range c.Allow {
+		out = append(out, entry.relaxationSummary())
+	}
+	out = c.appendQualityRelaxations(out)
 	sort.Strings(out)
+	return out
+}
+
+// CheckExternalCommands refuses external analyzer commands declared in a
+// discovered gofastr.settings.yml unless the operator opted in via
+// AllowCommands (--allow-commands), an explicit --config path, or
+// GOFASTR_CONTRACTS_ALLOW_COMMANDS=1.
+func (c *Config) CheckExternalCommands() error {
+	if c == nil || !c.Discovered || c.externalCommandsPermitted() {
+		return nil
+	}
+	var named []string
+	if r, ok := LookupRule(RuleCognitiveComplexity); ok && c.Enabled(r) && len(c.Complexity.Command) > 0 {
+		named = append(named, "complexity: "+scrubCommand(c.Complexity.Command))
+	}
+	if r, ok := LookupRule(RuleDuplicateCode); ok && c.Enabled(r) && len(c.Duplication.Command) > 0 {
+		named = append(named, "duplication: "+scrubCommand(c.Duplication.Command))
+	}
+	if len(named) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s runs\n  %s\nPass --allow-commands, --config %s, or set %s=1 to allow commands from a discovered config",
+		ErrExternalCommandNotAllowed, c.Path, strings.Join(named, "\n  "), c.Path, AllowCommandsEnv)
+}
+
+// CheckRuleCommand reports whether an external command configured for ruleID
+// is allowed to run under this config.
+func (c *Config) CheckRuleCommand(ruleID string) error {
+	if c == nil || !c.Discovered || c.externalCommandsPermitted() {
+		return nil
+	}
+	var label string
+	var cmd []string
+	switch ruleID {
+	case RuleCognitiveComplexity:
+		label, cmd = "complexity", c.Complexity.Command
+	case RuleDuplicateCode:
+		label, cmd = "duplication", c.Duplication.Command
+	}
+	if len(cmd) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s runs\n  %s: %s\nPass --allow-commands, --config %s, or set %s=1 to allow commands from a discovered config",
+		ErrExternalCommandNotAllowed, c.Path, label, scrubCommand(cmd), c.Path, AllowCommandsEnv)
+}
+
+func scrubCommand(argv []string) string {
+	return textsafe.ScrubTerminal(strings.Join(argv, " "))
+}
+
+func (c *Config) externalCommandsPermitted() bool {
+	if c.AllowCommands {
+		return true
+	}
+	if v := os.Getenv(AllowCommandsEnv); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil && b {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Config) appendQualityRelaxations(out []string) []string {
+	if c.Complexity.Max != DefaultMaxComplexity {
+		out = append(out, fmt.Sprintf("complexity max → %d", c.Complexity.Max))
+	}
+	if !c.Complexity.IncludeTests {
+		out = append(out, "complexity include_tests → false")
+	}
+	if len(c.Complexity.Command) > 0 {
+		out = append(out, "complexity command → "+textsafe.ScrubTerminal(c.Complexity.Command[0]))
+	}
+	if c.Duplication.Tokens != DefaultDuplicationTokens {
+		out = append(out, fmt.Sprintf("duplication tokens → %d", c.Duplication.Tokens))
+	}
+	if !c.Duplication.IncludeTests {
+		out = append(out, "duplication include_tests → false")
+	}
+	if len(c.Duplication.Command) > 0 {
+		out = append(out, "duplication command → "+textsafe.ScrubTerminal(c.Duplication.Command[0]))
+	}
 	return out
 }
 
@@ -643,6 +909,18 @@ func boolValue(path string, node *coreyaml.Node) (bool, error) {
 		return false, nil
 	}
 	return false, fmt.Errorf("%s:%d: expected true or false, got %q", path, node.Line, s)
+}
+
+func nonNegIntValue(path string, node *coreyaml.Node, label string) (int, error) {
+	s, err := stringValue(path, node)
+	if err != nil {
+		return 0, err
+	}
+	n, convErr := strconv.Atoi(strings.TrimSpace(s))
+	if convErr != nil || n < 0 {
+		return 0, fmt.Errorf("%s:%d: %s must be a non-negative integer, got %q", path, node.Line, label, s)
+	}
+	return n, nil
 }
 
 func floatValue(path string, node *coreyaml.Node) (float64, error) {

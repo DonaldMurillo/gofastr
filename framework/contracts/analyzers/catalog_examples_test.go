@@ -132,6 +132,7 @@ var examplesNeedingMoreContext = map[string]string{
 	contracts.RuleFlexReverse:            "fires only inside design-system trees",
 	contracts.RuleHandrolledScript:       "fires on a .js file",
 	contracts.RuleEraseCover:             "fires only on store code under core/, framework/, battery/",
+	contracts.RuleDuplicateCode:          "needs two >= 80-token duplicate AST blocks",
 }
 
 func TestEveryRuleFiresOnItsOwnBadExample(t *testing.T) {
