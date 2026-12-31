@@ -34,7 +34,7 @@ func TestProcessArtifactAndSprawlNames(t *testing.T) {
 			t.Errorf("expected %q to be flagged as process artifact markdown", bad)
 		}
 	}
-	for _, ok := range []string{"README.md", "audit-log.md", "ReleaseNOTES.md", "CONTRIBUTING.md"} {
+	for _, ok := range []string{"README.md", "audit-log.md", "ReleaseNOTES.md", "CONTRIBUTING.md", "RELEASE_NOTES.md", "RELEASE-NOTES.md", "UPGRADE_NOTES.md", "MIGRATION_NOTES.md", "SECURITY_AUDIT.md", "FOOTNOTES.md", "AUDITOR.md"} {
 		if IsProcessArtifactMarkdown(ok) {
 			t.Errorf("expected %q not to be flagged as process artifact markdown", ok)
 		}
