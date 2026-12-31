@@ -149,36 +149,41 @@ func (c *jwksCache) getKey(ctx context.Context, jwksURI, kid string) (oidcKey, e
 }
 
 func (c *jwksCache) awaitInFlight(ctx context.Context) error {
+	release, err := c.turn(ctx, true)
+	if err != nil {
+		return err
+	}
+	release()
+	return nil
+}
+
+// turn admits one fetch at a time; release ends it.
+func (c *jwksCache) turn(ctx context.Context, wait bool) (release func(), err error) {
 	c.mu.Lock()
 	if c.fetchSlot == nil {
 		c.fetchSlot = make(chan struct{}, 1)
 	}
 	slot := c.fetchSlot
 	c.mu.Unlock()
-	if _, err := c.acquireSlot(ctx, slot, true); err != nil {
-		return err
+	held, err := c.acquireSlot(ctx, slot, wait)
+	if err != nil {
+		return nil, err
 	}
-	<-slot
-	return nil
+	if !held {
+		return nil, errJWKSFetchBusy
+	}
+	return func() { <-slot }, nil
 }
 
 func (c *jwksCache) refresh(ctx context.Context, jwksURI string, wait, reuse bool) error {
 	c.mu.Lock()
-	if c.fetchSlot == nil {
-		c.fetchSlot = make(chan struct{}, 1)
-	}
-	slot := c.fetchSlot
 	gen := c.gen
 	c.mu.Unlock()
-
-	held, err := c.acquireSlot(ctx, slot, wait)
+	release, err := c.turn(ctx, wait)
 	if err != nil {
 		return err
 	}
-	if !held {
-		return errJWKSFetchBusy
-	}
-	defer func() { <-slot }()
+	defer release()
 
 	c.mu.Lock()
 	if reuse && c.gen != gen {
@@ -187,7 +192,11 @@ func (c *jwksCache) refresh(ctx context.Context, jwksURI string, wait, reuse boo
 		return err
 	}
 	c.mu.Unlock()
+	return c.load(ctx, jwksURI)
+}
 
+// load fetches the set and records the outcome. The caller holds the turn.
+func (c *jwksCache) load(ctx context.Context, jwksURI string) error {
 	set, err := c.fetch(ctx, jwksURI)
 
 	c.mu.Lock()
@@ -328,80 +337,99 @@ func buildECKey(crv, xB64, yB64 string) (*ecdsa.PublicKey, error) {
 	return &ecdsa.PublicKey{Curve: curve, X: x, Y: y}, nil
 }
 
-func (p *OIDCProvider) verifyIDToken(ctx context.Context, idToken, jwksURI string) (map[string]any, error) {
-	parts := strings.Split(idToken, ".")
-	if len(parts) != 3 {
-		return nil, errors.New("oidc: malformed id_token")
-	}
-	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
-	if err != nil {
-		return nil, errors.New("oidc: malformed id_token header")
-	}
-	var hdr struct {
+// signedJWT is a token nobody has verified yet.
+type signedJWT struct {
+	header struct {
 		Alg string `json:"alg"`
 		Kid string `json:"kid"`
 		Typ string `json:"typ"`
 	}
-	if err := json.Unmarshal(headerBytes, &hdr); err != nil {
+	claims                  map[string]any
+	signed, payload, rawSig string
+}
+
+func decodeJWTPart(part string, out any) error {
+	raw, err := base64.RawURLEncoding.DecodeString(part)
+	if err != nil {
+		return err
+	}
+	//gofastr:allow(floatnum) claims are read as strings, plus exp/nbf/iat times far below 2^53
+	return json.Unmarshal(raw, out)
+}
+
+// parseSignedJWT splits a token and reads its header. The claims stay encoded until readClaims.
+func parseSignedJWT(token string) (*signedJWT, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("oidc: malformed id_token")
+	}
+	t := &signedJWT{signed: parts[0] + "." + parts[1], payload: parts[1], rawSig: parts[2]}
+	if decodeJWTPart(parts[0], &t.header) != nil {
 		return nil, errors.New("oidc: malformed id_token header")
 	}
-	if hdr.Alg != "RS256" && hdr.Alg != "ES256" {
-		return nil, fmt.Errorf("oidc: id_token alg %q not allowed", hdr.Alg)
+	if alg := t.header.Alg; alg != "RS256" && alg != "ES256" {
+		return nil, fmt.Errorf("oidc: id_token alg %q not allowed", alg)
 	}
+	return t, nil
+}
 
-	key, err := p.jwks.getKey(ctx, jwksURI, hdr.Kid)
+func (t *signedJWT) readClaims() error {
+	if decodeJWTPart(t.payload, &t.claims) != nil {
+		return errors.New("oidc: malformed id_token payload")
+	}
+	return nil
+}
+
+// verifySignature checks the token against a key of the type its alg needs.
+func (t *signedJWT) verifySignature(key oidcKey) error {
+	if t.header.Alg == "RS256" && key.rsa == nil {
+		return errors.New("oidc: alg/key type mismatch (RS256 token, non-RSA key)")
+	}
+	if t.header.Alg == "ES256" && key.ec == nil {
+		return errors.New("oidc: alg/key type mismatch (ES256 token, non-EC key)")
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(t.rawSig)
+	if err != nil {
+		return errors.New("oidc: malformed id_token signature")
+	}
+	sum := sha256.Sum256([]byte(t.signed))
+	if t.header.Alg == "RS256" {
+		if rsa.VerifyPKCS1v15(key.rsa, crypto.SHA256, sum[:], sig) != nil {
+			return errors.New("oidc: id_token signature verification failed")
+		}
+		return nil
+	}
+	if len(sig) != 64 {
+		return fmt.Errorf("oidc: es256 signature must be 64 raw bytes, got %d", len(sig))
+	}
+	if !ecdsa.Verify(key.ec, sum[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
+		return errors.New("oidc: id_token signature verification failed")
+	}
+	return nil
+}
+
+func (p *OIDCProvider) verifyIDToken(ctx context.Context, idToken, jwksURI string) (map[string]any, error) {
+	token, err := parseSignedJWT(idToken)
 	if err != nil {
 		return nil, err
 	}
-	if hdr.Alg == "RS256" && key.rsa == nil {
-		return nil, errors.New("oidc: alg/key type mismatch (RS256 token, non-RSA key)")
-	}
-	if hdr.Alg == "ES256" && key.ec == nil {
-		return nil, errors.New("oidc: alg/key type mismatch (ES256 token, non-EC key)")
-	}
-
-	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	key, err := p.jwks.getKey(ctx, jwksURI, token.header.Kid)
 	if err != nil {
-		return nil, errors.New("oidc: malformed id_token signature")
-	}
-	signingInput := []byte(parts[0] + "." + parts[1])
-
-	switch hdr.Alg {
-	case "RS256":
-		sum := sha256.Sum256(signingInput)
-		if err := rsa.VerifyPKCS1v15(key.rsa, crypto.SHA256, sum[:], sig); err != nil {
-			return nil, errors.New("oidc: id_token signature verification failed")
-		}
-	case "ES256":
-		if len(sig) != 64 {
-			return nil, fmt.Errorf("oidc: es256 signature must be 64 raw bytes, got %d", len(sig))
-		}
-		r := new(big.Int).SetBytes(sig[:32])
-		s := new(big.Int).SetBytes(sig[32:])
-		sum := sha256.Sum256(signingInput)
-		if !ecdsa.Verify(key.ec, sum[:], r, s) {
-			return nil, errors.New("oidc: id_token signature verification failed")
-		}
-	default:
-		return nil, fmt.Errorf("oidc: unsupported id_token alg %q", hdr.Alg)
-	}
-
-	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return nil, errors.New("oidc: malformed id_token payload")
-	}
-	var claims map[string]any
-	//gofastr:allow(floatnum) claims are read as strings, plus exp/nbf/iat times far below 2^53
-	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
-		return nil, errors.New("oidc: malformed id_token payload")
-	}
-	if err := p.verifyClaims(claims); err != nil {
 		return nil, err
 	}
-	if err := p.checkKeyIssuer(key, claims); err != nil {
+	if err := token.verifySignature(key); err != nil {
 		return nil, err
 	}
-	return claims, nil
+	if err := token.readClaims(); err != nil {
+		return nil, err
+	}
+	if err := p.verifyClaims(token.claims); err != nil {
+		return nil, err
+	}
+	if err := p.checkKeyIssuer(key, token.claims); err != nil {
+		return nil, err
+	}
+	return token.claims, nil
 }
 
 func (p *OIDCProvider) checkKeyIssuer(key oidcKey, claims map[string]any) error {

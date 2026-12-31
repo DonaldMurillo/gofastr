@@ -14,9 +14,7 @@
 26 battery/auth/memory_erase.go registerMemoryStoreEraser
 32 battery/auth/oauth_token_store.go refreshFrom
 36 battery/auth/oidc.go (*OIDCProvider).userInfoFromClaims
-24 battery/auth/oidc.go (*OIDCProvider).verifyClaims
 18 battery/auth/oidc.go NewOIDCProvider
-22 battery/auth/oidc_jwks.go (*OIDCProvider).verifyIDToken
 18 battery/auth/oidc_jwks.go (*jwksCache).getKey
 16 battery/auth/passkey.go (*PasskeyPlugin).checkAssertion
 16 battery/auth/password.go parseArgon2PHC

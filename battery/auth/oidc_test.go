@@ -1885,6 +1885,8 @@ func TestOIDCVerifyIDTokenRefusesMalformedParts(t *testing.T) {
 		{"alg/key type mismatch (ES256 token, non-EC key)", mint(func() { f.header = map[string]any{"alg": "ES256"} })},
 		{"signature verification failed", mint(func() { f.signAlg, f.sign = "ES256", func([]byte) []byte { return make([]byte, 64) } })},
 		{`no signing key found for kid "rotated-away"`, mint(func() { f.header = map[string]any{"kid": "rotated-away"} })},
+		{`no signing key found for kid "rotated-away"`, mint(func() { f.header = map[string]any{"kid": "rotated-away"} }) + "!"},
+		{"malformed id_token header", mint(func() { f.header = map[string]any{"kid": 7} })},
 	} {
 		if claims, err := p.verifyIDToken(ctxBg(), c.token, f.issuer+"/jwks"); err == nil || claims != nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("verifyIDToken = %v, %v; want %q", claims, err, c.want)
