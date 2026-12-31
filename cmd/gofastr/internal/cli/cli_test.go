@@ -53,6 +53,9 @@ func TestShellWordQuoting(t *testing.T) {
 		{"", "''", `""`},
 		{"it's here", `'it'\''s here'`, `"it's here"`},
 		{`C:\src\my app`, `'C:\src\my app'`, `"C:\src\my app"`},
+		{`C:\a$HOME b`, `'C:\a$HOME b'`, `'C:\a$HOME b'`},
+		{"C:\\a`b", "'C:\\a`b'", "'C:\\a`b'"},
+		{`C:\it's $x`, `'C:\it'\''s $x'`, `'C:\it''s $x'`},
 	} {
 		if got := shellWord(tc.in, false); got != tc.posix {
 			t.Errorf("POSIX word for %q = %s, want %s", tc.in, got, tc.posix)

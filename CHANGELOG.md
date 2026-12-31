@@ -41,7 +41,8 @@ few lines, and link the PR or the docs page for the rest.
   `GOFASTR_CONTRACTS_ALLOW_COMMANDS=1` to allow its command.
 - **Paths in printed commands work in the Windows Command Prompt** ([#1328](https://github.com/DonaldMurillo/gofastr/issues/1328)).
   They are in double quotes there, since `cmd.exe` keeps single quotes as part
-  of the path.
+  of the path. A path holding `$` or a backtick keeps single quotes for
+  PowerShell and Git Bash, so paste that one there.
 - **`gofastr primitives` finds Python base classes the way Python does** ([#1328](https://github.com/DonaldMurillo/gofastr/issues/1328)).
   A nested test class took its base from any enclosing class body, so a cited
   test could be missed or accepted wrongly. Only the class body directly around

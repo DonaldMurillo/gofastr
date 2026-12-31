@@ -20,7 +20,10 @@ var StdoutIsTTY = func() bool {
 }()
 
 // ShellWord prepares one argument for a printed shell command. Windows gets
-// double quotes: cmd.exe passes single quotes on as part of the argument.
+// double quotes: cmd.exe passes single quotes on as part of the argument. A
+// word holding $ or a backtick gets PowerShell's single quotes instead, since
+// PowerShell and Git Bash expand both inside double quotes; no quoting of
+// such a word reads the same in cmd.exe too.
 func ShellWord(s string) string { return shellWord(s, runtime.GOOS == "windows") }
 
 func shellWord(s string, windows bool) string {
@@ -33,6 +36,9 @@ func shellWord(s string, windows bool) string {
 		return s
 	}
 	if windows {
+		if strings.ContainsAny(s, "$`") {
+			return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+		}
 		return `"` + s + `"`
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"

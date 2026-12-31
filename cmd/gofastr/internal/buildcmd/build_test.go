@@ -103,8 +103,8 @@ endpoints:
 // The remedy is a command to paste: a config path with a space or a
 // shell metacharacter is quoted so the shell passes it as one word.
 func TestBuildExtRefusalQuotesPath(t *testing.T) {
-	// The remedy is quoted for a POSIX shell, and the test reads it back
-	// through one.
+	// The test reads the remedy back through a POSIX shell. On Windows that is
+	// Git Bash, which reads each of these paths as PowerShell does.
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no POSIX sh on PATH")
 	}
