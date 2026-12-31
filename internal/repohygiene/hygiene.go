@@ -116,9 +116,15 @@ const localPathAllowPrefix = "gofastr:allow(GOFASTR2206)"
 func LocalPathLeaks(rel string, body []byte, honorInlineComment bool) []LeakHit {
 	lines := strings.Split(string(body), "\n")
 	style := inlineCommentStyle(rel)
+	yamlMode := isYAMLFile(rel)
+	blockIndent := -1
 	var out []LeakHit
 	for i, line := range lines {
-		if honorInlineComment && hasInlineLocalPathWaiver(line, style) {
+		inBlock := false
+		if yamlMode {
+			inBlock, blockIndent = advanceYAMLBlockState(line, blockIndent)
+		}
+		if honorInlineComment && !inBlock && hasInlineLocalPathWaiver(line, style) {
 			continue
 		}
 		if kind := matchLocalLeakLine(line); kind != "" {
@@ -126,6 +132,58 @@ func LocalPathLeaks(rel string, body []byte, honorInlineComment bool) []LeakHit 
 		}
 	}
 	return out
+}
+
+func isYAMLFile(rel string) bool {
+	ext := strings.ToLower(filepath.Ext(rel))
+	return ext == ".yml" || ext == ".yaml"
+}
+
+func advanceYAMLBlockState(line string, blockIndent int) (inBlock bool, nextIndent int) {
+	trimmed := strings.TrimSpace(line)
+	indent := leadingSpaces(line)
+	if blockIndent >= 0 {
+		if trimmed == "" || indent > blockIndent {
+			return true, blockIndent
+		}
+		blockIndent = -1
+	}
+	if startsYAMLBlockScalar(trimmed) {
+		return false, indent
+	}
+	return false, -1
+}
+
+func leadingSpaces(line string) int {
+	n := 0
+	for n < len(line) && (line[n] == ' ' || line[n] == '\t') {
+		n++
+	}
+	return n
+}
+
+func startsYAMLBlockScalar(trimmed string) bool {
+	if idx := strings.Index(trimmed, " #"); idx >= 0 {
+		trimmed = strings.TrimSpace(trimmed[:idx])
+	}
+	val := trimmed
+	if _, after, ok := strings.Cut(trimmed, ":"); ok {
+		val = strings.TrimSpace(after)
+	} else if strings.HasPrefix(trimmed, "- ") {
+		val = strings.TrimSpace(trimmed[2:])
+	} else {
+		return false
+	}
+	if val == "" || (val[0] != '|' && val[0] != '>') {
+		return false
+	}
+	for i := 1; i < len(val); i++ {
+		c := val[i]
+		if c != '+' && c != '-' && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // LocalPathLeak returns the first line and kind where a leak appears.

@@ -323,12 +323,13 @@ func fileConfiguresProxyTrust(file *ast.File) bool {
 	if aliases.empty() {
 		return false
 	}
+	configVars := collectProxyConfigVars(file, aliases)
 	found := false
 	ast.Inspect(file, func(n ast.Node) bool {
 		if found || n == nil {
 			return false
 		}
-		if isProxyTrustConfigExpr(n, aliases) {
+		if isProxyTrustConfigExpr(n, aliases, configVars) {
 			found = true
 			return false
 		}
@@ -337,12 +338,78 @@ func fileConfiguresProxyTrust(file *ast.File) bool {
 	return found
 }
 
-func isProxyTrustConfigExpr(n ast.Node, aliases proxyImportAliases) bool {
+func collectProxyConfigVars(file *ast.File, aliases proxyImportAliases) map[string]bool {
+	vars := map[string]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.ValueSpec:
+			recordTypedProxyVars(x.Type, x.Names, aliases, vars)
+		case *ast.Field:
+			recordTypedProxyVars(x.Type, x.Names, aliases, vars)
+		case *ast.AssignStmt:
+			recordProxyConfigAssigns(x, aliases, vars)
+		}
+		return true
+	})
+	return vars
+}
+
+func recordTypedProxyVars(typ ast.Expr, names []*ast.Ident, aliases proxyImportAliases, vars map[string]bool) {
+	if !isProxyConfigTypeExpr(typ, aliases) {
+		return
+	}
+	for _, id := range names {
+		vars[id.Name] = true
+	}
+}
+
+func recordProxyConfigAssigns(assign *ast.AssignStmt, aliases proxyImportAliases, vars map[string]bool) {
+	for i, rhs := range assign.Rhs {
+		if i >= len(assign.Lhs) {
+			break
+		}
+		id, ok := assign.Lhs[i].(*ast.Ident)
+		if !ok {
+			continue
+		}
+		if isProxyConfigValueExpr(rhs, aliases) {
+			vars[id.Name] = true
+		}
+	}
+}
+
+func isProxyConfigValueExpr(expr ast.Expr, aliases proxyImportAliases) bool {
+	if u, ok := expr.(*ast.UnaryExpr); ok && u.Op.String() == "&" {
+		expr = u.X
+	}
+	if lit, ok := expr.(*ast.CompositeLit); ok {
+		return isProxyConfigTypeExpr(lit.Type, aliases)
+	}
+	return false
+}
+
+func isProxyConfigTypeExpr(expr ast.Expr, aliases proxyImportAliases) bool {
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = star.X
+	}
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	return (pkg.Name == aliases.framework && sel.Sel.Name == "AppConfig") ||
+		(pkg.Name == aliases.middleware && sel.Sel.Name == "CSRFConfig")
+}
+
+func isProxyTrustConfigExpr(n ast.Node, aliases proxyImportAliases, configVars map[string]bool) bool {
 	switch x := n.(type) {
 	case *ast.CompositeLit:
 		return isProxyTrustStructLit(x, aliases)
 	case *ast.AssignStmt:
-		return assignsTrustedProxies(x)
+		return assignsTrustedProxies(x, configVars)
 	case *ast.CallExpr:
 		return isWithTrustedProxiesCall(x.Fun, aliases)
 	default:
@@ -351,17 +418,7 @@ func isProxyTrustConfigExpr(n ast.Node, aliases proxyImportAliases) bool {
 }
 
 func isProxyTrustStructLit(lit *ast.CompositeLit, aliases proxyImportAliases) bool {
-	sel, ok := lit.Type.(*ast.SelectorExpr)
-	if !ok {
-		return false
-	}
-	pkg, ok := sel.X.(*ast.Ident)
-	if !ok {
-		return false
-	}
-	matched := (pkg.Name == aliases.framework && sel.Sel.Name == "AppConfig") ||
-		(pkg.Name == aliases.middleware && sel.Sel.Name == "CSRFConfig")
-	if !matched {
+	if !isProxyConfigTypeExpr(lit.Type, aliases) {
 		return false
 	}
 	for _, elt := range lit.Elts {
@@ -376,9 +433,16 @@ func isProxyTrustStructLit(lit *ast.CompositeLit, aliases proxyImportAliases) bo
 	return false
 }
 
-func assignsTrustedProxies(assign *ast.AssignStmt) bool {
+func assignsTrustedProxies(assign *ast.AssignStmt, configVars map[string]bool) bool {
 	for _, lhs := range assign.Lhs {
-		if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "TrustedProxies" {
+		sel, ok := lhs.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "TrustedProxies" {
+			continue
+		}
+		if id, ok := sel.X.(*ast.Ident); ok && configVars[id.Name] {
+			return true
+		}
+		if parent, ok := sel.X.(*ast.SelectorExpr); ok && parent.Sel.Name == "Config" {
 			return true
 		}
 	}
