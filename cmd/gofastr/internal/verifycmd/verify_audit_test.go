@@ -78,6 +78,55 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func TestVerifyAuditLocalModelFallback(t *testing.T) {
+	dir := writeVerifyAuditFixture(t)
+	model := filepath.Join(dir, "broken.gguf")
+	if err := os.WriteFile(model, []byte("invalid model"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "query.go"), []byte(`package main
+import "database/sql"
+func query(db *sql.DB, id string) { db.Query("SELECT name FROM users WHERE id=" + id) }
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range []string{model, "off"} {
+		t.Setenv("GOFASTR_CODE_AUDIT_MODEL", spec)
+		out, code := captureVerify(t, []string{"--no-vet", "--audit", "--json", "--root", dir})
+		if code != 0 {
+			t.Fatalf("verify --audit exit %d: %s", code, out)
+		}
+		neural, local := auditStages(t, out)
+		if neural != (spec == model) || !local || !strings.Contains(out, "code.s1.raw_sql_interpolation") {
+			t.Fatalf("model %q: expected local SQL check and fallback only with broken model: %s", spec, out)
+		}
+	}
+}
+
+// auditStages reports which audit stages ran, and fails unless a model stage fell back from broken.gguf.
+func auditStages(t *testing.T, out string) (neural, local bool) {
+	t.Helper()
+	var result struct {
+		Audit struct {
+			Traces []struct{ Stage, Model, Decision string }
+		} `json:"code_audit"`
+	}
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatalf("verify --audit JSON: %v: %s", err, out)
+	}
+	for _, tr := range result.Audit.Traces {
+		local = local || tr.Stage == "calibrated_s1"
+		if tr.Stage != "neural_gguf" {
+			continue
+		}
+		neural = true
+		if tr.Model != "gguf:broken" || tr.Decision != "FALLBACK(error)" {
+			t.Fatalf("unexpected model trace: %+v", tr)
+		}
+	}
+	return neural, local
+}
+
 func writeVerifyAuditFixture(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

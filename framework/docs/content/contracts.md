@@ -182,6 +182,10 @@ The question then moves to "Answered in the code" with your reason beside it.
 ## Verify with the code audit
 
 `gofastr verify --audit` also runs [`gofastr audit code`](audit-ui.md) and prints its report after the contracts.
+It uses the same optional local code model and built-in Local S1 fallback.
+Set `GOFASTR_CODE_AUDIT_MODEL=off` to use Local S1 alone. Verification never
+sends code audit findings to an external LLM. Selecting individual analyzers
+skips the optional audit stages.
 
 - **Exit 1** when either one has a blocking finding. The audit can block when every contract holds, through your own `code_audit.rules` or a promoted rule.
 - **Exit 2** when the `code_audit:` section of `gofastr.settings.yml` cannot be read.

@@ -22,6 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/settings"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
+	"github.com/DonaldMurillo/gofastr/internal/auditgguf"
 	"github.com/DonaldMurillo/gofastr/internal/codeaudit"
 	"github.com/DonaldMurillo/gofastr/internal/contractsrun"
 	"golang.org/x/mod/modfile"
@@ -192,6 +193,7 @@ func (v *verifyRun) buildCodeAuditConfig() (codeaudit.RunConfig, error) {
 		ContractsConfig: v.cfg,
 		Analyzers:       v.opts.analyzers,
 		BaselinePath:    v.baselineFile(),
+		NeuralAuditor:   auditgguf.ResolveCodeAuditor(""),
 	}
 	if v.opts.configPath == "" {
 		return cfg, nil

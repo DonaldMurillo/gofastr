@@ -31,6 +31,9 @@ few lines, and link the PR or the docs page for the rest.
   the UI audit model, or the code audit model with `--code`, from a pinned
   release and checks its SHA-256. Passing both flags now exits 2. See
   [the UI audit guide](framework/docs/content/audit-ui.md).
+- **`gofastr verify --audit`, the post-edit hook and `dev_verify` use the local
+  code audit model** when one is installed, as `gofastr audit code` does. Set
+  `GOFASTR_CODE_AUDIT_MODEL=off` to keep the built-in checks only.
 
 ## [0.109.1] - 2026-12-31
 

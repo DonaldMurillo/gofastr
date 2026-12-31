@@ -271,11 +271,27 @@ GoFastr packages and wiring snippets (`screens-layout`, `auth`, `multi-tenant`,
 - **Post-edit agent hook**: scaffolded `.codex/hooks.json` and `.claude/settings.json`
   run `gofastr audit code hook` alongside `gofastr primitives hook` on Go edits,
   emitting compact non-blocking recipe nudges with zero noise on clean files.
-- **Optional Pass 2 pure-Go GGUF**: install the pinned `gofastr-code-audit-s1-q8_0.gguf`
-  via `gofastr audit model install --code` (or pass `--file <path.gguf>` / `--model <path>`).
-  It loads lazily via `sync.Once` (0 ms / 0 MB RAM on clean apps), verifies every
-  emitted slot/recipe through the deterministic AST gate, and falls back seamlessly to
-  the built-in zero-download calibrated Local S1 engine.
+
+**Optional local code model.** `gofastr audit code`, `gofastr verify --audit`,
+the post-edit hook and MCP `dev_verify` all look for the same GGUF model.
+Install the pinned one with `gofastr audit model install --code`, add
+`--file <path.gguf>` to install your own, or set `GOFASTR_CODE_AUDIT_MODEL` to
+a model's absolute path. The environment setting takes precedence over the
+cache. Set it to `off` to keep the built-in Local S1 checks without loading a
+model. For one run, `gofastr audit code --model <path>`
+overrides the environment. Its `--model off` and `--no-s1` flags disable both stages.
+
+Weights load only when there are candidates. The audit checks model decisions
+against the source and recipe catalog. Local S1 handles unresolved cases and
+model errors. The hook gives inference a shared five-second deadline across
+edited modules. MCP reuses the model across calls, so restart `gofastr dev mcp`
+after installing or replacing it. Verification, hooks and `dev_verify` stay
+local even when an external LLM is configured for `gofastr audit code`.
+
+To see what ran, inspect `traces` in `gofastr audit code --json` or
+`code_audit.traces` in `gofastr verify --audit --json`. The `neural_gguf`
+decision shows whether the model verified a result, skipped a clean project
+or fell back. The `calibrated_s1` stage records the built-in checks.
 
 ## MCP integration (`gofastr dev mcp`)
 
@@ -283,8 +299,8 @@ Coding agents connected to `gofastr dev mcp` can call:
 
 - **`dev_recipes`**: read-only pre-build recipe lookup returning canonical GoFastr
   packages, snippets, and pitfalls before writing code.
-- **`dev_verify`**: read-only post-edit check returning both `gofastr verify` blocking
-  errors and `gofastr audit code` recipe/hygiene nudges + Local S1 triage.
+- **`dev_verify`** returns blocking contract errors and advisory recipe and hygiene
+  findings, with optional local GGUF inference and Local S1 fallback.
 - **`browser_taste_profile`**: read-only pre-build guidance returning the
   project's active Taste Profile (density, preferred recipes, patterns to avoid,
   and metric bands) before writing UI code.

@@ -256,7 +256,7 @@ func TestRedactedMasksCredentialsOnACopy(t *testing.T) {
 	w := world.New()
 	w.App.Name = "blog"
 	w.App.Auth.JWTSecret = "s3cret"
-	w.App.Admin.SeedPassword = "hunter2"
+	w.App.Admin.SeedPassword = "hunter2" // not-a-secret: made-up password the test expects Redacted to hide.
 	w.App.DBURL = "postgres://app:pw@db.internal/blog"
 	got := world.Redacted(w)
 	if got.App.Auth.JWTSecret != world.RedactedSecret || got.App.Admin.SeedPassword != world.RedactedSecret || got.App.DBURL != world.RedactedSecret {

@@ -2,12 +2,14 @@ package auditcmd
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/internal/codeaudit"
 )
 
 func TestAuditCodeHelpFlagsAndAdvisoryExitBehavior(t *testing.T) {
@@ -83,6 +85,45 @@ func TestParseCodeArgsSpaceAndEqualsForms(t *testing.T) {
 	}
 	if got.dir != "/tmp/app" || len(got.promote) != 2 || len(got.demote) != 1 || !got.strict || !got.noS1 || !got.jsonOut {
 		t.Fatalf("unexpected parsed code args: %+v", got)
+	}
+}
+
+type hookAuditor struct{}
+
+func (hookAuditor) Name() string { return "hook-model" }
+
+func (hookAuditor) AuditCode(ctx context.Context, _ string) (codeaudit.NeuralCodeResult, error) {
+	return codeaudit.NeuralCodeResult{
+		RawText: "RECIPE: slot=$FILE0 recipe=testing-hygiene reason=add coverage\nRECIPE: slot=$FILE0 recipe=unknown",
+	}, ctx.Err()
+}
+
+func TestAuditHookGroupsLocalModel(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod": "module example.com/hookmodel\n\ngo 1.26\n",
+		"handler.go": `package main
+import "database/sql"
+func list(db *sql.DB, id string) { db.Query("SELECT name FROM users WHERE id=" + id) }
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	groups := []hookAuditGroup{{root: dir, targets: []string{"handler.go"}}}
+	_, notes := auditHookGroups(t.Context(), groups, hookAuditor{})
+	output := strings.Join(notes, "\n")
+	if !strings.Contains(output, "code.s1.recipe.testing-hygiene") || strings.Contains(output, "code.s1.recipe.unknown") ||
+		!strings.Contains(output, "code.s1.raw_sql_interpolation") {
+		t.Fatalf("expected verified recipe and deterministic SQL warning: %s", output)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, notes = auditHookGroups(ctx, groups, hookAuditor{})
+	output = strings.Join(notes, "\n")
+	if strings.Contains(output, "code.s1.recipe.testing-hygiene") || !strings.Contains(output, "code.s1.raw_sql_interpolation") {
+		t.Fatalf("expected fallback on cancelled inference: %s", output)
 	}
 }
 

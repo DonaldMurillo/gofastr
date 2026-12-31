@@ -544,6 +544,10 @@ func assertSuppressWriterGuards(t *testing.T) {
 	if _, err := allowEntryFromDiagnostic(nil, contracts.Diagnostic{RuleID: contracts.RuleHTMLConcat, File: "a.go", Unwaivable: true}, "why", ""); err == nil {
 		t.Fatal("expected error for unwaivable diagnostic")
 	}
+	// A root that exists: on macOS only an existing path resolves /var to /private/var.
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if rb, err := rebaseAllowEntry(e, filepath.Join(dir, "sub"), dir); err != nil || rb.File != "sub/main.go" {
 		t.Fatalf("rebaseAllowEntry = (%+v, %v)", rb, err)
 	}
