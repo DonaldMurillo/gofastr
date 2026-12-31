@@ -20,7 +20,7 @@ func allowedLines(comments []markerComment, name string) map[int]bool {
 	out := map[int]bool{}
 	for _, c := range comments {
 		m, ok := names.ParseMarker(c.text)
-		if !ok || m.File || m.Reason == "" || !slices.Contains(m.Rules, name) {
+		if !ok || !m.LineScoped() || m.Reason == "" || !slices.Contains(m.Rules, name) {
 			continue
 		}
 		out[c.line] = true

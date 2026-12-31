@@ -22,6 +22,12 @@ endpoints:      # custom entity routes with typed handlers
 
 contracts:      # gofastr verify
   performance: warn
+  complexity:
+    max: 15
+    include_tests: true
+  duplication:
+    tokens: 80
+    include_tests: true
   rules:
     GOFASTR1003:
       exempt: ["cmd/**"]
@@ -58,7 +64,7 @@ unmounted:      # written by gofastr unmount and gofastr remount
 | `unmounted` | `gofastr unmount`, `gofastr remount`, `gofastr verify`, `gofastr upgrade`, `gofastr audit deps` | [Unmounting a package](unmount.md) |
 
 Every section is optional. The fullstack, ui and minimal templates write
-`primitives` and `isolation`. The barebones template uses the defaults
+`primitives`, `contracts` (complexity and duplication defaults) and `isolation`. The barebones template uses the defaults
 without creating the file. Running `gofastr init . --force` keeps an
 existing settings file.
 
