@@ -606,3 +606,88 @@ func TestChangedFilesReportsAnUnresolvableRef(t *testing.T) {
 		t.Errorf("SortedFiles = %v", got)
 	}
 }
+
+func TestNewPassForFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeTemp(t, dir, "go.mod", "module example.com/scoped\n\ngo 1.26\n")
+	writeTemp(t, dir, "main.go", "package main\n")
+	writeTemp(t, dir, "pkg/a.go", "package pkg\n")
+	writeTemp(t, dir, "pkg/b.go", "package pkg\n")
+	writeTemp(t, dir, "other/c.go", "package other\n")
+
+	// Empty relFiles falls back to full project discovery with Scoped() == false.
+	fullPass, err := NewPassForFiles(dir, nil, nil)
+	if err != nil {
+		t.Fatalf("NewPassForFiles(empty) error: %v", err)
+	}
+	if fullPass.Scoped() {
+		t.Error("NewPassForFiles(empty) reported Scoped() == true")
+	}
+	if got := strings.Join(relPaths(fullPass.Files()), ","); got != "main.go,other/c.go,pkg/a.go,pkg/b.go" {
+		t.Errorf("full fallback Files() = %q", got)
+	}
+
+	// Non-empty relFiles discovers siblings in touched directories only and tolerates deleted dirs.
+	scopedPass, err := NewPassForFiles(dir, nil, []string{"pkg/a.go", "deleted/gone.go", "main.go"})
+	if err != nil {
+		t.Fatalf("NewPassForFiles(scoped) error: %v", err)
+	}
+	if !scopedPass.Scoped() {
+		t.Error("NewPassForFiles(scoped) reported Scoped() == false")
+	}
+	if got := strings.Join(relPaths(scopedPass.Files()), ","); got != "main.go,pkg/a.go,pkg/b.go" {
+		t.Errorf("scoped Files() = %q, want main.go,pkg/a.go,pkg/b.go", got)
+	}
+	if len(scopedPass.Unparsed()) != 0 {
+		t.Errorf("deleted directory recorded as unparsed: %v", scopedPass.Unparsed())
+	}
+
+	// Missing root fails cleanly.
+	if _, err := NewPassForFiles(filepath.Join(dir, "missing"), nil, []string{"a.go"}); err == nil {
+		t.Error("NewPassForFiles(missing root) succeeded, want error")
+	}
+}
+
+func assertScopedUnparsed(t *testing.T, root string, relFiles []string, wantKey string) *Pass {
+	t.Helper()
+	p, err := NewPassForFiles(root, nil, relFiles)
+	if err != nil {
+		t.Fatalf("NewPassForFiles error: %v", err)
+	}
+	if _, ok := p.Unparsed()[wantKey]; !ok {
+		t.Fatalf("expected %q in Unparsed(), got %v", wantKey, p.Unparsed())
+	}
+	return p
+}
+
+func TestNewPassForFilesReadFailures(t *testing.T) {
+	const analyzerName = "test-scoped-unreadable"
+	registerTempAnalyzer(t, &Analyzer{Name: analyzerName, Doc: "scoped unreadable regression", Rules: []string{RuleUntestedRoute}, Run: func(*Pass) ([]Diagnostic, error) { return nil, nil }})
+
+	root1 := t.TempDir()
+	writeTemp(t, root1, "pkg/a.go", "package pkg\n")
+	writeTemp(t, root1, "secret/hidden.go", "package secret\n")
+	restrictPassFixture(t, filepath.Join(root1, "secret"), 0)
+	p1 := assertScopedUnparsed(t, root1, []string{"pkg/a.go", "secret/hidden.go"}, "secret")
+	if rep, err := Run(p1, RunOptions{Analyzers: []string{analyzerName}}); err == nil || !strings.Contains(err.Error(), "secret") {
+		t.Fatalf("Run did not reject unreadable scoped dir: rep=%+v err=%v", rep, err)
+	}
+
+	root2 := t.TempDir()
+	writeTemp(t, root2, "pkg/a.go", "package pkg\n")
+	writeTemp(t, root2, "pkg/locked.go", "package pkg\n")
+	restrictPassFixture(t, filepath.Join(root2, "pkg", "locked.go"), 0)
+	assertScopedUnparsed(t, root2, []string{"pkg/a.go"}, "pkg/locked.go")
+
+	root3 := t.TempDir()
+	writeTemp(t, root3, "pkg/a.go", "package pkg\n")
+	writeTemp(t, root3, "notadir", "plain file\n")
+	assertScopedUnparsed(t, root3, []string{"pkg/a.go", "notadir/child.go"}, "notadir")
+
+	root4 := t.TempDir()
+	writeTemp(t, root4, "a.go", "package a\n")
+	restrictPassFixture(t, root4, 0)
+	if _, err := NewPassForFiles(root4, nil, []string{"a.go"}); err == nil {
+		t.Fatal("NewPassForFiles(unreadable root) succeeded, want error")
+	}
+}

@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -159,11 +160,15 @@ func (p *Pass) discoverOneDir(root *os.Root, relDir string) {
 	}
 	dirFile, err := root.Open(dirName)
 	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			p.readFailures[filepath.ToSlash(dirName)] = err.Error()
+		}
 		return
 	}
 	entries, readErr := dirFile.ReadDir(-1)
 	_ = dirFile.Close()
 	if readErr != nil {
+		p.readFailures[filepath.ToSlash(dirName)] = readErr.Error()
 		return
 	}
 	for _, entry := range entries {
