@@ -79,8 +79,12 @@ type CodeGraph struct {
 	DurationMs     int64            `json:"duration_ms"`
 }
 
-// HasBlockingFailures reports whether any non-advisory VerifyFindings exist.
+// HasBlockingFailures reports whether any non-advisory VerifyFindings exist,
+// or a contract analyzer did not run, which leaves its findings unknown.
 func (g *CodeGraph) HasBlockingFailures() bool {
+	if len(g.Errors) > 0 {
+		return true
+	}
 	for _, f := range g.VerifyFindings {
 		if !f.Advisory {
 			return true

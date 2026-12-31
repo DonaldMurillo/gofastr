@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
+	"github.com/DonaldMurillo/gofastr/framework/contracts"
 	"github.com/DonaldMurillo/gofastr/internal/codeaudit"
 )
 
@@ -64,6 +65,14 @@ func h(w http.ResponseWriter, r *http.Request) {
 	if got := runExit([]string{"--dir", dir, "--promote", "GOFASTR2007"}); got != 1 {
 		t.Fatalf("promoted GOFASTR2007 exited %d, want 1", got)
 	}
+	// An analyzer that did not run fails the run, whatever the findings say.
+	t.Setenv(contracts.AllowCommandsEnv, "")
+	settingsFile := filepath.Join(dir, "gofastr.settings.yml")
+	_ = os.WriteFile(settingsFile, []byte("contracts:\n  complexity:\n    command: [\"gocognit\"]\n"), 0o644)
+	if got := runExit([]string{"--dir", dir}); got != 1 {
+		t.Fatalf("audit code with a refused analyzer exited %d, want 1", got)
+	}
+	_ = os.Remove(settingsFile)
 	// Explicit missing --model fails closed with exit 2 instead of silently falling back.
 	missingModel := filepath.Join(dir, "missing.gguf")
 	if got := runExit([]string{"--dir", dir, "--model", missingModel}); got != 2 {

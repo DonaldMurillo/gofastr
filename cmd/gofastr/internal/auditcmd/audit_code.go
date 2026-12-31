@@ -380,6 +380,7 @@ func printAuditCodeHelp() {
 	fmt.Println("  - Shares the exact AST contract engine with `gofastr verify` (zero duplicate rules)")
 	fmt.Println("  - Separates blocking errors (`verify` lane, exit 1) from optional best practices")
 	fmt.Println("    and recipe nudges (`audit code` advisory lane, exit 0)")
+	fmt.Println("  - Exits 1 when an analyzer did not run, and names it")
 	fmt.Println("  - Move any rule between `audit code` and `verify` via gofastr.settings.yml")
 	fmt.Println("    (`contracts.rules.<ID>: error|advisory` or `code_audit.promote`/`demote`)")
 	fmt.Println("  - Adds built-in zero-download Local S1 triage for borderline unguarded GET routes,")
