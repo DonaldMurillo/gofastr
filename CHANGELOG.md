@@ -25,6 +25,16 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Fixed
+
+- **[Agent permissions](framework/docs/content/agent-permissions.md) work on
+  Postgres.** The plugin created and read its tables with SQLite syntax, so an
+  app on Postgres stopped at start. Changes to one company's permissions wait
+  for each other there.
+- **A popover no longer jumps the first time it opens.** One anchored to its
+  button stays unseen until it is placed, and a second click on that button
+  closes it.
+
 ## [0.108.0] - 2026-12-30
 
 ### Added

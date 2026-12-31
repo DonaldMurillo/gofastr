@@ -1938,7 +1938,11 @@ func TestRuntimeModuleSizeBudgets(t *testing.T) {
 		// (TestDialogBackdropClickDoesNotFocusLandmark, TestStackedDialogsCloseOneAtATime).
 		// 4298 measured + 2: Object.hasOwn guards on widget state hydration
 		// (state keys and NS._signals lookup) to prevent prototype lookup.
-		"widgets": 4300,
+		// 4373 measured + 2: an anchored popover stays unseen until popover.js
+		// placed it, and its own button closes it (TestPopoverIsNotDrawnBeforeItIsPlaced,
+		// TestPopoverTriggerClosesWhatItOpened). Not carvable: both happen
+		// before the popover module is there.
+		"widgets": 4375,
 		// intercept 3104 measured (2026-10-07, the drawer's open-as-page
 		// link): a data-cui-intercept-page link in the top pane closes
 		// the stack and hands its target to the router over the top
@@ -2454,7 +2458,9 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// fallback error role="alert" & _toastOrFallback fast-path in kernel.js +
 	// Object.hasOwn signal guard in widgets.js; measured 24264 (+8 clearance).
 	// +126: adoptVisitor(pdoc) with bounded 5s timeout in nav.js; measured 24390 (+8 clearance).
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335 + 126
+	// +73: an anchored popover hidden until it is placed, closed by its own
+	// button, in widgets.js; measured 24463 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335 + 126 + 73
 
 	core, err := RuntimeJS()
 	if err != nil {

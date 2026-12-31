@@ -51,6 +51,8 @@
       return;
     }
     const o = opts || {};
+    // The button an open popover hangs from closes it.
+    if (o.btn && own(name)?.anchorTrigger === o.btn) return NS.closeWidget(name);
     const origin = o.btn || o.origin || document.activeElement;
     const layer = origin?.closest('[data-cui-intercept-as]') || Object.values(NS._widgets).find((w) => w.root?.contains(origin))?.layer;
     const generation = layer?._cuiGen;
@@ -219,6 +221,13 @@
     if (existing) w.removeAttribute('hidden');
     const isModal = !!cfg.backdrop;
     if (!isModal || existing || typeof html === 'string') loadStyle(cfg);
+    // Opened to hang from its button: unseen until popover.js has placed
+    // it, or it shows in its corner first and then jumps. ctx is set only
+    // for an open from a button.
+    if (ctx != null && !isModal && origin?.hasAttribute('data-cui-popover-anchor')) {
+      w.style.visibility = 'hidden';
+      NS.loadModule('popover').catch(() => { w.style.visibility = ''; });
+    }
     // A default-chrome modal is a <dialog> (#701): showModal() gives it
     // the top layer, ::backdrop, an inert page and the close requests
     const dlg = isModal && w.tagName == 'DIALOG';
@@ -283,7 +292,7 @@
         at.removeAttribute('data-cui-popover-trigger');
       }
       reg.pollStop?.();
-      for (const prop of ['left', 'top', 'right', 'bottom', 'position', '--ui-popover-arrow-x', '--ui-popover-arrow-y']) w.style.removeProperty(prop);
+      for (const prop of ['visibility', 'left', 'top', 'right', 'bottom', 'position', '--ui-popover-arrow-x', '--ui-popover-arrow-y']) w.style.removeProperty(prop);
       w.removeAttribute('data-cui-popover-side');
       const had = w.contains(document.activeElement);
       if (dlg) {
