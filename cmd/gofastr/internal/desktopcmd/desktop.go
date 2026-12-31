@@ -259,6 +259,8 @@ type desktopBuildFlags struct {
 	launchArgs    string
 	ldflags       string
 	entitlements  string
+	micUsage      string
+	cameraUsage   string
 	maintainer    string // Linux deb: "Name <email>"
 	resources     string
 	// resourceFiles is what resources holds, listed before anything is built.
@@ -267,13 +269,15 @@ type desktopBuildFlags struct {
 
 func parseDesktopBuildFlags(args []string) (desktopBuildFlags, error) {
 	f := desktopBuildFlags{pkg: ".", version: "0.1.0", out: "dist", notaryProfile: "gofastr"}
-	seen, err := cli.ParseFlags(args, map[string]*string{
+	values := map[string]*string{
 		"--format": &f.format, "--id": &f.id, "--name": &f.name, "--icon": &f.icon,
 		"--sign": &f.sign, "--scheme": &f.scheme, "--notary-profile": &f.notaryProfile,
 		"--entitlements": &f.entitlements, "--pkg": &f.pkg, "--version": &f.version,
 		"-o": &f.out, "--output": &f.out, "--launch-args": &f.launchArgs, "--ldflags": &f.ldflags,
 		"--timestamp-url": &f.timestampURL, "--resources": &f.resources, "--maintainer": &f.maintainer,
-	}, map[string]*bool{"--no-sign": &f.noSign, "--notarize": &f.notarize, "--zip": &f.zip})
+	}
+	values["--mic-usage"], values["--camera-usage"] = &f.micUsage, &f.cameraUsage
+	seen, err := cli.ParseFlags(args, values, map[string]*bool{"--no-sign": &f.noSign, "--notarize": &f.notarize, "--zip": &f.zip})
 	f.formatSet = seen["--format"]
 	return f, err
 }
@@ -379,8 +383,15 @@ func checkDesktopBuildFlags(f desktopBuildFlags, name, targetOS string) error {
 	if err := validateNotarizeFlags(f); err != nil {
 		return err
 	}
+	return checkOtherPlatformFlags(f, targetOS)
+}
+
+func checkOtherPlatformFlags(f desktopBuildFlags, targetOS string) error {
 	if targetOS != "windows" && f.timestampURL != "" {
 		return fmt.Errorf("--timestamp-url is a Windows build flag")
+	}
+	if targetOS != "darwin" && (f.micUsage != "" || f.cameraUsage != "") {
+		return fmt.Errorf("--mic-usage and --camera-usage are macOS build flags")
 	}
 	if targetOS == "linux" && f.zip {
 		return fmt.Errorf("--zip is a macOS and Windows build flag; a Linux build takes --format=deb or --format=tar.gz")

@@ -1202,7 +1202,7 @@ func TestDSNRedactionFailsClosed(t *testing.T) {
 func TestAppSpecMainEmitsStrictDefaults(t *testing.T) {
 	t.Parallel()
 	assertContains(t, RenderAppSpecMain(appspec.AppSpec{App: appspec.AppSpecApp{Name: "Demo", Module: "example.com/demo"}}),
-		`uihost.WithStrict()`, `uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()`, `uihost.WithDescription(`, `func appBaseURL() string`, `APP_BASE_URL`)
+		`uihost.WithStrict()`, `AppConfig{Name: appName, APIPrefix: apiPrefix, BaseURL: os.Getenv("APP_BASE_URL")}`, `uihost.WithSitemap(uihost.SitemapConfig{BaseURL: appBaseURL()`, `uihost.WithDescription(`, `func appBaseURL() string`, `APP_BASE_URL`)
 }
 
 func TestAppSpecSiteDescriptionPrefersAppSpecValue(t *testing.T) {

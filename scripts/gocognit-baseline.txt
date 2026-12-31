@@ -105,7 +105,6 @@
 52 battery/desktop/linux/tray_protocol_linux.go (*trayBroker).method
 43 battery/desktop/linux/tray_recovery_model_linux_test.go TestTrayModelHasOneRecoveryShow
 18 battery/desktop/macos/modal_wait_test.go TestModalsWaitForThePerson
-18 battery/desktop/macos/shell_darwin_menu.go (*darwinShell).buildMenu
 18 battery/desktop/macos/shell_darwin_native.go (*darwinShell).ActivateMenu
 18 battery/desktop/menu.go (*Battery).dispatchMenuMode
 23 battery/desktop/menu.go validMenuKey
