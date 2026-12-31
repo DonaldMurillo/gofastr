@@ -70,7 +70,7 @@ gofastr verify --report                   # what the project uses, and why it wr
 |---|---|
 | `routing` | Duplicate routes, `:id` instead of ServeMux `{id}`, lowercase HTTP methods, in-page state modeled as navigation, untested routes, unsafe prefix checks, a second router beside the app's own (`GOFASTR1007`) |
 | `permissions` | Per-user entities missing `OwnerField`, mutating routes with no guard found on their group or directly around their handler, auth configured but unmounted |
-| `security` | SQL string concatenation, POST forms missing CSRF, raw `render.HTML` concatenation, insecure cookies, committed secrets, raw `encoding/json` bypassing `core/handler` strict decode, protections turned off by an option (`GOFASTR1419`) |
+| `security` | SQL string concatenation, POST forms missing CSRF, raw `render.HTML` concatenation, insecure cookies, committed secrets, raw `encoding/json` bypassing `core/handler` strict decode, protections turned off by an option (`GOFASTR1419`), deploy manifests with `battery/auth` missing `TrustedProxies` (`GOFASTR1420`) |
 | `data` | Discarded DB write errors (`db.Exec(...)`) |
 | `entities` | MCP tools on non-CRUD entities, public anonymous entities, exposed CRUD with no auth wired |
 | `architecture` | Upward layer imports and forbidden package edges |
@@ -78,9 +78,9 @@ gofastr verify --report                   # what the project uses, and why it wr
 | `seo` | [public page audits](seo.md#browser-audit) covering rendered metadata, reachability, sitemap membership, crawler directives and Core Web Vitals |
 | `accessibility` | Static WCAG floor: missing alt text, unnamed controls/landmarks, broken form wiring, skipped heading levels |
 | `performance` | Per-call `regexp.Compile`, N+1 queries, reflection on the request path |
-| `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor |
+| `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor; empty or echo-only `Makefile` `test:` recipes (`GOFASTR1112`) |
 | `ai` | Hand-rolled CRUD, write routes by hand for a declared entity (`GOFASTR2004`), components and JavaScript the framework already has (`GOFASTR2005`, `GOFASTR2006`), reimplementing built-in batteries, raw SQL bypassing entity scoping |
-| `quality` | Functions exceeding the cognitive complexity ceiling (`GOFASTR2201`, default `15`) and duplicate Go AST blocks exceeding the token threshold (`GOFASTR2202`, default `80`), including `*_test.go` by default |
+| `quality` | Functions exceeding the cognitive complexity ceiling (`GOFASTR2201`, default `15`), duplicate Go AST blocks exceeding the token threshold (`GOFASTR2202`, default `80`), unresolved Git conflict markers (`GOFASTR2203`), all-caps process-artifact Markdown files (`GOFASTR2204`), ad-hoc phase/wave/round/hotfix `*_test.go` sprawl (`GOFASTR2205`), and hardcoded developer home paths or AI harness footers (`GOFASTR2206`) |
 | `meta` | Suppression directive checks: missing reasons (`GOFASTR0001`), stale suppressions (`GOFASTR0002`), unknown rules (`GOFASTR0003`), and file-level waivers on vet analyzers (`GOFASTR0004`) |
 
 The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or `&noCRUD` when `noCRUD` is a local variable, or an unexported variable of the same package, that only ever holds `true` or only ever holds `false`. Taking the variable's address anywhere outside an `app.Entity` or `app.GroupEntity` call makes it unreadable. When a value cannot be read, such as `Exposure: headless()` or a variable set from the environment, `GOFASTR1901` still reports unscoped personal data and says it could not read the setting. `GOFASTR1701` and `GOFASTR1703` stay quiet, because they state that the routes are off or on.

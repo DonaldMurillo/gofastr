@@ -1,6 +1,6 @@
 === gofastr verify --list
 
-GoFastr contracts: 116 rules
+GoFastr contracts: 122 rules
 
 Meta
   GOFASTR0001  error    meta/suppression-without-reason    Suppression without a reason
@@ -46,6 +46,7 @@ Security
   GOFASTR1417  warn     security/status-update-skips-stamps A status UPDATE that skips the stamps its siblings write
   GOFASTR1418  error    security/nullable-primary-key      A hand-written primary key that accepts NULL
   GOFASTR1419  info     security/safe-default-off          A protection the framework ships on is turned off
+  GOFASTR1420  warn     security/deploy-missing-proxy-trust Deployed auth app does not configure trusted proxies
 
 Data
   GOFASTR1601  error    data/ignored-exec                  Write result discarded
@@ -126,6 +127,7 @@ Testing
   GOFASTR1109  error    testing/role-not-exercised         Role never authenticated as
   GOFASTR1110  error    testing/coverage-manifest-unreadable Semantic-coverage manifest is unreadable
   GOFASTR1111  info     testing/missing-tests              Package defines routes, screens, or entities with no tests
+  GOFASTR1112  error    testing/empty-test-recipe          Makefile test target runs no tests
 
 AI guidance
   GOFASTR2001  warn     ai/handrolled-crud                 Hand-rolled CRUD for a declared entity
@@ -145,6 +147,10 @@ AI guidance
 Quality
   GOFASTR2201  error    quality/cognitive-complexity       Function exceeds the cognitive complexity budget
   GOFASTR2202  error    quality/duplicate-code             Duplicate Go code block exceeds the token threshold
+  GOFASTR2203  error    quality/conflict-marker            Unresolved Git merge conflict marker left in source
+  GOFASTR2204  error    quality/process-artifact-markdown  All-caps process artifact markdown committed in repository
+  GOFASTR2205  error    quality/test-file-sprawl           Ad-hoc phase, wave, round, or hotfix test file sprawl
+  GOFASTR2206  error    quality/local-path-leak            Hardcoded developer machine path or AI harness footer in source
 
 gofastr verify --explain <id>   full description, why it matters, and the fix
 
@@ -935,6 +941,27 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1419) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR1420",
+      "slug": "security/deploy-missing-proxy-trust",
+      "title": "Deployed auth app does not configure trusted proxies",
+      "capability": "security",
+      "severity": "warn",
+      "summary": "The project ships a container or PaaS deploy manifest (`Dockerfile`, `deploy.toml`, `captain-definition`, `fly.toml`, `render.yaml`, or `railway.toml`) and mounts `battery/auth`, but never configures `TrustedProxies`.",
+      "why": "Containerized and PaaS apps terminate TLS at a reverse proxy. Without `AppConfig.TrustedProxies` (or `uihost.WithTrustedProxies`), GoFastr treats proxied requests as plain HTTP, dropping `__Host-` cookie prefixes, `Secure` cookie attributes, and HTTPS discovery links in production while working locally.",
+      "fix": "Configure `framework.WithConfig(framework.AppConfig{TrustedProxies: []string{...}})` (and `uihost.WithTrustedProxies` if using `uihost` directly) with your proxy CIDR, or waive with `//gofastr:allow(GOFASTR1420) \u003cwhy\u003e` if TLS terminates directly on the Go process.",
+      "examples": [
+        {
+          "bad": "app := framework.NewApp()\nmgr := auth.New(auth.AuthConfig{})\napp.Use(auth.SessionMiddleware(mgr))",
+          "good": "app := framework.NewApp(framework.WithConfig(framework.AppConfig{TrustedProxies: []string{\"10.0.0.0/8\"}}))\nmgr := auth.New(auth.AuthConfig{})\napp.Use(auth.SessionMiddleware(mgr))"
+        }
+      ],
+      "doc": "security",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/security",
+      "docCommand": "gofastr docs security",
+      "suppress": "//gofastr:allow(GOFASTR1420) \u003creason\u003e"
     },
     {
       "id": "GOFASTR1601",
@@ -2293,6 +2320,27 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "suppress": "//gofastr:allow(GOFASTR1111) \u003creason\u003e"
     },
     {
+      "id": "GOFASTR1112",
+      "slug": "testing/empty-test-recipe",
+      "title": "Makefile test target runs no tests",
+      "capability": "testing",
+      "severity": "error",
+      "summary": "The repository's `Makefile` defines a `test:` target with no prerequisites and no executable command (empty body or comment/echo-only recipe).",
+      "why": "An empty or echo-only `make test` target exits 0 while executing zero tests, giving humans, hooks, and CI pipelines a false green check even when packages do not compile or tests are broken.",
+      "fix": "Make the `test:` recipe run `go test ./...` (or depend on real test targets) so `make test` fails whenever tests fail.",
+      "examples": [
+        {
+          "bad": "test:\n\t@echo \"ok\"",
+          "good": "test:\n\tgo test -race ./..."
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR1112) \u003creason\u003e"
+    },
+    {
       "id": "GOFASTR2001",
       "slug": "ai/handrolled-crud",
       "title": "Hand-rolled CRUD for a declared entity",
@@ -2606,6 +2654,90 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR2202) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2203",
+      "slug": "quality/conflict-marker",
+      "title": "Unresolved Git merge conflict marker left in source",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "A project source, config, script, or documentation file contains an unresolved `\u003c\u003c\u003c\u003c\u003c\u003c\u003c `, `=======`, or `\u003e\u003e\u003e\u003e\u003e\u003e\u003e ` conflict marker.",
+      "why": "Conflict markers left behind after a rebase or merge break builds, corrupt configs and templates, and can silently ship broken HTML or YAML to production.",
+      "fix": "Resolve the merge conflict cleanly, remove all conflict markers, and re-run `git diff --check`.",
+      "examples": [
+        {
+          "bad": "\u003c\u003c\u003c\u003c\u003c\u003c\u003c HEAD\nconst mode = \"a\"\n=======\nconst mode = \"b\"\n\u003e\u003e\u003e\u003e\u003e\u003e\u003e main",
+          "good": "const mode = \"b\""
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2203) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2204",
+      "slug": "quality/process-artifact-markdown",
+      "title": "All-caps process artifact markdown committed in repository",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "An all-caps Markdown file whose name contains `AUDIT`, `FINDINGS`, `NOTES`, `JOURNAL`, `HANDOFF`, `LEDGER`, or `FRAMEWORK-FEEDBACK` lives in the repository.",
+      "why": "Session ledgers, audit dumps, and handoff notes go stale immediately, pollute search results, and confuse future agents into following outdated instructions instead of living code and rules.",
+      "fix": "Delete the scratch Markdown file and move lasting rules into `primitives/` (or commit rationale in Git history and regression tests).",
+      "examples": [
+        {
+          "bad": "// file: AUDIT_FINDINGS.md",
+          "good": "// lasting invariant recorded in primitives/app/primitive.yml"
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2204) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2205",
+      "slug": "quality/test-file-sprawl",
+      "title": "Ad-hoc phase, wave, round, or hotfix test file sprawl",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "A `*_test.go` filename matches an ad-hoc sprint or fix prefix (`review_phase*`, `phaseN*`, `waveN*`, `roundN*`, `hotfix*`, `bugfix*`).",
+      "why": "Spawning a new test file per review round or bug fix scatters coverage across dozens of tiny files, duplicates fixtures and helpers, and makes suites slower to navigate and maintain.",
+      "fix": "Append table-driven tests to the package's existing domain `*_test.go` suite and delete the ad-hoc file.",
+      "examples": [
+        {
+          "bad": "// file: review_phase2_fixes_test.go",
+          "good": "// append cases to handler_test.go"
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2205) \u003creason\u003e"
+    },
+    {
+      "id": "GOFASTR2206",
+      "slug": "quality/local-path-leak",
+      "title": "Hardcoded developer machine path or AI harness footer in source",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "A non-test source, script, config, or doc file embeds a hardcoded `/Users/\u003cname\u003e/` or `C:\\Users\\\u003cname\u003e\\` machine path or an AI harness attribution footer.",
+      "why": "Machine-specific paths fail on every other developer's workstation and in containers, and leaked harness footers add noise that does not belong in application source or user-facing documentation.",
+      "fix": "Use relative paths, environment variables, or `os.UserHomeDir()` / `os.UserConfigDir()` instead of hardcoded home paths, and remove harness footers (or waive fixtures with `//gofastr:allow(GOFASTR2206) \u003creason\u003e`).",
+      "examples": [
+        {
+          "bad": "const cfgPath = \"/Users/dom/code/app/config.json\"",
+          "good": "const cfgPath = \"config.json\""
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2206) \u003creason\u003e"
     }
   ]
 }
@@ -5217,6 +5349,78 @@ Relax project-wide
       "docUrl": "https://gofastr.dev/docs/security",
       "docCommand": "gofastr docs security",
       "suppress": "//gofastr:allow(GOFASTR1419) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR1420
+
+GOFASTR1420  Deployed auth app does not configure trusted proxies
+security · security/deploy-missing-proxy-trust · default severity: warn
+
+What
+  The project ships a container or PaaS deploy manifest (`Dockerfile`,
+  `deploy.toml`, `captain-definition`, `fly.toml`, `render.yaml`, or
+  `railway.toml`) and mounts `battery/auth`, but never configures
+  `TrustedProxies`.
+
+Why
+  Containerized and PaaS apps terminate TLS at a reverse proxy. Without
+  `AppConfig.TrustedProxies` (or `uihost.WithTrustedProxies`), GoFastr treats
+  proxied requests as plain HTTP, dropping `__Host-` cookie prefixes, `Secure`
+  cookie attributes, and HTTPS discovery links in production while working
+  locally.
+
+Fix
+  Configure `framework.WithConfig(framework.AppConfig{TrustedProxies:
+  []string{...}})` (and `uihost.WithTrustedProxies` if using `uihost`
+  directly) with your proxy CIDR, or waive with `//gofastr:allow(GOFASTR1420)
+  <why>` if TLS terminates directly on the Go process.
+
+Example
+  ✗ app := framework.NewApp()
+  ✗ mgr := auth.New(auth.AuthConfig{})
+  ✗ app.Use(auth.SessionMiddleware(mgr))
+  ✓ app := framework.NewApp(framework.WithConfig(framework.AppConfig{TrustedProxies: []string{"10.0.0.0/8"}}))
+  ✓ mgr := auth.New(auth.AuthConfig{})
+  ✓ app.Use(auth.SessionMiddleware(mgr))
+
+Docs
+  gofastr docs security
+  https://gofastr.dev/docs/security
+
+Suppress once
+  //gofastr:allow(GOFASTR1420) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR1420: warn   # or off
+
+=== gofastr verify --explain GOFASTR1420 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR1420",
+      "slug": "security/deploy-missing-proxy-trust",
+      "title": "Deployed auth app does not configure trusted proxies",
+      "capability": "security",
+      "severity": "warn",
+      "summary": "The project ships a container or PaaS deploy manifest (`Dockerfile`, `deploy.toml`, `captain-definition`, `fly.toml`, `render.yaml`, or `railway.toml`) and mounts `battery/auth`, but never configures `TrustedProxies`.",
+      "why": "Containerized and PaaS apps terminate TLS at a reverse proxy. Without `AppConfig.TrustedProxies` (or `uihost.WithTrustedProxies`), GoFastr treats proxied requests as plain HTTP, dropping `__Host-` cookie prefixes, `Secure` cookie attributes, and HTTPS discovery links in production while working locally.",
+      "fix": "Configure `framework.WithConfig(framework.AppConfig{TrustedProxies: []string{...}})` (and `uihost.WithTrustedProxies` if using `uihost` directly) with your proxy CIDR, or waive with `//gofastr:allow(GOFASTR1420) \u003cwhy\u003e` if TLS terminates directly on the Go process.",
+      "examples": [
+        {
+          "bad": "app := framework.NewApp()\nmgr := auth.New(auth.AuthConfig{})\napp.Use(auth.SessionMiddleware(mgr))",
+          "good": "app := framework.NewApp(framework.WithConfig(framework.AppConfig{TrustedProxies: []string{\"10.0.0.0/8\"}}))\nmgr := auth.New(auth.AuthConfig{})\napp.Use(auth.SessionMiddleware(mgr))"
+        }
+      ],
+      "doc": "security",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/security",
+      "docCommand": "gofastr docs security",
+      "suppress": "//gofastr:allow(GOFASTR1420) \u003creason\u003e"
     }
   ]
 }
@@ -9421,6 +9625,70 @@ Relax project-wide
   ]
 }
 
+=== gofastr verify --explain GOFASTR1112
+
+GOFASTR1112  Makefile test target runs no tests
+testing · testing/empty-test-recipe · default severity: error
+
+What
+  The repository's `Makefile` defines a `test:` target with no prerequisites
+  and no executable command (empty body or comment/echo-only recipe).
+
+Why
+  An empty or echo-only `make test` target exits 0 while executing zero tests,
+  giving humans, hooks, and CI pipelines a false green check even when
+  packages do not compile or tests are broken.
+
+Fix
+  Make the `test:` recipe run `go test ./...` (or depend on real test targets)
+  so `make test` fails whenever tests fail.
+
+Example
+  ✗ test:
+  ✗ 	@echo "ok"
+  ✓ test:
+  ✓ 	go test -race ./...
+
+Docs
+  gofastr docs contracts
+  https://gofastr.dev/docs/contracts
+
+Suppress once
+  //gofastr:allow(GOFASTR1112) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR1112: warn   # or off
+
+=== gofastr verify --explain GOFASTR1112 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR1112",
+      "slug": "testing/empty-test-recipe",
+      "title": "Makefile test target runs no tests",
+      "capability": "testing",
+      "severity": "error",
+      "summary": "The repository's `Makefile` defines a `test:` target with no prerequisites and no executable command (empty body or comment/echo-only recipe).",
+      "why": "An empty or echo-only `make test` target exits 0 while executing zero tests, giving humans, hooks, and CI pipelines a false green check even when packages do not compile or tests are broken.",
+      "fix": "Make the `test:` recipe run `go test ./...` (or depend on real test targets) so `make test` fails whenever tests fail.",
+      "examples": [
+        {
+          "bad": "test:\n\t@echo \"ok\"",
+          "good": "test:\n\tgo test -race ./..."
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR1112) \u003creason\u003e"
+    }
+  ]
+}
+
 === gofastr verify --explain GOFASTR2001
 
 GOFASTR2001  Hand-rolled CRUD for a declared entity
@@ -10418,6 +10686,261 @@ Relax project-wide
       "docUrl": "https://gofastr.dev/docs/contracts",
       "docCommand": "gofastr docs contracts",
       "suppress": "//gofastr:allow(GOFASTR2202) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2203
+
+GOFASTR2203  Unresolved Git merge conflict marker left in source
+quality · quality/conflict-marker · default severity: error
+
+What
+  A project source, config, script, or documentation file contains an
+  unresolved `<<<<<<< `, `=======`, or `>>>>>>> ` conflict marker.
+
+Why
+  Conflict markers left behind after a rebase or merge break builds, corrupt
+  configs and templates, and can silently ship broken HTML or YAML to
+  production.
+
+Fix
+  Resolve the merge conflict cleanly, remove all conflict markers, and re-run
+  `git diff --check`.
+
+Example
+  ✗ <<<<<<< HEAD
+  ✗ const mode = "a"
+  ✗ =======
+  ✗ const mode = "b"
+  ✗ >>>>>>> main
+  ✓ const mode = "b"
+
+Docs
+  gofastr docs contracts
+  https://gofastr.dev/docs/contracts
+
+Suppress once
+  //gofastr:allow(GOFASTR2203) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2203: warn   # or off
+
+=== gofastr verify --explain GOFASTR2203 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2203",
+      "slug": "quality/conflict-marker",
+      "title": "Unresolved Git merge conflict marker left in source",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "A project source, config, script, or documentation file contains an unresolved `\u003c\u003c\u003c\u003c\u003c\u003c\u003c `, `=======`, or `\u003e\u003e\u003e\u003e\u003e\u003e\u003e ` conflict marker.",
+      "why": "Conflict markers left behind after a rebase or merge break builds, corrupt configs and templates, and can silently ship broken HTML or YAML to production.",
+      "fix": "Resolve the merge conflict cleanly, remove all conflict markers, and re-run `git diff --check`.",
+      "examples": [
+        {
+          "bad": "\u003c\u003c\u003c\u003c\u003c\u003c\u003c HEAD\nconst mode = \"a\"\n=======\nconst mode = \"b\"\n\u003e\u003e\u003e\u003e\u003e\u003e\u003e main",
+          "good": "const mode = \"b\""
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2203) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2204
+
+GOFASTR2204  All-caps process artifact markdown committed in repository
+quality · quality/process-artifact-markdown · default severity: error
+
+What
+  An all-caps Markdown file whose name contains `AUDIT`, `FINDINGS`, `NOTES`,
+  `JOURNAL`, `HANDOFF`, `LEDGER`, or `FRAMEWORK-FEEDBACK` lives in the
+  repository.
+
+Why
+  Session ledgers, audit dumps, and handoff notes go stale immediately,
+  pollute search results, and confuse future agents into following outdated
+  instructions instead of living code and rules.
+
+Fix
+  Delete the scratch Markdown file and move lasting rules into `primitives/`
+  (or commit rationale in Git history and regression tests).
+
+Example
+  ✗ // file: AUDIT_FINDINGS.md
+  ✓ // lasting invariant recorded in primitives/app/primitive.yml
+
+Docs
+  gofastr docs contracts
+  https://gofastr.dev/docs/contracts
+
+Suppress once
+  //gofastr:allow(GOFASTR2204) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2204: warn   # or off
+
+=== gofastr verify --explain GOFASTR2204 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2204",
+      "slug": "quality/process-artifact-markdown",
+      "title": "All-caps process artifact markdown committed in repository",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "An all-caps Markdown file whose name contains `AUDIT`, `FINDINGS`, `NOTES`, `JOURNAL`, `HANDOFF`, `LEDGER`, or `FRAMEWORK-FEEDBACK` lives in the repository.",
+      "why": "Session ledgers, audit dumps, and handoff notes go stale immediately, pollute search results, and confuse future agents into following outdated instructions instead of living code and rules.",
+      "fix": "Delete the scratch Markdown file and move lasting rules into `primitives/` (or commit rationale in Git history and regression tests).",
+      "examples": [
+        {
+          "bad": "// file: AUDIT_FINDINGS.md",
+          "good": "// lasting invariant recorded in primitives/app/primitive.yml"
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2204) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2205
+
+GOFASTR2205  Ad-hoc phase, wave, round, or hotfix test file sprawl
+quality · quality/test-file-sprawl · default severity: error
+
+What
+  A `*_test.go` filename matches an ad-hoc sprint or fix prefix
+  (`review_phase*`, `phaseN*`, `waveN*`, `roundN*`, `hotfix*`, `bugfix*`).
+
+Why
+  Spawning a new test file per review round or bug fix scatters coverage
+  across dozens of tiny files, duplicates fixtures and helpers, and makes
+  suites slower to navigate and maintain.
+
+Fix
+  Append table-driven tests to the package's existing domain `*_test.go` suite
+  and delete the ad-hoc file.
+
+Example
+  ✗ // file: review_phase2_fixes_test.go
+  ✓ // append cases to handler_test.go
+
+Docs
+  gofastr docs contracts
+  https://gofastr.dev/docs/contracts
+
+Suppress once
+  //gofastr:allow(GOFASTR2205) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2205: warn   # or off
+
+=== gofastr verify --explain GOFASTR2205 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2205",
+      "slug": "quality/test-file-sprawl",
+      "title": "Ad-hoc phase, wave, round, or hotfix test file sprawl",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "A `*_test.go` filename matches an ad-hoc sprint or fix prefix (`review_phase*`, `phaseN*`, `waveN*`, `roundN*`, `hotfix*`, `bugfix*`).",
+      "why": "Spawning a new test file per review round or bug fix scatters coverage across dozens of tiny files, duplicates fixtures and helpers, and makes suites slower to navigate and maintain.",
+      "fix": "Append table-driven tests to the package's existing domain `*_test.go` suite and delete the ad-hoc file.",
+      "examples": [
+        {
+          "bad": "// file: review_phase2_fixes_test.go",
+          "good": "// append cases to handler_test.go"
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2205) \u003creason\u003e"
+    }
+  ]
+}
+
+=== gofastr verify --explain GOFASTR2206
+
+GOFASTR2206  Hardcoded developer machine path or AI harness footer in source
+quality · quality/local-path-leak · default severity: error
+
+What
+  A non-test source, script, config, or doc file embeds a hardcoded
+  `/Users/<name>/` or `C:\Users\<name>\` machine path or an AI harness
+  attribution footer.
+
+Why
+  Machine-specific paths fail on every other developer's workstation and in
+  containers, and leaked harness footers add noise that does not belong in
+  application source or user-facing documentation.
+
+Fix
+  Use relative paths, environment variables, or `os.UserHomeDir()` /
+  `os.UserConfigDir()` instead of hardcoded home paths, and remove harness
+  footers (or waive fixtures with `//gofastr:allow(GOFASTR2206) <reason>`).
+
+Example
+  ✗ const cfgPath = "/Users/dom/code/app/config.json"
+  ✓ const cfgPath = "config.json"
+
+Docs
+  gofastr docs contracts
+  https://gofastr.dev/docs/contracts
+
+Suppress once
+  //gofastr:allow(GOFASTR2206) <reason>
+
+Relax project-wide
+  contracts:
+    rules:
+      GOFASTR2206: warn   # or off
+
+=== gofastr verify --explain GOFASTR2206 --json
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "GOFASTR2206",
+      "slug": "quality/local-path-leak",
+      "title": "Hardcoded developer machine path or AI harness footer in source",
+      "capability": "quality",
+      "severity": "error",
+      "summary": "A non-test source, script, config, or doc file embeds a hardcoded `/Users/\u003cname\u003e/` or `C:\\Users\\\u003cname\u003e\\` machine path or an AI harness attribution footer.",
+      "why": "Machine-specific paths fail on every other developer's workstation and in containers, and leaked harness footers add noise that does not belong in application source or user-facing documentation.",
+      "fix": "Use relative paths, environment variables, or `os.UserHomeDir()` / `os.UserConfigDir()` instead of hardcoded home paths, and remove harness footers (or waive fixtures with `//gofastr:allow(GOFASTR2206) \u003creason\u003e`).",
+      "examples": [
+        {
+          "bad": "const cfgPath = \"/Users/dom/code/app/config.json\"",
+          "good": "const cfgPath = \"config.json\""
+        }
+      ],
+      "doc": "contracts",
+      "autofix": false,
+      "docUrl": "https://gofastr.dev/docs/contracts",
+      "docCommand": "gofastr docs contracts",
+      "suppress": "//gofastr:allow(GOFASTR2206) \u003creason\u003e"
     }
   ]
 }

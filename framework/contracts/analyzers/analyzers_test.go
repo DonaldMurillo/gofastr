@@ -1202,3 +1202,98 @@ func walk[T any](x T, ch chan int, v any) {
 		t.Errorf("expected multi-peer summary in %+v", dupDiags)
 	}
 }
+
+func writeHygieneFiles(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for rel, body := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func runHygieneFixture(t *testing.T, files map[string]string) []contracts.Diagnostic {
+	t.Helper()
+	root := writeHygieneFiles(t, files)
+	pass, err := contracts.NewPass(root, contracts.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := contracts.Run(pass, contracts.RunOptions{Analyzers: []string{"hygiene"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep.Diagnostics
+}
+
+func TestRepoHygieneContracts(t *testing.T) {
+	t.Parallel()
+	diags := runHygieneFixture(t, map[string]string{
+		"go.mod": "module example.com/hygiene\n\ngo 1.26\n",
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+const leak = "/Users/dom/code/secret/config.json"
+
+func main() {
+	app := framework.NewApp()
+	mgr := auth.New(auth.AuthConfig{})
+	app.Use(auth.SessionMiddleware(mgr))
+}
+`,
+		"review_phase2_test.go": "package main\n",
+		"Makefile":              "build:\n\tgo build .\n\ntest:\n\t@echo ok\n",
+		"Dockerfile":            "FROM golang:1.26\n",
+		"AUDIT_NOTES.md":        "# notes\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n",
+	})
+	seen := map[string]bool{}
+	for _, d := range diags {
+		seen[d.RuleID] = true
+	}
+	for _, want := range []string{
+		contracts.RuleEmptyTestRecipe,
+		contracts.RuleDeployMissingProxyTrust,
+		contracts.RuleConflictMarker,
+		contracts.RuleProcessArtifactMarkdown,
+		contracts.RuleTestFileSprawl,
+		contracts.RuleLocalPathLeak,
+	} {
+		if !seen[want] {
+			t.Errorf("expected rule %s in diagnostics: %+v", want, diags)
+		}
+	}
+
+	cleanDiags := runHygieneFixture(t, map[string]string{
+		"go.mod": "module example.com/cleanhygiene\n\ngo 1.26\n",
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+func main() {
+	app := framework.NewApp(framework.WithConfig(framework.AppConfig{TrustedProxies: []string{"10.0.0.0/8"}}))
+	mgr := auth.New(auth.AuthConfig{})
+	app.Use(auth.SessionMiddleware(mgr))
+}
+`,
+		"main_test.go": "package main\n",
+		"Makefile":     "test:\n\tgo test -race ./...\n",
+		"Dockerfile":   "FROM golang:1.26\n",
+		"README.md":    "Title\n=======\nClean docs.\n",
+	})
+	if len(cleanDiags) != 0 {
+		t.Errorf("clean project produced hygiene diagnostics: %+v", cleanDiags)
+	}
+}

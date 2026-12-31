@@ -1,0 +1,15 @@
+primitive: repohygiene
+summary: Shared text, filename, and Makefile hygiene predicates used by both cmd/repolint and framework/contracts/analyzers, in internal/repohygiene.
+code:
+  - internal/repohygiene/
+invariants:
+  - id: shared-hygiene-predicates
+    rule: Conflict markers, all-caps process-artifact markdown names, ad-hoc phase/wave/round/hotfix test-file sprawl names, hardcoded developer machine paths, and empty Makefile test recipes share one implementation across cmd/repolint and framework/contracts/analyzers.
+    enforced_by:
+      - test: internal/repohygiene.TestConflictMarkerLines
+      - test: internal/repohygiene.TestProcessArtifactAndSprawlNames
+      - test: internal/repohygiene.TestLocalPathLeak
+      - test: internal/repohygiene.TestEmptyMakefileTestLine
+      - test: cmd/repolint.TestEveryConflictMarkerFails
+      - test: cmd/repolint.TestEveryProcessTokenIsFlaggedOnlyInAllCaps
+      - test: framework/contracts/analyzers.TestRepoHygieneContracts
