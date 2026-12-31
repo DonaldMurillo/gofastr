@@ -20,15 +20,103 @@ import (
 	"github.com/chromedp/chromedp/kb"
 )
 
+func TestInterceptTabSteps(t *testing.T) {
+	chromedptest.Parallel(t)
+	_, ctx := interceptOpenRecord(t)
+	tab := wrapTab(t, ctx)
+	tab.waitJS("window.__gofastr._overlay")
+	tab.eval(`
+		document.getElementById('rec-a').innerHTML =
+			'<button id="start">Start</button><a href="/" id="link">Link</a><input type="checkbox" id="check">' +
+			'<input type="radio" name="x"><input type="radio" name="x" id="chosen" checked>' +
+			'<form><input type="radio" name="x" id="first"><input type="radio" name="x"></form><input id="end">';
+		document.getElementById('start').focus();
+		window.addEventListener('keydown', e => window.stepped = e.defaultPrevented);
+	`)
+	for _, tc := range []struct {
+		mod   chromedp.Modifier
+		order string
+	}{
+		{chromedp.ModifierNone, "link check chosen first end start"},
+		{chromedp.ModifierShift, "end first chosen check link start"},
+	} {
+		for _, want := range strings.Fields(tc.order) {
+			tab.do(chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(tc.mod)))
+			if got := tab.evalStr("document.activeElement.id"); got != want || !tab.evalBool("stepped") {
+				t.Fatalf("Tab (modifier %v) focused %q, defaultPrevented=%t, want explicit step to %q", tc.mod, got, tab.evalBool("stepped"), want)
+			}
+		}
+	}
+	tab.eval("document.activeElement.addEventListener('keydown', e => e.preventDefault(), {once:true})")
+	tab.do(chromedp.KeyEvent(kb.Tab))
+	if got := tab.evalStr("document.activeElement.id"); got != "start" {
+		t.Fatalf("canceled Tab moved focus to %q", got)
+	}
+}
+
+func TestInterceptBackground(t *testing.T) {
+	chromedptest.Parallel(t)
+	tab := openTab(t, startInterceptStackServer(t).srv.URL+"/list")
+	tab.eval(`
+		document.querySelector('main').setAttribute('aria-hidden', 'false');
+		document.getElementById('ready').setAttribute('data-cui-widget', 'background');
+		document.body.insertAdjacentHTML('beforeend', '<aside inert="inert" aria-hidden="false"></aside><div role="status"></div>');
+	`)
+	tab.click("#to-a")
+	tab.waitVisible("#rec-a")
+	tab.eval(`
+		document.getElementById('to-a').focus();
+		document.body.insertAdjacentHTML('beforeend', '<button id="late">Late</button><div popover></div><div data-cui-widget="alerts"><div data-hui-toast-stack></div></div>');
+	`)
+	const untouched = `document.querySelector('aside[inert="inert"][aria-hidden="false"]') && !document.querySelector(':is([role=status],[popover],[data-cui-widget=alerts]):is([inert],[aria-hidden])')`
+	if !tab.evalBool(untouched + ` && document.activeElement.id === 'rec-note' && document.querySelectorAll('body > :is(main,#ready,#late)[inert][aria-hidden=true]').length === 3`) {
+		t.Fatal("background controls must be inert and hidden, portals and existing inert state untouched")
+	}
+	tab.click("#a-to-rel")
+	tab.waitVisible("#rel-r1")
+	tab.do(chromedp.KeyEvent(kb.Escape))
+	tab.waitJS("location.pathname === '/rec/a'")
+	if !tab.evalBool("document.querySelector('main').inert") {
+		t.Fatal("closing the top layer released the page")
+	}
+	tab.click("#a-close")
+	tab.waitJS("!document.getElementById('cui-intercept')")
+	if !tab.evalBool(untouched + ` && document.querySelector('main[aria-hidden=false]:not([inert])') && !document.querySelector(':is(#late,#ready):is([inert],[aria-hidden])') && document.activeElement.id === 'to-a'`) {
+		t.Fatal("last close did not restore background attributes and focus")
+	}
+}
+
 func TestInterceptDefersToConfirmDialog(t *testing.T) {
 	chromedptest.Parallel(t)
-	server := startInterceptStackServer(t)
-	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
-	chromedptest.MustDo(t, ctx, chromedp.Navigate(server.srv.URL+"/list"), chromedp.Click("#to-a"), chromedp.WaitVisible("#rec-a"), chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.body.insertAdjacentHTML('beforeend', %q); window.__gofastr.loadModule('confirm').then(() => window.__gofastr.askWords({message:'Delete?'}));`, confirmTemplate)), chromedp.Poll[chromedp.Void](`!!document.querySelector('dialog:modal')`), chromedp.KeyEvent(kb.Tab), chromedp.Poll[chromedp.Void](`document.activeElement.getAttribute('data-cui-confirm-part') === 'accept'`), chromedp.KeyEvent(kb.Escape), chromedp.Poll[chromedp.Void](`!document.querySelector('dialog:modal')`, chromedp.WithPollingTimeout(3*time.Second)))
-	if snapshot := readStack(ctx); len(snapshot.Layers) != 1 || snapshot.URL != "/rec/a" {
-		t.Fatalf("confirm Escape closed its intercept pane: %+v", snapshot)
+	_, ctx := interceptOpenRecord(t)
+	tab := wrapTab(t, ctx)
+	tab.eval(fmt.Sprintf(`
+		document.body.insertAdjacentHTML('beforeend', %q);
+		document.getElementById('rec-a').insertAdjacentHTML('beforeend', '<button id="ask">Delete</button>');
+		document.getElementById('ask').onclick = async () => {
+			await __gofastr.loadModule('confirm');
+			window.answer = await __gofastr.askWords({message:'Delete?'});
+		};
+	`, confirmTemplate))
+	for _, key := range []string{kb.Escape, kb.Enter} {
+		tab.click("#ask")
+		tab.waitJS("document.querySelector('body > dialog:modal')")
+		if tab.evalBool("!!document.querySelector('dialog:is([inert],[aria-hidden])')") {
+			t.Fatal("confirm hidden by drawer")
+		}
+		tab.do(chromedp.KeyEvent(kb.Tab))
+		tab.waitJS(`document.activeElement.getAttribute('data-cui-confirm-part') === 'accept'`)
+		tab.do(chromedp.KeyEvent(key))
+		tab.waitJS(`!document.querySelector('dialog:modal') && document.activeElement.id === 'ask'`)
+		if tab.evalBool("answer") != (key == kb.Enter) {
+			t.Fatalf("wrong answer to confirm for %q", key)
+		}
 	}
-	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Escape), chromedp.Poll[chromedp.Void](`!document.getElementById('rec-a')`))
+	if snapshot := readStack(ctx); len(snapshot.Layers) != 1 || snapshot.URL != "/rec/a" {
+		t.Fatalf("confirm closed its intercept pane: %+v", snapshot)
+	}
+	tab.do(chromedp.KeyEvent(kb.Escape))
+	tab.waitJS("!document.getElementById('rec-a')")
 }
 
 func TestInterceptGuardsUnsupportedModal(t *testing.T) {

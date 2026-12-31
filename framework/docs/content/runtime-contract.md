@@ -634,8 +634,12 @@ belong on the polling rung (`data-cui-poll`), not on cache eviction.
 Iframe embeds have no screen cache, so the header is a no-op there.
 
 **Keyboard containment.** Widgets, intercepted drawers, trap disclosures
-and responsive pane overlays use tabbable controls for their initial-focus
-handoff and Tab-cycle boundaries. A negative `tabindex` excludes every
+and responsive pane overlays move focus one control at a time on Tab and
+Shift+Tab, wrapping at either end. Radios with the same name and form
+owner share one stop, the checked radio or the first available one.
+An intercepted drawer or sheet makes the page behind it inert and hidden
+from assistive technology until the last layer closes. Dialogs, popovers
+and notification regions stay available above it. A negative `tabindex` excludes every
 element type, including native links and form controls; normalization uses
 the browser's numeric `tabIndex`, so values such as `-7` and ` -12 ` are
 excluded too. Explicit `autofocus` and programmatic focus targets remain
