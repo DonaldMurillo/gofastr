@@ -12,6 +12,9 @@ import (
 // route gate. The module starts disabled. It panics on an invalid descriptor, a
 // missing DB, a refused sandbox or a call after InitPlugins.
 func (a *App) RegisterProcessModule(desc ProcessModuleDescriptor, approved ApprovedGrants) *App {
+	if a.noModules {
+		panic("framework: RegisterProcessModule requires modules; remove WithoutModules")
+	}
 	if a.initialized.Load() {
 		panic(fmt.Sprintf("framework: RegisterProcessModule(%q) called after InitPlugins; register before App.Start", desc.Name))
 	}
