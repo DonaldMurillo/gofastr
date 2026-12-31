@@ -21,6 +21,15 @@ import (
 const (
 	jwksMaxBody      = 1 << 20 // 1 MiB cap on a JWKS response
 	forcedRefetchGap = 5 * time.Minute
+
+	// requestRefetchGap is how often requestKey looks for a kid it does not know.
+	requestRefetchGap = 10 * time.Second
+	// jwksMaxStale is how long past its TTL requestKey uses a set it could not refresh.
+	jwksMaxStale = time.Hour
+	// jwksColdRetryBackoff replaces jwksRetryBackoff for requestKey while it has no set it may use.
+	jwksColdRetryBackoff = 5 * time.Second
+	// jwksRequestTimeout bounds a fetch no visitor can cancel.
+	jwksRequestTimeout = 10 * time.Second
 )
 
 type oidcKey struct {
@@ -95,7 +104,11 @@ const maxForcedKids = 128
 
 const jwksRetryBackoff = time.Minute
 
-var errJWKSFetchBusy = errors.New("oidc: jwks fetch already in flight")
+var (
+	errJWKSFetchBusy  = errors.New("oidc: jwks fetch already in flight")
+	errJWKSUnread     = errors.New("oidc: signing keys are unavailable")
+	errUnknownJWKSKid = errors.New("oidc: no signing key for the token's kid")
+)
 
 func (c *jwksCache) getKey(ctx context.Context, jwksURI, kid string) (oidcKey, error) {
 	now := c.clock()
@@ -146,6 +159,55 @@ func (c *jwksCache) getKey(ctx context.Context, jwksURI, kid string) (oidcKey, e
 		return k, nil
 	}
 	return oidcKey{}, fmt.Errorf("oidc: no signing key found for kid %q", kid)
+}
+
+// requestKey is getKey for a token any visitor can send: a kid it does not know costs one fetch per
+// requestRefetchGap, whichever kid it is. errJWKSUnread means nobody can tell, errUnknownJWKSKid that the key is not there.
+func (c *jwksCache) requestKey(ctx context.Context, jwksURI, kid string) (oidcKey, error) {
+	key, known, due := c.heldKey(kid)
+	if due {
+		c.loadForRequest(ctx, jwksURI, kid, !known)
+		key, known, _ = c.heldKey(kid)
+	}
+	if known {
+		return key, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.set == nil || c.lastErr != nil || ctx.Err() != nil {
+		return oidcKey{}, errors.Join(errJWKSUnread, c.lastErr, ctx.Err())
+	}
+	return oidcKey{}, errUnknownJWKSKid
+}
+
+// heldKey looks a key up without fetching. due says a fetch may be made for it now.
+func (c *jwksCache) heldKey(kid string) (key oidcKey, known, due bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.clock()
+	age := now.Sub(c.fetchedAt)
+	if c.set == nil || age > c.ttl+jwksMaxStale {
+		return oidcKey{}, false, !now.Before(c.retryAt.Add(jwksColdRetryBackoff - jwksRetryBackoff))
+	}
+	gap := requestRefetchGap
+	if key, known = c.set.lookup(kid); known {
+		gap = c.ttl
+	}
+	return key, known, age >= gap && !now.Before(c.retryAt)
+}
+
+// loadForRequest fetches unless another request just did. A visitor who hangs up does not stop the fetch the others wait for.
+func (c *jwksCache) loadForRequest(ctx context.Context, jwksURI, kid string, wait bool) {
+	release, err := c.turn(ctx, wait)
+	if err != nil {
+		return
+	}
+	defer release()
+	if _, _, due := c.heldKey(kid); due {
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jwksRequestTimeout)
+		defer cancel()
+		_ = c.load(fetchCtx, jwksURI)
+	}
 }
 
 func (c *jwksCache) awaitInFlight(ctx context.Context) error {
@@ -343,6 +405,7 @@ type signedJWT struct {
 		Alg string `json:"alg"`
 		Kid string `json:"kid"`
 		Typ string `json:"typ"`
+		Cat any    `json:"cat"`
 	}
 	claims                  map[string]any
 	signed, payload, rawSig string

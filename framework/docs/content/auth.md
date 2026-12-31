@@ -237,6 +237,151 @@ Warnings identify the failed step and omit session IDs and raw provider
 errors. Pass `auth.WithSessionLogger(nil)` to disable them.
 GoFastr does not infer two-factor assurance from the external session.
 
+### Accept Clerk, WorkOS or another service's token
+
+When the service signs its session tokens (JWT) and publishes the keys
+(JWKS), GoFastr checks them itself, without the service's SDK.
+`auth.NewJWTSessions` returns an `auth.ExternalSessionProvider`, the one
+interface the rest of the app sees, so changing the service changes this
+function alone:
+
+<!-- gofastr:compile
+-->
+```go
+package example
+
+import (
+	"os"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+func identity() (auth.ExternalSessionProvider, error) {
+	if os.Getenv("IDENTITY_PROVIDER") == "workos" {
+		return auth.NewJWTSessions(auth.WorkOSSessions(os.Getenv("WORKOS_CLIENT_ID")))
+	}
+	return auth.NewJWTSessions(auth.ClerkSessions(
+		os.Getenv("CLERK_FRONTEND_API_URL"), // https://clerk.example.com
+		os.Getenv("APP_ORIGIN"),             // https://app.example.com
+	))
+}
+
+func setup(app *framework.App) error {
+	sessions, err := identity()
+	if err != nil {
+		return err
+	}
+	app.Use(router.Middleware(auth.ExternalSessionMiddleware(sessions.Session)))
+	return nil
+}
+```
+
+`RequireSession`, `RequireRole`, owner-scoped entities and `auth.MCPUser`
+then work as they do with GoFastr's own sessions. `auth.GetCurrentUser(ctx)`
+returns an `*auth.ExternalUser`:
+
+| Field | Clerk | WorkOS |
+|---|---|---|
+| `Subject`, also `GetID()` | `sub` | `sub` |
+| `SessionID` | `sid` | `sid` |
+| `OrganizationID` | `o.id`, or `org_id` in a version 1 token | `org_id` |
+| `Roles` | `o.rol`, or `org_role` | `role` and `roles` |
+| `Email`, `EmailVerified` | `email`, `email_verified` | `email`, `email_verified` |
+| `Claims` | every claim | every claim |
+
+- **Email is in neither service's token by default.** In Clerk, add
+  `"email": "{{user.primary_email_address}}"` and
+  `"email_verified": "{{user.email_verified}}"` to the session token's custom
+  claims. In WorkOS, add them to the JWT template from the `user` object.
+- **An organization role is named `org:<role>`,** as in
+  `RequireRole("org:admin")`. Anyone who creates an organization is its admin,
+  so a plain `admin` would open the [admin panel](admin.md) to them.
+- **The role says nothing about which organization.** Limit rows and actions
+  to `OrganizationID` as well.
+- **Clerk** tokens are read from the `Authorization: Bearer` header and the
+  `__session` cookie. List every origin the app is served from, since the
+  token's `azp` must be one of them. A session that still has to choose an
+  organization (`sts: pending`) counts as signed out.
+- **WorkOS** access tokens are read from the `Authorization: Bearer` header.
+  The cookie its AuthKit SDKs set is encrypted and cannot be read here. If your
+  callback stores the access token in a cookie of its own, name it in
+  `Cookies`. Set `Issuer` to the `issuer` in
+  `https://api.workos.com/user_management/<client ID>/.well-known/openid-configuration`
+  when that differs, as it does with a custom domain.
+- **A session in a cookie needs CSRF protection** for unsafe methods, such as
+  `auth.CSRF`.
+
+For a service without a preset, fill in the config. To use your own accounts,
+return them from `MapUser`. Look them up by issuer and subject, never by an
+email that is not verified:
+
+<!-- gofastr:compile
+-->
+```go
+package example
+
+import (
+	"context"
+
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+)
+
+type Accounts interface {
+	ByIdentity(ctx context.Context, issuer, subject string) (auth.User, error)
+}
+
+func ownService(accounts Accounts) (auth.ExternalSessionProvider, error) {
+	return auth.NewJWTSessions(auth.JWTSessionConfig{
+		Provider:  "example",
+		Issuer:    "https://id.example.com",
+		JWKSURL:   "https://id.example.com/.well-known/jwks.json",
+		Audiences: []string{"https://app.example.com"},
+		Header:    "Authorization",
+		Cookies:   []string{"id_session"},
+		ReadClaims: func(claims map[string]any, user *auth.ExternalUser) {
+			user.OrganizationID, _ = claims["team"].(string)
+		},
+		MapUser: func(ctx context.Context, user *auth.ExternalUser) (auth.User, error) {
+			return accounts.ByIdentity(ctx, user.Issuer, user.Subject)
+		},
+	})
+}
+```
+
+`MapUser` runs on every request. A nil user means signed out, and an error
+answers 503. Subjects belong to one service, so moving to another means
+matching accounts again. A service with no signed token gets a type of its own
+with a `Session` method.
+
+To trade the token for a session of your own, such as one `MintSession` makes,
+check it with `sessions.Verify(ctx, token)`. `auth.ErrSessionTokenRefused`
+means the token proves nothing, and any other error that nobody can tell now.
+
+**What is refused.** `NewJWTSessions` returns an error, in development too,
+without an issuer, a JWKS URL, a cookie or header, and `Audiences` or
+`AuthorizedParties`, or when one of their values is empty. URLs must be
+`https`, unless the issuer itself is `http` on localhost. A token needs an
+RS256 or ES256 signature by a published key, the exact `iss`, `exp`, `sub` and
+`sid`, and has to match each of `Audiences` and `AuthorizedParties` that is
+set. A token with an `aud` is refused while `Audiences` is empty, and so is
+one over 16 KiB. Clocks may differ by `ClockSkew`, 5 seconds by default. A
+refused token counts as signed out, so a guarded route answers 401. The reason
+is logged at debug level, or as a warning when the service signed the token
+for another app.
+
+**Key rotation** needs no restart. The keys are fetched again after
+`JWKSCacheTTL` (5 minutes), and when a token names an unknown key, at most
+every 10 seconds. After a failed fetch the next one waits a minute. Meanwhile
+known keys work for up to one more hour. Without a usable key requests get
+503, and a fetch is tried at most every 5 seconds.
+
+**Signing out.** The token is proof until it expires: one minute with Clerk,
+and as set in the dashboard with WorkOS. A session revoked at the service lasts
+until then, unless `MapUser` asks the service. An open stream ends with its
+token, and reconnects with the refreshed one.
+
 ### A link from another site into a guarded page
 
 Because session cookies use `SameSite=Strict`, top-level links from email or chat omit the cookie. When a cross-site `GET`/`HEAD` document navigation arrives with no session cookie and would hit a `401` or a login redirect, `SessionMiddleware` responds with a `200` (`Cache-Control: no-store`) same-origin hop page (`Refresh: 0;url=<path>` + Continue link, customizable via `AuthConfig.Pages.Hop`). The browser reloads same-site with the cookie attached. A navigation that a service worker passes on, which arrives with `Sec-Fetch-Dest: empty`, gets the hop too. Non-navigation requests (`fetch`, islands, `POST`, `curl`) are untouched.
