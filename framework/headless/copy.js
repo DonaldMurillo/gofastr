@@ -22,25 +22,30 @@
   // the toast wait for writeText to resolve, and a refused or missing
   // clipboard (a permission prompt declined, an insecure origin) says
   // the failure sentence instead.
+  const boundary = NS.root || document;
+  const inside = (el) => el && boundary.contains(el);
+
   function announce(wrap, sentence) {
     const status = wrap.querySelector('[data-hui-copy-status]');
     if (!status) return;
     status.textContent = '';
-    requestAnimationFrame(() => { status.textContent = sentence; });
+    requestAnimationFrame(() => { if (inside(status)) status.textContent = sentence; });
   }
-  function copied(wrap, id) {
-    wrap.setAttribute('data-hui-copy-state', 'done');
+  function finish(wrap, id, ok) {
+    if (!inside(wrap)) return;
+    wrap.setAttribute('data-hui-copy-state', ok ? 'done' : 'failed');
     const btn = wrap.querySelector('[data-hui-copy-label]');
-    const fmts = wrap.getAttribute('data-hui-copy-copied') || '';
-    if (btn && fmts) btn.textContent = fmts;
+    const label = wrap.getAttribute(ok ? 'data-hui-copy-copied' : 'data-hui-copy-failed-label');
+    if (btn && label) btn.textContent = label;
     const name = wrap.getAttribute('data-hui-copy-name') || id || '';
-    announce(wrap, (wrap.getAttribute('data-hui-copy-sentence') || '').replaceAll('{{name}}', () => name));
-    const back = wrap.getAttribute('data-hui-copy-back') || '';
+    announce(wrap, (wrap.getAttribute(ok ? 'data-hui-copy-sentence' : 'data-hui-copy-failed') || '').replaceAll('{{name}}', () => name));
+    const back = wrap.getAttribute('data-hui-copy-back');
     clearTimeout(wrap.__huiCopyBack);
     wrap.__huiCopyBack = setTimeout(() => {
-      wrap.removeAttribute('data-hui-copy-state');
-      if (btn && back) btn.textContent = back;
-    }, 1200);
+      if (inside(wrap)) wrap.removeAttribute('data-hui-copy-state');
+      if (inside(btn) && back) btn.textContent = back;
+    }, ok ? 1200 : 3000);
+    if (!ok || NS.root) return;
     // A toast on copy rides headless-feedback's toast runtime through
     // the kernel's _toastOrFallback: it loads that module when the
     // copy wrapper's marker has not already, and a page with no stack
@@ -57,26 +62,6 @@
       } catch (_) {}
     }
   }
-  // A failure is shown as well as said: the wrapper reads
-  // data-hui-copy-state="failed" (the kit's sheet tints the button) and
-  // the failed label, when the wrapper carries one, swaps into the
-  // label span, for a little longer than a success so it can be read.
-  function failed(wrap, id) {
-    const name = wrap.getAttribute('data-hui-copy-name') || id || '';
-    announce(wrap, (wrap.getAttribute('data-hui-copy-failed') || '').replaceAll('{{name}}', () => name));
-    wrap.setAttribute('data-hui-copy-state', 'failed');
-    const btn = wrap.querySelector('[data-hui-copy-label]');
-    const label = wrap.getAttribute('data-hui-copy-failed-label') || '';
-    if (btn && label) btn.textContent = label;
-    const back = wrap.getAttribute('data-hui-copy-back') || '';
-    clearTimeout(wrap.__huiCopyBack);
-    wrap.__huiCopyBack = setTimeout(() => {
-      wrap.removeAttribute('data-hui-copy-state');
-      // A success's restore timer was just cancelled, so restore here
-      // whether or not this failure swapped its own label in.
-      if (btn && back) btn.textContent = back;
-    }, 3000);
-  }
   // copyText is what the target holds: a form field's current value
   // (never a password field's, which would land in clipboard history),
   // a <pre>'s source text verbatim (its textContent, newlines included;
@@ -89,12 +74,12 @@
     if (target.tagName === 'PRE') return target.textContent || '';
     return (target.innerText || target.textContent || '').trim();
   }
-  document.addEventListener('click', (e) => {
+  boundary.addEventListener('click', (e) => {
     const t = e.target;
     const wrap = t && t.closest && t.closest('[data-hui-copy]');
-    if (!wrap) return;
+    if (!inside(wrap)) return;
     const id = wrap.getAttribute('data-hui-copy-target');
-    const target = id ? document.getElementById(id) : null;
+    const target = id && (NS.root ? (boundary.id === id ? boundary : boundary.querySelector('#' + CSS.escape(id))) : document.getElementById(id));
     if (!target) return;
     const text = copyText(target);
     if (!text) return;
@@ -104,7 +89,7 @@
     } catch (_) {
       write = null;
     }
-    if (!write || typeof write.then !== 'function') { failed(wrap, id); return; }
-    write.then(() => copied(wrap, id), () => failed(wrap, id));
+    if (!write || typeof write.then !== 'function') { finish(wrap, id, false); return; }
+    write.then(() => finish(wrap, id, true), () => finish(wrap, id, false));
   });
 })();

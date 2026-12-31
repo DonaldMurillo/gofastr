@@ -23,6 +23,8 @@ Any element carrying `data-cui-signal="<name>"` updates automatically when that 
 
 ## 2. RPC
 
+If an existing application owns the request and page lifecycle, [refresh a scoped island from a host endpoint](browser-runtime.md#refresh-an-island-from-a-host-endpoint). The host can pass trusted server-rendered HTML to a scoped signal and keep its own router and error handling.
+
 A click or form submit fires an HTTP request to your Go handler. The handler reads or mutates the DB and returns authoritative HTML (to swap an island) or a value (to update a signal):
 
 - **Stateless & authoritative:** any replica can serve any RPC, and the HTTP response is the source of truth for validation, errors, and optimistic rollback.
