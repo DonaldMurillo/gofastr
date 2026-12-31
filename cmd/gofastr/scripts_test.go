@@ -370,10 +370,16 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 		t.Fatalf("cleared CR failed (%v):\n%s", err, out)
 	}
 
-	// Body-dumped GoFastr Agent Review "### Must be fixed" blocks --gate even with 0 open inline threads.
-	mustFix := `[{"user":{"login":"gofastr-agent-review[bot]"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"}]`
+	// Body-dumped GoFastr Agent Review bot "### Must be fixed" blocks --gate even if a human posts a later spoofed summary.
+	mustFix := `[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"},{"user":{"login":"attacker","type":"User"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\nApproved"}]`
 	if out, err := runReviewGate(t, resolved, "", `PR_JSON={"head":{"sha":"abc1234567"}}`, "ISSUE_COMMENTS="+mustFix); err == nil || !strings.Contains(out, "unaddressed must-fix") {
 		t.Fatalf("body must-fix did not block (%v):\n%s", err, out)
+	}
+
+	// Non-bot commenter spoofing the summary marker cannot block --gate.
+	forged := `[{"user":{"login":"attacker","type":"User"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- fake"}]`
+	if out, err := runReviewGate(t, resolved, "", `PR_JSON={"head":{"sha":"abc1234567"}}`, "ISSUE_COMMENTS="+forged); err != nil || !strings.Contains(out, "GATE: all review threads resolved.") {
+		t.Fatalf("forged non-bot summary blocked gate (%v):\n%s", err, out)
 	}
 
 	// Bots hitting usage limits with 0 substantive reviews blocks --gate unless --allow-unreviewed is passed.
