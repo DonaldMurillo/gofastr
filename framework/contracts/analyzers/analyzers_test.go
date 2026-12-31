@@ -1311,8 +1311,9 @@ func main() {
 		"Dockerfile":               "FROM golang:1.26\n",
 		"README.md":                "Title\n=======\nClean docs.\n",
 		".github/workflows/ci.yml": "name: CI\non: [push]\n",
-		"config.json":              "{\"env\": \"prod\"}\n",
-		"testdata/fixture.json":    "{\"home\": \"/Users/dom/ignored\"}\n",
+		".github/actions/example/node_modules/pkg/ci.yml": "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n",
+		"config.json":           "{\"env\": \"prod\"}\n",
+		"testdata/fixture.json": "{\"home\": \"/Users/dom/ignored\"}\n",
 	})
 	if len(cleanDiags) != 0 {
 		t.Errorf("clean project produced hygiene diagnostics: %+v", cleanDiags)
@@ -1359,19 +1360,71 @@ func main() {
 		"go.mod": "module example.com/withopt\n\ngo 1.26\n",
 		"main.go": `package main
 
-import "github.com/DonaldMurillo/gofastr/battery/auth"
-
-func WithTrustedProxies(cidrs ...string) {}
+import (
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
+)
 
 func main() {
-	WithTrustedProxies("10.0.0.0/8")
+	_ = uihost.New(uihost.WithTrustedProxies("10.0.0.0/8"))
 	_ = auth.New(auth.AuthConfig{})
 }
 `,
 		"fly.toml": "app = \"demo\"\n",
 	})
 	if len(withOptDiags) != 0 {
-		t.Errorf("expected zero diagnostics when WithTrustedProxies is called, got %+v", withOptDiags)
+		t.Errorf("expected zero diagnostics when uihost.WithTrustedProxies is called, got %+v", withOptDiags)
+	}
+
+	// Unrelated TrustedProxies reads, unrelated structs, and local no-op WithTrustedProxies must NOT silence GOFASTR1420.
+	decoyDiags := runHygieneFixture(t, map[string]string{
+		"go.mod": "module example.com/decoy\n\ngo 1.26\n",
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+type otherCfg struct{ TrustedProxies []string }
+
+func WithTrustedProxies(cidrs ...string) {}
+
+func main() {
+	o := otherCfg{TrustedProxies: []string{"10.0.0.0/8"}}
+	_ = o.TrustedProxies
+	WithTrustedProxies("10.0.0.0/8")
+	_ = framework.NewApp()
+	_ = auth.New(auth.AuthConfig{})
+}
+`,
+		"fly.toml": "app = \"demo\"\n",
+	})
+	if len(decoyDiags) != 1 || decoyDiags[0].RuleID != contracts.RuleDeployMissingProxyTrust {
+		t.Errorf("expected GOFASTR1420 despite unrelated TrustedProxies read/struct/local func, got %+v", decoyDiags)
+	}
+
+	// Field assignment to AppConfig.TrustedProxies configures proxy trust cleanly.
+	assignDiags := runHygieneFixture(t, map[string]string{
+		"go.mod": "module example.com/assign\n\ngo 1.26\n",
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	fw "github.com/DonaldMurillo/gofastr/framework"
+)
+
+func main() {
+	var cfg fw.AppConfig
+	cfg.TrustedProxies = []string{"10.0.0.0/8"}
+	_ = fw.NewApp(fw.WithConfig(cfg))
+	_ = auth.New(auth.AuthConfig{})
+}
+`,
+		"fly.toml": "app = \"demo\"\n",
+	})
+	if len(assignDiags) != 0 {
+		t.Errorf("expected zero diagnostics for cfg.TrustedProxies assignment, got %+v", assignDiags)
 	}
 
 	noDeployDiags := runHygieneFixture(t, map[string]string{
