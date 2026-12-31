@@ -5,7 +5,7 @@
   window.__gofastr = window.__gofastr || {};
   const NS = window.__gofastr;
 
-  const OVERLAY_ID = 'cui-intercept';
+  let host, restoreBackground;
   const MAX_LAYERS = 4;
   // Each layer: { el, key, p0, cur, url, fromURL, restoreFocus }. A
   // layer owns the history entries p0..p0+cur (its open and its query
@@ -101,34 +101,19 @@
     if (!t.el.contains(document.activeElement)) focusFirst(t.el);
   }
 
-  function overlayHost() {
-    let el = document.getElementById(OVERLAY_ID);
-    if (el) return el;
-    el = document.createElement('div');
-    el.id = OVERLAY_ID;
-    el.setAttribute('data-cui-intercept-overlay', '');
-    document.body.appendChild(el);
-    return el;
-  }
-
   function setStacking() {
     for (const layer of layers) {
-      const el = layer.el;
-      if (layer === top()) {
-        el.removeAttribute('inert');
-        el.removeAttribute('aria-hidden');
-      } else {
-        el.setAttribute('inert', '');
-        el.setAttribute('aria-hidden', 'true');
-      }
+      const covered = layer !== top();
+      layer.el.inert = covered;
+      layer.el.ariaHidden = covered ? 'true' : null;
     }
   }
 
   function focusFirst(el) {
-    const first = NS._firstStop(el);
-    const target = first || el.querySelector(':scope > :not([data-cui-drag-handle])') || el.firstElementChild;
+    if (NS._overlay.focusFirst(el)) return;
+    const target = el.querySelector(':scope > :not([data-cui-drag-handle])') || el.firstElementChild;
     if (!target) return;
-    if (!first) target.setAttribute('tabindex', '-1');
+    target.setAttribute('tabindex', '-1');
     refocus(target);
   }
 
@@ -186,7 +171,16 @@
     }
     const t = { el: document.createElement('div'), key: RUN + ++seq, p0: below ? below.p0 + below.cur + 1 : 1, cur: 0, url: path + (hash || ''), fromURL, restoreFocus: trigger };
     swap(t, res);
-    overlayHost().appendChild(t.el);
+    if (!below) {
+      host = document.getElementById('cui-intercept') || document.createElement('div');
+      if (!host.isConnected) {
+        host.id = 'cui-intercept';
+        host.setAttribute('data-cui-intercept-overlay', '');
+        document.body.appendChild(host);
+      }
+      restoreBackground = NS._overlay.isolate(host);
+    }
+    host.appendChild(t.el);
     NS.doc?.lockScroll('intercept');
     layers.push(t);
     setStacking();
@@ -276,7 +270,9 @@
     if (layers.length) {
       setStacking();
     } else {
-      document.getElementById(OVERLAY_ID)?.remove();
+      restoreBackground();
+      host.remove();
+      host = restoreBackground = null;
       NS.doc?.unlockScroll('intercept');
     }
     refocus(focus);
@@ -297,11 +293,10 @@
   // What a link to path, clicked at anchor, does here: null when the
   // module does not claim it, else { kind: 'query' | 'open' | 'refuse',
   function decide(path, anchor) {
-    const cont = document.getElementById(OVERLAY_ID);
     const target = routeFor(pathOf(path));
-    if (layers.length && cont) {
+    if (host) {
       const t = top();
-      const inPane = !!(anchor && cont.contains(anchor));
+      const inPane = host.contains(anchor);
       // A link in the top pane marked data-cui-intercept-page opens its
       // target as the page: the stack closes and the router loads it.
       if (inPane && anchor.hasAttribute('data-cui-intercept-page')) return { kind: 'page' };
@@ -530,17 +525,14 @@
   // (fullscreen scrim, scroll lock), so focus must not reach the page
   NS.loadModule?.('overlay')?.catch(() => {});
 
-  document.addEventListener('keydown', (e) => {
+  window.addEventListener('keydown', (e) => {
     if (!layers.length || e.key !== 'Tab' || modalOwnsKeys()) return;
-    if (NS._overlay) { NS._overlay.trapTab(e, top().el); return; }
-    e.preventDefault();
-    NS.loadModule?.('overlay')?.catch(() => {});
-  }, true);
+    NS._overlay.trapTab(e, top().el);
+  });
 
   document.addEventListener('click', (e) => {
     if (!layers.length) return;
-    const el = document.getElementById(OVERLAY_ID);
-    if (el && e.target === el) closeTopDirect();  // backdrop
+    if (e.target === host) closeTopDirect();  // backdrop
     if (e.target.closest?.('[data-cui-intercept-close]')) {
       e.preventDefault();
       closeTopDirect();

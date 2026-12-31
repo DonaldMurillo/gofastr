@@ -125,21 +125,11 @@
         } catch (_) {}
         if (top !== dlg) return;
         if (e.key === 'Tab') {
+          if (NS._overlay) return NS._overlay.trapTab(e, dlg);
           const items = focusables(dlg, cancel, ok);
           e.preventDefault();
-          if (!items.length) return;
-          const active = document.activeElement;
-          const idx = items.indexOf(active);
-          let next;
-          if (idx < 0) {
-            const target = dlg.contains(active) && (e.shiftKey
-              ? items.findLast((el) => el.compareDocumentPosition(active) & 4)
-              : items.find((el) => el.compareDocumentPosition(active) & 2));
-            next = target || items[e.shiftKey ? items.length - 1 : 0];
-          } else {
-            next = items[(idx + (e.shiftKey ? -1 : 1) + items.length) % items.length];
-          }
-          next.focus();
+          const i = items.indexOf(document.activeElement);
+          items[i < 0 ? (e.shiftKey ? items.length - 1 : 0) : (i + 1) % items.length]?.focus();
           return;
         }
         if (e.shiftKey) return;
