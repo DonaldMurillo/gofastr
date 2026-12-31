@@ -30,6 +30,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/owner"
 	"github.com/DonaldMurillo/gofastr/framework/ratelimit"
 	"github.com/DonaldMurillo/gofastr/internal/pgtest"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
@@ -2057,6 +2058,98 @@ func newMultiTenantTestMgr(t *testing.T) *AuthManager {
 }
 
 // ─── session middleware: credential, multitenant, observability ──────────────
+
+func TestExternalSessionMiddleware(t *testing.T) {
+	user := &BasicUser{ID: "alice", Roles: []string{"editor"}}
+	var lookupErr error
+	source := func(*http.Request) (ExternalSession, error) {
+		return ExternalSession{ID: "issuer/login-1", Resolve: func(ctx context.Context) (User, error) {
+			if handler.GetTenantID(ctx) != "origin" {
+				t.Error("external lookup lost the original tenant")
+			}
+			return user, lookupErr
+		}}, nil
+	}
+	var bound context.Context
+	final := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bound = r.Context()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	guard := RequireSession()(RequireRole("editor")(final))
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	h := ExternalSessionMiddleware(source, WithSessionLogger(logger))(guard)
+	outer := withCtx(func(ctx context.Context) context.Context {
+		ctx = handler.SetTenantID(ctx, "origin")
+		ctx = handler.SetUser(ctx, &BasicUser{ID: "outer", Roles: []string{"editor"}})
+		return context.WithValue(ctx, sessionAssuranceKey{}, sessionAssurance{verified: true})
+	})
+	mustStatus(t, serveReq(h, "GET", "/", nil, outer), http.StatusNoContent)
+	if GetCurrentUser(bound) != user {
+		t.Fatal("external session did not bind the verified user")
+	}
+	if subject, ok := owner.Get(bound); !ok || subject != "alice" {
+		t.Fatal("owner scope did not use the external identity")
+	}
+	digest := handler.Credential(bound)
+	if _, verified := SessionManager(bound); verified || digest == "" || strings.Contains(digest, "login-1") {
+		t.Fatal("external identity inherited assurance or exposed its sign-in ID")
+	}
+	user = &BasicUser{ID: "alice"}
+	fresh, ok := handler.RecheckPrincipal(handler.SetTenantID(bound, "resolved"))
+	if !ok || GetCurrentUser(fresh) != user || handler.Credential(fresh) != digest || handler.GetTenantID(fresh) != "resolved" {
+		t.Fatal("refresh lost the current user, credential or downstream tenant")
+	}
+	mustStatus(t, serveReq(h, "GET", "/", nil, outer), http.StatusForbidden)
+	lookupErr = errors.New("provider unavailable for issuer/login-1")
+	if _, ok := handler.RecheckPrincipal(fresh); ok {
+		t.Error("provider error retained stream access")
+	}
+	mustStatus(t, serveReq(h, "GET", "/", nil, outer), http.StatusServiceUnavailable)
+	if out := logs.String(); !strings.Contains(out, "recheck") || !strings.Contains(out, "lookup") || strings.Contains(out, "login-1") {
+		t.Errorf("expected safe lookup and recheck diagnostics, got %q", out)
+	}
+	lookupErr = nil
+	user = &BasicUser{ID: "bob"}
+	if _, ok := handler.RecheckPrincipal(fresh); ok {
+		t.Error("stream changed owners")
+	}
+	user = nil
+	if _, ok := handler.RecheckPrincipal(bound); ok {
+		t.Error("revoked session retained stream access")
+	}
+	mustStatus(t, serveReq(h, "GET", "/", nil, outer), http.StatusUnauthorized)
+}
+
+func TestExternalSessionSource(t *testing.T) {
+	outer := withCtx(func(ctx context.Context) context.Context {
+		return handler.SetCredential(handler.SetUser(ctx, &BasicUser{ID: "outer"}), "other")
+	})
+	check := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if GetCurrentUser(r.Context()) != nil || handler.Credential(r.Context()) != "" {
+			t.Error("anonymous request retained an outer identity")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	for _, tc := range []struct {
+		name    string
+		session ExternalSession
+		err     error
+		status  int
+	}{
+		{"anonymous", ExternalSession{}, nil, 204},
+		{"no resolver", ExternalSession{ID: "x"}, nil, 503},
+		{"no user ID", ExternalSession{ID: "x", Resolve: func(context.Context) (User, error) { return &BasicUser{}, nil }}, nil, 503},
+		{"provider error", ExternalSession{}, errors.New("provider"), 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mw := ExternalSessionMiddleware(func(*http.Request) (ExternalSession, error) {
+				return tc.session, tc.err
+			})
+			mustStatus(t, serveReq(mw(check), "GET", "/", nil, outer), tc.status)
+		})
+	}
+}
 
 func TestSessionMiddlewareNamesTheSignIn(t *testing.T) {
 	r := newAuthRig(t, rigConfig(func(c *AuthConfig) {
