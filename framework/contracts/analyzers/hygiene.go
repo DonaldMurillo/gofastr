@@ -2,6 +2,7 @@ package analyzers
 
 import (
 	"fmt"
+	"go/ast"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,7 +43,6 @@ func runHygiene(p *contracts.Pass) ([]contracts.Diagnostic, error) {
 
 func checkPassSourceHygiene(p *contracts.Pass) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
-	seen := map[string]bool{}
 	groups := []struct {
 		files     []contracts.SourceFile
 		checkLeak bool
@@ -54,10 +54,6 @@ func checkPassSourceHygiene(p *contracts.Pass) []contracts.Diagnostic {
 	}
 	for _, g := range groups {
 		for _, f := range g.files {
-			if seen[f.Rel] {
-				continue
-			}
-			seen[f.Rel] = true
 			out = append(out, scanPassSourceFile(p, f, g.checkLeak)...)
 		}
 	}
@@ -135,6 +131,25 @@ func checkRepoTreeHygiene(p *contracts.Pass) []contracts.Diagnostic {
 		out = append(out, scanRepoTreeFile(p.Root, full, d.Name())...)
 		return nil
 	})
+	out = append(out, scanCheckedInDotDirs(p.Root)...)
+	return out
+}
+
+// scanCheckedInDotDirs inspects checked-in CI configuration under .github that
+// sourcewalk.Walk skips via its dot-directory exclusion invariant.
+func scanCheckedInDotDirs(root string) []contracts.Diagnostic {
+	ghDir := filepath.Join(root, ".github")
+	if info, err := os.Stat(ghDir); err != nil || !info.IsDir() {
+		return nil
+	}
+	var out []contracts.Diagnostic
+	_ = filepath.WalkDir(ghDir, func(full string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		out = append(out, scanRepoTreeFile(root, full, d.Name())...)
+		return nil
+	})
 	return out
 }
 
@@ -169,11 +184,7 @@ func scanRepoTreeFile(root, full, name string) []contracts.Diagnostic {
 }
 
 func isHygieneSkipDir(name string) bool {
-	switch name {
-	case ".git", "vendor", "node_modules", "dist", "bin", "build", "tmp", "testdata", "evals":
-		return true
-	}
-	return strings.HasPrefix(name, ".")
+	return name == "testdata" || name == "evals"
 }
 
 func isHygieneFixturePath(rel string) bool {
@@ -188,7 +199,7 @@ func isExtraHygieneTextFile(rel string) bool {
 		return true
 	}
 	switch strings.ToLower(filepath.Ext(rel)) {
-	case ".md", ".sh", ".yml", ".yaml", ".toml", ".html":
+	case ".md", ".sh", ".yml", ".yaml", ".toml", ".html", ".json":
 		return true
 	default:
 		return false
@@ -250,16 +261,15 @@ func findAuthWiringWithoutProxyTrust(p *contracts.Pass) (string, int) {
 		if frameworkSource(p, f.Rel) {
 			continue
 		}
-		src, ok := p.Source(f.Rel)
+		file, ok := p.AST(f.Rel)
 		if !ok {
 			continue
 		}
-		text := string(src)
-		if strings.Contains(text, "TrustedProxies") || strings.Contains(text, "WithTrustedProxies") {
+		if fileConfiguresProxyTrust(file) {
 			return "", 0
 		}
-		if authFile == "" && strings.Contains(text, "battery/auth") {
-			if line := findAuthCallLine(text); line > 0 {
+		if authFile == "" {
+			if line := fileAuthWiringLine(p, file); line > 0 {
 				authFile, authLine = f.Rel, line
 			}
 		}
@@ -267,11 +277,84 @@ func findAuthWiringWithoutProxyTrust(p *contracts.Pass) (string, int) {
 	return authFile, authLine
 }
 
-func findAuthCallLine(src string) int {
-	for i, line := range strings.Split(src, "\n") {
-		if strings.Contains(line, "auth.New(") || strings.Contains(line, "SessionMiddleware(") || strings.Contains(line, "WithBFFPosture(") {
-			return i + 1
+func fileConfiguresProxyTrust(file *ast.File) bool {
+	found := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		if found || n == nil {
+			return false
 		}
+		if isProxyTrustNode(n) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func isProxyTrustNode(n ast.Node) bool {
+	switch x := n.(type) {
+	case *ast.KeyValueExpr:
+		id, ok := x.Key.(*ast.Ident)
+		return ok && id.Name == "TrustedProxies"
+	case *ast.SelectorExpr:
+		return x.Sel.Name == "TrustedProxies"
+	case *ast.CallExpr:
+		if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
+			return sel.Sel.Name == "WithTrustedProxies"
+		}
+		id, ok := x.Fun.(*ast.Ident)
+		return ok && id.Name == "WithTrustedProxies"
+	default:
+		return false
 	}
-	return 0
+}
+
+func authImportAlias(file *ast.File) string {
+	for _, imp := range file.Imports {
+		path := strings.Trim(imp.Path.Value, "\"")
+		if path != "github.com/DonaldMurillo/gofastr/battery/auth" && !strings.HasSuffix(path, "/battery/auth") {
+			continue
+		}
+		if imp.Name != nil {
+			if imp.Name.Name == "_" {
+				continue
+			}
+			return imp.Name.Name
+		}
+		return "auth"
+	}
+	return ""
+}
+
+func fileAuthWiringLine(p *contracts.Pass, file *ast.File) int {
+	alias := authImportAlias(file)
+	if alias == "" {
+		return 0
+	}
+	line := 0
+	ast.Inspect(file, func(n ast.Node) bool {
+		if line > 0 || n == nil {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok || !isAuthWiringCall(call.Fun, alias) {
+			return true
+		}
+		line = p.Position(call.Pos()).Line
+		return false
+	})
+	return line
+}
+
+func isAuthWiringCall(fun ast.Expr, alias string) bool {
+	sel, ok := fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	if sel.Sel.Name == "WithBFFPosture" {
+		return true
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == alias && (sel.Sel.Name == "New" || sel.Sel.Name == "SessionMiddleware")
 }

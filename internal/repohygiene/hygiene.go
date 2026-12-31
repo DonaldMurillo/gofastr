@@ -28,19 +28,16 @@ func IsConflictMarker(line string) bool {
 }
 
 // ConflictMarkerLines returns the 1-based line numbers containing Git merge
-// conflict markers. In Markdown files, a standalone "=======" line is flagged
-// only when paired with "<<<<<<< " or ">>>>>>> " so setext headings do not
-// false-positive.
-func ConflictMarkerLines(rel string, body []byte) []int {
+// conflict markers. A "=======" separator line is flagged only when the file
+// also contains a "<<<<<<< " or ">>>>>>> " line so Markdown setext headings and
+// ASCII comment/string dividers do not false-positive.
+func ConflictMarkerLines(_ string, body []byte) []int {
 	lines := strings.Split(string(body), "\n")
-	isMD := strings.EqualFold(filepath.Ext(rel), ".md")
-	hasBounds := !isMD
-	if isMD {
-		for _, line := range lines {
-			if strings.HasPrefix(line, "<<<<<<< ") || strings.HasPrefix(line, ">>>>>>> ") {
-				hasBounds = true
-				break
-			}
+	hasBounds := false
+	for _, line := range lines {
+		if strings.HasPrefix(line, "<<<<<<< ") || strings.HasPrefix(line, ">>>>>>> ") {
+			hasBounds = true
+			break
 		}
 	}
 	var out []int
@@ -49,7 +46,7 @@ func ConflictMarkerLines(rel string, body []byte) []int {
 			out = append(out, i+1)
 			continue
 		}
-		if hasBounds && strings.HasPrefix(line, "=======") {
+		if hasBounds && strings.TrimSuffix(line, "\r") == "=======" {
 			out = append(out, i+1)
 		}
 	}
@@ -88,7 +85,7 @@ func IsSprawlTestFileName(name string) bool {
 
 var (
 	macUserPathRE = regexp.MustCompile(`/Users/([A-Za-z0-9._-]+)/`)
-	winUserPathRE = regexp.MustCompile(`(?i)[A-Z]:[\\/]Users[\\/]([A-Za-z0-9._-]+)[\\/]`)
+	winUserPathRE = regexp.MustCompile(`(?i)[A-Z]:(?:\\\\|[\\/])Users(?:\\\\|[\\/])([A-Za-z0-9._-]+)(?:\\\\|[\\/])`)
 )
 
 var placeholderUsers = map[string]bool{
@@ -109,15 +106,17 @@ type LeakHit struct {
 	Kind string
 }
 
+const localPathAllowPrefix = "gofastr:allow(GOFASTR2206)"
+
 // LocalPathLeaks returns every 1-based line where a developer machine home path
 // or AI harness footer appears. Go callers let the contracts suppression engine
 // process //gofastr:allow(GOFASTR2206) directives; non-Go callers pass
-// honorInlineComment=true to honor `# gofastr:allow(GOFASTR2206)` waivers.
+// honorInlineComment=true to honor comment waivers carrying a non-empty reason.
 func LocalPathLeaks(body []byte, honorInlineComment bool) []LeakHit {
 	lines := strings.Split(string(body), "\n")
 	var out []LeakHit
 	for i, line := range lines {
-		if honorInlineComment && strings.Contains(line, "gofastr:allow(GOFASTR2206)") {
+		if honorInlineComment && hasInlineLocalPathWaiver(line) {
 			continue
 		}
 		if kind := matchLocalLeakLine(line); kind != "" {
@@ -136,17 +135,70 @@ func LocalPathLeak(body []byte) (int, string) {
 	return hits[0].Line, hits[0].Kind
 }
 
+func hasInlineLocalPathWaiver(line string) bool {
+	comment := extractTrailingComment(line)
+	if !strings.HasPrefix(comment, localPathAllowPrefix) {
+		return false
+	}
+	rest := comment[len(localPathAllowPrefix):]
+	return len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') && strings.TrimSpace(rest) != ""
+}
+
+func extractTrailingComment(line string) string {
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if quote != 0 {
+			if c == '\\' && quote == '"' && i+1 < len(line) {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' || c == '`' {
+			quote = c
+			continue
+		}
+		if comment, ok := commentAt(line, i); ok {
+			return comment
+		}
+	}
+	return ""
+}
+
+func commentAt(line string, i int) (string, bool) {
+	switch {
+	case line[i] == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t'):
+		return strings.TrimSpace(line[i+1:]), true
+	case strings.HasPrefix(line[i:], "//") && (i == 0 || line[i-1] != ':'):
+		return strings.TrimSpace(line[i+2:]), true
+	case strings.HasPrefix(line[i:], "<!--"):
+		body := line[i+4:]
+		if inner, _, ok := strings.Cut(body, "-->"); ok {
+			body = inner
+		}
+		return strings.TrimSpace(body), true
+	default:
+		return "", false
+	}
+}
+
 func matchLocalLeakLine(line string) string {
 	for _, footer := range harnessFooters {
 		if strings.Contains(line, footer) {
 			return "AI harness attribution footer"
 		}
 	}
-	if m := macUserPathRE.FindStringSubmatch(line); len(m) == 2 && !isPlaceholderUser(m[1]) {
-		return "hardcoded macOS user path (/Users/" + m[1] + "/)"
+	for _, m := range macUserPathRE.FindAllStringSubmatch(line, -1) {
+		if len(m) == 2 && !isPlaceholderUser(m[1]) {
+			return "hardcoded macOS user path (/Users/" + m[1] + "/)"
+		}
 	}
-	if m := winUserPathRE.FindStringSubmatch(line); len(m) == 2 && !isPlaceholderUser(m[1]) {
-		return "hardcoded Windows user path (Users/" + m[1] + "/)"
+	for _, m := range winUserPathRE.FindAllStringSubmatch(line, -1) {
+		if len(m) == 2 && !isPlaceholderUser(m[1]) {
+			return "hardcoded Windows user path (Users/" + m[1] + "/)"
+		}
 	}
 	return ""
 }
@@ -168,7 +220,8 @@ func EmptyMakefileTestLine(body []byte) int {
 		if len(m) != 2 || m[1] != "test" {
 			continue
 		}
-		if hasMakefilePrereqs(line) {
+		hasPrereqs, inlineRecipe := parseMakefileTarget(line)
+		if hasPrereqs || shellLineHasRealCommand(inlineRecipe) {
 			return 0
 		}
 		if recipeHasRealCommand(lines[i+1:]) {
@@ -179,38 +232,132 @@ func EmptyMakefileTestLine(body []byte) int {
 	return 0
 }
 
-func hasMakefilePrereqs(targetLine string) bool {
+func parseMakefileTarget(targetLine string) (bool, string) {
 	_, after, ok := strings.Cut(targetLine, ":")
 	if !ok {
-		return false
+		return false, ""
 	}
-	if semi, _, hasSemi := strings.Cut(after, ";"); hasSemi {
-		if strings.TrimSpace(semi) != "" {
-			return true
+	after = strings.TrimPrefix(after, ":")
+	semiIdx := strings.IndexByte(after, ';')
+	hashIdx := strings.IndexByte(after, '#')
+	if hashIdx >= 0 && (semiIdx < 0 || hashIdx < semiIdx) {
+		return strings.TrimSpace(after[:hashIdx]) != "", ""
+	}
+	if semiIdx >= 0 {
+		if strings.TrimSpace(after[:semiIdx]) != "" {
+			return true, ""
 		}
+		return false, after[semiIdx+1:]
 	}
-	if hash, _, _ := strings.Cut(after, "#"); strings.TrimSpace(hash) != "" {
-		return true
-	}
-	return false
+	return strings.TrimSpace(after) != "", ""
 }
 
 func recipeHasRealCommand(rest []string) bool {
 	for _, line := range rest {
-		if strings.TrimSpace(line) == "" {
+		if strings.HasPrefix(line, "\t") {
+			if shellLineHasRealCommand(line) {
+				return true
+			}
 			continue
 		}
-		if !strings.HasPrefix(line, "\t") {
-			break
-		}
-		cmd := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "@-+"))
-		if cmd == "" || strings.HasPrefix(cmd, "#") || cmd == "true" || cmd == ":" {
+		if isMakeRecipeNonTerminator(strings.TrimSpace(line)) {
 			continue
 		}
-		if strings.HasPrefix(cmd, "echo ") || cmd == "echo" || strings.HasPrefix(cmd, "printf ") {
-			continue
-		}
-		return true
+		break
 	}
 	return false
+}
+
+func isMakeRecipeNonTerminator(trimmed string) bool {
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return true
+	}
+	for _, kw := range []string{"ifeq", "ifneq", "ifdef", "ifndef", "else", "endif"} {
+		if !strings.HasPrefix(trimmed, kw) {
+			continue
+		}
+		if len(trimmed) == len(kw) {
+			return true
+		}
+		switch trimmed[len(kw)] {
+		case ' ', '\t', '(':
+			return true
+		}
+	}
+	return false
+}
+
+func shellLineHasRealCommand(raw string) bool {
+	cmd := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(raw), "@-+"))
+	for _, seg := range splitShellCommands(cmd) {
+		if isRealShellSegment(seg) {
+			return true
+		}
+	}
+	return false
+}
+
+func splitShellCommands(cmd string) []string {
+	var out []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(cmd); i++ {
+		if next, q, handled := stepShellQuote(cmd, i, quote); handled {
+			i, quote = next, q
+			continue
+		}
+		if isShellCommentStart(cmd, i) {
+			return append(out, cmd[start:i])
+		}
+		if step := shellSeparatorLen(cmd, i); step > 0 {
+			out = append(out, cmd[start:i])
+			i += step - 1
+			start = i + 1
+		}
+	}
+	return append(out, cmd[start:])
+}
+
+func stepShellQuote(cmd string, i int, quote byte) (int, byte, bool) {
+	c := cmd[i]
+	if quote != 0 {
+		if c == '\\' && quote == '"' && i+1 < len(cmd) {
+			return i + 1, quote, true
+		}
+		if c == quote {
+			return i, 0, true
+		}
+		return i, quote, true
+	}
+	if c == '"' || c == '\'' {
+		return i, c, true
+	}
+	return i, 0, false
+}
+
+func isShellCommentStart(cmd string, i int) bool {
+	return cmd[i] == '#' && (i == 0 || cmd[i-1] == ' ' || cmd[i-1] == '\t')
+}
+
+func shellSeparatorLen(cmd string, i int) int {
+	if cmd[i] == ';' {
+		return 1
+	}
+	if strings.HasPrefix(cmd[i:], "&&") || strings.HasPrefix(cmd[i:], "||") {
+		return 2
+	}
+	return 0
+}
+
+func isRealShellSegment(seg string) bool {
+	fields := strings.Fields(seg)
+	if len(fields) == 0 {
+		return false
+	}
+	switch fields[0] {
+	case "echo", "printf", "true", ":":
+		return false
+	default:
+		return true
+	}
 }
