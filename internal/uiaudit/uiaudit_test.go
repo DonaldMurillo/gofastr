@@ -1364,11 +1364,11 @@ func TestLiveFocusClipDVHAndErrorRecovery(t *testing.T) {
 	const doc = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><style>body{margin:0;font:16px sans-serif}%s</style></head><body>%s</body></html>`
 	bodies := map[string]string{
 		"/broken": fmt.Sprintf(doc,
-			`.clip{overflow-x:hidden;width:120px;padding:0}.drawer{position:fixed;inset:0;width:320px;height:100dvh;background:#eee}`,
-			`<main><div class="clip"><button id="b" style="width:120px;height:44px">Save</button></div><aside class="drawer">Drawer</aside><form data-cui-rpc="/api/save"><button id="go" type="submit" style="height:44px" onclick="event.preventDefault();this.disabled=true;fetch('/api/save',{method:'POST'})">Go</button></form></main>`),
+			`.clip{overflow-x:hidden;width:120px;padding:0}@layer gofastr-kit{@media (max-width: 768px){.drawer{position:fixed;inset:0;width:320px;height:100dvh;background:#eee}}}`,
+			`<main><div class="clip"><button id="b" style="width:120px;height:44px">Save</button></div><aside class="drawer">Drawer</aside><form data-cui-rpc="/api/save" onsubmit="event.preventDefault();const btn=this.querySelector('button[type=submit]');btn.disabled=true;fetch('/api/save',{method:'POST'})"><input name="title" required><button id="go" type="submit" style="height:44px">Go</button></form></main>`),
 		"/clean": fmt.Sprintf(doc,
-			`.safe{overflow-x:hidden;width:140px;padding:0 8px}.drawer{position:fixed;inset:0;width:320px;height:100svh;background:#eee}`,
-			`<main><div class="safe"><button id="b" style="width:120px;height:44px">Save</button></div><aside class="drawer">Drawer</aside><form data-cui-rpc="/api/save"><button id="go" type="submit" style="height:44px" onclick="event.preventDefault();const btn=this;btn.disabled=true;fetch('/api/save',{method:'POST'}).finally(()=>{btn.disabled=false})">Go</button></form></main>`),
+			`.safe{overflow-x:hidden;width:140px;padding:0 8px}.drawer{position:fixed;inset:0;width:320px;height:100svh;background:#eee}@media (min-width: 1200px){.drawer{height:100dvh}}`,
+			`<main><div class="safe"><button id="b" style="width:120px;height:44px">Save</button></div><aside class="drawer">Drawer</aside><form data-cui-rpc="/api/save" onsubmit="event.preventDefault();const btn=this.querySelector('button[type=submit]');btn.disabled=true;fetch('/api/save',{method:'POST'}).finally(()=>{btn.disabled=false})"><input name="title" required><button id="go" type="submit" style="height:44px">Go</button></form></main>`),
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if body, ok := bodies[r.URL.Path]; ok {

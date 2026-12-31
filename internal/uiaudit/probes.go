@@ -426,6 +426,9 @@ const jsProbeErrorRecovery = `(async () => {
   if (!trigger || trigger.disabled) return JSON.stringify({ wedged: false });
   const r = trigger.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return JSON.stringify({ wedged: false });
+  const form = trigger.form || trigger.closest('form');
+  const prevNoValidate = form ? form.noValidate : false;
+  if (form) form.noValidate = true;
   const origFetch = window.fetch;
   let intercepted = false;
   window.fetch = async (...args) => {
@@ -437,6 +440,7 @@ const jsProbeErrorRecovery = `(async () => {
     await new Promise(res => setTimeout(res, 350));
   } finally {
     window.fetch = origFetch;
+    if (form) form.noValidate = prevNoValidate;
   }
   if (!intercepted) return JSON.stringify({ wedged: false });
   const hasAlert = Array.from(document.querySelectorAll('[role="alert"], .fui-alert, [data-cui-error], [data-cui-flash]'))
@@ -1361,13 +1365,29 @@ var jsCollectLayoutSnapshot = `(() => {
   let dvhOverlayCount = 0;
   let firstDVHOverlayIdx = -1;
   const dvhSelectors = [];
+  const collectDVHRules = (rules) => {
+    for (const rule of Array.from(rules || [])) {
+      try {
+        if (typeof CSSMediaRule !== 'undefined' && rule instanceof CSSMediaRule) {
+          const cond = rule.conditionText || (rule.media && rule.media.mediaText) || '';
+          if (cond && window.matchMedia && !window.matchMedia(cond).matches) continue;
+        }
+        if (typeof CSSSupportsRule !== 'undefined' && rule instanceof CSSSupportsRule && rule.conditionText) {
+          if (typeof CSS !== 'undefined' && CSS.supports && !CSS.supports(rule.conditionText)) continue;
+        }
+        if (rule.selectorText && rule.style) {
+          const hval = (rule.style.height || '') + ' ' + (rule.style.minHeight || '') + ' ' + (rule.style.maxHeight || '');
+          if (/dvh\b/i.test(hval)) dvhSelectors.push(rule.selectorText);
+        }
+        if (rule.cssRules && rule.cssRules.length > 0) {
+          collectDVHRules(rule.cssRules);
+        }
+      } catch (_) {}
+    }
+  };
   for (const sheet of Array.from(document.styleSheets || [])) {
     try {
-      for (const rule of Array.from(sheet.cssRules || [])) {
-        if (!rule.selectorText || !rule.style) continue;
-        const hval = (rule.style.height || '') + ' ' + (rule.style.minHeight || '') + ' ' + (rule.style.maxHeight || '');
-        if (/dvh\b/i.test(hval)) dvhSelectors.push(rule.selectorText);
-      }
+      collectDVHRules(sheet.cssRules);
     } catch (_) {}
   }
   for (const el of Array.from(document.querySelectorAll('div, aside, nav, dialog, section, [role="dialog"], [popover]'))) {
