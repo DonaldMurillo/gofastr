@@ -93,7 +93,7 @@ invariants:
     enforced_by:
       - test: internal/uiaudit.TestTasteScriptReadsCSSColor4
   - id: audit-code-exits-one-on-a-blocking-finding
-    rule: gofastr audit code exits 1 on any blocking finding, with no flag to ask for it, and 0 when every finding is advisory.
+    rule: gofastr audit code exits 1 on any blocking finding or when a contract analyzer did not run, with no flag to ask for it, and 0 when every analyzer ran and every finding is advisory.
     enforced_by:
       - test: cmd/gofastr/internal/auditcmd.TestAuditCodeHelpFlagsAndAdvisoryExitBehavior
   - id: code-audit-shares-contracts-and-moves-between-lanes

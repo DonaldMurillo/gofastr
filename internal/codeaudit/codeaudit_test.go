@@ -575,8 +575,8 @@ func TestRunReportsAnAnalyzerThatDidNotRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(g.Errors) != 1 {
-		t.Errorf("errors %q, want the refused analyzer", g.Errors)
+	if len(g.Errors) != 1 || !g.HasBlockingFailures() {
+		t.Errorf("errors %q, blocking %t, want the refused analyzer to block", g.Errors, g.HasBlockingFailures())
 	}
 	report := FormatReport(g)
 	if strings.Contains(report, "Clean:") || !strings.Contains(report, "Set "+contracts.AllowCommandsEnv+"=1") {

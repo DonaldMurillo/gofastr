@@ -33,13 +33,16 @@ few lines, and link the PR or the docs page for the rest.
   from a discovered settings file, `gofastr build`, `dev` and `defer` told you
   to pass `--allow-commands` or `--config`, which only `gofastr verify` takes.
   They now name `GOFASTR_CONTRACTS_ALLOW_COMMANDS=1` alone.
-- **`gofastr audit code` lists the analyzers that did not run** ([#1328](https://github.com/DonaldMurillo/gofastr/issues/1328)).
+- **`gofastr audit code` lists the analyzers that did not run, and exits 1** ([#1328](https://github.com/DonaldMurillo/gofastr/issues/1328)).
   It and the `dev_verify` MCP tool dropped analyzer errors and could report
   "Clean" for a check that never ran. The errors are in the text report and
-  under `errors` in the JSON. The exit code has not changed.
+  under `errors` in the JSON. A CI job that passed with a refused or failing
+  analyzer now fails: fix the analyzer, or set
+  `GOFASTR_CONTRACTS_ALLOW_COMMANDS=1` to allow its command.
 - **Paths in printed commands work in the Windows Command Prompt** ([#1328](https://github.com/DonaldMurillo/gofastr/issues/1328)).
   They are in double quotes there, since `cmd.exe` keeps single quotes as part
-  of the path.
+  of the path. A path holding `$` or a backtick keeps single quotes for
+  PowerShell and Git Bash, so paste that one there.
 - **`gofastr primitives` finds Python base classes the way Python does** ([#1328](https://github.com/DonaldMurillo/gofastr/issues/1328)).
   A nested test class took its base from any enclosing class body, so a cited
   test could be missed or accepted wrongly. Only the class body directly around

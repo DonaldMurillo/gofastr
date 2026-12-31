@@ -225,8 +225,8 @@ gofastr audit taste train --pairs .gofastr/taste/pairs.jsonl --out .gofastr/tast
 ## Code, Recipe & App Hygiene Audit (`gofastr audit code`)
 
 `gofastr audit code` runs the contract errors `gofastr verify` enforces and an
-**optional best-practices and recipe-nudge lane**. A blocking error exits 1 and a
-nudge exits 0. Both lanes use the
+**optional best-practices and recipe-nudge lane**. A blocking error
+or an analyzer that did not run exits 1, and a nudge exits 0. Both lanes use the
 same shared `framework/contracts` AST engine plus a Tier 1 zero-download Local S1 semantic
 evaluator for borderline route/tenant/UI-kit cases (and optional Tier 2 BYO-LLM escalation
 on `ESCALATE` items).
@@ -289,9 +289,8 @@ after installing or replacing it. Verification, hooks and `dev_verify` stay
 local even when an external LLM is configured for `gofastr audit code`.
 
 If a contract analyzer fails, or is refused because it runs a command nobody
-allowed, the report lists it with the reason, under `errors` in the JSON. The
-exit code still follows the findings, so read the list before you trust a
-report with none.
+allowed, the report lists it with the reason, under `errors` in the JSON, and
+the command exits 1: the findings of that analyzer are unknown.
 
 To see what ran, inspect `traces` in `gofastr audit code --json` or
 `code_audit.traces` in `gofastr verify --audit --json`. The `neural_gguf`
