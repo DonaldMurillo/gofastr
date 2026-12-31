@@ -23,7 +23,7 @@ func buildApp() (*framework.App, string, error) {
 	}
 
 	fwApp := framework.NewApp(
-		framework.WithConfig(framework.AppConfig{Name: "%[2]s"}),
+		framework.WithConfig(framework.AppConfig{Name: "%[2]s", BaseURL: os.Getenv("APP_BASE_URL")}),
 		framework.WithMCPTools(mcptools.Register),
 	)
 
