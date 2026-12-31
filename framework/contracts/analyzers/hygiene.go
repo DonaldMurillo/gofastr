@@ -88,7 +88,7 @@ func conflictDiagnostics(rel string, body []byte, msg string) []contracts.Diagno
 
 func leakDiagnostics(rel string, body []byte, honorInline bool, label string) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
-	for _, hit := range repohygiene.LocalPathLeaks(body, honorInline) {
+	for _, hit := range repohygiene.LocalPathLeaks(rel, body, honorInline) {
 		out = append(out, contracts.Diagnostic{
 			RuleID:  contracts.RuleLocalPathLeak,
 			File:    rel,
@@ -117,37 +117,35 @@ func checkTestFileSprawl(p *contracts.Pass) []contracts.Diagnostic {
 }
 
 func checkRepoTreeHygiene(p *contracts.Pass) []contracts.Diagnostic {
-	var out []contracts.Diagnostic
-	_ = sourcewalk.Walk(p.Root, func(full string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if full != p.Root && isHygieneSkipDir(d.Name()) {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		out = append(out, scanRepoTreeFile(p.Root, full, d.Name())...)
-		return nil
-	})
+	out := walkHygieneDir(p.Root, p.Root)
 	out = append(out, scanCheckedInDotDirs(p.Root)...)
 	return out
 }
 
-// scanCheckedInDotDirs inspects checked-in CI configuration under .github that
-// sourcewalk.Walk skips via its dot-directory exclusion invariant.
+// scanCheckedInDotDirs inspects checked-in CI configuration under .github while
+// reusing sourcewalk.Walk so nested dependencies (e.g. node_modules) and dot
+// directories remain excluded.
 func scanCheckedInDotDirs(root string) []contracts.Diagnostic {
 	ghDir := filepath.Join(root, ".github")
 	if info, err := os.Stat(ghDir); err != nil || !info.IsDir() {
 		return nil
 	}
+	return walkHygieneDir(root, ghDir)
+}
+
+func walkHygieneDir(repoRoot, walkRoot string) []contracts.Diagnostic {
 	var out []contracts.Diagnostic
-	_ = filepath.WalkDir(ghDir, func(full string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	_ = sourcewalk.Walk(walkRoot, func(full string, d fs.DirEntry, err error) error {
+		if err != nil {
 			return nil
 		}
-		out = append(out, scanRepoTreeFile(root, full, d.Name())...)
+		if d.IsDir() {
+			if full != walkRoot && isHygieneSkipDir(d.Name()) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		out = append(out, scanRepoTreeFile(repoRoot, full, d.Name())...)
 		return nil
 	})
 	return out
@@ -277,13 +275,60 @@ func findAuthWiringWithoutProxyTrust(p *contracts.Pass) (string, int) {
 	return authFile, authLine
 }
 
+type proxyImportAliases struct {
+	framework  string
+	uihost     string
+	island     string
+	middleware string
+}
+
+func (a proxyImportAliases) empty() bool {
+	return a.framework == "" && a.uihost == "" && a.island == "" && a.middleware == ""
+}
+
+func findProxyImportAliases(file *ast.File) proxyImportAliases {
+	var aliases proxyImportAliases
+	for _, imp := range file.Imports {
+		if imp.Name != nil && imp.Name.Name == "_" {
+			continue
+		}
+		path := strings.Trim(imp.Path.Value, "\"")
+		name := importAliasName(imp, path)
+		switch {
+		case path == "github.com/DonaldMurillo/gofastr/framework" || strings.HasSuffix(path, "/framework"):
+			aliases.framework = name
+		case path == "github.com/DonaldMurillo/gofastr/framework/uihost" || strings.HasSuffix(path, "/framework/uihost"):
+			aliases.uihost = name
+		case path == "github.com/DonaldMurillo/gofastr/framework/island" || strings.HasSuffix(path, "/framework/island"):
+			aliases.island = name
+		case path == "github.com/DonaldMurillo/gofastr/core/middleware" || strings.HasSuffix(path, "/core/middleware"):
+			aliases.middleware = name
+		}
+	}
+	return aliases
+}
+
+func importAliasName(imp *ast.ImportSpec, path string) string {
+	if imp.Name != nil {
+		return imp.Name.Name
+	}
+	if idx := strings.LastIndexByte(path, '/'); idx >= 0 {
+		return path[idx+1:]
+	}
+	return path
+}
+
 func fileConfiguresProxyTrust(file *ast.File) bool {
+	aliases := findProxyImportAliases(file)
+	if aliases.empty() {
+		return false
+	}
 	found := false
 	ast.Inspect(file, func(n ast.Node) bool {
 		if found || n == nil {
 			return false
 		}
-		if isProxyTrustNode(n) {
+		if isProxyTrustConfigExpr(n, aliases) {
 			found = true
 			return false
 		}
@@ -292,22 +337,64 @@ func fileConfiguresProxyTrust(file *ast.File) bool {
 	return found
 }
 
-func isProxyTrustNode(n ast.Node) bool {
+func isProxyTrustConfigExpr(n ast.Node, aliases proxyImportAliases) bool {
 	switch x := n.(type) {
-	case *ast.KeyValueExpr:
-		id, ok := x.Key.(*ast.Ident)
-		return ok && id.Name == "TrustedProxies"
-	case *ast.SelectorExpr:
-		return x.Sel.Name == "TrustedProxies"
+	case *ast.CompositeLit:
+		return isProxyTrustStructLit(x, aliases)
+	case *ast.AssignStmt:
+		return assignsTrustedProxies(x)
 	case *ast.CallExpr:
-		if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
-			return sel.Sel.Name == "WithTrustedProxies"
-		}
-		id, ok := x.Fun.(*ast.Ident)
-		return ok && id.Name == "WithTrustedProxies"
+		return isWithTrustedProxiesCall(x.Fun, aliases)
 	default:
 		return false
 	}
+}
+
+func isProxyTrustStructLit(lit *ast.CompositeLit, aliases proxyImportAliases) bool {
+	sel, ok := lit.Type.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	matched := (pkg.Name == aliases.framework && sel.Sel.Name == "AppConfig") ||
+		(pkg.Name == aliases.middleware && sel.Sel.Name == "CSRFConfig")
+	if !matched {
+		return false
+	}
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		if id, ok := kv.Key.(*ast.Ident); ok && id.Name == "TrustedProxies" {
+			return true
+		}
+	}
+	return false
+}
+
+func assignsTrustedProxies(assign *ast.AssignStmt) bool {
+	for _, lhs := range assign.Lhs {
+		if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "TrustedProxies" {
+			return true
+		}
+	}
+	return false
+}
+
+func isWithTrustedProxiesCall(fun ast.Expr, aliases proxyImportAliases) bool {
+	sel, ok := fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "WithTrustedProxies" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	return pkg.Name == aliases.uihost || pkg.Name == aliases.island || pkg.Name == aliases.framework
 }
 
 func authImportAlias(file *ast.File) string {

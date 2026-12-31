@@ -111,12 +111,14 @@ const localPathAllowPrefix = "gofastr:allow(GOFASTR2206)"
 // LocalPathLeaks returns every 1-based line where a developer machine home path
 // or AI harness footer appears. Go callers let the contracts suppression engine
 // process //gofastr:allow(GOFASTR2206) directives; non-Go callers pass
-// honorInlineComment=true to honor comment waivers carrying a non-empty reason.
-func LocalPathLeaks(body []byte, honorInlineComment bool) []LeakHit {
+// honorInlineComment=true to honor file-type-appropriate comment waivers
+// carrying a non-empty reason.
+func LocalPathLeaks(rel string, body []byte, honorInlineComment bool) []LeakHit {
 	lines := strings.Split(string(body), "\n")
+	style := inlineCommentStyle(rel)
 	var out []LeakHit
 	for i, line := range lines {
-		if honorInlineComment && hasInlineLocalPathWaiver(line) {
+		if honorInlineComment && hasInlineLocalPathWaiver(line, style) {
 			continue
 		}
 		if kind := matchLocalLeakLine(line); kind != "" {
@@ -127,16 +129,45 @@ func LocalPathLeaks(body []byte, honorInlineComment bool) []LeakHit {
 }
 
 // LocalPathLeak returns the first line and kind where a leak appears.
-func LocalPathLeak(body []byte) (int, string) {
-	hits := LocalPathLeaks(body, true)
+func LocalPathLeak(rel string, body []byte) (int, string) {
+	hits := LocalPathLeaks(rel, body, true)
 	if len(hits) == 0 {
 		return 0, ""
 	}
 	return hits[0].Line, hits[0].Kind
 }
 
-func hasInlineLocalPathWaiver(line string) bool {
-	comment := extractTrailingComment(line)
+type commentStyle int
+
+const (
+	commentNone commentStyle = iota
+	commentHash
+	commentHTML
+	commentSlash
+)
+
+func inlineCommentStyle(rel string) commentStyle {
+	switch filepath.Base(rel) {
+	case "Makefile", "Dockerfile":
+		return commentHash
+	}
+	switch strings.ToLower(filepath.Ext(rel)) {
+	case ".yml", ".yaml", ".toml", ".sh":
+		return commentHash
+	case ".md", ".html":
+		return commentHTML
+	case ".json":
+		return commentNone
+	default:
+		return commentSlash
+	}
+}
+
+func hasInlineLocalPathWaiver(line string, style commentStyle) bool {
+	if style == commentNone {
+		return false
+	}
+	comment := extractTrailingComment(line, style)
 	if !strings.HasPrefix(comment, localPathAllowPrefix) {
 		return false
 	}
@@ -144,7 +175,7 @@ func hasInlineLocalPathWaiver(line string) bool {
 	return len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') && strings.TrimSpace(rest) != ""
 }
 
-func extractTrailingComment(line string) string {
+func extractTrailingComment(line string, style commentStyle) string {
 	var quote byte
 	for i := 0; i < len(line); i++ {
 		c := line[i]
@@ -160,28 +191,33 @@ func extractTrailingComment(line string) string {
 			quote = c
 			continue
 		}
-		if comment, ok := commentAt(line, i); ok {
+		if comment, ok := commentAt(line, i, style); ok {
 			return comment
 		}
 	}
 	return ""
 }
 
-func commentAt(line string, i int) (string, bool) {
-	switch {
-	case line[i] == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t'):
-		return strings.TrimSpace(line[i+1:]), true
-	case strings.HasPrefix(line[i:], "//") && (i == 0 || line[i-1] != ':'):
-		return strings.TrimSpace(line[i+2:]), true
-	case strings.HasPrefix(line[i:], "<!--"):
-		body := line[i+4:]
-		if inner, _, ok := strings.Cut(body, "-->"); ok {
-			body = inner
+func commentAt(line string, i int, style commentStyle) (string, bool) {
+	switch style {
+	case commentHash:
+		if line[i] == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			return strings.TrimSpace(line[i+1:]), true
 		}
-		return strings.TrimSpace(body), true
-	default:
-		return "", false
+	case commentSlash:
+		if strings.HasPrefix(line[i:], "//") && (i == 0 || line[i-1] != ':') {
+			return strings.TrimSpace(line[i+2:]), true
+		}
+	case commentHTML:
+		if strings.HasPrefix(line[i:], "<!--") {
+			body := line[i+4:]
+			if inner, _, ok := strings.Cut(body, "-->"); ok {
+				body = inner
+			}
+			return strings.TrimSpace(body), true
+		}
 	}
+	return "", false
 }
 
 func matchLocalLeakLine(line string) string {
