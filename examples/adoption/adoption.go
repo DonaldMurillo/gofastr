@@ -75,6 +75,7 @@ func addReadAPI(ctx context.Context, mux *http.ServeMux, db *sql.DB) (func() err
 		framework.WithRole(framework.RoleServe),
 		framework.WithDB(db),
 		framework.WithoutAutoMigrate(),
+		framework.WithoutModules(),
 		framework.WithOwnerExtractor(noteOwner),
 		framework.WithAPIPrefix("/v2"),
 	)

@@ -122,6 +122,12 @@
 [data-cui-comp="ui-data-table"] .fui-data-table__table tbody tr:hover {
   background: color-mix(in oklab, var(--color-surface-soft) 50%, transparent);
 }
+[data-cui-comp="ui-data-table"] > .fui-data-table__scroll > .fui-data-table__table > tbody > tr {
+  cursor: auto;
+}
+[data-cui-comp="ui-data-table"][data-hui-table-row-click] > .fui-data-table__scroll > .fui-data-table__table > tbody > tr:has(> :is(th[scope="row"], td) > a[href], > :is(th[scope="row"], td) > :not(table, [data-hui-table]) a[href]) {
+  cursor: pointer;
+}
 [data-cui-comp="ui-data-table"] .fui-data-table__table .is-align-end   { text-align: end; }
 /* A fitted column takes its content's width; the spare width goes to
    the data columns. */

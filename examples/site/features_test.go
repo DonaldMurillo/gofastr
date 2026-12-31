@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -380,6 +381,45 @@ func TestLLMsTxtIndexesEveryDoc(t *testing.T) {
 		mustContain(t, "/llms.txt", index, "(/docs/"+tp.Name+".md)")
 	}
 	mustContain(t, "/llms.txt", index, "(/llms-full.txt)")
+}
+
+func TestAgentDiscoveryDocuments(t *testing.T) {
+	app := newTestApp(t)
+	if _, err := app.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) string {
+		t.Helper()
+		return appBody(t, app, path)
+	}
+	for _, path := range []string{"/.well-known/mcp.json", "/.well-known/mcp/server-card.json", "/.well-known/mcp/catalog.json"} {
+		doc := get(path)
+		mustContain(t, path, doc, `"https://gofastr.dev/mcp`)
+		mustNotContain(t, path, doc, "http://")
+	}
+
+	var index struct{ Skills []framework.AgentSkillEntry }
+	if err := json.Unmarshal([]byte(get("/.well-known/agent-skills/index.json")), &index); err != nil {
+		t.Fatal(err)
+	}
+	if len(index.Skills) != 1 {
+		t.Fatalf("got %d skills, want 1", len(index.Skills))
+	}
+	skill := index.Skills[0]
+	artifact := get(strings.TrimPrefix(skill.URL, publicURL()))
+	if got := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(artifact))); got != skill.Digest {
+		t.Errorf("digest = %s, artifact hashes to %s", skill.Digest, got)
+	}
+	mustContain(t, "SKILL.md", artifact, "name: "+skill.Name+"\n", skill.Description)
+	if skill.Name == "" || skill.Description == "" {
+		t.Errorf("skill is missing its name or description: %+v", skill)
+	}
+
+	mustContain(t, "/llms.txt", get("/llms.txt"), "## When to use\n", "## CLI\n", installCommand(), publicURL()+"/mcp ")
+
+	home := get("/")
+	mustContain(t, "home JSON-LD", home, `<script type="application/ld+json">`, `"@type":"SoftwareApplication"`, `"@type":"WebSite"`, `"codeRepository":"https://github.com/DonaldMurillo/gofastr"`)
+	mustNotContain(t, "docs JSON-LD", get("/get-started"), `"@type":"SoftwareApplication"`)
 }
 
 func TestDocMarkdownRoutesServeRawDocs(t *testing.T) {

@@ -53,6 +53,11 @@ invariants:
       - test: cmd/gofastr/internal/desktopcmd.TestInfoPlistSchemeIsXMLEscaped
       - test: cmd/gofastr/internal/desktopcmd.TestInfoPlistEmitsURLTypesForScheme
       - test: cmd/gofastr/internal/desktopcmd.TestInfoPlistOmitsURLTypesWithoutScheme
+  - id: usage-sentences-come-from-flags
+    rule: Info.plist carries NSMicrophoneUsageDescription and NSCameraUsageDescription only when --mic-usage and --camera-usage are set, and a --notarize build that sets one without --entitlements names the entitlement the app still needs.
+    enforced_by:
+      - test: cmd/gofastr/internal/desktopcmd.TestDesktopBuildWritesUsageSentences
+      - test: cmd/gofastr/internal/desktopcmd.TestDesktopBuildNamesMissingMediaEntitlements
 decisions:
   - id: empty-entitlements
     date: 2026-11-28

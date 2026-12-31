@@ -556,6 +556,9 @@ func (mm *ModuleManager) SetProcessCoordinator(pc processModuleCoordinator) {
 // records its manifest. It panics after InitPlugins and on a battery
 // registration error.
 func (a *App) RegisterModule(m Module) *App {
+	if a.noModules {
+		panic("framework: RegisterModule requires modules; remove WithoutModules")
+	}
 	if a.initialized.Load() {
 		panic(fmt.Sprintf("framework: RegisterModule(%q) called after InitPlugins; register modules before App.Start", m.Name()))
 	}

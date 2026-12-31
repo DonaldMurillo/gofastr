@@ -138,7 +138,7 @@ func writeQuietFooter(b *strings.Builder, r *Report, c colorizer) {
 		b.WriteString(r.FormatDeferred())
 	}
 	if r.Suppressed > 0 {
-		fmt.Fprintf(b, "\n  %s %d finding%s suppressed by //gofastr:allow directives\n", c.dim("·"), r.Suppressed, plural(r.Suppressed))
+		fmt.Fprintf(b, "\n  %s %d finding%s suppressed (//gofastr:allow or contracts.allow)\n", c.dim("·"), r.Suppressed, plural(r.Suppressed))
 	}
 	if r.Baselined > 0 {
 		fmt.Fprintf(b, "  %s %d pre-existing finding%s absorbed by the baseline\n", c.dim("·"), r.Baselined, plural(r.Baselined))

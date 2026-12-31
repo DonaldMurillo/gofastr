@@ -79,7 +79,7 @@ Choose one pair for a page and its server. All three serve behavior modules on d
 
 | What you need | Mount on the mux | Include once per document |
 | --- | --- | --- |
-| Signals and tabs inside one container | `widget.HydrationHandler()` | `widget.HydrationTagFor("account")` |
+| Signals and supported controls inside one container | `widget.HydrationHandler()` | `widget.HydrationTagFor("account")` |
 | Controls across an existing page | `widget.HydrationHandler()` | `widget.HydrationTag()` |
 | GoFastr navigation and widget discovery | `widget.RuntimeHandler()` | `widget.RuntimeTag()` |
 
@@ -89,13 +89,96 @@ The document-wide hydration tag loads `hydration.js` and the modules for your co
 
 If another part of the page already uses matching markup, give the GoFastr controls a stable parent. In the example above, use `<main id="account">{{.Tabs}}</main>` and replace `widget.HydrationTag()` with `widget.HydrationTagFor("account")`. Pass the element ID without a leading `#`. Keep the script after the container. A missing or duplicate ID leaves the page alone.
 
-The browser loads `hydration-root.js`. Signals and tab keyboard controls work inside the container, including on fragments inserted later. The host can replace the contents while keeping the parent in place. A tab strip elsewhere on the page neither requests the module nor responds to its handlers. Use the document-wide tag if you need other built-in controls, RPC forms or GoFastr actions.
+The browser loads `hydration-root.js`. Signals, tabs, counters, number inputs, sliders, range sliders, JSON checks, conditional fields, validation and copy buttons work inside the container, including on fragments inserted later. The host can replace the contents while keeping the parent in place. A tab strip elsewhere on the page neither requests the module nor responds to its handlers. Use the document-wide tag if you need other built-in controls, RPC forms or GoFastr actions.
+
+For a live count, put both elements inside the container. The number module loads when the output appears. It uses the nearest `lang` on the container or its ancestors when the signal changes. A matching output elsewhere on the page keeps its own text.
+
+```html
+<button type="button" data-cui-signal-inc="orders">Add order</button>
+<output data-cui-signal="orders" data-cui-signal-mode="number">0</output>
+```
+
+For a [conditional field](runtime-contract.md), put the form, the watched control and the `headless.ConditionalField` region inside the container. The form itself can be the root. For example, a region with `When: "plan", Value: "pro"` follows the plan selected in that form on input, change and reset. An input outside the container cannot drive it, even with a matching `form` attribute. Without JavaScript, all fields stay visible.
+
+Keep a complete control inside the root, including the copy source for a copy button. A successful copy updates its local status. Page-wide copy toasts require document hydration. Live validation summaries list errors from fields inside the container. The browser still checks every associated field on submit, including any outside the root.
 
 Use a single hydration root and a single runtime tag per document. The runtime still publishes `window.__gofastr`. Custom behaviors opt in with [`registry.RootScoped()`](runtime-contract.md) and must keep their listeners and DOM changes inside the root.
 
 With `widget.HydrationTag()`, the browser submits a `data-cui-spa` search form with `method="get"` directly to its action. No navigation listener is needed for that form.
 
 If a control specifies `data-cui-rpc-navigate`, connect your router to [`gofastr:requestnavigate`](runtime-contract.md) on `window`. Acknowledge the event with `preventDefault()` and route to `event.detail.href`. Without a listener, the runtime warns and leaves the current page in place.
+
+### Style a control without a GoFastr layout
+
+Use `framework/ui` when you want the kit's styles on a page your server renders. This example serves the theme variables and just the component sheets selected by the rendered field. It keeps the host's layout and serves CSS from its own URL.
+
+<!-- gofastr:compile
+-->
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+	"net/http"
+
+	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/framework/ui"
+	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+)
+
+func main() {
+	field := ui.NumberInput(ui.NumberInputConfig{
+		Name: "seats", Label: "Seats", Min: 1, Max: 10, Value: 2,
+	})
+	th := theme.Default()
+	css := th.CSSCustomProperties() + "\n" + ui.ComponentCSS(field, th)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.HydrationHandler())
+	mux.HandleFunc("GET /seats.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		fmt.Fprint(w, css)
+	})
+	mux.HandleFunc("GET /seats", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><html lang="en"><head><title>Seats</title>
+<link rel="stylesheet" href="/seats.css"></head><body>
+<main id="booking">%s</main>%s</body></html>`, field, widget.HydrationTagFor("booking"))
+	})
+	log.Fatal(http.ListenAndServe("localhost:8080", mux))
+}
+```
+
+Open `/seats` and click **+**. The stepper loads `headless-controls.js` and moves from 2 to 3. A carousel sheet and its behavior are absent. The hydration boundary limits JavaScript. Theme variables and color scheme apply to the document, so reuse your existing theme if the host already emits them. Use `framework/headless` for complete control over styling.
+
+The CSS scan uses the HTML you pass to `ui.ComponentCSS`. Include any additional components you plan to insert later in that scan or serve their styles with the fragment. The hydration runtime discovers their JavaScript automatically.
+
+### Refresh an island from a host endpoint
+
+Keep the host's request code and bind the result to a signal inside the hydration root. For example, render this region inside `#booking` and have `GET /booking/options` return just its contents as HTML. The server can render a tab strip or a number input with the same Go functions as the initial page.
+
+```html
+<section data-island="booking-options" data-cui-signal="options" data-cui-signal-mode="html"></section>
+```
+
+In the host's JavaScript, call this function after the scoped runtime has loaded. Pass the host's abort signal so it can cancel a superseded request.
+
+```js
+async function refreshOptions(signal) {
+  const runtime = window.__gofastr;
+  const response = await runtime.fetch("/booking/options", {
+    mode: "same-origin", redirect: "error", signal
+  });
+  const type = response.headers.get("Content-Type") || "";
+  if (!response.ok || type.split(";")[0].trim().toLowerCase() !== "text/html") {
+    throw new Error("Could not load booking options");
+  }
+  const html = await response.text();
+  if (!signal.aborted && runtime.root.isConnected) runtime.setSignal("options", html);
+}
+```
+
+Use HTML mode only with trusted server markup. Escape user values at render time. Use a text binding for plain text. The host handles authentication, errors and styles. The scoped runtime hydrates the returned controls and leaves matching signals elsewhere alone. No widget catalog or SSE subscription is needed. For automatic `data-cui-rpc` form handling, use document hydration.
 
 ## Delta navigation
 

@@ -16,6 +16,7 @@ var capabilityBlocks = map[Capability]int{
 	CapPermissions:   1900,
 	CapAI:            2000,
 	CapSEO:           2100,
+	CapQuality:       2200,
 }
 
 func capabilityBlock(c Capability) (int, bool) {
@@ -195,6 +196,12 @@ const (
 	RuleSEOINP         = "GOFASTR2111"
 )
 
+// Code quality rules.
+const (
+	RuleCognitiveComplexity = "GOFASTR2201"
+	RuleDuplicateCode       = "GOFASTR2202"
+)
+
 func registerBuiltinRulesLocked() {
 	registerCapabilityLocked(CapMeta, metaRules())
 	registerCapabilityLocked(CapRouting, routingRules())
@@ -209,6 +216,7 @@ func registerBuiltinRulesLocked() {
 	registerCapabilityLocked(CapPermissions, permissionRules())
 	registerCapabilityLocked(CapAI, aiRules())
 	registerCapabilityLocked(CapSEO, seoRules())
+	registerCapabilityLocked(CapQuality, qualityRules())
 }
 
 func registerCapabilityLocked(c Capability, rules []Rule) {
@@ -1572,4 +1580,64 @@ func seoRules() []Rule {
 			Summary: "The browser audit is missing or no longer matches the source tree.", Why: "Source alone cannot prove what a search crawler can read on a deployed page.", Fix: "Run gofastr verify from the app directory. Set GOFASTR_SEO_URL to select a running server.", Doc: "seo",
 			Examples: example("No browser audit", "gofastr verify")},
 	}
+}
+
+func qualityRules() []Rule {
+	return []Rule{{
+		ID: RuleCognitiveComplexity, Slug: "quality/cognitive-complexity",
+		Title: "Function exceeds the cognitive complexity budget", Severity: SeverityError,
+		Summary: "A Go function scores above `contracts.complexity.max` (default 15).",
+		Why: "Deeply nested branches, loops, and mixed boolean chains force readers to hold " +
+			"many conditions in working memory at once, which makes bugs harder to spot and " +
+			"changes riskier to review.",
+		Fix: "Flatten nesting with early returns and extract cohesive helpers that each do one " +
+			"job. Tune `contracts.complexity.max` (or `include_tests: false`, or `0` to disable) " +
+			"in `gofastr.settings.yml`, or pass `--no-complexity`.",
+		Doc: "contracts",
+		Examples: example(
+			`func process(items []int, flag bool) int {
+	total := 0
+	for _, x := range items {
+		if x > 0 {
+			if flag {
+				for i := 0; i < x; i++ {
+					if i%2 == 0 {
+						if i > 10 {
+							total += i
+						}
+					}
+				}
+			}
+		}
+	}
+	return total
+}`,
+			`func process(items []int, flag bool) int {
+	if !flag {
+		return 0
+	}
+	total := 0
+	for _, x := range items {
+		total += sumEvenAboveTen(x)
+	}
+	return total
+}`),
+	}, {
+		ID: RuleDuplicateCode, Slug: "quality/duplicate-code",
+		Title: "Duplicate Go code block exceeds the token threshold", Severity: SeverityError,
+		Summary: "Two or more Go code blocks share the same AST structure across at least `contracts.duplication.tokens` nodes (default 80).",
+		Why: "Copied logic drifts over time: a bug fix or security check applied to one copy " +
+			"silently misses the other.",
+		Fix: "Extract the shared logic by composition into a single helper function or type. " +
+			"If two sites genuinely cannot share code, waive with `//gofastr:allow(GOFASTR2202) <reason>`, " +
+			"tune `contracts.duplication.tokens` (or `include_tests: false`, or `0` to disable) in " +
+			"`gofastr.settings.yml`, or pass `--no-dupl`.",
+		Doc: "contracts",
+		Examples: example(
+			`// orders.go and invoices.go repeat the same 20-line validation & normalization block
+func validateOrder(in OrderInput) error { /* ... 80+ AST tokens ... */ }
+func validateInvoice(in InvoiceInput) error { /* ... same 80+ AST tokens ... */ }`,
+			`// shared helper called by both sites
+func validateLineItems(items []LineItem) error { /* ... one implementation ... */ }`),
+	}}
 }
