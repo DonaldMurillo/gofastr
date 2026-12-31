@@ -3,6 +3,8 @@ summary: Cookie sessions, the memory store, SessionMiddleware and RequireSession
 code:
   - battery/auth/session.go
   - battery/auth/session_middleware.go
+  - battery/auth/jwt_sessions.go
+  - battery/auth/jwt_session_presets.go
   - battery/auth/session_hop.go
   - battery/auth/request_session.go
   - battery/auth/mint.go
@@ -100,6 +102,36 @@ invariants:
     enforced_by:
       - test: battery/auth.TestPasswordResetRevokesAPITokens
       - test: battery/auth.TestPasswordResetFailsIfTokensStay
+  - id: hosted-token-is-for-this-app
+    rule: JWTSessions accepts a token only with an RS256 or ES256 signature by a published key, the configured iss, an exp in force, an aud or party the config names, a sub and a sid, and what the preset asks (Clerk's cat and sts); Audiences and AuthorizedParties both have to match when both are set, and a token that names an audience while Audiences is empty, or is over maxSessionToken, is refused.
+    enforced_by:
+      - test: battery/auth.TestJWTSessionRefusals
+      - test: battery/auth.TestJWTSessionAudienceAndSkew
+  - id: hosted-config-fails-closed
+    rule: NewJWTSessions returns an error in every mode for a config without an issuer, a JWKS URL, a token place, or an audience or party, for an empty value among them, and for plain http off localhost.
+    enforced_by:
+      - test: battery/auth.TestJWTSessionConfigFailsClosed
+  - id: hosted-org-roles-are-prefixed
+    rule: The Clerk and WorkOS presets name an organization role org:<role> and give none without an organization ID, so no organization's admin holds the app's admin role.
+    enforced_by:
+      - test: battery/auth.TestExternalSessionProvidersAreInterchangeable
+      - test: battery/auth.TestOrgRolesNeedTheirOrganization
+    judge: Does this change map a role someone holds in an organization to a role name without the org prefix?
+  - id: hosted-session-ends-with-its-token
+    rule: The Resolve of a JWTSessions session verifies the token again and asks MapUser again, so an expired token, a withdrawn key or a removed account ends an open stream. JWTSessions checks the times once more after the key came, as a slow fetch can outlast the token.
+    enforced_by:
+      - test: battery/auth.TestJWTSessionExpiresDuringTheKeyFetch
+      - test: battery/auth.TestJWTSessionKeyRotation
+      - test: battery/auth.TestJWTSessionMapUser
+  - id: hosted-refusal-logs-no-token
+    rule: JWTSessions logs why a token was refused, never the token or a claim's value; it warns when the keys cannot be read or the service signed the token for another app, and once for each failed fetch of the keys, also while known keys still work.
+    enforced_by:
+      - test: battery/auth.TestJWTSessionWarnsOfAFailedRefresh
+      - test: battery/auth.TestJWTSessionLogsWhyNotWhat
+  - id: verify-tells-refused-from-unknown
+    rule: JWTSessions.Verify answers ErrSessionTokenRefused for a token that proves nothing and another error when the keys cannot be read, so a caller can answer 401 or 503.
+    enforced_by:
+      - test: battery/auth.TestJWTSessionVerifyTakesABareToken
 decisions:
   - id: mint-on-the-manager
     date: 2026-11-20

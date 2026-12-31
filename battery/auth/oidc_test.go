@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -13,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math/big"
 	"net/http"
@@ -28,7 +31,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/core/schema"
+	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/entity"
+	"github.com/DonaldMurillo/gofastr/framework/owner"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
 
@@ -133,6 +142,7 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) { f.serveDiscovery(t, w) })
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) { f.serveJWKS(t, w) })
+	mux.HandleFunc("/.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) { f.serveJWKS(t, w) })
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) { f.serveToken(t, w, r) })
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, _ *http.Request) { f.serveUserinfo(t, w) })
 	f.server = httptest.NewServer(mux)
@@ -548,6 +558,747 @@ func TestOIDCClaimsCacheBounded(t *testing.T) {
 	}
 	if _, ok := p.claims.get("tok-0"); ok {
 		t.Error("oldest entry survived past cap")
+	}
+}
+
+// ─── sessions a hosted identity service owns ─────────────────────────────────
+
+const hostedOrigin = "https://app.example.com"
+
+func clerkIdP(t *testing.T) (*fakeIdP, JWTSessionConfig) {
+	f, now := newFakeIdP(t), time.Now().Unix()
+	f.claims = map[string]any{
+		"iss": f.issuer, "sub": "user_1", "sid": "sess_1", "azp": hostedOrigin, "v": 2, "sts": "active",
+		"iat": now, "nbf": now - 5, "exp": now + 60, "email": "alice@example.com", "email_verified": true,
+		"o": map[string]any{"id": "org_1", "rol": "admin", "slg": "acme"},
+	}
+	f.header = map[string]any{"cat": clerkSessionCategory}
+	return f, ClerkSessions(f.issuer, hostedOrigin+"/")
+}
+
+func workOSIdP(t *testing.T) (*fakeIdP, JWTSessionConfig) {
+	f, now := newFakeIdP(t), time.Now().Unix()
+	f.signAlg = "ES256"
+	f.claims = map[string]any{
+		"iss": f.issuer, "sub": "user_1", "sid": "sess_1", "client_id": "client_1",
+		"iat": now, "exp": now + 300, "email": "alice@example.com", "email_verified": true,
+		"org_id": "org_1", "role": "admin", "roles": []string{"admin"},
+	}
+	cfg := WorkOSSessions("client_1")
+	cfg.Issuer, cfg.JWKSURL = f.issuer, f.issuer+"/jwks"
+	return f, cfg
+}
+
+func jwtSessions(t *testing.T, cfg JWTSessionConfig) *JWTSessions {
+	t.Helper()
+	if cfg.HTTPClient == nil {
+		cfg.HTTPClient = newOIDCTestHTTPClient(t)
+	}
+	return oauthVal(NewJWTSessions(cfg))(t)
+}
+
+// hostedVisit sends a request through the provider and the guards an app would set, inside an outer identity that
+// must never leak through.
+func hostedVisit(p ExternalSessionProvider, role string, opts ...reqOption) (int, context.Context) {
+	bound := ctxBg()
+	h := ExternalSessionMiddleware(p.Session, WithSessionLogger(nil))(RequireSession()(RequireRole(role)(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			bound = r.Context()
+			w.WriteHeader(http.StatusNoContent)
+		}))))
+	outer := withCtx(func(ctx context.Context) context.Context {
+		return handler.SetUser(ctx, &BasicUser{ID: "outer", Roles: []string{role}})
+	})
+	return serveReq(h, "GET", "/", nil, append([]reqOption{outer}, opts...)...).Code, bound
+}
+
+// opaqueProvider stands for a service with no signed token, which an app adapts itself.
+type opaqueProvider map[string]*ExternalUser
+
+func (p opaqueProvider) Session(r *http.Request) (ExternalSession, error) {
+	user, ok := p[extractBearerToken(r)]
+	if !ok {
+		return ExternalSession{}, nil
+	}
+	return ExternalSession{ID: user.SessionID, Resolve: func(context.Context) (User, error) { return user, nil }}, nil
+}
+
+func TestExternalSessionProvidersAreInterchangeable(t *testing.T) {
+	clerk, clerkCfg := clerkIdP(t)
+	legacy, legacyCfg := clerkIdP(t)
+	maps.DeleteFunc(legacy.claims, func(k string, _ any) bool { return k == "v" || k == "o" || k == "sts" })
+	maps.Copy(legacy.claims, map[string]any{"org_id": "org_1", "org_role": "org:admin"})
+	workOS, workOSCfg := workOSIdP(t)
+	for _, tc := range []struct {
+		name     string
+		provider ExternalSessionProvider
+		token    string
+	}{
+		{"clerk", jwtSessions(t, clerkCfg), clerk.mintIDToken(t)},
+		{"clerk", jwtSessions(t, legacyCfg), legacy.mintIDToken(t)},
+		{"workos", jwtSessions(t, workOSCfg), workOS.mintIDToken(t)},
+		{"own", opaqueProvider{"opaque": {
+			Provider: "own", Subject: "user_1", SessionID: "sess_1", Email: "alice@example.com",
+			EmailVerified: true, OrganizationID: "org_1", Roles: []string{"org:admin"},
+		}}, "opaque"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkHostedAlice(t, tc.name, tc.provider, tc.token) })
+	}
+}
+
+func checkHostedAlice(t *testing.T, service string, p ExternalSessionProvider, token string) {
+	t.Helper()
+	for role, want := range map[string]int{"org:admin": http.StatusNoContent, "admin": http.StatusForbidden, "org:member": http.StatusForbidden} {
+		if code, _ := hostedVisit(p, role, withBearer(token)); code != want {
+			t.Errorf("role %q answered %d, want %d", role, code, want)
+		}
+	}
+	if code, _ := hostedVisit(p, "org:admin"); code != http.StatusUnauthorized {
+		t.Errorf("no token answered %d", code)
+	}
+	_, ctx := hostedVisit(p, "org:admin", withBearer(token))
+	user, ok := GetCurrentUser(ctx).(*ExternalUser)
+	if !ok {
+		t.Fatalf("user is %T", GetCurrentUser(ctx))
+	}
+	got := fmt.Sprint(user.Provider, user.GetID(), user.GetEmail(), user.EmailVerified, user.SessionID, user.OrganizationID, user.GetRoles())
+	if want := fmt.Sprint(service, "user_1", "alice@example.com", true, "sess_1", "org_1", []string{"org:admin"}); got != want {
+		t.Errorf("mapped %s, want %s", got, want)
+	}
+	if subject, ok := owner.Get(ctx); !ok || subject != "user_1" {
+		t.Errorf("owner = %q, %v", subject, ok)
+	}
+}
+
+// The app has no AuthManager: the hosted session alone scopes rows and opens tools.
+func TestHostedSessionScopesRowsAndTools(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	tokenOf := func(subject string) reqOption {
+		f.claims["sub"], f.claims["sid"] = subject, "sess_"+subject
+		return withBearer(f.mintIDToken(t))
+	}
+	alice, bob, nobody := tokenOf("user_1"), tokenOf("user_2"), withBearer("")
+	db := oauthVal(sql.Open("sqlite3", filepath.Join(t.TempDir(), "hosted.db")))(t)
+	t.Cleanup(func() { db.Close() })
+	app := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware(), framework.WithMCP())
+	app.Use(router.Middleware(ExternalSessionMiddleware(jwtSessions(t, cfg).Session)))
+	app.Entity("notes", entity.EntityConfig{
+		Fields:   []schema.Field{{Name: "owner_id", Type: schema.String}, {Name: "title", Type: schema.String}},
+		Scope:    &entity.ScopeConfig{OwnerField: "owner_id"},
+		Exposure: &entity.ExposureConfig{MCP: true},
+	}.WithTimestamps(false))
+	if err := framework.AutoMigrate(db, app.Registry); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.MCP.RegisterTool("whoami", "names the caller", map[string]any{"type": "object"},
+		mcp.Gated(MCPRole("org:admin"), func(ctx context.Context, _ map[string]any) (any, error) {
+			return GetCurrentUser(ctx).GetID(), nil
+		})); err != nil {
+		t.Fatal(err)
+	}
+	h := oauthVal(app.Prepare(ctxBg()))(t)
+	call := func(tool string, who reqOption) string {
+		return serveJSON(h, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":{}}}`, who).Body.String()
+	}
+	if rec := serveJSON(h, "POST", "/notes", `{"title":"plans"}`, alice); rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), "user_1") {
+		t.Fatalf("alice's note: %d %s", rec.Code, rec.Body)
+	}
+	if rec := serveJSON(h, "POST", "/notes", `{"title":"plans"}`, nobody); rec.Code < 400 {
+		t.Errorf("a visitor wrote a note: %d", rec.Code)
+	}
+	for _, tc := range []struct {
+		name   string
+		who    reqOption
+		notes  bool
+		caller string
+	}{{"alice", alice, true, "user_1"}, {"bob", bob, false, "user_2"}, {"nobody", nobody, false, ""}} {
+		if got := serveReq(h, "GET", "/notes", nil, tc.who).Body.String(); strings.Contains(got, "plans") != tc.notes {
+			t.Errorf("%s listed %s", tc.name, got)
+		}
+		if got := call("notes_list", tc.who); strings.Contains(got, "plans") != tc.notes {
+			t.Errorf("%s listed %s over MCP", tc.name, got)
+		}
+		if got := call("whoami", tc.who); strings.Contains(got, "user_") != (tc.caller != "") || !strings.Contains(got, tc.caller) {
+			t.Errorf("%s is %s over MCP", tc.name, got)
+		}
+	}
+}
+
+func TestJWTSessionRefusals(t *testing.T) {
+	other := mustRSAKey(t, 2048)
+	set := func(key string, value any) func(*testing.T, *fakeIdP, *JWTSessionConfig) {
+		return func(_ *testing.T, f *fakeIdP, _ *JWTSessionConfig) {
+			if value == nil {
+				delete(f.claims, key)
+				return
+			}
+			f.claims[key] = value
+		}
+	}
+	at := func(d time.Duration) int64 { return time.Now().Add(d).Unix() }
+	signedByOther := func(t *testing.T, f *fakeIdP, _ *JWTSessionConfig) {
+		f.sign = func(in []byte) []byte { return signRS256(t, other, in) }
+	}
+	for _, tc := range []struct {
+		name string
+		mod  func(*testing.T, *fakeIdP, *JWTSessionConfig)
+	}{
+		{"wrong issuer", set("iss", "https://clerk.other.example")},
+		{"no issuer", set("iss", nil)},
+		{"other party", set("azp", "https://evil.example.com")},
+		{"no party", set("azp", nil)},
+		{"expired", set("exp", at(-time.Minute))},
+		{"no expiry", set("exp", nil)},
+		{"expiry is text", set("exp", "tomorrow")},
+		{"not valid yet", set("nbf", at(time.Minute))},
+		{"issued in the future", set("iat", at(time.Minute))},
+		{"no subject", set("sub", nil)},
+		{"no session", set("sid", nil)},
+		{"pending session", set("sts", "pending")},
+		{"an audience nobody configured", set("aud", "https://api.example.com")},
+		{"wrong audience", func(_ *testing.T, f *fakeIdP, c *JWTSessionConfig) {
+			c.Audiences, f.claims["aud"] = []string{"mine"}, []string{"theirs"}
+		}},
+		{"no audience", func(_ *testing.T, _ *fakeIdP, c *JWTSessionConfig) { c.Audiences = []string{"mine"} }},
+		{"our audience for another party", func(_ *testing.T, f *fakeIdP, c *JWTSessionConfig) {
+			c.Audiences, f.claims["aud"], f.claims["azp"] = []string{"mine"}, "mine", "https://sibling.example.com"
+		}},
+		{"larger than a header should be", func(_ *testing.T, f *fakeIdP, _ *JWTSessionConfig) {
+			f.claims["pad"] = strings.Repeat("x", maxSessionToken)
+		}},
+		{"another kind of clerk token", func(_ *testing.T, f *fakeIdP, _ *JWTSessionConfig) { f.header["cat"] = "cl_B7d4PD222AAA" }},
+		{"alg none", func(_ *testing.T, f *fakeIdP, _ *JWTSessionConfig) {
+			f.header["alg"], f.sign = "none", func([]byte) []byte { return nil }
+		}},
+		{"HMAC keyed with the public key", func(_ *testing.T, f *fakeIdP, _ *JWTSessionConfig) {
+			f.header["alg"] = "HS256"
+			f.sign = func(in []byte) []byte {
+				mac := hmac.New(sha256.New, f.rsaKey.PublicKey.N.Bytes())
+				mac.Write(in)
+				return mac.Sum(nil)
+			}
+		}},
+		{"key of another type", func(_ *testing.T, f *fakeIdP, _ *JWTSessionConfig) { f.header["kid"] = f.ecKID }},
+		{"unknown kid", func(_ *testing.T, f *fakeIdP, _ *JWTSessionConfig) { f.header["kid"] = "gone" }},
+		{"another clerk instance", func(t *testing.T, f *fakeIdP, c *JWTSessionConfig) {
+			signedByOther(t, f, c)
+			f.header["kid"], f.claims["iss"] = "ins_other", "https://other.clerk.accounts.dev"
+		}},
+		{"another clerk instance under our names", signedByOther},
+		{"changed after signing", func(t *testing.T, f *fakeIdP, _ *JWTSessionConfig) {
+			f.transform = func(tok string) string {
+				parts := strings.Split(tok, ".")
+				f.claims["sub"] = "user_2"
+				return parts[0] + "." + b64u(mustJSONMarshal(t, f.claims)) + "." + parts[2]
+			}
+		}},
+		{"not a token", func(_ *testing.T, f *fakeIdP, _ *JWTSessionConfig) {
+			f.transform = func(string) string { return "gfsk_abc" }
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, cfg := clerkIdP(t)
+			if code, _ := hostedVisit(jwtSessions(t, cfg), "org:admin", withBearer(f.mintIDToken(t))); code != http.StatusNoContent {
+				t.Fatalf("the untouched token answered %d", code)
+			}
+			tc.mod(t, f, &cfg)
+			if code, _ := hostedVisit(jwtSessions(t, cfg), "org:admin", withBearer(f.mintIDToken(t))); code != http.StatusUnauthorized {
+				t.Errorf("answered %d, want 401", code)
+			}
+		})
+	}
+}
+
+func TestJWTSessionAudienceAndSkew(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	cfg.Audiences = []string{"mine"}
+	f.claims["aud"], f.claims["exp"] = []string{"theirs", "mine"}, time.Now().Add(-3*time.Second).Unix()
+	if code, _ := hostedVisit(jwtSessions(t, cfg), "org:admin", withBearer(f.mintIDToken(t))); code != http.StatusNoContent {
+		t.Errorf("a token 3s past its expiry answered %d inside the default skew", code)
+	}
+	cfg.ClockSkew = time.Second
+	if code, _ := hostedVisit(jwtSessions(t, cfg), "org:admin", withBearer(f.mintIDToken(t))); code != http.StatusUnauthorized {
+		t.Errorf("a token 3s past its expiry answered %d with a skew of 1s", code)
+	}
+}
+
+func TestJWTSessionTokenPlaces(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	cfg.Cookies = append(cfg.Cookies, "__session_abcd1234")
+	good, bad := f.mintIDToken(t), "a.b.c"
+	cookie := func(name, value string) reqOption { return withCookie(&http.Cookie{Name: name, Value: value}) }
+	custom := cfg
+	custom.Header = "X-Identity-Token"
+	for _, tc := range []struct {
+		name string
+		cfg  JWTSessionConfig
+		want int
+		opts []reqOption
+	}{
+		{"cookie", cfg, 204, []reqOption{cookie("__session", good)}},
+		{"second cookie of the same name", cfg, 204, []reqOption{cookie("__session", bad), cookie("__session", good)}},
+		{"cookie with the instance suffix", cfg, 204, []reqOption{cookie("__session_abcd1234", good)}},
+		{"another cookie", cfg, 401, []reqOption{cookie("session", good)}},
+		{"a refused bearer never falls back to the cookie", cfg, 401, []reqOption{withBearer(bad), cookie("__session", good)}},
+		{"basic auth is no session token", cfg, 204, []reqOption{func(r *http.Request) { r.SetBasicAuth("u", "p") }, cookie("__session", good)}},
+		{"bare token in a named header", custom, 204, []reqOption{func(r *http.Request) { r.Header.Set("X-Identity-Token", good) }}},
+		{"authorization when another header is named", custom, 401, []reqOption{withBearer(good)}},
+	} {
+		if code, _ := hostedVisit(jwtSessions(t, tc.cfg), "org:admin", tc.opts...); code != tc.want {
+			t.Errorf("%s: answered %d, want %d", tc.name, code, tc.want)
+		}
+	}
+}
+
+// clockedSessions gives the provider a clock the returned func moves forward.
+func clockedSessions(t *testing.T, cfg JWTSessionConfig) (*JWTSessions, func(time.Duration)) {
+	t.Helper()
+	s := jwtSessions(t, cfg)
+	var offset atomic.Int64
+	s.keys.now = func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
+	return s, func(d time.Duration) { offset.Add(int64(d)) }
+}
+
+func TestJWTSessionKeyRotation(t *testing.T) {
+	next := mustRSAKey(t, 2048)
+	for name, newTokenSeen := range map[string]bool{"a new token brings the new key": true, "nobody signs in after the rotation": false} {
+		t.Run(name, func(t *testing.T) {
+			f, cfg := clerkIdP(t)
+			f.claims["exp"] = time.Now().Add(time.Hour).Unix()
+			s, advance := clockedSessions(t, cfg)
+			visit := func(step, token string, want int) context.Context {
+				t.Helper()
+				code, ctx := hostedVisit(s, "org:admin", withBearer(token))
+				if code != want {
+					t.Errorf("%s answered %d, want %d", step, code, want)
+				}
+				return ctx
+			}
+			before := f.mintIDToken(t)
+			stream := visit("token before the rotation", before, http.StatusNoContent)
+			f.rsaKey, f.rsaKID = next, "rsa-2"
+			if newTokenSeen {
+				advance(requestRefetchGap)
+				visit("token of the new key", f.mintIDToken(t), http.StatusNoContent)
+			} else {
+				advance(defaultSessionJWKSTTL)
+			}
+			visit("token of the rotated-out key", before, http.StatusUnauthorized)
+			if _, ok := handler.RecheckPrincipal(stream); ok {
+				t.Error("a stream outlived the key of its token")
+			}
+		})
+	}
+}
+
+// Any visitor can send a token, so a made-up kid must not make the app call the provider each time.
+func TestJWTSessionKeyFetchesAreBounded(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	s, advance := clockedSessions(t, cfg)
+	good := f.mintIDToken(t)
+	flood := func() {
+		var wg sync.WaitGroup
+		for i := range 40 {
+			f.header["kid"] = fmt.Sprintf("made-up-%d", i)
+			token := f.mintIDToken(t)
+			wg.Go(func() { _, _ = hostedVisit(s, "org:admin", withBearer(token)) })
+		}
+		wg.Wait()
+	}
+	if code, _ := hostedVisit(s, "org:admin", withBearer(good)); code != http.StatusNoContent {
+		t.Fatalf("good token answered %d", code)
+	}
+	flood()
+	if n := f.jwksHit.Load(); n != 1 {
+		t.Errorf("%d fetches right after the first, want 1", n)
+	}
+	advance(requestRefetchGap)
+	flood()
+	if n := f.jwksHit.Load(); n != 2 {
+		t.Errorf("%d fetches after the gap, want 2", n)
+	}
+}
+
+func TestJWTSessionKeyOutage(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	f.claims["exp"] = time.Now().Add(24 * time.Hour).Unix()
+	keys := f.defaultJWKS()
+	var down atomic.Bool
+	down.Store(true)
+	f.jwksFn = func(int) []map[string]any {
+		if down.Load() {
+			return nil
+		}
+		return keys
+	}
+	s, advance := clockedSessions(t, cfg)
+	good := f.mintIDToken(t)
+	f.header["kid"] = "rsa-2"
+	unknown := f.mintIDToken(t)
+	check := func(step, token string, want int) {
+		t.Helper()
+		if code, _ := hostedVisit(s, "org:admin", withBearer(token)); code != want {
+			t.Errorf("%s: answered %d, want %d", step, code, want)
+		}
+	}
+	check("no keys yet", good, http.StatusServiceUnavailable)
+	check("asked again at once", good, http.StatusServiceUnavailable)
+	if n := f.jwksHit.Load(); n != 1 {
+		t.Errorf("%d fetches while the provider is down, want 1", n)
+	}
+	down.Store(false)
+	advance(jwksColdRetryBackoff)
+	check("provider back", good, http.StatusNoContent)
+	down.Store(true)
+	advance(defaultSessionJWKSTTL)
+	check("known key through a short outage", good, http.StatusNoContent)
+	check("a key the outage hides", unknown, http.StatusServiceUnavailable)
+	advance(jwksMaxStale + time.Second)
+	check("known key through a long outage", good, http.StatusServiceUnavailable)
+	down.Store(false)
+	check("no fetch right after a failed one", good, http.StatusServiceUnavailable)
+	advance(jwksColdRetryBackoff)
+	check("provider back after a long outage", good, http.StatusNoContent)
+	if _, err := (*JWTSessions)(nil).Session(httptest.NewRequest("GET", "/", nil)); err == nil {
+		t.Error("a provider that was never built resolved a request")
+	}
+}
+
+func TestJWTSessionOldTokensCostNoFetch(t *testing.T) {
+	for claim, value := range map[string]any{"exp": 1, "iss": "https://clerk.other.example"} {
+		f, cfg := clerkIdP(t)
+		f.claims[claim] = value
+		if code, _ := hostedVisit(jwtSessions(t, cfg), "org:admin", withBearer(f.mintIDToken(t))); code != http.StatusUnauthorized || f.jwksHit.Load() != 0 {
+			t.Errorf("%s: answered %d after %d fetches", claim, code, f.jwksHit.Load())
+		}
+	}
+}
+
+// slowKeys holds the next key fetch until release; entered waits for that fetch to begin.
+func slowKeys(t *testing.T, f *fakeIdP) (entered, release func()) {
+	began, held, keys := make(chan struct{}, 8), make(chan struct{}), f.defaultJWKS()
+	f.jwksFn = func(int) []map[string]any {
+		began <- struct{}{}
+		<-held
+		return keys
+	}
+	release = sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	return func() {
+		t.Helper()
+		select {
+		case <-began:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no key fetch began")
+		}
+	}, release
+}
+
+// A slow provider must not hold up the people whose key is known.
+func TestJWTSessionKnownKeyWaitsForNoRefresh(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	f.claims["exp"] = time.Now().Add(time.Hour).Unix()
+	s, advance := clockedSessions(t, cfg)
+	token := withBearer(f.mintIDToken(t))
+	_, _ = hostedVisit(s, "org:admin", token)
+	entered, release := slowKeys(t, f)
+	advance(defaultSessionJWKSTTL)
+	answers := make(chan int, 2)
+	visit := func() { code, _ := hostedVisit(s, "org:admin", token); answers <- code }
+	go visit()
+	entered()
+	go visit()
+	for range 2 {
+		select {
+		case code := <-answers:
+			if code != http.StatusNoContent {
+				t.Errorf("answered %d during the refresh", code)
+			}
+		case <-time.After(jwksRequestTimeout / 2):
+			t.Fatal("waited for the refresh")
+		}
+	}
+	release()
+	if err := s.keys.awaitInFlight(ctxBg()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, due := s.keys.heldKey(f.rsaKID); due {
+		t.Error("the refresh nobody waited for was lost")
+	}
+}
+
+type jwksTransport func(*http.Request) (*http.Response, error)
+
+func (f jwksTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestJWTSessionKeyFetchStaysOnItsURL(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	var asked []string
+	cfg.HTTPClient = &http.Client{Transport: jwksTransport(func(r *http.Request) (*http.Response, error) {
+		asked = append(asked, r.URL.String())
+		if _, bounded := r.Context().Deadline(); !bounded {
+			t.Error("the fetch has no deadline")
+		}
+		return &http.Response{
+			StatusCode: http.StatusFound, Header: http.Header{"Location": {"https://elsewhere.example.com/jwks"}}, Body: http.NoBody, Request: r,
+		}, nil
+	})}
+	code, _ := hostedVisit(jwtSessions(t, cfg), "org:admin", withBearer(f.mintIDToken(t)))
+	if code != http.StatusServiceUnavailable || !slices.Equal(asked, []string{cfg.JWKSURL}) {
+		t.Errorf("answered %d after asking %q", code, asked)
+	}
+}
+
+// The fetch runs outside the request, where nothing else would catch a panic.
+func TestJWTSessionKeyFetchPanicIsAnOutage(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	var out bytes.Buffer
+	var asked atomic.Int32
+	cfg.Logger = slog.New(slog.NewTextHandler(&out, nil))
+	cfg.HTTPClient = &http.Client{Transport: jwksTransport(func(*http.Request) (*http.Response, error) {
+		asked.Add(1)
+		panic("broken transport")
+	})}
+	s, advance := clockedSessions(t, cfg)
+	for want := range int32(2) {
+		_, err := s.Verify(ctxBg(), f.mintIDToken(t))
+		if err == nil || errors.Is(err, ErrSessionTokenRefused) || strings.Contains(err.Error(), "broken transport") {
+			t.Errorf("Verify returned %v", err)
+		}
+		if n := asked.Load(); n != want+1 {
+			t.Errorf("%d fetches, want %d", n, want+1)
+		}
+		advance(jwksColdRetryBackoff)
+	}
+	if n := strings.Count(out.String(), "broken transport"); n != 2 {
+		t.Errorf("two panics logged %d times in %s", n, out.String())
+	}
+}
+
+// Known keys hide an outage from the visitors, so the operator has to hear of it before they run out.
+func TestJWTSessionWarnsOfAFailedRefresh(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	f.claims["exp"] = time.Now().Add(time.Hour).Unix()
+	var out bytes.Buffer
+	cfg.Logger = slog.New(slog.NewTextHandler(&out, nil))
+	s, advance := clockedSessions(t, cfg)
+	token := withBearer(f.mintIDToken(t))
+	_, _ = hostedVisit(s, "org:admin", token)
+	f.jwksFn = func(int) []map[string]any { return nil }
+	advance(defaultSessionJWKSTTL)
+	for range 3 {
+		if code, _ := hostedVisit(s, "org:admin", token); code != http.StatusNoContent {
+			t.Errorf("answered %d", code)
+		}
+	}
+	if err := s.keys.awaitInFlight(ctxBg()); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out.String(), "level=WARN"); n != 1 || strings.Contains(out.String(), "user_1") {
+		t.Errorf("%d warnings for one failed refresh: %s", n, out.String())
+	}
+}
+
+// A key can reach the end of its stale time while its refresh is still under way: nobody can tell then.
+func TestJWTSessionKeyRunsOutDuringTheRefresh(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	f.claims["exp"] = time.Now().Add(24 * time.Hour).Unix()
+	s, advance := clockedSessions(t, cfg)
+	token := withBearer(f.mintIDToken(t))
+	_, _ = hostedVisit(s, "org:admin", token)
+	entered, _ := slowKeys(t, f)
+	advance(defaultSessionJWKSTTL + jwksMaxStale - time.Minute)
+	answer := make(chan int, 1)
+	go func() { code, _ := hostedVisit(s, "org:admin", token); answer <- code }()
+	entered()
+	advance(2 * time.Minute)
+	if code := <-answer; code != http.StatusServiceUnavailable {
+		t.Errorf("answered %d, want 503", code)
+	}
+}
+
+func TestJWTSessionKeyFetchOutlivesItsVisitor(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	s, token := jwtSessions(t, cfg), withBearer(f.mintIDToken(t))
+	entered, release := slowKeys(t, f)
+	ctx, hangUp := context.WithCancel(ctxBg())
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		_, _ = hostedVisit(s, "org:admin", token, func(r *http.Request) { *r = *r.WithContext(ctx) })
+	}()
+	entered()
+	hangUp()
+	release()
+	<-gone
+	if code, _ := hostedVisit(s, "org:admin", token); code != http.StatusNoContent || f.jwksHit.Load() != 1 {
+		t.Errorf("the next visitor got %d after %d fetches, want 204 after 1", code, f.jwksHit.Load())
+	}
+}
+
+func TestJWTSessionLogsWhyNotWhat(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mod  func(*fakeIdP)
+		want []string
+	}{
+		{"expired", func(f *fakeIdP) { delete(f.claims, "exp") }, []string{"level=DEBUG", "exp"}},
+		{"another app", func(f *fakeIdP) { f.claims["azp"] = "https://sibling.example.com" }, []string{"level=WARN", "azp"}},
+		{"still choosing an organization", func(f *fakeIdP) { f.claims["sts"] = "pending" }, []string{"level=DEBUG", "sts"}},
+		{"no keys", func(f *fakeIdP) { f.jwksFn = func(int) []map[string]any { return nil } }, []string{"level=WARN", "no usable"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, cfg := clerkIdP(t)
+			var out bytes.Buffer
+			cfg.Logger = slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			tc.mod(f)
+			token := f.mintIDToken(t)
+			_, _ = hostedVisit(jwtSessions(t, cfg), "org:admin", withBearer(token))
+			for _, want := range tc.want {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("%q is not in %q", want, out.String())
+				}
+			}
+			for _, secret := range []string{token, "sess_1", "user_1", "alice", "sibling"} {
+				if strings.Contains(out.String(), secret) {
+					t.Errorf("logged %q in %q", secret, out.String())
+				}
+			}
+		})
+	}
+}
+
+func TestJWTSessionIDNamesOneSignIn(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	idOf := func(sid string) string {
+		f.claims["sid"] = sid
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer "+f.mintIDToken(t))
+		return oauthVal(jwtSessions(t, cfg).Session(r))(t).ID
+	}
+	if a, b := idOf("sess_1"), idOf("sess_2"); a == b || a != idOf("sess_1") || !strings.Contains(a, f.issuer) {
+		t.Errorf("IDs %q and %q", a, b)
+	}
+}
+
+// The keys can take longer to come than the token has left.
+func TestJWTSessionExpiresDuringTheKeyFetch(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	s, advance := clockedSessions(t, cfg)
+	keys := f.defaultJWKS()
+	f.jwksFn = func(int) []map[string]any {
+		advance(2 * time.Minute)
+		return keys
+	}
+	if user, err := s.Verify(ctxBg(), f.mintIDToken(t)); user != nil || !errors.Is(err, ErrSessionTokenRefused) {
+		t.Errorf("a token that expired during the fetch: %+v, %v", user, err)
+	}
+}
+
+func TestJWTSessionVerifyTakesABareToken(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	cfg.MapUser = func(context.Context, *ExternalUser) (User, error) { return nil, errors.New("Verify asks no hook") }
+	s, good := jwtSessions(t, cfg), f.mintIDToken(t)
+	if user, err := s.Verify(ctxBg(), good); err != nil || user.Subject != "user_1" || user.SessionID != "sess_1" {
+		t.Errorf("good token: %+v, %v", user, err)
+	}
+	f.claims["azp"] = "https://evil.example.com"
+	for _, token := range []string{"", "nonsense", f.mintIDToken(t)} {
+		if user, err := s.Verify(ctxBg(), token); user != nil || !errors.Is(err, ErrSessionTokenRefused) {
+			t.Errorf("refused token: %+v, %v", user, err)
+		}
+	}
+	f.jwksFn = func(int) []map[string]any { return nil }
+	for name, s := range map[string]*JWTSessions{"no keys": jwtSessions(t, cfg), "never built": nil} {
+		if user, err := s.Verify(ctxBg(), good); user != nil || err == nil || errors.Is(err, ErrSessionTokenRefused) {
+			t.Errorf("%s: %+v, %v", name, user, err)
+		}
+	}
+}
+
+func TestOrgRolesNeedTheirOrganization(t *testing.T) {
+	for name, read := range map[string]func(map[string]any, *ExternalUser){"clerk": readClerkClaims, "workos": readWorkOSClaims} {
+		user := &ExternalUser{}
+		read(map[string]any{"roles": []any{"admin"}, "role": "admin", "org_role": "org:admin", "o": map[string]any{"rol": "admin"}}, user)
+		if len(user.Roles) != 0 {
+			t.Errorf("%s gave roles %q without an organization", name, user.Roles)
+		}
+	}
+}
+
+func TestJWTSessionMapUser(t *testing.T) {
+	f, cfg := clerkIdP(t)
+	var mapped User = &BasicUser{ID: "local-7", Roles: []string{"editor"}}
+	var mapErr error
+	cfg.MapUser = func(_ context.Context, u *ExternalUser) (User, error) {
+		if u.Issuer != f.issuer || u.Subject != "user_1" || u.Claims["sts"] != "active" {
+			t.Errorf("hook got %+v", u)
+		}
+		return mapped, mapErr
+	}
+	s, advance := clockedSessions(t, cfg)
+	token := withBearer(f.mintIDToken(t))
+	code, ctx := hostedVisit(s, "editor", token)
+	if code != http.StatusNoContent || GetCurrentUser(ctx) != mapped {
+		t.Fatalf("answered %d for %v", code, GetCurrentUser(ctx))
+	}
+	if _, ok := handler.RecheckPrincipal(ctx); !ok {
+		t.Error("a live session lost its stream")
+	}
+	mapped = nil
+	if _, ok := handler.RecheckPrincipal(ctx); ok {
+		t.Error("a removed account kept its stream")
+	}
+	if code, _ := hostedVisit(s, "editor", token); code != http.StatusUnauthorized {
+		t.Errorf("a user the app no longer knows answered %d", code)
+	}
+	mapErr = errors.New("database is down")
+	if code, _ := hostedVisit(s, "editor", token); code != http.StatusServiceUnavailable {
+		t.Errorf("a failing hook answered %d", code)
+	}
+	mapped, mapErr = &BasicUser{ID: "local-7"}, nil
+	advance(2 * time.Minute)
+	if _, ok := handler.RecheckPrincipal(ctx); ok {
+		t.Error("an expired token kept its stream")
+	}
+}
+
+func TestJWTSessionConfigFailsClosed(t *testing.T) {
+	clerk := func(mod func(*JWTSessionConfig)) JWTSessionConfig {
+		cfg := ClerkSessions("https://clerk.example.com", hostedOrigin)
+		mod(&cfg)
+		return cfg
+	}
+	for name, cfg := range map[string]JWTSessionConfig{
+		"zero":                     {},
+		"clerk without a URL":      ClerkSessions("", hostedOrigin),
+		"clerk without an origin":  ClerkSessions("https://clerk.example.com"),
+		"clerk with an unset env":  ClerkSessions("https://clerk.example.com", ""),
+		"workos without a client":  WorkOSSessions(""),
+		"no issuer":                clerk(func(c *JWTSessionConfig) { c.Issuer = "" }),
+		"plain http issuer":        clerk(func(c *JWTSessionConfig) { c.Issuer = "http://clerk.example.com" }),
+		"no JWKS URL":              clerk(func(c *JWTSessionConfig) { c.JWKSURL = "" }),
+		"plain http JWKS URL":      clerk(func(c *JWTSessionConfig) { c.JWKSURL = "http://localhost/jwks" }),
+		"no audience and no party": clerk(func(c *JWTSessionConfig) { c.AuthorizedParties = nil }),
+		"blank audience":           clerk(func(c *JWTSessionConfig) { c.Audiences = []string{" "} }),
+		"nowhere to read a token":  clerk(func(c *JWTSessionConfig) { c.Cookies, c.Header = nil, "" }),
+		"blank cookie name":        clerk(func(c *JWTSessionConfig) { c.Cookies = []string{""} }),
+		"negative skew":            clerk(func(c *JWTSessionConfig) { c.ClockSkew = -time.Second }),
+	} {
+		if s, err := NewJWTSessions(cfg); err == nil || s != nil {
+			t.Errorf("%s: NewJWTSessions = %v, %v", name, s, err)
+		}
+	}
+	for _, cfg := range []JWTSessionConfig{ClerkSessions("https://clerk.example.com/", hostedOrigin), WorkOSSessions("client_1")} {
+		if _, err := NewJWTSessions(cfg); err != nil {
+			t.Errorf("%s preset: %v", cfg.Provider, err)
+		}
+	}
+	if got := WorkOSSessions("client_1"); got.Issuer != "https://api.workos.com/user_management/client_1" || got.JWKSURL != "https://api.workos.com/sso/jwks/client_1" {
+		t.Errorf("workos preset %+v", got)
+	}
+	if got := ClerkSessions("https://clerk.example.com/", hostedOrigin); got.JWKSURL != "https://clerk.example.com/.well-known/jwks.json" {
+		t.Errorf("clerk preset %+v", got)
 	}
 }
 
@@ -1885,6 +2636,8 @@ func TestOIDCVerifyIDTokenRefusesMalformedParts(t *testing.T) {
 		{"alg/key type mismatch (ES256 token, non-EC key)", mint(func() { f.header = map[string]any{"alg": "ES256"} })},
 		{"signature verification failed", mint(func() { f.signAlg, f.sign = "ES256", func([]byte) []byte { return make([]byte, 64) } })},
 		{`no signing key found for kid "rotated-away"`, mint(func() { f.header = map[string]any{"kid": "rotated-away"} })},
+		{`no signing key found for kid "rotated-away"`, mint(func() { f.header = map[string]any{"kid": "rotated-away"} }) + "!"},
+		{"malformed id_token header", mint(func() { f.header = map[string]any{"kid": 7} })},
 	} {
 		if claims, err := p.verifyIDToken(ctxBg(), c.token, f.issuer+"/jwks"); err == nil || claims != nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("verifyIDToken = %v, %v; want %q", claims, err, c.want)

@@ -26,6 +26,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Accept the sessions of Clerk, WorkOS or another hosted service** ([#1070](https://github.com/DonaldMurillo/gofastr/issues/1070)).
+  `auth.NewJWTSessions` checks the service's signed session token against its
+  published keys, without an SDK, and plugs into `ExternalSessionMiddleware`.
+  `auth.ClerkSessions` and `auth.WorkOSSessions` hold the settings, and the
+  `ExternalSessionProvider` interface lets an app change the service in one
+  place. See [the guide](framework/docs/content/auth.md#accept-clerk-workos-or-another-services-token).
+
 ## [0.110.0] - 2026-12-31
 
 ### Changed

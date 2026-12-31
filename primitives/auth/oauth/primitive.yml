@@ -219,6 +219,18 @@ invariants:
       - test: battery/auth.TestRefreshOAuthProfileUpdatesOnly
       - test: battery/auth.TestEntityOAuthLinks_MultipleProvidersForOneUser
       - test: battery/auth.TestEntityStoreGuardedUnlinkRefusesLastMethod
+  - id: visitor-tokens-cannot-flood-the-jwks
+    rule: jwksCache.requestKey, for tokens any visitor can send, fetches at most once per requestRefetchGap for unknown kids whichever they are, serves a known key after at most jwksKnownKeyWait of a refresh it began and none of another request's, and for jwksMaxStale past its TTL when the refresh fails, turns a panic in the app's HTTP client into a failed fetch and its text into a log entry only, retries every jwksColdRetryBackoff while it has no usable set, answers errJWKSUnread when it cannot tell, and lets no visitor cancel a fetch others wait for. JWTSessions checks issuer and times before it asks for a key.
+    enforced_by:
+      - test: battery/auth.TestJWTSessionKeyFetchesAreBounded
+      - test: battery/auth.TestJWTSessionKeyOutage
+      - test: battery/auth.TestJWTSessionKeyRotation
+      - test: battery/auth.TestJWTSessionKeyFetchOutlivesItsVisitor
+      - test: battery/auth.TestJWTSessionKeyFetchPanicIsAnOutage
+      - test: battery/auth.TestJWTSessionKeyRunsOutDuringTheRefresh
+      - test: battery/auth.TestJWTSessionKnownKeyWaitsForNoRefresh
+      - test: battery/auth.TestJWTSessionOldTokensCostNoFetch
+      - test: battery/auth.TestJWTSessionKeyFetchStaysOnItsURL
 decisions:
   - id: durable-replay-records
     date: 2026-12-12

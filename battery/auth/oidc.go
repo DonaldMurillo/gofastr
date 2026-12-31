@@ -612,8 +612,7 @@ func (p *OIDCProvider) checkIssuer(claims map[string]any) error {
 }
 
 func (p *OIDCProvider) verifyClaims(claims map[string]any) error {
-	const leeway int64 = 60 // seconds, covers clock skew and IdP drift
-	now := time.Now().Unix()
+	const leeway = time.Minute // covers clock skew and IdP drift
 
 	if err := p.checkIssuer(claims); err != nil {
 		return err
@@ -624,13 +623,7 @@ func (p *OIDCProvider) verifyClaims(claims map[string]any) error {
 		return errors.New("oidc: id_token missing aud")
 	}
 	auds := toStringSlice(aud)
-	found := false
-	for _, a := range auds {
-		if a == p.cfg.ClientID {
-			found = true
-		}
-	}
-	if !found {
+	if !slices.Contains(auds, p.cfg.ClientID) {
 		return errors.New("oidc: id_token aud does not contain client_id")
 	}
 	if azp := claimString(claims, "azp"); azp != "" {
@@ -641,6 +634,18 @@ func (p *OIDCProvider) verifyClaims(claims map[string]any) error {
 		return errors.New("oidc: id_token with multiple audiences must carry an azp equal to client_id")
 	}
 
+	if err := checkTokenTimes(claims, time.Now(), leeway); err != nil {
+		return err
+	}
+	if claimString(claims, "sub") == "" {
+		return errors.New("oidc: id_token missing sub")
+	}
+	return nil
+}
+
+// checkTokenTimes requires exp and checks nbf and iat when the token has them.
+func checkTokenTimes(claims map[string]any, at time.Time, skew time.Duration) error {
+	now, leeway := at.Unix(), int64(skew/time.Second)
 	expRaw, ok := claims["exp"]
 	if !ok {
 		return errors.New("oidc: id_token missing exp")
@@ -652,7 +657,6 @@ func (p *OIDCProvider) verifyClaims(claims map[string]any) error {
 	if now >= exp+leeway {
 		return errors.New("oidc: id_token is expired")
 	}
-
 	if nbfRaw, ok := claims["nbf"]; ok {
 		nbf, err := toUnixTime(nbfRaw)
 		if err != nil {
@@ -662,7 +666,6 @@ func (p *OIDCProvider) verifyClaims(claims map[string]any) error {
 			return errors.New("oidc: id_token is not yet valid (nbf)")
 		}
 	}
-
 	if iatRaw, ok := claims["iat"]; ok {
 		iat, err := toUnixTime(iatRaw)
 		if err != nil {
@@ -671,10 +674,6 @@ func (p *OIDCProvider) verifyClaims(claims map[string]any) error {
 		if iat > now+leeway {
 			return errors.New("oidc: id_token issued in the future")
 		}
-	}
-
-	if claimString(claims, "sub") == "" {
-		return errors.New("oidc: id_token missing sub")
 	}
 	return nil
 }
