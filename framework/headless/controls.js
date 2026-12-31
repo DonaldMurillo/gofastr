@@ -20,6 +20,12 @@
   NS.loadedModules = NS.loadedModules || {};
   NS.loadedModules[NAME] = true;
 
+  const boundary = NS.root || document;
+  function closest(el, selector) {
+    const match = el.closest(selector);
+    return match && boundary.contains(match) ? match : null;
+  }
+
   const REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
 
   // formatNumber is the kernel's: a value this module writes reads like
@@ -69,7 +75,7 @@
     const t0 = performance.now();
     let written = value.textContent;
     function frame(now) {
-      if (!value.isConnected) return;
+      if (!value.isConnected || !boundary.contains(value) || !root.contains(value)) return;
       if (value.textContent !== written) return;
       const current = NS.getSignal(signal);
       if (current !== undefined && current !== to) return;
@@ -121,7 +127,7 @@
   function step(btn, dir) {
     const id = btn.getAttribute('data-hui-number-input-for');
     const row = btn.parentElement;
-    const input = id && row && [...row.children].find((el) => el.id === id);
+    const input = id && row && boundary.contains(row) && [...row.children].find((el) => el.id === id);
     if (!input || input.disabled || input.readOnly) return;
     const before = input.value;
     try {
@@ -139,7 +145,7 @@
   // The thumb's spoken value follows the visible one: aria-valuetext
   // is the same formatted number the output shows.
   function syncSlider(input) {
-    const root = input.closest('[data-hui-slider]');
+    const root = closest(input, '[data-hui-slider]');
     const out = root && root.querySelector('[data-hui-slider-output]');
     if (!out) return;
     out.textContent = valueText(input);
@@ -178,12 +184,12 @@
 
   // ─── delegated listeners ─────────────────────────────────────────
 
-  document.addEventListener('click', function (e) {
+  boundary.addEventListener('click', function (e) {
     const t = e.target;
     if (!t || !t.closest) return;
-    const dec = t.closest('[data-hui-number-input-decrement]');
+    const dec = closest(t, '[data-hui-number-input-decrement]');
     if (dec) { step(dec, -1); return; }
-    const inc = t.closest('[data-hui-number-input-increment]');
+    const inc = closest(t, '[data-hui-number-input-increment]');
     if (inc) step(inc, 1);
   });
 
@@ -202,28 +208,29 @@
     else el.removeAttribute('aria-invalid');
   }
 
-  document.addEventListener('input', function (e) {
+  boundary.addEventListener('input', function (e) {
     const t = e.target;
     if (!t || !t.closest) return;
     if (t.matches('[data-hui-json]')) { checkJSON(t); return; }
     if (t.matches('input[type="range"][data-hui-range-slider-low],input[type="range"][data-hui-range-slider-high]')) {
-      const root = t.closest('[data-hui-range-slider]');
+      const root = closest(t, '[data-hui-range-slider]');
       if (root) syncPair(root, t);
       return;
     }
-    if (t.matches('input[type="range"]') && t.closest('[data-hui-slider]')) syncSlider(t);
+    if (t.matches('input[type="range"]')) syncSlider(t);
   });
 
   // ─── the arrival pass ────────────────────────────────────────────
 
   function scan(root) {
-    const scope = root && root.querySelectorAll ? root : document;
+    const scope = root && root.querySelectorAll ? root : boundary;
+    if (NS.root && !boundary.contains(scope)) return;
     // The seed first: an animation that starts after it walks toward
     // the value the store already holds.
     for (const el of within(scope, '[data-hui-counter-value]')) seedCounter(el);
     for (const el of within(scope, '[data-hui-counter-animate]')) animateCounter(el);
     for (const el of within(scope, '[data-hui-slider-output]')) {
-      const input = el.closest('[data-hui-slider]');
+      const input = closest(el, '[data-hui-slider]');
       const range = input && input.querySelector('input[type="range"]');
       if (range) syncSlider(range);
     }
@@ -236,7 +243,7 @@
     }
   }
 
-  scan(document);
+  scan(boundary);
   NS._moduleScanners = NS._moduleScanners || {};
   NS._moduleScanners[NAME] = scan;
 })();

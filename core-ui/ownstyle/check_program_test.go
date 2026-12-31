@@ -1849,7 +1849,7 @@ func TestParseTokensRefuses(t *testing.T) {
 	}
 }
 
-const inkToken = "@property --color-ink { syntax: \"<color>\"; inherits: true; initial-value: #000; }\n"
+const inkToken = "@property --color-ink { syntax: \"<color>\"; inherits: true; initial-value: #000; }\n" // not-a-secret: CSS color token for parser tests.
 
 const everyKindTokens = `/* The display face.
    Loaded from /fonts. */

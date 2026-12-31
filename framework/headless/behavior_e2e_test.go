@@ -214,6 +214,115 @@ func TestE2E_HydrationRootWhen(t *testing.T) {
 	}
 }
 
+func TestE2E_HydrationRootControls(t *testing.T) {
+	host := string(Counter(CounterProps{Signal: "qty", Label: "Host", Value: 91}, nil)) +
+		`<div><input id="outside" type="number" value="6"><button id="step" data-hui-number-input-increment data-hui-number-input-for="outside"></button></div>`
+	ctx := hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor("area"), host, "")
+	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
+	if evalBool(t, ctx, modLoadedExpr(ControlsBehaviorName)) {
+		t.Fatal("an outside control loaded the module")
+	}
+	controls := Counter(CounterProps{Signal: "qty", Label: "Inside", Value: 4}, nil) +
+		Slider(SliderProps{Name: "cpu", Label: "CPU", Value: 40, ShowValue: true}, nil)
+	mustEval(t, ctx, fmt.Sprintf(`document.querySelector('#area').insertAdjacentHTML('beforeend', %q)`, controls))
+	mustPoll(t, ctx, `window.__gofastr.getSignal('qty') === 4`, "inserted counter missed its seed")
+	mustEval(t, ctx, `document.querySelector('#area [data-cui-signal-inc="qty"]').click();
+		document.querySelector('#step').click();
+		const slider = document.querySelector('#cpu');
+		slider.value = 70; slider.dispatchEvent(new Event('input', {bubbles:true}))`)
+	mustPoll(t, ctx, `document.querySelector('#area [data-cui-signal]').textContent === '5' &&
+		document.querySelector('[data-hui-slider-output]').textContent === '70'`, "controls inside the root did not update")
+	if !evalBool(t, ctx, `document.querySelector('[data-cui-signal]').textContent === '91' && document.querySelector('#outside').value === '6'`) {
+		t.Error("controls changed host values")
+	}
+}
+
+func TestE2E_HydrationRootControlAncestors(t *testing.T) {
+	const inside = `<div data-hui-slider><output data-hui-slider-output>host</output>
+		<input type="number" id="n" value="3">
+		<div id="step" data-hui-number-input-decrement data-hui-number-input-for="n">
+		<input type="range" id="range" value="5"></div></div>`
+	ctx := hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor("step"), "", inside)
+	mustPoll(t, ctx, modLoadedExpr(ControlsBehaviorName), "root marker did not load controls")
+	mustEval(t, ctx, `document.querySelector('#step').click();
+		document.querySelector('#range').dispatchEvent(new Event('input', {bubbles:true}))`)
+	if !evalBool(t, ctx, `document.querySelector('#n').value === '3' && document.querySelector('output').textContent === 'host'`) {
+		t.Error("a control resolved a row or slider outside its root")
+	}
+}
+
+func TestE2E_HydrationRootCopy(t *testing.T) {
+	const host = `<span id="outside">host</span><button id="foreign" data-hui-copy data-hui-copy-target="code">Copy</button>`
+	const inside = `<pre id="code">inside</pre><button id="local" data-hui-copy data-hui-copy-target="code">Copy</button>
+		<button id="escape" data-hui-copy data-hui-copy-target="outside">Copy</button>`
+	ctx := hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor("area"), host, inside)
+	mustPoll(t, ctx, modLoadedExpr(CopyBehaviorName), "copy did not hydrate")
+	mustEval(t, ctx, `window.copies = []; Object.defineProperty(navigator, 'clipboard', {value:{
+		writeText(text) { copies.push(text); return Promise.resolve(); }
+	}});
+	for (const id of ['foreign','escape','local']) document.getElementById(id).click()`)
+	mustPoll(t, ctx, `document.getElementById('local').dataset.huiCopyState === 'done'`, "copy did not finish")
+	if !evalBool(t, ctx, `JSON.stringify(copies) === '["inside"]'`) {
+		t.Error("copy read a host target or handled a host click")
+	}
+}
+
+func TestE2E_HydrationRootValidity(t *testing.T) {
+	const host = `<input form="signup" id="external" required><form id="other"><div data-hui-validation-live><ul></ul></div></form>`
+	const body = `<div data-hui-field><label for="email">Email</label><input id="email" required></div>`
+	summary := ValidationSummary(ValidationSummaryProps{ID: "errors", Live: true}, nil)
+	ctx := hydrationPage(t, widget.HydrationHandler(), widget.HydrationTagFor("signup"), host,
+		`<form id="signup">`+string(summary)+body+`</form>`)
+	mustPoll(t, ctx, modLoadedExpr(ValidityBehaviorName), "validation did not hydrate")
+	mustEval(t, ctx, `document.querySelector('#signup').checkValidity();
+		document.querySelector('#email').checkValidity();
+		setTimeout(() => { window.checked = true }, 0)`)
+	mustPoll(t, ctx, `window.checked === true`, "scripted validity checks did not settle")
+	if !evalBool(t, ctx, `document.querySelector('#errors').hidden &&
+		!document.querySelector('#email').hasAttribute('aria-invalid') && document.activeElement.id !== 'errors'`) {
+		t.Error("scripted checks marked an untouched field or focused the summary")
+	}
+	mustEval(t, ctx, `document.querySelector('#signup').requestSubmit()`)
+	mustPoll(t, ctx, `!!document.querySelector('#errors a[href="#email"]')`, "local invalid field missing from summary")
+	if !evalBool(t, ctx, `!document.querySelector('#errors a[href="#external"]') &&
+		!document.querySelector('#external').hasAttribute('aria-invalid') &&
+		!document.querySelector('#other').noValidate && !document.querySelector('#signup').noValidate`) {
+		t.Error("scoped validation changed native form validation or included a host field")
+	}
+}
+
+func TestE2E_HydrationRootHostRPC(t *testing.T) {
+	ctx := behaviorBrowserCtx(t)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.HydrationHandler())
+	mux.HandleFunc("GET /fragment", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<section data-cui-comp="host"><div data-island="plans">`, tabsStrip("plans", "Basic", "Plus"), `</div></section>`)
+	})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><body>
+			<script>window.__gofastr_catalog = {host:{stylePath:'/host.css'}}</script>
+			<aside data-cui-signal="result" data-cui-signal-mode="html">host</aside>
+			<main id="area" data-cui-signal="result" data-cui-signal-mode="html"></main>`,
+			widget.HydrationTagFor("area"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
+	mustEval(t, ctx, `void window.__gofastr.fetch('/fragment', {mode:'same-origin',redirect:'error'})
+		.then(r => r.text()).then(html => window.__gofastr.setSignal('result', html))`)
+	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "returned island did not hydrate")
+	mustFocus(t, ctx, "#plans-tab-0")
+	dispatchKey(t, ctx, "", "ArrowRight")
+	mustPoll(t, ctx, `document.activeElement.id === 'plans-tab-1'`, "tabs in the response stayed inert")
+	if !evalBool(t, ctx, `document.querySelector('aside').textContent === 'host' &&
+		!document.querySelector('link[data-cui-style="host"]') &&
+		!performance.getEntriesByType('resource').some(e => new URL(e.name).pathname === '/host.css')`) {
+		t.Error("HTML signal wrote outside the root or consulted the host widget catalog")
+	}
+}
+
 func TestE2E_HydrationRootMissingOrAmbiguous(t *testing.T) {
 	for id, host := range map[string]string{"missing": "", "area": `<aside id="area"></aside>`} {
 		t.Run(id, func(t *testing.T) {

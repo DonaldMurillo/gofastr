@@ -213,7 +213,8 @@ type App struct {
 
 	embedHost any
 
-	modules *ModuleManager
+	modules   *ModuleManager
+	noModules bool
 
 	access *access.GrantStore
 
@@ -619,6 +620,10 @@ func WithImagePipelineFor(entityName, fieldName string, d file.ImageDeriver) App
 		a.fieldImageDerivers[entityName][fieldName] = d
 	}
 }
+
+// WithoutModules disables module registration and skips the module settings
+// table and fanout subscription. It leaves entity migrations and seeds alone.
+func WithoutModules() AppOption { return func(a *App) { a.noModules = true } }
 
 // WithoutAutoMigrate skips the entity DDL Start runs. Seeds still run, so a seeded entity with no table fails Start.
 func WithoutAutoMigrate() AppOption { return func(a *App) { a.noAutoMigrate = true } }
@@ -1420,7 +1425,11 @@ func (a *App) attachEventFanout() {
 }
 
 func (a *App) wireModules() {
-	a.modules = NewModuleManager(a.DB, a.fanout)
+	db, bus := a.DB, a.fanout
+	if a.noModules {
+		db, bus = nil, nil
+	}
+	a.modules = NewModuleManager(db, bus)
 	a.router.SetRegistrationOwner(a.modules.currentModule, a.modules.Enabled)
 	a.router.SetRegisterHook(a.modules.recordRoute)
 	a.router.SetRouteGate(a.modules.routeAllowed)

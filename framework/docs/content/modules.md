@@ -63,6 +63,13 @@ What disabling a module does:
 - **Fail-closed dependencies:** `Disable` refuses if an enabled module depends on it; `Enable` refuses if any dependency is disabled.
 - **Persistence & fanout:** with `WithDB`, enabled state persists in `gofastr_modules` (fails closed at boot if unwritable). With `WithFanout` + shared DB, toggles propagate across replicas by sending a refresh signal on `gofastr.modules` so peers re-read the table. With `WithAuditLog`, toggles write `module_enable`/`module_disable` audit entries. A declared [deploy shape](deploy.md#deploy-shape-check-the-setup-against-the-host) of more than 1 replica refuses modules without `WithDB` and warns about modules without `WithFanout`.
 
+## Hosting without modules
+
+An embedded app that never registers modules can pass `framework.WithoutModules()`
+to `NewApp`. GoFastr skips the module settings table and module fanout subscription.
+`RegisterModule` and `RegisterProcessModule` reject registration immediately.
+See [application hosts](application-hosts.md) for the separate settings that govern migrations.
+
 ## Common mistakes
 
 - **Registering routes or tools outside `Init`:** only registrations made during `Init` are attributed to the module and gated.
