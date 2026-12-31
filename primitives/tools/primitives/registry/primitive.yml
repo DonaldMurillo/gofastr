@@ -170,7 +170,7 @@ invariants:
     enforced_by:
       - test: internal/primitives.TestTestToProdRatioStaysUnderCeiling
   - id: no-new-non-website-docs
-    rule: Non-website markdown files outside framework/docs/content/ and examples/site/ (and under docs/) stay at or below their locked ceilings, keeping new documentation on the website and architectural rules in primitives/.
+    rule: Non-website markdown files outside framework/docs/content/ and examples/site/ (and under docs/) stay at or below their locked ceilings, keeping new documentation on the website and architectural rules in primitives/. The archives in changelog/ are not counted, because every v0.N0.0 release has to add one.
     enforced_by:
       - test: internal/primitives.TestNonWebsiteDocsStayUnderCeiling
   - id: formal-enforcers-lint-and-rank
