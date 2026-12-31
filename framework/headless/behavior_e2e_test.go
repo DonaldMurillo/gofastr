@@ -291,6 +291,38 @@ func TestE2E_HydrationRootValidity(t *testing.T) {
 	}
 }
 
+func TestE2E_HydrationRootHostRPC(t *testing.T) {
+	ctx := behaviorBrowserCtx(t)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.HydrationHandler())
+	mux.HandleFunc("GET /fragment", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<section data-cui-comp="host"><div data-island="plans">`, tabsStrip("plans", "Basic", "Plus"), `</div></section>`)
+	})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><body>
+			<script>window.__gofastr_catalog = {host:{stylePath:'/host.css'}}</script>
+			<aside data-cui-signal="result" data-cui-signal-mode="html">host</aside>
+			<main id="area" data-cui-signal="result" data-cui-signal-mode="html"></main>`,
+			widget.HydrationTagFor("area"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
+	mustEval(t, ctx, `void window.__gofastr.fetch('/fragment', {mode:'same-origin',redirect:'error'})
+		.then(r => r.text()).then(html => window.__gofastr.setSignal('result', html))`)
+	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "returned island did not hydrate")
+	mustFocus(t, ctx, "#plans-tab-0")
+	dispatchKey(t, ctx, "", "ArrowRight")
+	mustPoll(t, ctx, `document.activeElement.id === 'plans-tab-1'`, "tabs in the response stayed inert")
+	if !evalBool(t, ctx, `document.querySelector('aside').textContent === 'host' &&
+		!document.querySelector('link[data-cui-style="host"]') &&
+		!performance.getEntriesByType('resource').some(e => new URL(e.name).pathname === '/host.css')`) {
+		t.Error("HTML signal wrote outside the root or consulted the host widget catalog")
+	}
+}
+
 func TestE2E_HydrationRootMissingOrAmbiguous(t *testing.T) {
 	for id, host := range map[string]string{"missing": "", "area": `<aside id="area"></aside>`} {
 		t.Run(id, func(t *testing.T) {
