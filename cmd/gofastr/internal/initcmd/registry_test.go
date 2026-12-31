@@ -852,6 +852,42 @@ func TestReinitGuardrailsAndOptInCI(t *testing.T) {
 	}
 }
 
+func TestPrePushHookSkipsRemovedPackages(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pre-push hook uses POSIX sh")
+	}
+	root := inPlaceDir(t, "prepush-deleted-pkg")
+	clitest.WriteFileAll(t, filepath.Join(root, "go.mod"), "module example.test/prepush\n\ngo 1.26\n")
+	clitest.WriteFileAll(t, filepath.Join(root, "keeppkg/keep.go"), "package keeppkg\nfunc Val() int { return 1 }\n")
+	clitest.WriteFileAll(t, filepath.Join(root, "keeppkg/keep_test.go"), "package keeppkg\nimport \"testing\"\nfunc TestVal(t *testing.T) { if Val() < 1 { t.Fatal(\"bad\") } }\n")
+	clitest.WriteFileAll(t, filepath.Join(root, "oldpkg/old.go"), "package oldpkg\nfunc Old() int { return 0 }\n")
+	clitest.WriteFileAll(t, filepath.Join(root, ".githooks/pre-push"), prePushHook)
+	runProjectCommand(t, root, true, "git", "init", "-q")
+	runProjectCommand(t, root, true, "git", "config", "user.email", "test@example.com")
+	runProjectCommand(t, root, true, "git", "config", "user.name", "Test")
+	runProjectCommand(t, root, true, "git", "add", ".")
+	runProjectCommand(t, root, true, "git", "commit", "-q", "-m", "initial")
+
+	noErr(t, os.RemoveAll(filepath.Join(root, "oldpkg")))
+	clitest.WriteTestFile(t, filepath.Join(root, "keeppkg/keep.go"), "package keeppkg\nfunc Val() int { return 2 }\n")
+	runProjectCommand(t, root, true, "git", "add", "-A")
+	runProjectCommand(t, root, true, "git", "commit", "-q", "-m", "remove oldpkg and update keeppkg")
+
+	binDir := t.TempDir()
+	stub := filepath.Join(binDir, "gofastr")
+	noErr(t, os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	cmd := exec.Command("sh", filepath.Join(root, ".githooks", "pre-push"))
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("pre-push hook failed after package removal: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "keeppkg") {
+		t.Errorf("expected pre-push hook to test surviving keeppkg, output:\n%s", out)
+	}
+}
+
 func TestInitPreflightsProjectRulesAndHooks(t *testing.T) {
 	for _, name := range []string{"primitives", ".codex"} {
 		t.Run(name, func(t *testing.T) { initRefusesLinkedOut(t, name) })

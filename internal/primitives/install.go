@@ -247,9 +247,6 @@ func installTrackedHooks(root *os.Root, dir string) (bool, error) {
 	if info, err := root.Lstat(".git"); err != nil || !info.IsDir() || exec.Command("git", "-C", dir, "rev-parse", "--resolve-git-dir", ".git").Run() != nil {
 		return false, nil
 	}
-	if _, err := root.Lstat(".git/hooks/pre-commit"); err == nil {
-		return true, fmt.Errorf("keeping the existing .git/hooks/pre-commit")
-	}
 	out, err := exec.Command("git", "-C", dir, "config", "--get", "core.hooksPath").Output()
 	if err == nil {
 		if strings.TrimSpace(string(out)) == ".githooks" {
@@ -257,10 +254,48 @@ func installTrackedHooks(root *os.Root, dir string) (bool, error) {
 		}
 		return true, fmt.Errorf("keeping the configured core.hooksPath")
 	}
+	existing, err := existingLocalGitHook(root)
+	if err != nil {
+		return true, err
+	}
+	if existing != "" {
+		return true, fmt.Errorf("keeping the existing .git/hooks/%s", existing)
+	}
 	if err := exec.Command("git", "-C", dir, "config", "core.hooksPath", ".githooks").Run(); err != nil {
 		return true, fmt.Errorf("configure core.hooksPath: %w", err)
 	}
 	return true, nil
+}
+
+func existingLocalGitHook(root *os.Root) (string, error) {
+	dirFile, err := root.Open(".git/hooks")
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read .git/hooks: %w", err)
+	}
+	entries, err := dirFile.ReadDir(-1)
+	_ = dirFile.Close()
+	if err != nil {
+		return "", fmt.Errorf("read .git/hooks: %w", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || strings.HasSuffix(name, ".sample") || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if name == "pre-commit" {
+			return name, nil
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return "", nil
+	}
+	slices.Sort(names)
+	return names[0], nil
 }
 
 func checkInstallPrereq(root *os.Root) error {

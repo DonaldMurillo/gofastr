@@ -1883,3 +1883,52 @@ func TestRunProofCommand(t *testing.T) {
 		t.Errorf("a relayed interrupt: got %v, %v, exit %d", got, err, waiting.ProcessState.ExitCode())
 	}
 }
+
+func repoWithTrackedPreCommit(t *testing.T) string {
+	t.Helper()
+	root := gitRepo(t)
+	write(t, root, ".githooks/pre-commit", "#!/bin/sh\nexit 0\n")
+	return root
+}
+
+func assertTrackedHooksState(t *testing.T, root, wantErrSub string) {
+	t.Helper()
+	handled, err := EnableTrackedHooks(root)
+	if !handled {
+		t.Fatalf("EnableTrackedHooks(%s) handled=false, err=%v", root, err)
+	}
+	wantErrText(t, "EnableTrackedHooks", err, wantErrSub)
+}
+
+func TestEnableTrackedHooksPreservesExistingLocalHooks(t *testing.T) {
+	for _, hookName := range []string{"pre-push", "commit-msg", "pre-commit"} {
+		root := repoWithTrackedPreCommit(t)
+		write(t, root, ".git/hooks/"+hookName, "#!/bin/sh\nexit 0\n")
+		assertTrackedHooksState(t, root, ".git/hooks/"+hookName)
+		if out, cfgErr := exec.Command("git", "-C", root, "config", "--get", "core.hooksPath").Output(); cfgErr == nil {
+			t.Errorf("%s: core.hooksPath unexpectedly set to %q", hookName, strings.TrimSpace(string(out)))
+		}
+	}
+
+	sampleOnly := repoWithTrackedPreCommit(t)
+	write(t, sampleOnly, ".git/hooks/pre-push.sample", "#!/bin/sh\nexit 0\n")
+	assertTrackedHooksState(t, sampleOnly, "")
+	assertTrackedHooksState(t, sampleOnly, "")
+
+	competing := repoWithTrackedPreCommit(t)
+	git(t, competing, "config", "core.hooksPath", "custom-hooks")
+	assertTrackedHooksState(t, competing, "core.hooksPath")
+
+	noHooksDir := repoWithTrackedPreCommit(t)
+	if err := os.RemoveAll(filepath.Join(noHooksDir, ".git", "hooks")); err != nil {
+		t.Fatal(err)
+	}
+	assertTrackedHooksState(t, noHooksDir, "")
+
+	fileHooks := repoWithTrackedPreCommit(t)
+	if err := os.RemoveAll(filepath.Join(fileHooks, ".git", "hooks")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, fileHooks, ".git/hooks", "not a dir\n")
+	assertTrackedHooksState(t, fileHooks, "read .git/hooks")
+}

@@ -3,6 +3,13 @@
 # Enable after cloning with: git config core.hooksPath .githooks
 set -eu
 
+has_go_files() {
+  for f in "$1"/*.go; do
+    [ -f "$f" ] && return 0
+  done
+  return 1
+}
+
 base=""
 if git rev-parse --verify origin/main >/dev/null 2>&1; then
   base=$(git merge-base origin/main HEAD 2>/dev/null || true)
@@ -13,7 +20,12 @@ fi
 if [ -n "$base" ]; then
   echo "  -> gofastr verify --strict --changed=$base"
   gofastr verify --strict --changed="$base"
-  changed_pkgs=$(git diff --name-only "$base"...HEAD -- '*.go' | awk -F/ 'NF==1{print "."} NF>1{sub(/\/[^\/]*$/, ""); print "./"$0}' | sort -u || true)
+  changed_pkgs=""
+  for dir in $(git diff --name-only "$base"...HEAD -- '*.go' | awk -F/ 'NF==1{print "."} NF>1{sub(/\/[^\/]*$/, ""); print "./"$0}' | sort -u || true); do
+    if [ -d "$dir" ] && has_go_files "$dir"; then
+      changed_pkgs="$changed_pkgs $dir"
+    fi
+  done
   if [ -n "$changed_pkgs" ]; then
     echo "  -> go test -race on changed packages"
     # shellcheck disable=SC2086
