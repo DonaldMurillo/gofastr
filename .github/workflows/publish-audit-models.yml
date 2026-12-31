@@ -148,9 +148,23 @@ jobs:
           - **SHA-256:** \`$CODE_SHA_LC\`
           EOF
 
-          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$UI_FILE" "$CODE_FILE" "$SUMS_FILE" --clobber -R "$REPO"
-            gh release edit "$TAG" --notes-file "$NOTES_FILE" --latest=false -R "$REPO"
+          if ASSETS=$(gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[] | "\(.name) \(.digest // .state)"' 2>/dev/null); then
+            # --clobber deletes the old asset before the new upload succeeds,
+            # so an asset that already matches is left alone. One that finished
+            # uploading but has no digest can't be compared, so stop there.
+            for file in "$UI_FILE" "$CODE_FILE" "$SUMS_FILE"; do
+              digest=$(sha256sum "$file" | cut -d' ' -f1)
+              if grep -qxF "$(basename "$file") sha256:$digest" <<< "$ASSETS"; then
+                echo "already published: $(basename "$file")"
+              elif grep -qxF "$(basename "$file") uploaded" <<< "$ASSETS"; then
+                echo "::error::GitHub reports no digest for $(basename "$file"); check it by hand before replacing it"
+                exit 1
+              else
+                gh release upload "$TAG" "$file" --clobber -R "$REPO"
+              fi
+            done
+            # An interrupted first run leaves a draft, whose assets nobody can download.
+            gh release edit "$TAG" --notes-file "$NOTES_FILE" --draft=false --latest=false -R "$REPO"
           else
             gh release create "$TAG" "$UI_FILE" "$CODE_FILE" "$SUMS_FILE" \
               -R "$REPO" \
