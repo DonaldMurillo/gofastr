@@ -2682,3 +2682,34 @@ func TestE2E_DisclosureEscapeIgnoresInertBackground(t *testing.T) {
 	dispatchKey(t, ctx, `#layer-btn`, "Escape")
 	mustPoll(t, ctx, `!document.getElementById('fg-menu').open && document.getElementById('bg-menu').open`, "Escape closed inert background disclosure instead of only active layer disclosure")
 }
+
+func TestE2E_DisclosureTrapSharedInertWithInterceptDrawer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	disc := Disclosure(DisclosureProps{
+		ID:      "trap-disc",
+		Summary: render.Text("Menu"),
+		Content: render.HTML(`<button id="disc-btn" type="button">Action</button>`),
+		Trap:    true,
+	}, nil)
+	body := `<script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/rec/:id","intercept":{"from":"/","as":"drawer"}}]</script>` +
+		`<div id="disc-wrap">` + string(disc) + `<a id="open-drawer" href="/rec/1">Open drawer</a></div>`
+	_, ctx := openBehaviorMux(t, body, func(mux *http.ServeMux) {
+		mux.HandleFunc("/rec/1", drawerLayer(`<div id="rec-layer"><button id="layer-close" type="button" data-cui-intercept-close>Close</button></div>`))
+	}, DisclosureBehaviorName, "intercept")
+
+	mustEval(t, ctx, `document.body.insertAdjacentHTML('afterbegin', '<header id="hdr"><button id="hdr-btn" type="button">Nav</button></header><aside id="author-inert" inert>Locked</aside>')`)
+	mustClick(t, ctx, `#trap-disc > summary`)
+	mustPoll(t, ctx, `document.getElementById('trap-disc').open && document.getElementById('hdr').inert && document.getElementById('author-inert').inert`, "opening trapped disclosure did not mark header inert")
+
+	mustClick(t, ctx, `#open-drawer`)
+	mustPoll(t, ctx, `!!document.getElementById('rec-layer') && document.getElementById('trap-disc').open && document.getElementById('hdr').inert && document.getElementById('disc-wrap').closest('body > *').inert`, "opening intercepted drawer while trapped disclosure is open did not keep both active and isolate background")
+
+	mustEval(t, ctx, `document.getElementById('trap-disc').removeAttribute('open')`)
+	mustPoll(t, ctx, `!document.getElementById('trap-disc').open`, "trapped disclosure did not close")
+	mustPoll(t, ctx, `document.getElementById('hdr').inert && document.getElementById('author-inert').inert`, "closing trapped disclosure released header inert while intercepted drawer was still open")
+
+	mustClick(t, ctx, `#layer-close`)
+	mustPoll(t, ctx, `!document.getElementById('cui-intercept') && !document.getElementById('hdr').inert && !document.getElementById('disc-wrap').closest('body > *').inert && document.getElementById('author-inert').inert`, "closing intercepted drawer did not release shared inert while preserving author inert")
+}
