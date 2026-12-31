@@ -1,6 +1,7 @@
 package claudereview
 
 //gofastr:test-reads /scripts/claude-review.sh /scripts/session-links.sh /.github/workflows/claude-review.yml /.github/workflows/claude-review-run.yml
+//gofastr:test-reads /core-ui/runtime/assets.tar.gz /framework/docs/content.tar.gz /framework/headless/behaviors.tar.gz /framework/ui/dictate_assets.tar.gz /framework/ui/styles.tar.gz /internal/upgrade/registry.tar.gz
 
 import (
 	"encoding/json"
