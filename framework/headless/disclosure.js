@@ -98,13 +98,12 @@
   // is NOT the trapped disclosure's ancestor chain. inert removes
   // elements from both the focus order AND the accessibility tree, so
   // a screen reader's virtual cursor cannot walk out of the drawer the
-  // way a Tab cycle alone would let it. inertNeighbors records exactly
+  // way a Tab cycle alone would let it. activeTraps records exactly
   // what was toggled — "remove inert from everything" would clobber a
   // host's own inert state — and a sibling that was already inert is
   // never touched. The Tab cycle below stays as the fallback for the
   // engines where inert is unavailable.
-  const inertNeighbors = new WeakMap();
-  const activeTraps = new Set();
+  const activeTraps = new Map();
   const applyTrap = (d, engage) => {
     if (engage) {
       // Armed once: a second pass would find the siblings already
@@ -122,16 +121,16 @@
         sib.setAttribute('inert', '');
         made.push(sib);
       }
-      inertNeighbors.set(d, made);
-      activeTraps.add(d);
+      activeTraps.set(d, made);
+      d.addEventListener('keydown', trapDisclosure);
       if (trapSizes) trapSizes.observe(d);
     } else {
-      activeTraps.delete(d);
-      if (trapSizes) trapSizes.unobserve(d);
-      const made = inertNeighbors.get(d);
+      const made = activeTraps.get(d);
       if (!made) return;
+      activeTraps.delete(d);
+      d.removeEventListener('keydown', trapDisclosure);
+      if (trapSizes) trapSizes.unobserve(d);
       for (const sib of made) sib.removeAttribute('inert');
-      inertNeighbors.delete(d);
     }
     syncTrapWatcher();
   };
@@ -158,7 +157,7 @@
   const drawn = (d) => (d.checkVisibility ? d.checkVisibility() : d.getClientRects().length > 0);
   let trapWatcher = null;
   const releaseStaleTraps = () => {
-    for (const d of Array.from(activeTraps)) {
+    for (const d of activeTraps.keys()) {
       if (!d.isConnected || !d.open) applyTrap(d, false);
       else if (!drawn(d)) {
         applyTrap(d, false);
@@ -426,20 +425,15 @@
     }
   });
 
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Tab') return;
-    // The Tab-cycle fallback: the topmost open trap disclosure keeps
-    // focus inside it while no modal widget is above it. The inert
-    // containment above is the primary trap; this catches the rest.
-    if (NS._modalStack?.length > 0) return;
-    // A trap that stopped being drawn lets go (and closes) before this
-    // Tab moves: held for it, Tab had no stop to go to and every press
-    // was swallowed.
+  function trapDisclosure(e) {
+    if (e.key !== 'Tab' || e.defaultPrevented) return;
     releaseStaleTraps();
-    const traps = document.querySelectorAll(HOOK + '[data-hui-disclosure-trap][open]');
-    if (traps.length === 0) return;
-    NS._overlay?.trapTab(e, traps[traps.length - 1]);
-  });
+    if (activeTraps.has(e.currentTarget)) NS._overlay?.trapTab(e, e.currentTarget);
+    else if (e.currentTarget === document && !NS._modalStack?.length) {
+      NS._overlay?.trapTab(e, [...activeTraps.keys()].at(-1));
+    }
+  }
+  document.addEventListener('keydown', trapDisclosure);
 
   // Light dismiss: a click outside an open popup disclosure closes it.
   // Capture phase, so the popup closes before the click's own target
