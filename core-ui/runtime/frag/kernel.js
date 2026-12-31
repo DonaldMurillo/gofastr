@@ -325,7 +325,8 @@
     /** Focus candidates for initial focus and Tab containment (consumers pair with _isTabStop). */
     _focusSel: 'a[href],button:not([disabled]):not([aria-disabled="true"]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])',
     _rendered: el => {
-      if (el.closest('[inert]')) return false;
+      const inert = el.closest('[inert]'), modal = el.closest('dialog:modal');
+      if (inert && (!modal || modal.contains(inert))) return false;
       if (el.checkVisibility) return el.checkVisibility({ visibilityProperty: true });
       if (!el.getClientRects().length || getComputedStyle(el).visibility !== 'visible' || el.closest('details:not([open])>:not(summary:first-of-type)')) return false;
       for (let a = el.parentElement; a; a = a.parentElement) if (getComputedStyle(a).contentVisibility === 'hidden') return false;

@@ -25,8 +25,8 @@
     return x && /auto|scroll/.test(style.overflowX) || y && /auto|scroll/.test(style.overflowY);
   }
 
-  function tabbables(root, active) {
-    const items = [], groups = new Map();
+  function scan(root, active) {
+    const items = [], groups = new Map(), mark = {};
     const sel = (G._focusSel || FALLBACK_FOCUS) + ',iframe,' + MEDIA;
     const isStop = G._isTabStop || (el => el.tabIndex >= 0);
     const rendered = G._rendered || (() => true);
@@ -37,7 +37,7 @@
       const children = parent instanceof HTMLSlotElement ? parent.assignedElements({ flatten: true }) : parent.children;
       for (const el of children) {
         if (el.inert || guards.has(el)) continue;
-        const start = focusable;
+        const start = focusable, before = items.length;
         const negative = el.tabIndex < 0 && Element.prototype.hasAttribute.call(el, 'tabindex');
         // WebKit reports -1 for media with native controls even when Tab enters them.
         const editable = el.isContentEditable && !el.parentElement?.isContentEditable;
@@ -45,24 +45,33 @@
         const media = el instanceof HTMLMediaElement && el.controls;
         if (matched || media || editable) focusable++;
         if (!negative && (matched && isStop(el) || (media || editable) && rendered(el))) items.push(el);
+        else if (el === active) items.push(mark);
         if (el.shadowRoot && negative) continue;
         visit(el.shadowRoot || el);
         if (!negative && focusable === start && el instanceof HTMLElement &&
           !Element.prototype.matches.call(el, ':disabled,[role=listbox],[role=menu]') &&
-          scrollable(el) && rendered(el)) items.push(el);
+          scrollable(el) && rendered(el)) {
+          if (items.length === before + 1 && items[before] === mark) items[before] = el;
+          else items.push(el);
+        }
       }
     }
     if (root?.children) visit(root.shadowRoot || root);
     for (const el of items) {
-      if (el.type !== 'radio' || !el.name) continue;
+      if (el === mark || el.type !== 'radio' || !el.name) continue;
       const owner = el.form || el.getRootNode();
       if (!groups.has(owner)) groups.set(owner, new Map());
       const group = groups.get(owner);
       const stop = group.get(el.name);
       if (!stop || el === active || (el.checked && stop !== active)) group.set(el.name, el);
     }
-    return groups.size ? items.filter(el => el.type !== 'radio' || !el.name || groups.get(el.form || el.getRootNode()).get(el.name) === el) : items;
+    const out = groups.size ? items.filter(el => el === mark || el.type !== 'radio' || !el.name || groups.get(el.form || el.getRootNode()).get(el.name) === el) : items;
+    const after = out.indexOf(mark);
+    if (after >= 0) out.splice(after, 1);
+    return { items: out, after };
   }
+
+  function tabbables(root, active) { return scan(root, active).items; }
 
   function segmented(el) {
     return el instanceof HTMLMediaElement && el.controls || el.localName === 'input' && /^(date|time|datetime-local|month|week)$/.test(el.type);
@@ -120,7 +129,7 @@
   }
 
   function step(root, active, back, e) {
-    const items = tabbables(root, active);
+    const { items, after } = scan(root, active);
     const idx = items.indexOf(active);
     // Native segments share one activeElement. Let the browser step inside
     // the control, intercepting only the Tab that actually leaves it.
@@ -131,10 +140,8 @@
     }
     const advance = i => (i + (back ? -1 : 1) + items.length) % items.length;
     let index = idx < 0 ? -1 : advance(idx);
-    if (idx < 0 && active && root.contains(active)) {
-      index = back
-        ? items.findLastIndex(el => el.compareDocumentPosition(active) & 4)
-        : items.findIndex(el => el.compareDocumentPosition(active) & 2);
+    if (idx < 0 && after >= 0 && items.length) {
+      index = back ? (after > 0 ? after - 1 : items.length - 1) : (after < items.length ? after : 0);
     }
     if (index < 0) index = back ? items.length - 1 : 0;
     if (e && back && items.length && segmented(items[index])) {
@@ -156,32 +163,35 @@
   }
 
   function trapTab(e, root) {
-    if (!root || e.defaultPrevented || nativeTab.has(e) || root.closest('[inert]')) return false;
+    const inert = root?.closest('[inert]'), modal = root?.closest('dialog:modal');
+    if (!root || e.defaultPrevented || nativeTab.has(e) || (inert && (!modal || modal.contains(inert)))) return false;
     step(root, deepActive(), e.shiftKey, e);
     return true;
   }
 
   function isolate(host) {
-    const saved = new Map();
+    const owned = new Set(), claims = G._inertClaims ||= new WeakMap();
     const toasts = '[data-cui-toast-stack],[data-hui-toast-stack],[data-cui-toast-fallback]';
-    const skip = '[inert],dialog,[popover],[data-cui-backdrop],[aria-live],[role=status],[role=alert],' + toasts;
+    const skip = 'dialog,[popover],[data-cui-backdrop],[aria-live],[role=status],[role=alert],' + toasts;
     function hide(el) {
-      if (el === host || G._E('matches', el, skip)) return;
+      if (el === host || owned.has(el) || G._E('matches', el, skip)) return;
       const name = G._E('getAttribute', el, 'data-cui-widget');
       if (name !== null && (el.hidden || G._E('querySelector', el, toasts) ||
         G._popoverStack?.includes(name) || G._modalStack?.includes(name) ||
         Object.hasOwn(G._widgets, name) && G._widgets[name].layer)) return;
-      saved.set(el, G._E('getAttribute', el, 'aria-hidden'));
-      G._E('setAttribute', el, 'inert', '');
-      G._E('setAttribute', el, 'aria-hidden', 'true');
+      const n = claims.get(el) || 0;
+      if (!n && G._E('hasAttribute', el, 'inert')) return;
+      claims.set(el, n + 1);
+      owned.add(el);
+      if (!n) G._E('setAttribute', el, 'inert', '');
     }
     function restore(el) {
-      if (!saved.has(el)) return;
-      const value = saved.get(el);
-      saved.delete(el);
-      G._E('removeAttribute', el, 'inert');
-      if (value === null) G._E('removeAttribute', el, 'aria-hidden');
-      else G._E('setAttribute', el, 'aria-hidden', value);
+      if (!owned.delete(el)) return;
+      const n = claims.get(el) || 0;
+      if (n <= 1) {
+        claims.delete(el);
+        if (n === 1) G._E('removeAttribute', el, 'inert');
+      } else claims.set(el, n - 1);
     }
     const observer = new MutationObserver(records => {
       for (const { addedNodes, removedNodes } of records) {
@@ -193,7 +203,7 @@
     observer.observe(document.body, { childList: true });
     return () => {
       observer.disconnect();
-      for (const el of saved.keys()) restore(el);
+      for (const el of [...owned]) restore(el);
     };
   }
 

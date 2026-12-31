@@ -114,11 +114,13 @@
         bodyChild = bodyChild.parentElement;
       }
       if (bodyChild.parentElement !== document.body) return; // not in body
-      const made = [];
+      const made = [], claims = NS._inertClaims ||= new WeakMap();
       for (const sib of document.body.children) {
         if (sib === bodyChild) continue;
-        if (sib.hasAttribute('inert')) continue; // don't touch existing
-        sib.setAttribute('inert', '');
+        const n = claims.get(sib) || 0;
+        if (!n && sib.hasAttribute('inert')) continue; // don't touch existing
+        claims.set(sib, n + 1);
+        if (!n) sib.setAttribute('inert', '');
         made.push(sib);
       }
       activeTraps.set(d, made);
@@ -130,7 +132,14 @@
       activeTraps.delete(d);
       d.removeEventListener('keydown', trapDisclosure);
       if (trapSizes) trapSizes.unobserve(d);
-      for (const sib of made) sib.removeAttribute('inert');
+      const claims = NS._inertClaims;
+      for (const sib of made) {
+        const n = claims?.get(sib) || 0;
+        if (n <= 1) {
+          claims?.delete(sib);
+          if (n === 1) sib.removeAttribute('inert');
+        } else claims.set(sib, n - 1);
+      }
     }
     syncTrapWatcher();
   };

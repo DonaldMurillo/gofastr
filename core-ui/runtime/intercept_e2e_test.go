@@ -88,6 +88,24 @@ func TestInterceptEmbeddedControls(t *testing.T) {
 			}
 		}
 	}
+	for _, tc := range []struct {
+		mod  chromedp.Modifier
+		want string
+	}{
+		{chromedp.ModifierNone, "more"},
+		{chromedp.ModifierShift, "name"},
+	} {
+		tab.eval(`document.querySelector('x-card').shadowRoot.querySelector('[tabindex="-2"]').focus()`)
+		tab.do(chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(tc.mod)))
+		got := tab.evalStr(`(() => {
+			let el = document.activeElement;
+			while (el.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+			return el.id;
+		})()`)
+		if got != tc.want {
+			t.Fatalf("Shadow negative-tabindex recovery (modifier %v) focused %q, want %q", tc.mod, got, tc.want)
+		}
+	}
 }
 
 func TestInterceptNativeTabStops(t *testing.T) {
@@ -134,8 +152,12 @@ func TestInterceptBackground(t *testing.T) {
 	tab := openTab(t, startInterceptStackServer(t).srv.URL+"/list")
 	tab.eval(`
 		document.querySelector('main').setAttribute('aria-hidden', 'false');
+		document.querySelector('main').insertAdjacentHTML('beforeend', '<dialog id="page-dlg"><button id="dlg-ok">OK</button><button id="dlg-cancel">Cancel</button></dialog>');
 		document.getElementById('ready').setAttribute('data-cui-widget', 'background');
-		document.body.insertAdjacentHTML('beforeend', '<aside inert="inert" aria-hidden="false"></aside><div role="status"></div>');
+		document.body.insertAdjacentHTML('beforeend', '<header id="hdr">Nav</header><aside inert="inert" aria-hidden="false"></aside><div role="status"></div>');
+		const hdr = document.getElementById('hdr');
+		(window.__gofastr._inertClaims ||= new WeakMap()).set(hdr, 1);
+		hdr.setAttribute('inert', '');
 	`)
 	tab.click("#to-a")
 	tab.waitVisible("#rec-a")
@@ -144,8 +166,29 @@ func TestInterceptBackground(t *testing.T) {
 		document.body.insertAdjacentHTML('beforeend', '<button id="late">Late</button><div popover></div><div data-cui-widget="alerts"><div data-hui-toast-stack></div></div>');
 	`)
 	const untouched = `document.querySelector('aside[inert="inert"][aria-hidden="false"]') && !document.querySelector(':is([role=status],[popover],[data-cui-widget=alerts]):is([inert],[aria-hidden])')`
-	if !tab.evalBool(untouched + ` && document.activeElement.id === 'rec-note' && document.querySelectorAll('body > :is(main,#ready,#late)[inert][aria-hidden=true]').length === 3`) {
-		t.Fatal("background controls must be inert and hidden, portals and existing inert state untouched")
+	if !tab.evalBool(untouched + ` && document.activeElement.id === 'rec-note' && document.querySelectorAll('body > :is(main,#ready,#late,#hdr)[inert]').length === 4 && !!document.querySelector('main[aria-hidden=false]')`) {
+		t.Fatal("background controls must be inert without clobbering aria-hidden, portals and existing inert state untouched")
+	}
+	if !tab.evalBool(`(() => {
+		const hdr = document.getElementById('hdr');
+		const c = window.__gofastr._inertClaims;
+		const n = (c.get(hdr) || 0) - 1;
+		if (n <= 0) { c.delete(hdr); hdr.removeAttribute('inert'); } else c.set(hdr, n);
+		return hdr.inert;
+	})()`) {
+		t.Fatal("releasing a prior shared inert claim while a drawer is open must keep header inert")
+	}
+	if !tab.evalBool(`(() => {
+		const dlg = document.getElementById('page-dlg');
+		dlg.showModal();
+		const first = window.__gofastr._overlay.focusFirst(dlg);
+		const ev = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true });
+		window.__gofastr._overlay.trapTab(ev, dlg);
+		const second = document.activeElement;
+		dlg.close();
+		return first?.id === 'dlg-ok' && second?.id === 'dlg-cancel';
+	})()`) {
+		t.Fatal("modal dialog inside isolated page container must stay reachable by focusFirst and trapTab")
 	}
 	tab.click("#a-to-rel")
 	tab.waitVisible("#rel-r1")
@@ -156,7 +199,7 @@ func TestInterceptBackground(t *testing.T) {
 	}
 	tab.click("#a-close")
 	tab.waitJS("!document.getElementById('cui-intercept')")
-	if !tab.evalBool(untouched + ` && document.querySelector('main[aria-hidden=false]:not([inert])') && !document.querySelector(':is(#late,#ready):is([inert],[aria-hidden])') && document.activeElement.id === 'to-a'`) {
+	if !tab.evalBool(untouched + ` && document.querySelector('main[aria-hidden=false]:not([inert])') && !document.querySelector(':is(#late,#ready,#hdr):is([inert],[aria-hidden])') && document.activeElement.id === 'to-a'`) {
 		t.Fatal("last close did not restore background attributes and focus")
 	}
 }
