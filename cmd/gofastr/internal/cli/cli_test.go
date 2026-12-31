@@ -47,6 +47,22 @@ func TestColors_NoANSIWhenNotTTY(t *testing.T) {
 
 // Edit distance now lives in core/fuzzy (shared with framework/filter) and is
 // tested there; here we only cover the CLI-local variadic min helper.
+func TestShellWordQuoting(t *testing.T) {
+	for _, tc := range []struct{ in, posix, windows string }{
+		{"a/b.yml", "a/b.yml", "a/b.yml"},
+		{"", "''", `""`},
+		{"it's here", `'it'\''s here'`, `"it's here"`},
+		{`C:\src\my app`, `'C:\src\my app'`, `"C:\src\my app"`},
+	} {
+		if got := shellWord(tc.in, false); got != tc.posix {
+			t.Errorf("POSIX word for %q = %s, want %s", tc.in, got, tc.posix)
+		}
+		if got := shellWord(tc.in, true); got != tc.windows {
+			t.Errorf("Windows word for %q = %s, want %s", tc.in, got, tc.windows)
+		}
+	}
+}
+
 func TestMin(t *testing.T) {
 	if Min(3, 1, 2) != 1 {
 		t.Fatalf("min broken")

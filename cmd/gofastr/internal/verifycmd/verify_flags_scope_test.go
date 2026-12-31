@@ -465,6 +465,10 @@ contracts:
 			t.Errorf("defer %s refusal = %v, want the variable and no verify flag", mode, err)
 		}
 	}
+	if out, code := captureVerify(t, []string{"--deferred", "--json", "--root", dir}); code != 2 || strings.Contains(out, "--allow-commands") ||
+		!strings.Contains(out, "Pass --config "+cli.ShellWord(settingsPath)+", or set "+contracts.AllowCommandsEnv+"=1") {
+		t.Errorf("--deferred refusal: code=%d, want --config and the variable\n%s", code, out)
+	}
 	clitest.WriteTestFile(t, settingsPath, externalSettings)
 	if out, code := captureVerify(t, []string{"quality", "--no-vet", "--allow-commands", "--root", dir}); code != 1 || !strings.Contains(out, "plugged complexity finding") {
 		t.Fatalf("--allow-commands run: code=%d\n%s", code, out)

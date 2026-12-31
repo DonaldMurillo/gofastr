@@ -102,7 +102,7 @@ invariants:
       - test: framework/contracts/analyzers.TestExternalQualityAnalyzers
       - test: cmd/gofastr/internal/verifycmd.TestVerifyExternalQualityCommandOptIn
   - id: command-refusal-names-only-real-opt-ins
-    rule: A refused external analyzer command names GOFASTR_CONTRACTS_ALLOW_COMMANDS=1 and only the flags the running command put in Config.CommandFlags, so build and defer name the variable alone and verify adds --allow-commands and --config with the path shell-quoted.
+    rule: A refused external analyzer command names GOFASTR_CONTRACTS_ALLOW_COMMANDS=1 and only the flags the running command put in Config.CommandFlags, so build and defer name the variable alone, verify adds --allow-commands and --config, and verify --deferred adds --config, with the path shell-quoted.
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestVerifyExternalQualityCommandOptIn
       - test: cmd/gofastr/internal/buildcmd.TestBuildNamesTheAnalyzerCommandVariable

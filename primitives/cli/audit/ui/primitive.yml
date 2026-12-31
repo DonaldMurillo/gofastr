@@ -51,6 +51,10 @@ invariants:
       - test: internal/uiaudit.TestFailedReviewsAreReported
       - test: internal/uiaudit.TestLiveRunSaysWhatItDidNotCheck
       - test: internal/codeaudit.TestReportSaysLLMReviewFailed
+  - id: failed-code-analyzers-are-listed
+    rule: A contract analyzer that returns an error during a code audit is listed with its reason in errors and in the text report, which then never says Clean.
+    enforced_by:
+      - test: internal/codeaudit.TestRunReportsAnAnalyzerThatDidNotRun
   - id: sitemap-is-read-whole
     rule: Without --pages or MCP pages, audit ui finds its pages with DiscoverSitemapPages, the function audit a11y uses, keeps each path escaped, and falls back to / only on a 404 or 410; any other failure stops the run.
     enforced_by:

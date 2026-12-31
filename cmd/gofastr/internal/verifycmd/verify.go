@@ -89,7 +89,7 @@ func runDeferredList(opts verifyOptions) {
 		cli.OsExit(2)
 		return
 	}
-	if err := listDeferred(opts.root, opts.configPath, opts.json); err != nil {
+	if err := listDeferred(opts.root, opts.configPath, opts.json, true); err != nil {
 		failRun(opts.json, "%v", err)
 		cli.OsExit(2)
 	}

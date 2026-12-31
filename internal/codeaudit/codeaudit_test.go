@@ -565,6 +565,25 @@ func TestDensestHTMLFileTieIsStable(t *testing.T) {
 	}
 }
 
+func TestRunReportsAnAnalyzerThatDidNotRun(t *testing.T) {
+	t.Setenv(contracts.AllowCommandsEnv, "")
+	dir := writeAppTree(t, map[string]string{
+		"main.go":              "package main\n\nfunc main() {}\n",
+		"gofastr.settings.yml": "contracts:\n  complexity:\n    command: [\"gocognit\"]\n",
+	})
+	g, err := Run(context.Background(), RunConfig{Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Errors) != 1 {
+		t.Errorf("errors %q, want the refused analyzer", g.Errors)
+	}
+	report := FormatReport(g)
+	if strings.Contains(report, "Clean:") || !strings.Contains(report, "Set "+contracts.AllowCommandsEnv+"=1") {
+		t.Errorf("report hides the refused analyzer:\n%s", report)
+	}
+}
+
 func TestReportSaysLLMReviewFailed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad key", http.StatusUnauthorized)
