@@ -1,5 +1,5 @@
 primitive: docs.projectdocs
-summary: The repository's top-level documents (CHANGELOG.md, ROADMAP.md, SECURITY.md, CONTRIBUTING.md, LICENSE), embedded by the root package so the docs site serves the files GitHub shows.
+summary: The repository's top-level documents (CHANGELOG.md, ROADMAP.md, SECURITY.md, CONTRIBUTING.md, LICENSE) and the gofastr-host agent skill, embedded by the root package so the docs site serves the files GitHub shows.
 code:
   - projectdocs.go
 invariants:
@@ -7,6 +7,10 @@ invariants:
     rule: The docs site renders each project document from gofastr.ProjectDocs at its own page, and a relative link in one reaches a page, a corpus doc its /docs page, a project document its page and any other repo path its GitHub page.
     enforced_by:
       - test: examples/site.TestProjectPagesRender
+  - id: site-publishes-host-skill
+    rule: The docs site lists gofastr-host in its agent-skills index and serves the SKILL.md from gofastr.ProjectDocs, with a digest that matches the served bytes.
+    enforced_by:
+      - test: examples/site.TestAgentDiscoveryDocuments
 decisions:
   - id: root-package-embeds-project-docs
     date: 2026-12-21

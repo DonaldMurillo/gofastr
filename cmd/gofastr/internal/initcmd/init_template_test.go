@@ -69,7 +69,7 @@ func TestInitTemplateFileSets(t *testing.T) {
 			checkInitEnv(t, root, want["entities/entities.go"])
 			checkGofmtClean(t, root)
 			if want["screens.go"] {
-				assertContainsAll(t, "main.go", mainGo, "uihost.WithRobots(", "uihost.WithSitemap(", "AutoCanonical: true")
+				assertContainsAll(t, "main.go", mainGo, `BaseURL: os.Getenv("APP_BASE_URL")}`, "uihost.WithRobots(", "uihost.WithSitemap(", "AutoCanonical: true")
 				assertLacksAll(t, "screens.go", clitest.ReadFile(t, root, "screens.go"), "DESIGN.md")
 			}
 		})

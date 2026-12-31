@@ -32,6 +32,7 @@ func buildMacDesktop(f desktopBuildFlags, name string) error {
 	}
 	cli.Success("Wrote %s", appDir)
 	if f.notarize {
+		warnMissingMediaEntitlements(f)
 		if err := notarizeDesktopBundle(f, name, appDir); err != nil {
 			return fmt.Errorf("Notarization failed: %w", err)
 		}
@@ -48,6 +49,21 @@ func buildMacDesktop(f desktopBuildFlags, name string) error {
 	}
 	cli.Info("Icon source: %s. Notarize before distributing a signed bundle.", iconSource)
 	return nil
+}
+
+// warnMissingMediaEntitlements names the entitlements a notarized app needs to be allowed to ask for a device.
+func warnMissingMediaEntitlements(f desktopBuildFlags) {
+	if f.entitlements != "" {
+		return
+	}
+	for _, device := range []struct{ usage, flag, entitlement string }{
+		{f.micUsage, "--mic-usage", "com.apple.security.device.audio-input"},
+		{f.cameraUsage, "--camera-usage", "com.apple.security.device.camera"},
+	} {
+		if device.usage != "" {
+			cli.Warn("%s with --notarize also needs --entitlements=<plist> with %s set to true; without it macOS refuses the device.", device.flag, device.entitlement)
+		}
+	}
 }
 
 // writeMacBundle replaces appDir with the unsigned bundle and answers where its icon came from.
@@ -88,6 +104,8 @@ func writeMacBundle(f desktopBuildFlags, name, appDir string, archs []string) (i
 		Executable:   name,
 		ShortVersion: f.version,
 		Version:      f.version,
+		MicUsage:     f.micUsage,
+		CameraUsage:  f.cameraUsage,
 	})
 	for _, file := range []struct {
 		path string
