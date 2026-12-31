@@ -94,6 +94,14 @@ way. Name the driver when the URL does not show the engine, as with
 (`host=db dbname=notes`) with no driver is refused. `DB_DRIVER` and
 `DATABASE_URL` replace both values when the app starts.
 
+### Public address
+
+Set `APP_BASE_URL` to the public origin on the deployed server. The sitemap and
+the MCP manifest and server card use it. `app.base_url` is only the sitemap's
+fallback: without `APP_BASE_URL`, the MCP address comes from the request, which
+reads `http://` behind a proxy that ends TLS. See
+[Base URL and proxy trust](agent-ready.md).
+
 ### API prefix and route ownership
 
 - `app.api_prefix` defaults to `"api"`, mounting entity JSON APIs at `/api/<table>` so bare `/<table>` paths stay free for HTML screens. MCP tools, OpenAPI, and generated `entityui` screens follow the prefix automatically. The prefix is cleaned the way the framework mounts it, so `v1/api`, `/v1/api/`, `v1//api` and `./v1/api` all mount at `/v1/api`, and generated screens, the PWA deny list and the route checks use that one path.
