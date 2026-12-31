@@ -25,38 +25,83 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Fixed
+
+- **[Agent permissions](framework/docs/content/agent-permissions.md) work on
+  Postgres.** The plugin created and read its tables with SQLite syntax, so an
+  app on Postgres stopped at start. Changes to one company's permissions wait
+  for each other there.
+
+## [0.109.0] - 2026-12-31
+
 ### Added
 
+- **Localize live numbers inside one container.** With
+  `widget.HydrationTagFor(id)`, number bindings use the nearest `lang` on
+  the container or its ancestors. A binding inserted later picks up the
+  current signal value. See [the example](https://github.com/DonaldMurillo/gofastr/blob/v0.109.0/framework/docs/content/browser-runtime.md#keep-hydration-inside-one-container).
+- **Adopt conditional fields one form at a time.** Keep the form, watched
+  controls and `headless.ConditionalField` inside the hydration root.
+  Input, change and reset events update the fields there. Controls outside
+  the root cannot drive them, even if associated with the same form.
+- **Hydrate interactive controls in one container.** Counters, steppers,
+  sliders, copy buttons and live validation summaries now work with
+  `widget.HydrationTagFor(id)`. Keep each control and its copy source
+  inside the root. Copy feedback stays local and native form validation
+  stays enabled. Use one hydration root per document. [#1363](https://github.com/DonaldMurillo/gofastr/pull/1363)
+- **Style a standalone control.** An existing Go page can combine theme
+  tokens with `ui.ComponentCSS` for the controls it renders. Include the
+  styles for controls you intend to insert later. [See the example](https://github.com/DonaldMurillo/gofastr/blob/v0.109.0/framework/docs/content/browser-runtime.md#style-a-control-without-a-gofastr-layout).
+- **Keep the host database schema.** Apps that use no modules can pair
+  `framework.WithoutModules()` with `framework.WithoutAutoMigrate()` to
+  skip the module settings table and entity migrations. Registering a
+  module in this mode panics. Configured migrations and seeds still run.
+  [#1365](https://github.com/DonaldMurillo/gofastr/pull/1365)
+- **Keep your existing login.** Install `auth.ExternalSessionMiddleware`
+  before session and role checks. The host verifies each sign-in and
+  supplies the user and roles. Streams recheck that same sign-in and
+  stop on revocation, verification failure or a change of user. [#1367](https://github.com/DonaldMurillo/gofastr/pull/1367)
+- **Refresh an island from a host endpoint.** Set an HTML signal with
+  trusted server markup to hydrate newly inserted controls. The host
+  supplies styles and handles the request. Automatic RPC forms still
+  require document hydration. [#1368](https://github.com/DonaldMurillo/gofastr/pull/1368)
+- **Configure UI behavior.** Resizable panes can remember their size,
+  comboboxes can highlight the first option and fetch on focus, and table
+  rows can follow their primary link. [#1361](https://github.com/DonaldMurillo/gofastr/pull/1361)
+- **Check code quality.** Run `gofastr verify quality` for complexity and
+  duplicate code. Configure thresholds or external tools in
+  `gofastr.settings.yml` and use `--suppress` to record a reason for a
+  specific exception. [#1364](https://github.com/DonaldMurillo/gofastr/pull/1364)
 - **Say why a macOS app wants the microphone or camera** with
   `gofastr desktop build --mic-usage="..." --camera-usage="..."`. A notarized
-  build also needs `--entitlements`; the build names the ones missing.
+  build also needs `--entitlements`. The build names any missing entitlements.
 - **`desktop.MenuItem.Checked`** draws a check mark beside a menu item on
   macOS. Custom shells get `WindowConfig.AppOrigin`, which tells the app's own
   pages from others a window may show.
-- **Standard macOS menu items:** Hide, Hide Others and Show All, and a Window
+- **Standard macOS menus** include Hide, Hide Others and Show All, and a Window
   menu with Minimize and Close. ⌘H, ⌥⌘H, ⌘M and ⌘W no longer reach the page,
   and ⌘W on the main window quits the app unless `Tray.CloseHidesWindow` is
   set. A menu item of yours with the same `Key` keeps it.
 
 ### Fixed
 
+- Scoped HTML updates no longer load stylesheets from the page's widget
+  catalog. Supply any required fragment styles in the host page.
+- Confirmation dialogs now support Tab and arrow key navigation.
+  [#1369](https://github.com/DonaldMurillo/gofastr/pull/1369)
 - **macOS desktop windows handle file inputs, downloads, new windows, and the
   camera and microphone.** File inputs, downloads and new windows did nothing
   before. A link to another site that opens a new window now goes to the
-  default browser; one in the same tab is still refused. The app's own pages
-  get the camera and microphone, other sites do not. Tab also stops on links. A
+  default browser. The app still refuses same-tab links to other sites. The app's own pages
+  can request camera and microphone access. Tab also stops on links. A
   download replaces an existing file only once it is complete. See
-  [the desktop guide](framework/docs/content/desktop.md#links-downloads-uploads-and-the-camera-on-macos).
+  [the desktop guide](https://github.com/DonaldMurillo/gofastr/blob/v0.109.0/framework/docs/content/desktop.md#links-downloads-uploads-and-the-camera-on-macos).
 - **A new app's MCP manifest and server card use `APP_BASE_URL`.** Behind a
   proxy that ends TLS they named `http://<host>/mcp`, which often answers a
-  POST with a redirect; gofastr.dev had the same fault. In an existing app,
+  POST with a redirect. The site at gofastr.dev had the same fault. In an existing app,
   add `BaseURL: os.Getenv("APP_BASE_URL")` to `framework.AppConfig`, or list
   the proxy in `AppConfig.TrustedProxies`. See
-  [Base URL and proxy trust](framework/docs/content/agent-ready.md).
-- **[Agent permissions](framework/docs/content/agent-permissions.md) work on
-  Postgres.** The plugin created and read its tables with SQLite syntax, so an
-  app on Postgres stopped at start. Changes to one company's permissions wait
-  for each other there.
+  [Base URL and proxy trust](https://github.com/DonaldMurillo/gofastr/blob/v0.109.0/framework/docs/content/agent-ready.md).
 
 ## [0.108.0] - 2026-12-30
 
