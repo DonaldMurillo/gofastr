@@ -333,16 +333,22 @@ var makeTargetRE = regexp.MustCompile(`^([A-Za-z0-9_./-]+)\s*:(?:[^=]|$)`)
 func EmptyMakefileTestLine(body []byte) int {
 	lines := strings.Split(string(body), "\n")
 	for i := 0; i < len(lines); i++ {
-		line := lines[i]
+		line := strings.TrimSuffix(lines[i], "\r")
 		m := makeTargetRE.FindStringSubmatch(line)
 		if len(m) != 2 || m[1] != "test" {
 			continue
 		}
 		hasPrereqs, inlineRecipe := parseMakefileTarget(line)
+		restStart := i + 1
+		if !hasPrereqs && hasLineContinuation(inlineRecipe) {
+			joined, endIdx := joinRecipeLine(lines, i)
+			_, inlineRecipe = parseMakefileTarget(joined)
+			restStart = endIdx + 1
+		}
 		if hasPrereqs || shellLineHasRealCommand(inlineRecipe) {
 			return 0
 		}
-		if recipeHasRealCommand(lines[i+1:]) {
+		if recipeHasRealCommand(lines[restStart:]) {
 			return 0
 		}
 		return i + 1
@@ -371,9 +377,12 @@ func parseMakefileTarget(targetLine string) (bool, string) {
 }
 
 func recipeHasRealCommand(rest []string) bool {
-	for _, line := range rest {
+	for i := 0; i < len(rest); i++ {
+		line := strings.TrimSuffix(rest[i], "\r")
 		if strings.HasPrefix(line, "\t") {
-			if shellLineHasRealCommand(line) {
+			joined, endIdx := joinRecipeLine(rest, i)
+			i = endIdx
+			if shellLineHasRealCommand(joined) {
 				return true
 			}
 			continue
@@ -384,6 +393,26 @@ func recipeHasRealCommand(rest []string) bool {
 		break
 	}
 	return false
+}
+
+func joinRecipeLine(lines []string, idx int) (string, int) {
+	var b strings.Builder
+	cur := strings.TrimSuffix(lines[idx], "\r")
+	for hasLineContinuation(cur) && idx+1 < len(lines) {
+		b.WriteString(cur[:len(cur)-1])
+		idx++
+		cur = strings.TrimPrefix(strings.TrimSuffix(lines[idx], "\r"), "\t")
+	}
+	b.WriteString(cur)
+	return b.String(), idx
+}
+
+func hasLineContinuation(line string) bool {
+	backslashes := 0
+	for i := len(line) - 1; i >= 0 && line[i] == '\\'; i-- {
+		backslashes++
+	}
+	return backslashes%2 == 1
 }
 
 func isMakeRecipeNonTerminator(trimmed string) bool {
