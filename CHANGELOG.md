@@ -25,6 +25,14 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Fixed
+
+- **gofastr.dev's MCP manifest and server card give the `https` endpoint.**
+  They named `http://gofastr.dev/mcp`, which answers a POST with a redirect.
+  If TLS ends at a proxy in front of your app, set `AppConfig.BaseURL` or
+  `AppConfig.TrustedProxies`. See
+  [Base URL and proxy trust](framework/docs/content/agent-ready.md).
+
 ## [0.108.0] - 2026-12-30
 
 ### Added
