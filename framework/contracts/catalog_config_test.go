@@ -3393,6 +3393,13 @@ func assertReplaceAndCheckRuleCommandGuards(t *testing.T, dir string) {
 	if err := cfg.CheckRuleCommand(RuleHTMLConcat); err != nil {
 		t.Fatalf("CheckRuleCommand(non-quality) = %v, want nil", err)
 	}
+	if err := cfg.CheckRuleCommand(RuleCognitiveComplexity); !strings.Contains(err.Error(), "complexity: gocognit. Set "+AllowCommandsEnv+"=1") {
+		t.Errorf("refusal without flags = %v, want the variable alone", err)
+	}
+	cfg.CommandFlags = []string{"--yes", "--settings x.yml"}
+	if err := cfg.CheckExternalCommands(); !strings.Contains(err.Error(), "complexity: gocognit; duplication: dupl. Pass --yes, --settings x.yml, or set "+AllowCommandsEnv+"=1") {
+		t.Errorf("refusal with flags = %v, want the flags and the variable", err)
+	}
 	cfg.AllowCommands = true
 	if err := cfg.CheckRuleCommand(RuleCognitiveComplexity); err != nil {
 		t.Fatalf("CheckRuleCommand(allowed) = %v, want nil", err)
