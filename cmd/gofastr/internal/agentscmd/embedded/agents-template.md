@@ -46,8 +46,9 @@ The scaffold (`main.go`, `screens*.go`, `layout.go`, `entities/`) is reference w
 8. Keep `WithTheme(uitheme.Default())`; custom themes define every `DarkColors` key.
 9. After mutations, `ui.InvalidateScreens(w, "/path")`. Never `_, _ = db.Exec`.
 10. Done means `gofastr verify`, `gofastr audit code` (`dev_verify`), and
-    `gofastr audit ui --dir .` (`browser_audit_ui`) pass, and desktop + phone renders
-    checked. DB tests use `testkit.NewIsolatedDB` and fail, never skip.
+    `gofastr audit ui --dir .` (`browser_audit_ui`) pass, desktop + phone renders are
+    checked, and before merging a PR `scripts/pr-review-findings.sh <N> --gate` passes.
+    DB tests use `testkit.NewIsolatedDB` and fail, never skip.
 
 ## Don't reinvent
 

@@ -199,6 +199,9 @@ func InstallHook(dir string) error {
 	if err := checkInstallPrereq(root); err != nil {
 		return err
 	}
+	if handled, err := installTrackedHooks(root, dir); handled || err != nil {
+		return err
+	}
 	if err := checkHooksDir(root, dir); err != nil {
 		return err
 	}
@@ -220,6 +223,44 @@ func InstallHook(dir string) error {
 		return errors.Join(err, root.Remove(name))
 	}
 	return nil
+}
+
+// EnableTrackedHooks points core.hooksPath at .githooks when dir owns its .git
+// directory, ships .githooks/pre-commit, and has no existing local hook or
+// competing core.hooksPath. It returns handled=true when tracked hooks apply.
+func EnableTrackedHooks(dir string) (bool, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	return installTrackedHooks(root, dir)
+}
+
+// installTrackedHooks points core.hooksPath at .githooks when the checkout owns
+// its .git directory, ships .githooks/pre-commit, and has no local hook or
+// competing core.hooksPath.
+func installTrackedHooks(root *os.Root, dir string) (bool, error) {
+	if info, err := root.Lstat(".githooks/pre-commit"); err != nil || !info.Mode().IsRegular() {
+		return false, nil
+	}
+	if info, err := root.Lstat(".git"); err != nil || !info.IsDir() || exec.Command("git", "-C", dir, "rev-parse", "--resolve-git-dir", ".git").Run() != nil {
+		return false, nil
+	}
+	if _, err := root.Lstat(".git/hooks/pre-commit"); err == nil {
+		return true, fmt.Errorf("keeping the existing .git/hooks/pre-commit")
+	}
+	out, err := exec.Command("git", "-C", dir, "config", "--get", "core.hooksPath").Output()
+	if err == nil {
+		if strings.TrimSpace(string(out)) == ".githooks" {
+			return true, nil
+		}
+		return true, fmt.Errorf("keeping the configured core.hooksPath")
+	}
+	if err := exec.Command("git", "-C", dir, "config", "core.hooksPath", ".githooks").Run(); err != nil {
+		return true, fmt.Errorf("configure core.hooksPath: %w", err)
+	}
+	return true, nil
 }
 
 func checkInstallPrereq(root *os.Root) error {

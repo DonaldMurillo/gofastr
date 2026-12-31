@@ -1,0 +1,15 @@
+#!/bin/sh
+# Fast local pre-commit guardrail installed by GoFastr (runs locally, $0 CI cost).
+# Enable after cloning with: git config core.hooksPath .githooks
+set -eu
+
+if [ -d primitives ]; then
+  gofastr primitives check --staged
+fi
+
+if git rev-parse --verify HEAD >/dev/null 2>&1; then
+  staged_code=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go' '*.css' '*.js' '*.mjs' '*.cjs' '*.html' 'Makefile' '*.md' 2>/dev/null || true)
+  if [ -n "$staged_code" ]; then
+    gofastr verify --no-vet --changed
+  fi
+fi

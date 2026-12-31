@@ -1,0 +1,27 @@
+#!/bin/sh
+# Local pre-push guardrail installed by GoFastr (runs full vettool + contracts + race tests locally, $0 CI cost).
+# Enable after cloning with: git config core.hooksPath .githooks
+set -eu
+
+base=""
+if git rev-parse --verify origin/main >/dev/null 2>&1; then
+  base=$(git merge-base origin/main HEAD 2>/dev/null || true)
+elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+  base="HEAD~1"
+fi
+
+if [ -n "$base" ]; then
+  echo "  -> gofastr verify --strict --changed=$base"
+  gofastr verify --strict --changed="$base"
+  changed_pkgs=$(git diff --name-only "$base"...HEAD -- '*.go' | awk -F/ 'NF==1{print "."} NF>1{sub(/\/[^\/]*$/, ""); print "./"$0}' | sort -u || true)
+  if [ -n "$changed_pkgs" ]; then
+    echo "  -> go test -race on changed packages"
+    # shellcheck disable=SC2086
+    go test -race $changed_pkgs
+  fi
+else
+  echo "  -> gofastr verify --strict"
+  gofastr verify --strict
+  echo "  -> go test -race ./..."
+  go test -race ./...
+fi

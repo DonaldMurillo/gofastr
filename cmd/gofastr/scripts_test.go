@@ -251,6 +251,10 @@ if [ "$1 $2" = "api graphql" ]; then
 else
   case "$*" in
     *ccr/review_threads*) [ -z "$REST_FAIL" ] || exit 1; PAGE1="$REST"; PAGE2="$REST2"; rest=1 ;;
+    */pulls/*/reviews*) PAGE1="${REVIEWS:-[]}"; PAGE2="" ;;
+    */issues/*/comments*) PAGE1="${ISSUE_COMMENTS:-[]}"; PAGE2="" ;;
+    */pulls/*/comments*) exit 0 ;;
+    */pulls/*) PAGE1="${PR_JSON:-{}}"; PAGE2="" ;;
     *) exit 0 ;;
   esac
 fi
@@ -265,7 +269,7 @@ while [ $# -gt 0 ]; do
 done
 emit() { if [ -n "$jqexpr" ]; then printf '%s' "$1" | jq -r "$jqexpr"; else printf '%s\n' "$1"; fi; }
 emit "$PAGE1"
-if [ "$paginate" = 1 ] && { [ -n "$rest" ] || { [[ "$query" == *'$endCursor: String'* ]] && [[ "$query" == *pageInfo* ]]; }; }; then
+if [ "$paginate" = 1 ] && [ -n "$PAGE2" ] && { [ -n "$rest" ] || { [[ "$query" == *'$endCursor: String'* ]] && [[ "$query" == *pageInfo* ]]; }; }; then
   emit "$PAGE2"
 fi
 `
@@ -346,6 +350,36 @@ func TestReviewGateFailsWhenNoRouteAnswers(t *testing.T) {
 	t.Parallel()
 	if out, err := runReviewGate(t, "", "", "GQL_FAIL=1", "REST_FAIL=1"); err == nil || strings.Contains(out, "GATE: all review threads resolved.") {
 		t.Fatalf("gate passed (%v):\n%s", err, out)
+	}
+}
+
+//gofastr:test-reads scripts/pr-review-findings.sh
+func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
+	t.Parallel()
+	resolved := threadsPage(false, reviewThread(true, `"ok"`))
+
+	// Active CHANGES_REQUESTED fails --gate even after a COMMENTED review and 0 open threads.
+	activeCR := `[{"user":{"login":"alice"},"state":"CHANGES_REQUESTED","commit_id":"abc1234567","body":"fix bug"},{"user":{"login":"alice"},"state":"COMMENTED","commit_id":"abc1234567","body":"following up"}]`
+	if out, err := runReviewGate(t, resolved, "", "REVIEWS="+activeCR); err == nil || !strings.Contains(out, "active CHANGES_REQUESTED") {
+		t.Fatalf("active CR did not block (%v):\n%s", err, out)
+	}
+
+	// Subsequent APPROVED clears CHANGES_REQUESTED.
+	clearedCR := `[{"user":{"login":"alice"},"state":"CHANGES_REQUESTED","commit_id":"abc1234567","body":"fix bug"},{"user":{"login":"alice"},"state":"APPROVED","commit_id":"def7890123","body":"lgtm"}]`
+	if out, err := runReviewGate(t, resolved, "", "REVIEWS="+clearedCR); err != nil || !strings.Contains(out, "GATE: all review threads resolved.") {
+		t.Fatalf("cleared CR failed (%v):\n%s", err, out)
+	}
+
+	// Body-dumped GoFastr Agent Review "### Must be fixed" blocks --gate even with 0 open inline threads.
+	mustFix := `[{"user":{"login":"gofastr-agent-review[bot]"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"}]`
+	if out, err := runReviewGate(t, resolved, "", `PR_JSON={"head":{"sha":"abc1234567"}}`, "ISSUE_COMMENTS="+mustFix); err == nil || !strings.Contains(out, "unaddressed must-fix") {
+		t.Fatalf("body must-fix did not block (%v):\n%s", err, out)
+	}
+
+	// Bots hitting usage limits with 0 substantive reviews blocks --gate unless --allow-unreviewed is passed.
+	quotaSkip := `[{"user":{"login":"chatgpt-codex-connector[bot]"},"created_at":"2026-01-01T00:00:00Z","body":"You have reached your Codex usage limits"}]`
+	if out, err := runReviewGate(t, resolved, "", "ISSUE_COMMENTS="+quotaSkip); err == nil || !strings.Contains(out, "usage/size limits") {
+		t.Fatalf("zero coverage did not block (%v):\n%s", err, out)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
@@ -133,6 +134,45 @@ func list(db *sql.DB, id string) { db.Query("SELECT name FROM users WHERE id=" +
 	output = strings.Join(notes, "\n")
 	if strings.Contains(output, "code.s1.recipe.testing-hygiene") || !strings.Contains(output, "code.s1.raw_sql_interpolation") {
 		t.Fatalf("expected fallback on cancelled inference: %s", output)
+	}
+	dlCtx, dlCancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer dlCancel()
+	_, notes = auditHookGroups(dlCtx, groups, hookAuditor{})
+	if !strings.Contains(strings.Join(notes, "\n"), "[hook timeout]") {
+		t.Fatalf("expected visible [hook timeout] notice on deadline exceeded, got:\n%s", strings.Join(notes, "\n"))
+	}
+}
+
+func TestAuditHookScopesDiscoveryToTargetDirectory(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/scopedhook\n\ngo 1.26\n"), 0o644)
+	if err := os.MkdirAll(filepath.Join(dir, "edited"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "unrelated"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "edited", "handler.go"), []byte(`package edited
+import (
+	"fmt"
+	"net/http"
+)
+func Stream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprint(w, "data: hi\n\n")
+}
+`), 0o644)
+	// Broken syntax in an unrelated package must not slow down or break package-scoped hook auditing.
+	_ = os.WriteFile(filepath.Join(dir, "unrelated", "broken.go"), []byte("package unrelated\nfunc {\n"), 0o644)
+
+	groups := []hookAuditGroup{{root: dir, targets: []string{"edited/handler.go"}}}
+	_, notes := auditHookGroups(t.Context(), groups, nil)
+	output := strings.Join(notes, "\n")
+	if !strings.Contains(output, "GOFASTR2012") || !strings.Contains(output, "edited/handler.go") {
+		t.Fatalf("expected scoped hook to report GOFASTR2012 in edited/handler.go, got:\n%s", output)
+	}
+	if strings.Contains(output, "unrelated/broken.go") {
+		t.Fatalf("scoped hook unexpectedly scanned unrelated package:\n%s", output)
 	}
 }
 

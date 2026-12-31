@@ -498,7 +498,8 @@ func TestProjectCommitHookChecksIndex(t *testing.T) {
 func TestProjectNestedCommitHook(t *testing.T) {
 	root := newToolProject(t)
 	repo := filepath.Dir(root)
-	noErr(t, os.Rename(filepath.Join(root, ".git"), filepath.Join(repo, ".git")))
+	noErr(t, os.RemoveAll(filepath.Join(root, ".git")))
+	runProjectCommand(t, repo, true, "git", "init", "-q")
 	dir := filepath.Join(repo, "my app")
 	noErr(t, os.Rename(root, dir))
 	command := primitives.HookCommand(dir)
@@ -786,10 +787,68 @@ func TestReinitLeavesOlderProjectsAlone(t *testing.T) {
 	if clitest.ReadFile(t, root, "go.mod") != module {
 		t.Error("reinit changed go.mod")
 	}
-	for _, name := range []string{"primitives", ".git/hooks/pre-commit", ".claude/settings.json", ".mcp.json", ".codex/hooks.json"} {
+	for _, name := range []string{"primitives", ".git/hooks/pre-commit", ".githooks/pre-commit", ".githooks/pre-push", "scripts/pr-review-findings.sh", ".github/workflows/ci.yml", ".claude/settings.json", ".mcp.json", ".codex/hooks.json"} {
 		if clitest.FileExists(root, name) {
 			t.Errorf("reinit created %s", name)
 		}
+	}
+}
+
+func TestInitGuardrailsAndOptInCI(t *testing.T) {
+	root := scaffoldApp(t, "guarded", "--template=fullstack")
+	for _, rel := range []string{".githooks/pre-commit", ".githooks/pre-push", "scripts/pr-review-findings.sh"} {
+		info, err := os.Stat(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("missing %s: %v", rel, err)
+		}
+		if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+			t.Errorf("%s is not executable: %v", rel, info.Mode())
+		}
+	}
+	if clitest.FileExists(root, ".github/workflows/ci.yml") {
+		t.Error("default init must not create .github/workflows/ci.yml (private repo CI is opt-in)")
+	}
+	if got := strings.TrimSpace(runProjectCommand(t, root, true, "git", "config", "--get", "core.hooksPath")); got != ".githooks" {
+		t.Errorf("core.hooksPath = %q, want .githooks", got)
+	}
+	withCI := scaffoldApp(t, "withci", "--template=minimal", "--ci")
+	if !clitest.FileExists(withCI, ".github/workflows/ci.yml") {
+		t.Error("init --ci did not create .github/workflows/ci.yml")
+	}
+	assertContainsAll(t, "ci.yml", clitest.ReadFile(t, withCI, ".github/workflows/ci.yml"), "gofastr verify --strict", "go test -race")
+	if code := runInitCode(t, "badguard", "--guardrails"); code != 2 {
+		t.Errorf("init --guardrails without --reinit exited %d, want 2", code)
+	}
+}
+
+func TestReinitGuardrailsAndOptInCI(t *testing.T) {
+	root := inPlaceDir(t, "legacy-upgrade")
+	const module = "module example.test/legacy\n\ngo 1.27\n\nrequire github.com/DonaldMurillo/gofastr v0.50.0\n"
+	clitest.WriteTestFile(t, filepath.Join(root, "go.mod"), module)
+	runProjectCommand(t, root, true, "git", "init", "-q")
+	clitest.WriteFileAll(t, filepath.Join(root, ".githooks/pre-commit"), "#!/bin/sh\necho custom\n")
+	if code := runInitCode(t, ".", "--reinit", "--guardrails"); code != -1 {
+		t.Fatalf("reinit --guardrails exited %d", code)
+	}
+	if got := clitest.ReadFile(t, root, ".githooks/pre-commit"); got != "#!/bin/sh\necho custom\n" {
+		t.Errorf("reinit --guardrails overwrote custom pre-commit hook: %q", got)
+	}
+	for _, rel := range []string{".githooks/pre-push", "scripts/pr-review-findings.sh", ".claude/settings.json", ".codex/hooks.json", settings.FileName} {
+		if !clitest.FileExists(root, rel) {
+			t.Errorf("reinit --guardrails missing %s", rel)
+		}
+	}
+	if clitest.FileExists(root, ".github/workflows/ci.yml") {
+		t.Error("reinit --guardrails must not create .github/workflows/ci.yml without --ci")
+	}
+	if got := strings.TrimSpace(runProjectCommand(t, root, true, "git", "config", "--get", "core.hooksPath")); got != ".githooks" {
+		t.Errorf("core.hooksPath = %q, want .githooks", got)
+	}
+	if code := runInitCode(t, ".", "--reinit", "--ci"); code != -1 {
+		t.Fatalf("reinit --ci exited %d", code)
+	}
+	if !clitest.FileExists(root, ".github/workflows/ci.yml") {
+		t.Error("reinit --ci did not create .github/workflows/ci.yml")
 	}
 }
 
@@ -797,7 +856,7 @@ func TestInitPreflightsProjectRulesAndHooks(t *testing.T) {
 	for _, name := range []string{"primitives", ".codex"} {
 		t.Run(name, func(t *testing.T) { initRefusesLinkedOut(t, name) })
 	}
-	for _, name := range []string{"primitives/app", "primitives/northstars", settings.FileName, ".codex/hooks.json", ".claude/settings.json", ".mcp.json", "main_test.go"} {
+	for _, name := range []string{"primitives/app", "primitives/northstars", settings.FileName, ".githooks/pre-commit", "scripts/pr-review-findings.sh", ".codex/hooks.json", ".claude/settings.json", ".mcp.json", "main_test.go"} {
 		t.Run(name, func(t *testing.T) { checkLinkedDefault(t, inPlaceDir(t, "linked"), name) })
 	}
 }
