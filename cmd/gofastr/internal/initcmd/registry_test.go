@@ -900,9 +900,7 @@ func TestPrePushHookSkipsRemovedPackages(t *testing.T) {
 	runProjectCommand(t, root, true, "git", "add", "-A")
 	runProjectCommand(t, root, true, "git", "commit", "-q", "-m", "remove oldpkg and update keeppkg")
 
-	binDir := t.TempDir()
-	stub := filepath.Join(binDir, "gofastr")
-	noErr(t, os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	binDir := filepath.Dir(clitest.BuildGofastrBinary(t))
 	cmd := exec.Command("sh", filepath.Join(root, ".githooks", "pre-push"))
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
