@@ -54,13 +54,17 @@ func checkTxBlock(pass *analysis.Pass, block *ast.BlockStmt) {
 }
 
 func isCASFallbackGuard(rest []ast.Stmt) bool {
-	limit := min(len(rest), 2)
+	limit := min(len(rest), 3)
+	seenRows := false
 	for _, st := range rest[:limit] {
+		if hasRowsAffectedCall(st) {
+			seenRows = true
+		}
 		ifStmt, ok := st.(*ast.IfStmt)
 		if !ok || !stmtReturns(ifStmt.Body) {
 			continue
 		}
-		if hasRowsAffectedCall(ifStmt.Init) || hasRowsAffectedCall(ifStmt.Cond) {
+		if seenRows || hasRowsAffectedCall(ifStmt.Init) || hasRowsAffectedCall(ifStmt.Cond) {
 			return true
 		}
 	}

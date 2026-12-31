@@ -25,4 +25,19 @@ func goodLockedHandler(w http.ResponseWriter, r *http.Request) {
 func goodLocalMapHandler(w http.ResponseWriter, r *http.Request) {
 	local := map[string]string{}
 	local["k"] = "v"
+	delete(local, "k")
+}
+
+func badClosureHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sessions[r.URL.Path] = "hit" // want "unlocked write on package-level map sessions"
+	}
+}
+
+var rwmu sync.RWMutex
+
+func goodRWLockedHandler(w http.ResponseWriter, r *http.Request) {
+	rwmu.Lock()
+	defer rwmu.Unlock()
+	sessions["rw"] = "ok"
 }
