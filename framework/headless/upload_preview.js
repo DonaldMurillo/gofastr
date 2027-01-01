@@ -168,8 +168,9 @@
     const area = scope?.querySelectorAll ? scope : doc;
     for (const box of area.querySelectorAll('[data-hui-drop-preview-for]')) {
       const inp = doc.getElementById(box.dataset.huiDropPreviewFor || '');
-      const fs = inp?.files?.length ? [...inp.files] : null;
-      if (fs && !sameF(box, fs)) render(inp);
+      if (!inp) continue;
+      const fs = [...(inp.files || [])];
+      if (!sameF(box, fs) && (fs.length || (box.dataset.huiDropPreviewCurrent && !q(box, 'img')))) render(inp);
     }
     for (const r of area.querySelectorAll('[data-hui-drop]')) {
       const inp = doc.getElementById(r.dataset.huiDropInput);

@@ -90,6 +90,7 @@
       kept.set(i, [...(i.files || [])]);
     }
     const final = [...(i.files || [])], clr = q(r, '[data-hui-drop-clear]');
+    r._vf = final; r._vk = vkey(r, i);
     if (clr) clr.hidden = !rej && !final.length;
     renderList(r, i);
     if (!i.closest('[data-hui-drop]')) {
@@ -100,6 +101,7 @@
     }
     emitChange(r, final, rej, keptPrev);
   }
+  const vkey = (r, i) => [r.dataset.huiDropMax, r.dataset.huiDropMaxFiles, r.dataset.huiDropMaxTotal, r.dataset.huiDropType ? i.accept : ''].join('|');
 
   function syncFocus(i, onF) {
     if (i?.type !== 'file' || !i.id) return;
@@ -126,7 +128,7 @@
     for (const r of qa(doc, '[data-hui-drop]')) {
       const i = inpOf(r);
       if (i?.form !== e.target || i.files.length) continue;
-      kept.set(i, []);
+      kept.set(i, []); r._vf = []; r._vk = '';
       const box = r.closest('[data-hui-field]') || r;
       if (q(box, '[data-hui-drop-error]')) clearErr(box, i);
       q(r, '[data-hui-drop-clear]')?.setAttribute('hidden', '');
@@ -176,9 +178,8 @@
     for (const r of qa(area, '[data-hui-drop]')) {
       const i = inpOf(r);
       if (!i?.files.length) continue;
-      const p = kept.get(i);
-      if (p && p.length === i.files.length && p.every((f, k) => f === i.files[k])) continue;
-      validate(i);
+      if (r._vk === vkey(r, i) && r._vf?.length === i.files.length && r._vf.every((f, k) => f === i.files[k])) continue;
+      explicit = true; validate(i); explicit = false;
       if (!i.files.length) { telling = true; fireChange(i); telling = false; }
     }
   }

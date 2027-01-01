@@ -94,7 +94,7 @@
     return fn(id, m);
   }
   const go = (r, inp, from, res) => inp?.files?.length && boot(r, [r], 'chunked', (id, m) => m.run(r, inp, from, res, id, h));
-  const goF = (f, frs, sub) => boot(frs[0], frs, 'form', (id, m) => m(f, frs, sub, id, h));
+  const goF = (f, frs, sub) => { f._sub = sub; return boot(frs[0], frs, 'form', (id, m) => m(f, frs, sub, id, h)); };
 
   on(doc, 'hui:upload-change', (e) => {
     const r = e.target?.closest?.('[data-hui-upload-mode]'), inp = inpOf(r);
@@ -125,7 +125,7 @@
       else if (st.paused && inp) { st.paused = false; emit(r, 'upload-resume', { percent: st.percent }); go(r, inp, st.results.filter(Boolean).length, true); }
     } else if ((r.dataset.huiUploadMode || 'form') === 'form') {
       const f = r.closest('form'), frs = f && [...qa(f, '[data-hui-upload-mode="form"]')];
-      if (frs?.length) goF(f, frs, null);
+      if (frs?.length) goF(f, frs, f._sub?.isConnected ? f._sub : null);
     } else if (inp?.files.length) {
       go(r, inp, st.results.filter(Boolean).length, true);
       (q(r, '[data-hui-upload-pause]:not([hidden])') || q(r, '[data-hui-upload-cancel]:not([hidden])'))?.focus();
