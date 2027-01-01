@@ -642,8 +642,8 @@ func TestPropertyMeridianTemporal(t *testing.T) {
 		})
 		endCust, endRows, _, err := queryMeridianDBCounts(db)
 		sum := browser.SummarizeTrace(res.Trace)
-		if err != nil || sum.Paths < 2 || sum.Forms == 0 {
-			t.Fatalf("authenticated coverage: err=%v paths=%d forms=%d", err, sum.Paths, sum.Forms)
+		if err != nil || sum.Paths < 2 || sum.Forms == 0 || endRows <= startRows {
+			t.Fatalf("authenticated coverage: err=%v paths=%d forms=%d rows=%d->%d", err, sum.Paths, sum.Forms, startRows, endRows)
 		}
 		t.Logf("authenticated temporal run: steps=%d paths=%d formsSubmitted=%d customers=%d->%d ownedRows=%d->%d maxListeners=%d maxLiveDOM=%d stop=%s",
 			res.Steps, sum.Paths, sum.Forms, startCust, endCust, startRows, endRows, sum.MaxListeners, sum.MaxLiveDOM, res.StopReason)

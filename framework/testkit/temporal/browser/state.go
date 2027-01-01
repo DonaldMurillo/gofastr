@@ -103,6 +103,7 @@ type State struct {
 	MediaWidths           []int          `json:"media_widths,omitempty"`
 	LastAction            *Action        `json:"last_action,omitempty"`
 	RecoveredOffOrigin    bool           `json:"recovered_off_origin,omitempty"`
+	FormDispatched        bool           `json:"form_dispatched,omitempty"`
 	Custom                map[string]any `json:"custom,omitempty"`
 }
 
@@ -114,8 +115,8 @@ type TraceSummary struct {
 	MaxLiveDOM   int
 }
 
-// SummarizeTrace computes distinct visited paths, submitted forms, and peak
-// listener/DOM counts from tr.
+// SummarizeTrace computes distinct visited paths, dispatched form submissions,
+// and peak listener/DOM counts from tr.
 func SummarizeTrace(tr temporal.Trace[State, Action]) TraceSummary {
 	var out TraceSummary
 	seen := make(map[string]bool)
@@ -123,7 +124,7 @@ func SummarizeTrace(tr temporal.Trace[State, Action]) TraceSummary {
 		if s.State.Path != "" {
 			seen[s.State.Path] = true
 		}
-		if s.Action != nil && s.Action.Kind == ActionSubmitForm {
+		if s.Action != nil && s.Action.Kind == ActionSubmitForm && s.State.FormDispatched {
 			out.Forms++
 		}
 		out.MaxListeners = max(out.MaxListeners, s.State.JSEventListeners)

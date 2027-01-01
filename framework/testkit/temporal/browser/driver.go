@@ -260,7 +260,8 @@ func (d *Driver) Apply(ctx context.Context, action Action) (State, error) {
 	}
 	runCtx, done := d.execCtx(ctx)
 	defer done()
-	if err := d.performAction(runCtx, action); err != nil {
+	dispatched, err := d.performAction(runCtx, action)
+	if err != nil {
 		return State{}, err
 	}
 	if err := d.waitSettled(runCtx); err != nil {
@@ -270,6 +271,7 @@ func (d *Driver) Apply(ctx context.Context, action Action) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
+	st.FormDispatched = dispatched
 	if !d.isAllowedURL(st.URL) {
 		return d.recoverOffOrigin(runCtx, st, &action)
 	}
@@ -292,6 +294,7 @@ func (d *Driver) recoverOffOrigin(runCtx context.Context, prior State, action *A
 		return State{}, fmt.Errorf("browser: recovery redirected outside allowed origins to %q", recovered.URL)
 	}
 	recovered.RecoveredOffOrigin = true
+	recovered.FormDispatched = prior.FormDispatched
 	recovered.UncaughtExceptions = append(prior.UncaughtExceptions, recovered.UncaughtExceptions...)
 	recovered.ConsoleErrors = append(prior.ConsoleErrors, recovered.ConsoleErrors...)
 	recovered.HTTPErrors = append(prior.HTTPErrors, recovered.HTTPErrors...)
@@ -640,57 +643,60 @@ func cookieParamsFromHTTP(origin string, c *http.Cookie) network.SetCookieParams
 		p.SameSite = network.CookieSameSiteNone
 	}
 	if !c.Expires.IsZero() {
-		p.Expires = cdp.TimeSinceEpoch(float64(c.Expires.UnixNano()) / float64(time.Second))
+		p.Expires = timeToCDPEpoch(c.Expires)
 	} else if c.MaxAge > 0 {
 		const maxAgeSeconds = int64(math.MaxInt64 / time.Second)
 		sec := int64(c.MaxAge)
 		if sec > maxAgeSeconds {
 			sec = maxAgeSeconds
 		}
-		exp := time.Now().Add(time.Duration(sec) * time.Second)
-		p.Expires = cdp.TimeSinceEpoch(float64(exp.UnixNano()) / float64(time.Second))
+		p.Expires = timeToCDPEpoch(time.Now().Add(time.Duration(sec) * time.Second))
 	}
 	return p
 }
 
-func (d *Driver) performAction(ctx context.Context, a Action) error {
+func timeToCDPEpoch(t time.Time) cdp.TimeSinceEpoch {
+	return cdp.TimeSinceEpoch(float64(t.Unix()) + float64(t.Nanosecond())/float64(time.Second))
+}
+
+func (d *Driver) performAction(ctx context.Context, a Action) (bool, error) {
 	switch a.Kind {
 	case ActionClick:
-		return d.dispatchClick(ctx, a.X, a.Y)
+		return false, d.dispatchClick(ctx, a.X, a.Y)
 	case ActionHover:
-		return chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{
+		return false, chromedp.Do(ctx, chromedptest.Send(input.DispatchMouseEvent, input.DispatchMouseEventParams{
 			Type: input.DispatchMouseEventTypeMouseMoved, X: a.X, Y: a.Y,
 		}))
 	case ActionType:
-		return chromedp.Do(ctx, chromedptest.Send(input.InsertText, input.InsertTextParams{Text: a.Text}))
+		return false, chromedp.Do(ctx, chromedptest.Send(input.InsertText, input.InsertTextParams{Text: a.Text}))
 	case ActionKey:
-		return d.dispatchKey(ctx, a.Key)
+		return false, d.dispatchKey(ctx, a.Key)
 	case ActionScroll:
-		return d.dispatchScroll(ctx, a.X, a.Y, a.DeltaY)
+		return false, d.dispatchScroll(ctx, a.X, a.Y, a.DeltaY)
 	case ActionViewport:
-		return d.setViewport(ctx, a.Width, a.Height)
+		return false, d.setViewport(ctx, a.Width, a.Height)
 	case ActionBack:
-		return d.navigateHistory(ctx, -1)
+		return false, d.navigateHistory(ctx, -1)
 	case ActionForward:
-		return d.navigateHistory(ctx, 1)
+		return false, d.navigateHistory(ctx, 1)
 	case ActionReload:
-		return chromedp.Do(ctx, chromedp.Reload())
+		return false, chromedp.Do(ctx, chromedp.Reload())
 	case ActionWait:
-		return chromedp.Do(ctx, chromedp.Sleep(50*time.Millisecond))
+		return false, chromedp.Do(ctx, chromedp.Sleep(50*time.Millisecond))
 	case ActionSubmitForm:
 		return d.dispatchSubmitForm(ctx, a.FormIndex, a.FormValues)
 	default:
-		return fmt.Errorf("browser: unknown action kind %q", a.Kind)
+		return false, fmt.Errorf("browser: unknown action kind %q", a.Kind)
 	}
 }
 
-func (d *Driver) dispatchSubmitForm(ctx context.Context, formIdx int, values map[string]string) error {
+func (d *Driver) dispatchSubmitForm(ctx context.Context, formIdx int, values map[string]string) (bool, error) {
 	if values == nil {
 		values = map[string]string{}
 	}
 	payload, err := json.Marshal(values)
 	if err != nil {
-		return err
+		return false, err
 	}
 	js := fmt.Sprintf(`(() => {
 		const forms = Array.from(document.querySelectorAll('form'));
@@ -704,6 +710,7 @@ func (d *Driver) dispatchSubmitForm(ctx context.Context, formIdx int, values map
 				['INPUT', 'TEXTAREA', 'SELECT'].includes(n.tagName) &&
 				n.getAttribute && n.getAttribute('name') === name &&
 				!n.matches(':disabled') &&
+				!n.readOnly &&
 				!skipTypes.has((n.type || '').toLowerCase()));
 			if (active.length === 0) continue;
 			const first = active[0];
@@ -746,7 +753,11 @@ func (d *Driver) dispatchSubmitForm(ctx context.Context, formIdx int, values map
 		if (typeof form.requestSubmit === 'function') { form.requestSubmit(); return true; }
 		return false;
 	})()`, formIdx, string(payload))
-	return chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](js))
+	var dispatched bool
+	if err := chromedp.Do(ctx, chromedptest.EvalInto(js, &dispatched)); err != nil {
+		return false, err
+	}
+	return dispatched, nil
 }
 
 type wheelParams struct {
@@ -1108,7 +1119,7 @@ const snapshotJSTemplate = `(() => {
       if (!rawHref || lowerHref.startsWith('mailto:') || lowerHref.startsWith('tel:') || lowerHref.startsWith('javascript:')) continue;
       const resolvedHref = typeof el.href === 'string' ? el.href : (el.href && el.href.baseVal) || '';
       if (resolvedHref) {
-        try { href = new URL(resolvedHref, win.location.href).href; } catch (_) { continue; }
+        try { href = new URL(resolvedHref, doc.baseURI || win.location.href).href; } catch (_) { continue; }
       }
     } else if (el.form && ((tag === 'button' && elType === 'submit') || (tag === 'input' && (elType === 'submit' || elType === 'image')))) {
       const effTarget = (el.getAttribute('formtarget') || el.form.getAttribute('target') || '').toLowerCase();
@@ -1124,7 +1135,7 @@ const snapshotJSTemplate = `(() => {
       });
       if (hasEmptyRequiredPicker) continue;
       if (rawAction) {
-        try { href = new URL(rawAction, win.location.href).href; } catch (_) { continue; }
+        try { href = new URL(rawAction, doc.baseURI || win.location.href).href; } catch (_) { continue; }
       }
       isFormSubmit = !el.form.hasAttribute('data-cui-rpc') && !el.form.hasAttribute('data-cui-spa');
     }
@@ -1203,6 +1214,12 @@ const snapshotJSTemplate = `(() => {
     const r = form.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) continue;
     const formControls = Array.from(form.elements || []);
+    const hasVisibleControl = formControls.some(el => {
+      if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+      const cr = el.getBoundingClientRect();
+      return cr.width > 0 && cr.height > 0 && win.getComputedStyle(el).visibility === 'visible';
+    });
+    if (!hasVisibleControl) continue;
     const submitBtn = formControls.find(el => (el.tagName === 'BUTTON' || el.tagName === 'INPUT') && (el.type || '').toLowerCase() === 'submit' && !el.matches(':disabled'));
     if (!submitBtn) continue;
     const effTarget = (submitBtn.getAttribute('formtarget') || form.getAttribute('target') || '').toLowerCase();
@@ -1211,14 +1228,14 @@ const snapshotJSTemplate = `(() => {
     if (rawAction.toLowerCase().includes('/logout')) continue;
     let action = rawAction;
     if (rawAction) {
-      try { action = new URL(rawAction, win.location.href).href; } catch (_) { continue; }
+      try { action = new URL(rawAction, doc.baseURI || win.location.href).href; } catch (_) { continue; }
     }
     const fields = [];
     const seen = new Set();
     for (const el of formControls) {
       if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) continue;
       const name = (el.getAttribute && el.getAttribute('name')) || '';
-      if (!name || name === '_csrf' || seen.has(name) || el.matches(':disabled')) continue;
+      if (!name || name === '_csrf' || seen.has(name) || el.matches(':disabled') || el.readOnly) continue;
       const t = (el.type || el.tagName || '').toLowerCase();
       if (skipFieldTypes.has(t)) continue;
       seen.add(name);

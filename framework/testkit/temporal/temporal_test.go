@@ -653,3 +653,57 @@ func TestAdversarialRound3CoreRegressions(t *testing.T) {
 		t.Fatalf("Replay canceled during Init: got stop=%q err=%v", rep.StopReason, err)
 	}
 }
+
+func assertPanics(t *testing.T, name string, fn func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("%s: expected panic", name)
+		}
+	}()
+	fn()
+}
+
+func TestRefusalAndNilInputGuards(t *testing.T) {
+	pos := temporal.Now("pos", func(v int) bool { return v > 0 })
+	assertPanics(t, "Within(Now)", func() { temporal.Within(pos, time.Second) })
+	assertPanics(t, "Within(negative)", func() { temporal.Within(temporal.Eventually(pos), -time.Nanosecond) })
+	_ = temporal.Within(temporal.Eventually(pos), 0)
+
+	assertPanics(t, "Leaf.Pick(nil)", func() { temporal.Leaf("a").Pick(nil) })
+	if got, ok := temporal.Leaf("a").Pick(rand.New(rand.NewSource(1))); !ok || got != "a" {
+		t.Fatalf("control Leaf.Pick = (%q, %v)", got, ok)
+	}
+
+	leaf := temporal.Leaf("a")
+	if got, ok := leaf.Filter(nil).Pick(rand.New(rand.NewSource(1))); !ok || got != "a" {
+		t.Fatalf("Filter(nil) = (%q, %v)", got, ok)
+	}
+	if !temporal.MapTree[string, int](leaf, nil).IsEmpty() {
+		t.Fatal("MapTree(nil) must return Empty")
+	}
+	gen := func(int) temporal.Tree[string] { return leaf }
+	if !temporal.When[int, string](nil, gen)(0).IsEmpty() || !temporal.When[int, string](func(int) bool { return true }, nil)(0).IsEmpty() {
+		t.Fatal("When with nil pred or gen must return Empty")
+	}
+	if !temporal.FilterGenerator[int, string](nil, func(string) bool { return true })(0).IsEmpty() {
+		t.Fatal("FilterGenerator(nil, ...) must return Empty")
+	}
+	if got, ok := temporal.FilterGenerator(gen, nil)(0).Pick(rand.New(rand.NewSource(1))); !ok || got != "a" {
+		t.Fatalf("FilterGenerator(gen, nil) = (%q, %v)", got, ok)
+	}
+
+	ctx := context.Background()
+	if _, err := temporal.Run(ctx, temporal.Config[counterState, string]{Actions: func(counterState) temporal.Tree[string] { return leaf }}); err == nil {
+		t.Fatal("Run without Driver must error")
+	}
+	if _, err := temporal.Run(ctx, temporal.Config[counterState, string]{Driver: &counterDriver{}}); err == nil {
+		t.Fatal("Run without Actions must error")
+	}
+	if _, err := temporal.Replay[counterState, string](ctx, nil, nil, nil); err == nil {
+		t.Fatal("Replay without Driver must error")
+	}
+	if _, err := temporal.Shrink(ctx, temporal.ShrinkConfig[counterState, string]{}, []string{"inc"}); err == nil {
+		t.Fatal("Shrink without NewDriver must error")
+	}
+}

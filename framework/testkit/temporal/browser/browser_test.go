@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -132,6 +133,27 @@ func TestBrowserPropertiesDetectViolations(t *testing.T) {
 			}
 		})
 	}
+	t.Run("remaining_default_guards", func(t *testing.T) {
+		guards := []struct {
+			name string
+			prop temporal.Property[browser.State]
+			bad  browser.State
+			good browser.State
+		}{
+			{"empty_title", browser.HasDocumentTitle(), browser.State{ContentType: "text/html", Title: ""}, browser.State{ContentType: "text/html", Title: "OK"}},
+			{"unhydrated_runtime", browser.RuntimeHydrated(), browser.State{HasRuntimeScript: true, RuntimeLoaded: false}, browser.State{HasRuntimeScript: true, RuntimeLoaded: true}},
+			{"event_listeners_limit", browser.BoundedEventListeners(10), browser.State{JSEventListeners: 10}, browser.State{JSEventListeners: 9}},
+			{"live_dom_limit", browser.BoundedLiveDOMNodes(10), browser.State{LiveDOMNodes: 10}, browser.State{LiveDOMNodes: 9}},
+		}
+		now := time.Now()
+		for _, g := range guards {
+			badV := temporal.NewMonitor(g.prop).Step(0, now, g.bad)
+			goodV := temporal.NewMonitor(g.prop).Step(0, now, g.good)
+			if len(badV) == 0 || len(goodV) != 0 {
+				t.Fatalf("%s: bad viols=%v good viols=%v", g.name, badV, goodV)
+			}
+		}
+	})
 }
 
 func TestBrowserTraceShrinksMultiStepBug(t *testing.T) {
@@ -228,12 +250,17 @@ func TestBrowserContextCancellationClean(t *testing.T) {
 
 func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
 	var submissions atomic.Int64
+	var badSlug atomic.Value
 	mux := http.NewServeMux()
 	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
+			_ = r.ParseForm()
+			if s := r.FormValue("slug"); s != "" && s != "keep-slug" {
+				badSlug.Store(s)
+			}
 			submissions.Add(1)
 			http.Redirect(w, r, "/app", http.StatusSeeOther)
 			return
@@ -247,7 +274,12 @@ func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
 		</style></head><body><main>
 			<a href="/app/other" onclick="event.preventDefault(); history.pushState({}, '', '/app/other'); document.title='Other';">Other</a>
 			<button style="visibility:hidden">GhostButton</button>
+			<form method="POST" action="/app" style="visibility:hidden">
+				<input name="ghost">
+				<button type="submit">GhostForm</button>
+			</form>
 			<form method="POST" action="/app">
+				<input name="slug" value="keep-slug" readonly>
 				<input name="title" required>
 				<input name="email" type="email" required>
 				<input name="due" type="date" required>
@@ -256,6 +288,10 @@ func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
 			<form method="POST" action="/app">
 				<input name="locked" required>
 				<button type="submit" disabled>LockedSubmit</button>
+			</form>
+			<form method="POST" action="/app" style="margin-top:1600px">
+				<input name="below">
+				<button type="submit">BelowFold</button>
 			</form>
 		</main></body></html>`))
 	})
@@ -274,9 +310,7 @@ func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
 		t.Fatalf("Init: %v", err)
 	}
 	assertLayeredBreakpointsAndHitTest(t, initState)
-	if len(initState.FormTargets) != 1 || initState.FormTargets[0].Label != "Create" {
-		t.Fatalf("expected only enabled Create form, got %+v", initState.FormTargets)
-	}
+	assertFormVisibilityAndReadonly(t, drv, initState)
 
 	props := append(browser.GoFastrDefaults(), browser.NoHardNavigationPrefix("/app/"))
 	temporal.Check(t, context.Background(), temporal.Config[browser.State, browser.Action]{
@@ -288,6 +322,32 @@ func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
 	})
 	if submissions.Load() == 0 {
 		t.Fatal("expected DefaultActionsWithForms to submit the form with required date at least once")
+	}
+	if bad, _ := badSlug.Load().(string); bad != "" {
+		t.Fatalf("readonly slug field was overwritten to %q", bad)
+	}
+}
+
+func assertFormVisibilityAndReadonly(t *testing.T, drv *browser.Driver, st browser.State) {
+	t.Helper()
+	if len(st.FormTargets) != 2 || st.FormTargets[0].Label != "Create" || st.FormTargets[1].Label != "BelowFold" {
+		t.Fatalf("expected [Create, BelowFold] forms (excluding GhostForm/LockedSubmit), got %+v", st.FormTargets)
+	}
+	for _, f := range st.FormTargets[0].Fields {
+		if f.Name == "slug" {
+			t.Fatalf("readonly slug should not be discovered as editable field: %+v", st.FormTargets[0].Fields)
+		}
+	}
+	miss, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionSubmitForm, FormIndex: 99})
+	if err != nil || miss.FormDispatched {
+		t.Fatalf("missing form index should succeed with FormDispatched=false, got err=%v dispatched=%v", err, miss.FormDispatched)
+	}
+	tamper, err := drv.Apply(context.Background(), browser.Action{
+		Kind: browser.ActionSubmitForm, FormIndex: st.FormTargets[0].Index,
+		FormValues: map[string]string{"slug": "tampered", "title": "ok", "email": "a@example.com", "due": "2027-01-15"},
+	})
+	if err != nil || !tamper.FormDispatched {
+		t.Fatalf("expected Create submit dispatched, got err=%v dispatched=%v", err, tamper.FormDispatched)
 	}
 }
 
@@ -727,7 +787,8 @@ func assertBrowserPureGeneratorsAndSummary(t *testing.T) {
 	sum := browser.SummarizeTrace(temporal.Trace[browser.State, browser.Action]{
 		Steps: []temporal.Step[browser.State, browser.Action]{
 			{State: browser.State{Path: "/a", JSEventListeners: 5, LiveDOMNodes: 20}},
-			{Action: &sub, State: browser.State{Path: "/b", JSEventListeners: 9, LiveDOMNodes: 42}},
+			{Action: &sub, State: browser.State{Path: "/b", FormDispatched: true, JSEventListeners: 9, LiveDOMNodes: 42}},
+			{Action: &sub, State: browser.State{Path: "/b", FormDispatched: false}},
 		},
 	})
 	if sum.Paths != 2 || sum.Forms != 1 || sum.MaxListeners != 9 || sum.MaxLiveDOM != 42 {
@@ -773,18 +834,27 @@ func TestBrowserActionsCookiesAndRecovery(t *testing.T) {
 	}))
 	t.Cleanup(offSrv.Close)
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/base", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><title>Base</title><base href="https://other.example/"></head><body>
+			<form method="POST" action="/save"><input name="x"><button type="submit">BaseOff</button></form>
+		</body></html>`))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(`<!doctype html><html><head><title>Cov</title></head><body style="height:2400px">
 			<input id="box" type="text">
 			<button id="jump" onclick="window.location.href='` + offSrv.URL + `/'">JumpOff</button>
 		</body></html>`))
-	}))
+	})
+	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
 	drv := browser.NewTestDriver(t, browser.Config{
 		Origin:      srv.URL + "/",
 		SettleDelay: 10 * time.Millisecond,
+		Extractors:  map[string]string{"cookies": `document.cookie`},
 		Cookies: []*http.Cookie{
 			{Name: "c1", Value: "1", SameSite: http.SameSiteStrictMode, Expires: time.Now().Add(time.Hour)},
 			{Name: "c2", Value: "2", SameSite: http.SameSiteLaxMode, MaxAge: math.MaxInt},
@@ -794,6 +864,9 @@ func TestBrowserActionsCookiesAndRecovery(t *testing.T) {
 	st, err := drv.Init(context.Background())
 	if err != nil {
 		t.Fatalf("Init: %v", err)
+	}
+	if ck, _ := st.Custom["cookies"].(string); !strings.Contains(ck, "c1=1") || !strings.Contains(ck, "c2=2") {
+		t.Fatalf("expected non-overflowed c1 and c2 cookies active, got %q", ck)
 	}
 	assertOffOriginRecovery(t, drv, st)
 	actions := []browser.Action{
@@ -809,27 +882,33 @@ func TestBrowserActionsCookiesAndRecovery(t *testing.T) {
 			t.Fatalf("Apply %+v: %v", act, err)
 		}
 	}
-	owned, err := browser.NewDriver(browser.Config{Origin: srv.URL + "/", SettleDelay: 10 * time.Millisecond})
+	owned, err := browser.NewDriver(browser.Config{Origin: srv.URL + "/base", SettleDelay: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("NewDriver (self-owned): %v", err)
 	}
 	defer func() { _ = owned.Close() }()
-	if _, err := owned.Init(context.Background()); err != nil {
+	baseSt, err := owned.Init(context.Background())
+	if err != nil {
 		t.Fatalf("owned Init: %v", err)
+	}
+	if len(baseSt.FormTargets) != 0 || slices.ContainsFunc(baseSt.ClickTargets, func(tgt browser.Target) bool { return tgt.Label == "BaseOff" }) {
+		t.Fatalf("expected <base href=other.example> form excluded from both discovery paths, got forms=%+v clicks=%+v", baseSt.FormTargets, baseSt.ClickTargets)
 	}
 }
 
 func assertOffOriginRecovery(t *testing.T, drv *browser.Driver, st browser.State) {
 	t.Helper()
+	var matches []browser.Target
 	for _, tgt := range st.ClickTargets {
-		if tgt.Label != "JumpOff" {
-			continue
+		if tgt.Label == "JumpOff" {
+			matches = append(matches, tgt)
 		}
-		rec, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionClick, X: tgt.X, Y: tgt.Y})
-		if err != nil || !rec.RecoveredOffOrigin {
-			t.Fatalf("expected off-origin recovery, err=%v recovered=%v", err, rec.RecoveredOffOrigin)
-		}
-		return
 	}
-	t.Fatalf("expected JumpOff button in ClickTargets, got %+v", st.ClickTargets)
+	if len(matches) != 1 {
+		t.Fatalf("expected exactly 1 JumpOff button in ClickTargets, got %d (%+v)", len(matches), st.ClickTargets)
+	}
+	rec, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionClick, X: matches[0].X, Y: matches[0].Y})
+	if err != nil || !rec.RecoveredOffOrigin {
+		t.Fatalf("expected off-origin recovery, err=%v recovered=%v", err, rec.RecoveredOffOrigin)
+	}
 }

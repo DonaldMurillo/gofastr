@@ -164,7 +164,7 @@ Every `temporal.Run` returns a JSON-serializable `Trace[S, A]`:
 - `temporal.SaveTrace(path, res.Trace)` and `temporal.LoadTrace[S, A](path)` persist and reload failing traces atomically.
 - `temporal.Replay(ctx, drv, props, actions)` re-executes a recorded action slice deterministically.
 - `temporal.ReplayWithClock(ctx, drv, props, actions, nowFn)` replays with a controlled clock so `Within` time bounds evaluate identically to `Run`.
-- `temporal.Shrink(ctx, cfg, actions)` minimizes a failing action sequence via delta debugging (`ddmin`) to the shortest subsequence that still violates `cfg.TargetProperty`. Supply `cfg.NewClock` when shrinking time-bounded `Within` failures.
+- `temporal.Shrink(ctx, cfg, actions)` reduces a failing action sequence via budget-bounded delta debugging (`ddmin`, bounded by `cfg.MaxAttempts`) to a smaller subsequence that still violates `cfg.TargetProperty`, without guaranteeing the globally shortest subsequence. Supply `cfg.NewClock` when shrinking time-bounded `Within` failures.
 
 ```go
 shrunk, err := temporal.Shrink(ctx, temporal.ShrinkConfig[browser.State, browser.Action]{
