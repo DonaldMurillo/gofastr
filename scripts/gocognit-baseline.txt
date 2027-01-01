@@ -624,8 +624,6 @@
 25 core/webbotauth/sfv.go (*sfParser).parseNumber
 18 core/webbotauth/webbotauth.go (*Verifier).VerifyRequest
 17 core/webbotauth/webbotauth.go agentRefFor
-60 core/yaml/yaml.go (*parser).parseList
-28 core/yaml/yaml.go (*parser).parseMapSeeded
 18 core/yaml/yaml.go (*quoteScanner).next
 20 core/yaml/yaml.go decodeDoubleQuoted
 22 core/yaml/yaml.go isCoreFloat

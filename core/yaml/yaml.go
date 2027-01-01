@@ -172,7 +172,7 @@ func (p *parser) parseBlock(indent int) (*Node, error) {
 	if line.indent > indent {
 		return nil, fmt.Errorf("yaml:%d:%d: unexpected indentation", line.line, line.indent+1)
 	}
-	if strings.HasPrefix(line.text, "- ") || line.text == "-" {
+	if isListItem(line.text) {
 		return p.parseList(indent)
 	}
 	return p.parseMap(indent)
@@ -194,42 +194,49 @@ func (p *parser) parseMapSeeded(indent int, seed map[string]int) (*Node, error) 
 		if line.indent > indent {
 			return nil, fmt.Errorf("yaml:%d:%d: unexpected indentation", line.line, line.indent+1)
 		}
-		if strings.HasPrefix(line.text, "- ") || line.text == "-" {
+		if isListItem(line.text) {
 			break
 		}
-		key, value, valueOffset, ok := splitMapping(line.text)
-		if !ok || strings.TrimSpace(key) == "" {
-			return nil, fmt.Errorf("yaml:%d:%d: expected key: value", line.line, line.indent+1)
-		}
-		key, err := normalizeKey(key, line.line, line.indent+1)
-		if err != nil {
-			return nil, err
-		}
-		if first, dup := seen[key]; dup {
-			return nil, fmt.Errorf("yaml:%d:%d: duplicate mapping key %q (first defined at line %d)", line.line, line.indent+1, key, first)
-		}
-		seen[key] = line.line
-		p.pos++
-		if value == "" {
-			if p.pos >= len(p.lines) || p.lines[p.pos].indent < indent ||
-				(p.lines[p.pos].indent == indent && !(strings.HasPrefix(p.lines[p.pos].text, "- ") || p.lines[p.pos].text == "-")) {
-				out.Map[key] = &Node{Kind: Map, Map: map[string]*Node{}, Line: line.line, Column: line.indent + 1}
-				continue
-			}
-			child, err := p.parseBlock(p.lines[p.pos].indent)
-			if err != nil {
-				return nil, err
-			}
-			out.Map[key] = child
-			continue
-		}
-		node, err := parseScalar(value, line.line, line.indent+valueOffset+1, 0)
+		key, node, err := p.parseMapEntry(seen)
 		if err != nil {
 			return nil, err
 		}
 		out.Map[key] = node
 	}
 	return out, nil
+}
+
+func (p *parser) parseMapEntry(seen map[string]int) (string, *Node, error) {
+	line := p.lines[p.pos]
+	column := line.indent + 1
+	key, value, offset, ok := splitMapping(line.text)
+	if !ok || strings.TrimSpace(key) == "" {
+		return "", nil, fmt.Errorf("yaml:%d:%d: expected key: value", line.line, column)
+	}
+	key, err := normalizeKey(key, line.line, column)
+	if err != nil {
+		return "", nil, err
+	}
+	if first, dup := seen[key]; dup {
+		return "", nil, fmt.Errorf("yaml:%d:%d: duplicate mapping key %q (first defined at line %d)", line.line, column, key, first)
+	}
+	seen[key] = line.line
+	p.pos++
+	node, err := p.mappingValue(line.line, column, value, offset)
+	return key, node, err
+}
+
+func (p *parser) mappingValue(row, column int, value string, offset int) (*Node, error) {
+	if value != "" {
+		return parseScalar(value, row, column+offset, 0)
+	}
+	if p.pos < len(p.lines) {
+		next := p.lines[p.pos]
+		if next.indent >= column || (next.indent == column-1 && isListItem(next.text)) {
+			return p.parseBlock(next.indent)
+		}
+	}
+	return &Node{Kind: Map, Map: map[string]*Node{}, Line: row, Column: column}, nil
 }
 
 func normalizeKey(raw string, line, column int) (string, error) {
@@ -271,78 +278,59 @@ func (p *parser) parseList(indent int) (*Node, error) {
 		if line.indent > indent {
 			return nil, fmt.Errorf("yaml:%d:%d: unexpected indentation", line.line, line.indent+1)
 		}
-		if !(strings.HasPrefix(line.text, "- ") || line.text == "-") {
+		if !isListItem(line.text) {
 			break
 		}
-		item := strings.TrimSpace(line.text[1:])
-		itemCol := line.indent + len(line.text) - len(item) + 1
 		p.pos++
-		if strings.HasPrefix(item, "- ") || item == "-" {
-			return nil, fmt.Errorf("yaml:%d:%d: a nested list on the same line as its parent dash is not supported; put the inner list on its own indented lines", line.line, itemCol)
-		}
-		if strings.HasPrefix(item, "{") {
-			return nil, flowMapError(line.line, itemCol)
-		}
-		if item == "" {
-			if p.pos >= len(p.lines) || p.lines[p.pos].indent <= indent {
-				out.List = append(out.List, &Node{Kind: Map, Map: map[string]*Node{}, Line: line.line, Column: line.indent + 1})
-				continue
-			}
-			child, err := p.parseBlock(p.lines[p.pos].indent)
-			if err != nil {
-				return nil, err
-			}
-			out.List = append(out.List, child)
-			continue
-		}
-		if key, value, valueOffset, ok := splitMapping(item); ok && strings.TrimSpace(key) != "" && !strings.HasPrefix(item, "[") {
-			child := &Node{Kind: Map, Line: line.line, Column: line.indent + 1, Map: map[string]*Node{}}
-			// The item's first key is a mapping key like any other:
-			// normalize it so flow characters and anchor/tag
-			// decorations are refused here too (the plain map path
-			// enforces this via normalizeKey) and a quoted spelling
-			// cannot dodge the continuation-seed duplicate check.
-			normKey, kErr := normalizeKey(key, line.line, itemCol)
-			if kErr != nil {
-				return nil, kErr
-			}
-			keyCol := itemCol - 1
-			if value == "" {
-				if p.pos < len(p.lines) && (p.lines[p.pos].indent > keyCol ||
-					(p.lines[p.pos].indent == keyCol && (strings.HasPrefix(p.lines[p.pos].text, "- ") || p.lines[p.pos].text == "-"))) {
-					owned, err := p.parseBlock(p.lines[p.pos].indent)
-					if err != nil {
-						return nil, err
-					}
-					child.Map[normKey] = owned
-				} else {
-					child.Map[normKey] = &Node{Kind: Map, Map: map[string]*Node{}, Line: line.line, Column: keyCol + 1}
-				}
-			} else {
-				itemOffset := len(line.text) - len(item)
-				scalar, err := parseScalar(value, line.line, line.indent+itemOffset+valueOffset+1, 0)
-				if err != nil {
-					return nil, err
-				}
-				child.Map[normKey] = scalar
-			}
-			if p.pos < len(p.lines) && p.lines[p.pos].indent > indent {
-				more, err := p.parseMapSeeded(keyCol, map[string]int{normKey: line.line})
-				if err != nil {
-					return nil, err
-				}
-				maps.Copy(child.Map, more.Map)
-			}
-			out.List = append(out.List, child)
-			continue
-		}
-		node, err := parseScalar(item, line.line, itemCol, 0)
+		node, err := p.parseListItem(line)
 		if err != nil {
 			return nil, err
 		}
 		out.List = append(out.List, node)
 	}
 	return out, nil
+}
+
+func isListItem(text string) bool {
+	return text == "-" || strings.HasPrefix(text, "- ")
+}
+
+func (p *parser) parseListItem(line line) (*Node, error) {
+	item := strings.TrimSpace(line.text[1:])
+	column := line.indent + len(line.text) - len(item) + 1
+	if isListItem(item) {
+		return nil, fmt.Errorf("yaml:%d:%d: a nested list on the same line as its parent dash is not supported; put the inner list on its own indented lines", line.line, column)
+	}
+	if strings.HasPrefix(item, "{") {
+		return nil, flowMapError(line.line, column)
+	}
+	if item == "" {
+		if p.pos < len(p.lines) && p.lines[p.pos].indent > line.indent {
+			return p.parseBlock(p.lines[p.pos].indent)
+		}
+		return &Node{Kind: Map, Map: map[string]*Node{}, Line: line.line, Column: line.indent + 1}, nil
+	}
+	key, value, offset, ok := splitMapping(item)
+	if !ok || strings.TrimSpace(key) == "" || strings.HasPrefix(item, "[") {
+		return parseScalar(item, line.line, column, 0)
+	}
+	key, err := normalizeKey(key, line.line, column)
+	if err != nil {
+		return nil, err
+	}
+	first, err := p.mappingValue(line.line, column, value, offset)
+	if err != nil {
+		return nil, err
+	}
+	child := &Node{Kind: Map, Line: line.line, Column: line.indent + 1, Map: map[string]*Node{key: first}}
+	if p.pos < len(p.lines) && p.lines[p.pos].indent > line.indent {
+		more, err := p.parseMapSeeded(column-1, map[string]int{key: line.line})
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(child.Map, more.Map)
+	}
+	return child, nil
 }
 
 func flowMapError(line, column int) error {
