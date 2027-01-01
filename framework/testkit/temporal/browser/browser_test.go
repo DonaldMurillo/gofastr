@@ -2,6 +2,7 @@ package browser_test
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -714,5 +715,113 @@ func assertRound3DialogAndPicker(t *testing.T, drv *browser.Driver, st browser.S
 	}
 	if got, _ := picked.Load().(string); got != "cus_42:1" {
 		t.Fatalf("expected picker to skip empty option and fire input event (cus_42:1), got %q", got)
+	}
+}
+
+func assertBrowserPureGeneratorsAndSummary(t *testing.T) {
+	t.Helper()
+	if s := browser.SummarizeTrace(temporal.Trace[browser.State, browser.Action]{}); s.Paths != 0 || s.Forms != 0 {
+		t.Fatalf("empty SummarizeTrace = %+v", s)
+	}
+	sub := browser.Action{Kind: browser.ActionSubmitForm}
+	sum := browser.SummarizeTrace(temporal.Trace[browser.State, browser.Action]{
+		Steps: []temporal.Step[browser.State, browser.Action]{
+			{State: browser.State{Path: "/a", JSEventListeners: 5, LiveDOMNodes: 20}},
+			{Action: &sub, State: browser.State{Path: "/b", JSEventListeners: 9, LiveDOMNodes: 42}},
+		},
+	})
+	if sum.Paths != 2 || sum.Forms != 1 || sum.MaxListeners != 9 || sum.MaxLiveDOM != 42 {
+		t.Fatalf("unexpected SummarizeTrace = %+v", sum)
+	}
+	var scrollActs []browser.Action
+	browser.Scroll()(browser.State{ScrollHeight: 2000, ViewportHeight: 600, ViewportWidth: 800, ScrollY: 300}).Filter(func(a browser.Action) bool {
+		scrollActs = append(scrollActs, a)
+		return true
+	})
+	if len(scrollActs) != 2 {
+		t.Fatalf("expected scroll down + up actions, got %+v", scrollActs)
+	}
+	allFields := []browser.FormField{
+		{Name: "user_email", Type: "text"}, {Name: "total_amount", Type: "text"}, {Name: "hook_url", Type: "text"}, {Name: "note", Type: "text"},
+		{Name: "em", Type: "email"}, {Name: "d", Type: "date"}, {Name: "dt", Type: "datetime-local"}, {Name: "tm", Type: "time"},
+		{Name: "mo", Type: "month"}, {Name: "wk", Type: "week"}, {Name: "cl", Type: "color"}, {Name: "rg", Type: "range"},
+		{Name: "ph", Type: "tel"}, {Name: "nm", Type: "number"}, {Name: "ur", Type: "url"}, {Name: "pw", Type: "password"},
+		{Name: "cb", Type: "checkbox"}, {Name: "rd", Type: "radio"},
+	}
+	var formActs []browser.Action
+	browser.SubmitForms()(browser.State{FormTargets: []browser.FormTarget{{Index: 0, Label: "All", Fields: allFields}}}).Filter(func(a browser.Action) bool {
+		formActs = append(formActs, a)
+		return true
+	})
+	if len(formActs) != 2 || len(formActs[0].FormValues) != len(allFields) || len(formActs[1].FormValues) != len(allFields) {
+		t.Fatalf("expected valid + hostile payloads for all %d fields, got %d actions", len(allFields), len(formActs))
+	}
+	if _, err := browser.NewDriver(browser.Config{}); err == nil {
+		t.Fatal("expected error for empty Origin")
+	}
+	if _, err := browser.NewDriver(browser.Config{Origin: "://bad"}); err == nil {
+		t.Fatal("expected error for malformed Origin")
+	}
+}
+
+func TestBrowserActionsCookiesAndRecovery(t *testing.T) {
+	assertBrowserPureGeneratorsAndSummary(t)
+
+	offSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><title>Off</title></head><body>external</body></html>`))
+	}))
+	t.Cleanup(offSrv.Close)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><title>Cov</title></head><body style="height:2400px">
+			<input id="box" type="text">
+			<button id="jump" onclick="window.location.href='` + offSrv.URL + `/'">JumpOff</button>
+		</body></html>`))
+	}))
+	t.Cleanup(srv.Close)
+
+	drv := browser.NewTestDriver(t, browser.Config{
+		Origin:      srv.URL + "/",
+		SettleDelay: 10 * time.Millisecond,
+		Cookies: []*http.Cookie{
+			{Name: "c1", Value: "1", SameSite: http.SameSiteStrictMode, Expires: time.Now().Add(time.Hour)},
+			{Name: "c2", Value: "2", SameSite: http.SameSiteLaxMode, MaxAge: math.MaxInt},
+			{Name: "c3", Value: "3", SameSite: http.SameSiteNoneMode, MaxAge: 60},
+		},
+	})
+	st, err := drv.Init(context.Background())
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	actions := []browser.Action{
+		{Kind: browser.ActionHover, X: 20, Y: 20},
+		{Kind: browser.ActionType, Text: "hi"},
+		{Kind: browser.ActionScroll, X: 200, Y: 200, DeltaY: 320},
+	}
+	for _, k := range []string{"Enter", "Escape", "Tab", "Backspace", "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Delete", "Home", "End", "a"} {
+		actions = append(actions, browser.Action{Kind: browser.ActionKey, Key: k})
+	}
+	for _, act := range actions {
+		if _, err := drv.Apply(context.Background(), act); err != nil {
+			t.Fatalf("Apply %+v: %v", act, err)
+		}
+	}
+	for _, tgt := range st.ClickTargets {
+		if tgt.Label == "JumpOff" {
+			rec, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionClick, X: tgt.X, Y: tgt.Y})
+			if err != nil || !rec.RecoveredOffOrigin {
+				t.Fatalf("expected off-origin recovery, err=%v recovered=%v", err, rec.RecoveredOffOrigin)
+			}
+		}
+	}
+	owned, err := browser.NewDriver(browser.Config{Origin: srv.URL + "/", SettleDelay: 10 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("NewDriver (self-owned): %v", err)
+	}
+	defer func() { _ = owned.Close() }()
+	if _, err := owned.Init(context.Background()); err != nil {
+		t.Fatalf("owned Init: %v", err)
 	}
 }
