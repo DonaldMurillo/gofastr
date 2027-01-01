@@ -1,9 +1,3 @@
-  function _runScanners(root) {
-    for (const name in _G._moduleScanners) {
-      if (_isModuleLoaded(name)) try { _G._moduleScanners[name](root); } catch (_) {}
-    }
-  }
-
   // Module loader: caches Promise per name, loads declared requirements first,
   // resolves only on registration (loadedModules[name] own truthy).
   const _moduleManifest = _manifest('runtime-modules') || {};
@@ -13,6 +7,8 @@
     return lm && own(lm, name) && lm[name];
   }
   function loadModule(name) {
+    if (D !== document && !_registered.some((m) => m.name === name))
+      return Promise.reject(new Error('module outside hydration root'));
     if (_isModuleLoaded(name)) return Promise.resolve();
     const cached = _modulePromises.get(name);
     if (cached) return cached;
@@ -67,14 +63,3 @@
       return [];
     }
   })();
-
-  function _scanForModules(root) {
-    const scope = root?.querySelectorAll ? root : D;
-    for (const { name, selector, idle } of _moduleMarkers.concat(_registered)) {
-      if (name === 'rpc' && document.__fuiStaticDispatch) continue;
-      if (_isModuleLoaded(name)) continue;
-      if (!(scope.matches?.(selector) || scope.querySelector(selector))) continue;
-      const load = () => loadModule(name).catch(() => {});
-      idle ? (window.requestIdleCallback || setTimeout)(load) : load();
-    }
-  }

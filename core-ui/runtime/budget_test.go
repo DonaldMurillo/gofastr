@@ -763,7 +763,11 @@ const (
 	// seed merge, and the html paint and the computed module ask that set
 	// (TestFedSignalIsUntrustedOnEverySeedPath): +111 when it landed; the
 	// merged tree measures 18620 under a line of 18623 (2026-12-18).
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017 + 328 + 126
+	// Shared progressive hydration engine extracted to frag/hydrate.js and
+	// scoped loadModule allowlist moved into frag/loader.js (#1360, #1400;
+	// owner-approved 2027-01-01 exception to carve-demand-modules-never-raise-core-budget):
+	// measured 20181 at level 6 (+2 clearance = 20183).
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017 + 328 + 126 + 89
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1344,7 +1348,11 @@ const (
 	// Adopting visitor.js on cross-shell / full-doc shared-page nav with a 5s
 	// bounded timeout in nav.js measured 23198 at level 1 (+2 clearance =
 	// 23200; cliff fixture re-run).
-	coreCongestionWindowGZ = 21365 + 148 + 1221 + 403 + 63
+	// Shared progressive hydration engine extracted to frag/hydrate.js and
+	// scoped loadModule allowlist moved into frag/loader.js (#1360, #1400;
+	// owner-approved 2027-01-01 exception): measured 23232 at level 1
+	// (+2 clearance = 23234; cliff fixture re-run).
+	coreCongestionWindowGZ = 21365 + 148 + 1221 + 403 + 63 + 34
 )
 
 // TestCoreBudgetAtPreLayout pins the opt-in budget derivation
@@ -1573,6 +1581,11 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		// (TestCrossShellToSharedNativeFormSubmitsWithCSRF,
 		// TestAdoptVisitorBoundedAndScopedToSharedPages).
 		"adoptVisitor loads visitor.js on SPA nav into app.Shared pages": 126,
+		// Measured 20181 (+2 clearance = 20183; #1360, #1400, owner-approved
+		// 2027-01-01 exception to carve-demand-modules-never-raise-core-budget):
+		// shared progressive hydration engine extracted to frag/hydrate.js and
+		// scoped loadModule allowlist moved into frag/loader.js.
+		"shared progressive hydration engine in frag/hydrate.js and scoped loadModule gate": 89,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -2463,7 +2476,9 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// +126: adoptVisitor(pdoc) with bounded 5s timeout in nav.js; measured 24390 (+8 clearance).
 	// +73: an anchored popover hidden until it is placed, closed by its own
 	// button, in widgets.js; measured 24463 (+8 clearance).
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335 + 126 + 73
+	// +91 (#1360, #1400, owner-approved 2027-01-01 exception): shared
+	// progressive hydration engine extracted to frag/hydrate.js; measured 24554 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335 + 126 + 73 + 91
 
 	core, err := RuntimeJS()
 	if err != nil {
@@ -2555,16 +2570,30 @@ func TestEmbedSizeBudgets(t *testing.T) {
 }
 
 func TestHydrationSizeBudget(t *testing.T) {
-	for name, source := range map[string]func() (string, error){"hydration.js": HydrationJS, "hydration-root.js": RootJS} {
-		js, err := source()
+	for _, b := range []struct {
+		name   string
+		source func() (string, error)
+		budget int
+		level1 bool
+	}{
+		{"runtime.js", RuntimeJS, 0, true},
+		{"static", StaticJS, 0, false},
+		{"embed-runtime.js", EmbedJS, 0, false},
+		{"hydration.js", HydrationJS, 12 * 1024, false},
+		{"hydration-root.js", RootJS, 12 * 1024, false},
+	} {
+		js, err := b.source()
 		if err != nil {
 			t.Fatal(err)
 		}
-		const budget = 12 * 1024
 		size := gzipSize(t, js)
-		t.Logf("%s gzip = %d bytes", name, size)
-		if size > budget {
-			t.Errorf("%s gzip = %d bytes, exceeds %d", name, size, budget)
+		if b.level1 {
+			t.Logf("%s gzip = %d bytes (level 1 = %d bytes)", b.name, size, gzipSizeAt(t, js, gzip.BestSpeed))
+		} else {
+			t.Logf("%s gzip = %d bytes", b.name, size)
+		}
+		if b.budget > 0 && size > b.budget {
+			t.Errorf("%s gzip = %d bytes, exceeds %d", b.name, size, b.budget)
 		}
 	}
 }
