@@ -18,13 +18,17 @@ import (
 )
 
 // siteHeader keeps the Docs outlet in the shared bar on every route.
-func siteHeader(ctx context.Context, docsLink render.HTML) render.HTML {
+func siteHeader(ctx context.Context, docsLink render.HTML, showRadio bool) render.HTML {
+	var radio render.HTML
+	if showRadio {
+		radio = siteradio.HeaderTrigger()
+	}
 	return siteheader.Render(siteheader.Config{
 		Ctx:        ctx,
 		Version:    versionLabel(),
 		DocsLink:   docsLink,
 		DocsDrawer: docsDrawer,
-		Radio:      siteradio.HeaderTrigger(),
+		Radio:      radio,
 	})
 }
 

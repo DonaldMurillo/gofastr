@@ -22,11 +22,13 @@ import (
 var embeddedTracks embed.FS
 
 type Track struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Vibe     string `json:"vibe"`
-	Duration string `json:"duration"`
-	File     string `json:"-"`
+	ID       string   `json:"id"`
+	Title    string   `json:"title"`
+	Vibe     string   `json:"vibe"`
+	Duration string   `json:"duration"`
+	Tags     []string `json:"tags,omitempty"`
+	Lang     string   `json:"lang,omitempty"`
+	File     string   `json:"-"`
 }
 
 func Catalog() []Track {
@@ -136,10 +138,14 @@ func mustEnvCache() *Cache {
 }
 
 func mountManifest(r *router.Router, manifest []byte) {
+	mountDynamicManifest(r, func() []byte { return manifest })
+}
+
+func mountDynamicManifest(r *router.Router, get func() []byte) {
 	r.Get("/radio/manifest.json", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(manifest)
+		_, _ = w.Write(get())
 	}))
 }
 

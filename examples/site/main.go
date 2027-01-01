@@ -107,7 +107,8 @@ func setupServer() *framework.App {
 	})
 	search := sitesearch.New(siteSearchConfig())
 	docsLink := app.NewOutlet("docs-link")
-	site.SetDefaultLayout(mainLayout(docsLink))
+	radioVisible := func() bool { return true }
+	site.SetDefaultLayout(mainLayout(docsLink, func() bool { return radioVisible() }))
 	registerHome(site, docsLink, siteheader.HomeDocs())
 	presence := &PresenceScreen{}
 	registerScreens(site, search, presence)
@@ -187,6 +188,9 @@ func setupServer() *framework.App {
 	mountShareImage(fwApp)
 	if publicRadio {
 		siteradio.MountMedia(fwApp)
+		if store := siteradio.MediaStoreFromApp(fwApp); store != nil {
+			radioVisible = store.HasVisibleTracks
+		}
 	} else {
 		siteradio.Mount(r)
 	}

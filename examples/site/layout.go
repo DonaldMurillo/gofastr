@@ -16,7 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-func mainLayout(docsLink *app.Outlet) *app.Layout {
+func mainLayout(docsLink *app.Outlet, radioVisible func() bool) *app.Layout {
 	return app.NewNodeLayout("main", app.LayoutSpec{Outlets: []*app.Outlet{docsLink}}, func(ctx context.Context, l *app.LayoutTree) render.Node {
 		if sitesearch.Indexing(ctx) {
 			return render.Func(func(w *render.Buf) {
@@ -26,8 +26,13 @@ func mainLayout(docsLink *app.Outlet) *app.Layout {
 				l.PrimaryNode().RenderTo(w)
 			})
 		}
+		showRadio := radioVisible == nil || radioVisible()
+		var radioPayload render.HTML
+		if showRadio {
+			radioPayload = siteradio.Payload()
+		}
 		return ui.StackNode(ui.StackConfig{Screen: true, StickyHeader: true, Gap: ui.GapNone},
-			siteHeader(ctx, l.Place(docsLink)), l.PrimaryNode(), siteFooter(), siteradio.Payload())
+			siteHeader(ctx, l.Place(docsLink), showRadio), l.PrimaryNode(), siteFooter(), radioPayload)
 	})
 }
 
