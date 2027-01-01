@@ -62,6 +62,7 @@ type chunkedState struct {
 	file         *os.File
 	path         string
 	closed       bool
+	aborted      bool
 	abortBody    func() // cancels an in-flight PATCH read on DELETE/Close
 }
 
@@ -99,14 +100,17 @@ func NewChunkedUploader(cfg ChunkedConfig) *ChunkedUploader {
 	if cfg.MaxSize <= 0 {
 		cfg.MaxSize = DefaultMaxSize
 	}
-	if cfg.ChunkSize <= 0 {
-		cfg.ChunkSize = DefaultChunkSize
-	}
 	if cfg.MaxChunkSize <= 0 {
 		cfg.MaxChunkSize = DefaultMaxChunkSize
 		if cfg.ChunkSize > cfg.MaxChunkSize {
 			cfg.MaxChunkSize = cfg.ChunkSize
 		}
+	}
+	if cfg.ChunkSize <= 0 {
+		cfg.ChunkSize = DefaultChunkSize
+	}
+	if cfg.ChunkSize > cfg.MaxChunkSize {
+		cfg.ChunkSize = cfg.MaxChunkSize
 	}
 	if cfg.MaxSessions <= 0 {
 		cfg.MaxSessions = DefaultMaxChunkedSessions
@@ -149,8 +153,9 @@ func (u *ChunkedUploader) Close() error {
 }
 
 func (u *ChunkedUploader) abortSession(s *chunkedState) {
-	// Cancel any in-flight PATCH read before acquiring s.mu so slow clients cannot block DELETE/Close.
+	// Mark aborted and cancel any in-flight PATCH read before acquiring s.mu so slow clients cannot block DELETE/Close.
 	u.mu.Lock()
+	s.aborted = true
 	fn := s.abortBody
 	u.mu.Unlock()
 	if fn != nil {
@@ -484,8 +489,18 @@ func (u *ChunkedUploader) handlePatch(w http.ResponseWriter, r *http.Request, id
 
 	body := http.MaxBytesReader(w, r.Body, chunkCap)
 	r.Body = body
+	rc := http.NewResponseController(w)
 	u.mu.Lock()
-	sess.abortBody = func() { _ = body.Close() }
+	if sess.aborted {
+		u.mu.Unlock()
+		writeJSONErr(w, r, http.StatusNotFound, reasonSessionNotFound)
+		return
+	}
+	sess.abortBody = func() {
+		if err := rc.SetReadDeadline(time.Now()); err != nil {
+			_ = body.Close()
+		}
+	}
 	u.mu.Unlock()
 	defer func() {
 		u.mu.Lock()

@@ -784,3 +784,88 @@ func TestPresignHandlerValidatesAndMintsUniqueKey(t *testing.T) {
 		t.Fatalf("empty presign URL status=%d, want 500", rec.Code)
 	}
 }
+
+func TestChunkedUploader_ClampsAdvertisedChunkSizeAndUnblocksHTTP1Patch(t *testing.T) {
+	store := teststorage.New(t, t.TempDir())
+	up := upload.NewChunkedUploader(upload.ChunkedConfig{
+		Storage:      store,
+		MaxSize:      1 << 20,
+		MaxChunkSize: 64 << 10, // ChunkSize unset -> must clamp from 1 MiB default to 64 KiB
+	})
+	defer up.Close()
+
+	// 1. Advertised ChunkSize must not exceed MaxChunkSize, and a full advertised chunk must succeed.
+	rec := httptest.NewRecorder()
+	up.ServeHTTP(rec, newJSONPost("/api/chunked", `{"filename":"data.bin","size":65536}`))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("init status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var sess upload.ChunkedSession
+	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &sess))
+	if sess.ChunkSize != 64<<10 {
+		t.Fatalf("advertised ChunkSize=%d, want %d", sess.ChunkSize, 64<<10)
+	}
+	p := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+sess.UploadID, bytes.NewReader(bytes.Repeat([]byte("A"), int(sess.ChunkSize))))
+	p.Header.Set("Upload-Offset", "0")
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, p)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("advertised chunk PATCH status=%d, want 200", rec.Code)
+	}
+
+	// 2. Real HTTP/1.1 server: DELETE must promptly interrupt a stalled PATCH body read via SetReadDeadline.
+	srv := httptest.NewServer(up)
+	defer srv.Close()
+
+	initResp, err := srv.Client().Post(srv.URL+"/api/chunked", "application/json", strings.NewReader(`{"filename":"slow.txt","size":1024}`))
+	mustOK(t, err)
+	var sess2 upload.ChunkedSession
+	mustOK(t, json.NewDecoder(initResp.Body).Decode(&sess2))
+	_ = initResp.Body.Close()
+
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	patchDone := make(chan struct{})
+	go func() {
+		defer close(patchDone)
+		req, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/chunked/"+sess2.UploadID, pr)
+		req.Header.Set("Upload-Offset", "0")
+		resp, err := srv.Client().Do(req)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+	}()
+	// Write a few bytes so the server definitely enters io.Copy on the HTTP/1.1 body, then stall.
+	_, err = pw.Write([]byte("hello"))
+	mustOK(t, err)
+	time.Sleep(40 * time.Millisecond)
+
+	delDone := make(chan int, 1)
+	go func() {
+		req, _ := http.NewRequest(http.MethodDelete, srv.URL+"/api/chunked/"+sess2.UploadID, nil)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			delDone <- -1
+			return
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		delDone <- resp.StatusCode
+	}()
+
+	select {
+	case code := <-delDone:
+		if code != http.StatusNoContent {
+			t.Fatalf("DELETE during stalled HTTP/1.1 PATCH status=%d, want 204", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("DELETE deadlocked waiting on stalled HTTP/1.1 PATCH")
+	}
+	_ = pw.Close()
+	select {
+	case <-patchDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stalled HTTP/1.1 PATCH did not unwind after DELETE")
+	}
+}
