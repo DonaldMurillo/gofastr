@@ -39,7 +39,7 @@ func ensureUploadBehavior() {
 func ensureUploadPreviewBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureUploadPreviewBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(UploadPreviewBehaviorName, behaviorsFS.MustString("upload_preview.js"),
-			uiregistry.Markers("[data-hui-drop-preview-for]", "[data-hui-drop-item-template]"))
+			uiregistry.Markers("[data-hui-drop-preview-for]", "[data-hui-drop-item-template]", "[data-hui-drop-removable]"))
 	})
 }
 

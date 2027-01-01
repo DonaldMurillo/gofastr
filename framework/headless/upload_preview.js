@@ -74,14 +74,33 @@
     }
   }
 
+  const seen = new WeakMap();
+  const sameF = (el, fs) => {
+    const p = seen.get(el);
+    return !!(p && p.length === fs.length && p.every((f, k) => f === fs[k]));
+  };
+
   function renderItems(root, input) {
     const list = root && q(root, '[data-hui-drop-list]');
     const tpl = root && q(root, 'template[data-hui-drop-item-template]');
-    if (!list || !tpl) return;
+    if (!list || (!tpl && !root.hasAttribute('data-hui-drop-removable'))) return;
+    const fs = [...(input.files || [])];
+    seen.set(root, fs);
     const gen = bump(list);
     list.textContent = '';
     const rmFmt = root.dataset.huiDropRemoveLabel || '';
-    [...(input.files || [])].forEach((f, i) => {
+    fs.forEach((f, i) => {
+      if (!tpl) {
+        const li = doc.createElement('li'), sp = doc.createElement('span'), b = doc.createElement('button');
+        li.setAttribute('data-hui-drop-item-index', String(i));
+        sp.setAttribute('data-hui-drop-item-name', ''); sp.textContent = f.name;
+        b.type = 'button'; b.setAttribute('data-hui-drop-item-remove', '');
+        b.setAttribute('data-hui-drop-item-index', String(i));
+        b.setAttribute('aria-label', rmFmt ? rmFmt.replaceAll('{{name}}', () => f.name) : f.name);
+        b.textContent = '×';
+        li.append(sp, b); list.appendChild(li);
+        return;
+      }
       const frag = tpl.content.cloneNode(true), el = frag.firstElementChild;
       if (el) el.setAttribute('data-hui-drop-item-index', String(i));
       const n = q(frag, '[data-hui-drop-item-name]'); if (n) n.textContent = f.name;
@@ -108,12 +127,14 @@
 
   function render(input) {
     if (!input || !input.id) return;
+    const fs = [...(input.files || [])];
     const r = input.closest('[data-hui-drop]') || doc.querySelector('[data-hui-drop][data-hui-drop-input="' + CSS.escape(input.id) + '"]');
     const tpl = r && q(r, 'template[data-hui-drop-item-template]');
     const hasCardPrev = !!(tpl && q(tpl.content, '[data-hui-drop-item-preview]'));
     for (const box of doc.querySelectorAll('[data-hui-drop-preview-for="' + CSS.escape(input.id) + '"]')) {
+      seen.set(box, fs);
       const mode = box.dataset.huiDropPreviewMode || 'strip';
-      if (mode === 'strip' && hasCardPrev && input.files?.length) {
+      if (mode === 'strip' && hasCardPrev && fs.length) {
         bump(box);
         box.hidden = true;
         box.textContent = '';
@@ -147,11 +168,13 @@
     const area = scope?.querySelectorAll ? scope : doc;
     for (const box of area.querySelectorAll('[data-hui-drop-preview-for]')) {
       const inp = doc.getElementById(box.dataset.huiDropPreviewFor || '');
-      if (inp && inp.files.length) render(inp);
+      const fs = inp?.files?.length ? [...inp.files] : null;
+      if (fs && !sameF(box, fs)) render(inp);
     }
     for (const r of area.querySelectorAll('[data-hui-drop]')) {
       const inp = doc.getElementById(r.dataset.huiDropInput);
-      if (inp && inp.files.length && q(r, 'template[data-hui-drop-item-template]')) renderItems(r, inp);
+      const fs = inp?.files?.length ? [...inp.files] : null;
+      if (fs && !sameF(r, fs) && (q(r, 'template[data-hui-drop-item-template]') || r.hasAttribute('data-hui-drop-removable'))) renderItems(r, inp);
     }
   }
   scan(doc);

@@ -513,7 +513,7 @@ var behaviorMarkerCases = []struct {
 		"[data-cui-toast-stack]", "[data-hui-network-retry]"}},
 	{CopyBehaviorName, []string{"[data-hui-copy]"}},
 	{UploadBehaviorName, []string{"[data-hui-drop]", "[data-hui-drop-trigger]"}},
-	{UploadPreviewBehaviorName, []string{"[data-hui-drop-preview-for]", "[data-hui-drop-item-template]"}},
+	{UploadPreviewBehaviorName, []string{"[data-hui-drop-preview-for]", "[data-hui-drop-item-template]", "[data-hui-drop-removable]"}},
 	{UploadTransferBehaviorName, []string{"[data-hui-upload-mode]"}},
 	{UploadChunkedBehaviorName, []string{"[data-hui-upload-url]"}},
 	{UploadFormBehaviorName, []string{"[data-hui-upload-mode]"}},

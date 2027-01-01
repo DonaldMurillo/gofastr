@@ -44,26 +44,11 @@
     box.append(p);
   }
   function renderList(r, inp) {
-    const list = q(r, '[data-hui-drop-list]'), tpl = q(r, 'template[data-hui-drop-item-template]');
-    r._list = !!(tpl || r.hasAttribute('data-hui-drop-removable'));
+    const list = q(r, '[data-hui-drop-list]');
+    r._list = !!(q(r, 'template[data-hui-drop-item-template]') || r.hasAttribute('data-hui-drop-removable'));
     if (!list || !r._list) return;
-    if (tpl) {
-      if (NS._renderItems) NS._renderItems(r, inp);
-      else NS.loadModule?.('headless-upload-preview')?.then(() => { if (r.isConnected) NS._renderItems?.(r, inp); }).catch(() => {});
-      return;
-    }
-    list.textContent = '';
-    const rmFmt = r.dataset.huiDropRemoveLabel || '';
-    [...(inp.files || [])].forEach((f, i) => {
-      const li = doc.createElement('li'), sp = doc.createElement('span'), b = doc.createElement('button');
-      li.setAttribute('data-hui-drop-item-index', String(i));
-      sp.setAttribute('data-hui-drop-item-name', ''); sp.textContent = f.name;
-      b.type = 'button'; b.setAttribute('data-hui-drop-item-remove', '');
-      b.setAttribute('data-hui-drop-item-index', String(i));
-      b.setAttribute('aria-label', rmFmt ? sub(rmFmt, '{{name}}', f.name) : f.name);
-      b.textContent = '×';
-      li.append(sp, b); list.appendChild(li);
-    });
+    if (NS._renderItems) NS._renderItems(r, inp);
+    else NS.loadModule?.('headless-upload-preview')?.then(() => { if (r.isConnected) NS._renderItems?.(r, inp); }).catch(() => {});
   }
   const emitChange = (r, fs, rej, keptUnchanged) => r.dispatchEvent(new CustomEvent('hui:upload-change', {
     bubbles: true, detail: { files: [...fs], rejected: rej || null, keptUnchanged: !!keptUnchanged, count: fs.length, totalBytes: fs.reduce((a, f) => a + (f.size || 0), 0) },
@@ -191,6 +176,8 @@
     for (const r of qa(area, '[data-hui-drop]')) {
       const i = inpOf(r);
       if (!i?.files.length) continue;
+      const p = kept.get(i);
+      if (p && p.length === i.files.length && p.every((f, k) => f === i.files[k])) continue;
       validate(i);
       if (!i.files.length) { telling = true; fireChange(i); telling = false; }
     }

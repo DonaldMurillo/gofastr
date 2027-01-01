@@ -230,6 +230,7 @@ func QueueDrop(root html.Attrs, opts DropQueueOptions, s *Strings) html.Attrs {
 		root = Mark(root, "data-hui-drop-paste")
 	}
 	if opts.Removable {
+		ensureUploadPreviewBehavior()
 		root = putKV(Mark(root, "data-hui-drop-removable"), "data-hui-drop-remove-label", w.FileRemoveOne)
 	}
 	return root
