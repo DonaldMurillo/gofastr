@@ -675,6 +675,34 @@ func assertNewPassForFilesSymlinks(t *testing.T) {
 	if got := strings.Join(relPaths(symPass.Files()), ","); got != "alias.go,app.go" {
 		t.Errorf("symlink Files() = %q, want alias.go,app.go", got)
 	}
+
+	// Symlink pointing outside root succeeds like NewPass, while excluded and static-export dirs are skipped.
+	outside := t.TempDir()
+	writeTemp(t, outside, "common/shared.go", "package main\n")
+	if err := os.Symlink(filepath.Join(outside, "common", "shared.go"), filepath.Join(symDir, "shared.go")); err != nil {
+		t.Fatal(err)
+	}
+	writeTemp(t, symDir, "vendor/dep/dep.go", "package dep\n")
+	writeTemp(t, symDir, "node_modules/pkg/index.js", "console.log(1)\n")
+	writeTemp(t, symDir, ".hidden/a.go", "package hidden\n")
+	writeTemp(t, symDir, "_draft/a.go", "package draft\n")
+	writeTemp(t, symDir, "exported/__gofastr/runtime.js", "// rt\n")
+	writeTemp(t, symDir, "exported/__gofastr/app.css", "body{}\n")
+	writeTemp(t, symDir, "exported/extra.go", "package exported\n")
+
+	scoped, err := NewPassForFiles(symDir, nil, []string{
+		"shared.go", "vendor/dep/dep.go", "node_modules/pkg/index.js",
+		".hidden/a.go", "_draft/a.go", "exported/extra.go",
+	})
+	if err != nil {
+		t.Fatalf("NewPassForFiles(exclusions+external symlink) error: %v", err)
+	}
+	if len(scoped.Unparsed()) != 0 {
+		t.Errorf("external symlink caused Unparsed: %v", scoped.Unparsed())
+	}
+	if got := strings.Join(relPaths(scoped.Files()), ","); got != "alias.go,app.go,shared.go" {
+		t.Errorf("scoped Files() = %q, want alias.go,app.go,shared.go", got)
+	}
 }
 
 func assertScopedUnparsed(t *testing.T, root string, relFiles []string, wantKey string) *Pass {

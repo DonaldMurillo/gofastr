@@ -530,6 +530,11 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 			env:     []string{reviewHeadPR},
 			wantSub: okGate,
 		},
+		{
+			name:    "agent-review summary mentioning skip text still counts as coverage",
+			env:     []string{reviewHeadPR, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\n### Risk: low\nChecked handling of review skipped and usage limit reached phrases.\n<sub>Review 1, of commit abc1234567: Approved</sub>"}]`},
+			wantSub: okGate,
+		},
 	}
 	runReviewGateCases(t, filepath.Join("..", "..", "scripts", "pr-review-findings.sh"), resolved, cases)
 }
@@ -544,6 +549,11 @@ func TestScaffoldReviewGateEnforcesCurrentHeadCoverage(t *testing.T) {
 		{
 			name:    "reviewed current head passes",
 			env:     []string{"REPO=owner/repo", reviewHeadPR, reviewHeadApproved},
+			wantSub: okScaffold,
+		},
+		{
+			name:    "agent-review summary mentioning skip text passes",
+			env:     []string{"REPO=owner/repo", reviewHeadPR, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\n### Risk: low\nChecked handling of review skipped and usage limit reached phrases.\n<sub>Review 1, of commit abc1234567: Approved</sub>"}]`},
 			wantSub: okScaffold,
 		},
 		{

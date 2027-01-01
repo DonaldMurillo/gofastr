@@ -487,9 +487,15 @@ func runGitInit(name string) {
 			return
 		}
 	}
-	if handled, err := primitives.EnableTrackedHooks(name); handled && err == nil {
-		cli.Info("Enabled tracked Git hooks (.githooks/pre-commit and .githooks/pre-push). After cloning, run `gofastr primitives install-hooks`.")
-		return
+	if handled, err := primitives.EnableTrackedHooks(name); handled {
+		if err == nil {
+			cli.Info("Enabled tracked Git hooks (.githooks/pre-commit and .githooks/pre-push). After cloning, run `gofastr primitives install-hooks`.")
+			return
+		}
+		cli.Warn("Tracked Git hooks (.githooks/) were NOT enabled: %v", err)
+		if strings.Contains(err.Error(), ".git/hooks/") {
+			cli.Info("Review your existing hook(s), then run: git config core.hooksPath .githooks")
+		}
 	}
 	if err := primitives.InstallHook(name); err != nil {
 		cli.Warn("Pre-commit hook not installed: %v. Add `%s` to your pre-commit hook.", err, primitives.HookCommand(name))

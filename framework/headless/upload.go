@@ -144,7 +144,7 @@ func FileUpload(p FileUploadProps, s Classes) render.HTML {
 	if p.PreviewMode != "" {
 		var initial render.HTML
 		if clean := urlsafe.Clean(p.CurrentPreviewURL, urlsafe.ImageSource); clean != "" {
-			initial = render.Tag("img", kv("src", clean, "alt", p.Label))
+			initial = render.VoidTag("img", kv("src", clean, "alt", p.Label))
 		}
 		kids = append(kids, b.El("div", PartDropPreview, DropPreviewHooks(p.ID, p.PreviewMode, p.CurrentPreviewURL), initial))
 	}

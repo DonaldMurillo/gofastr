@@ -2327,7 +2327,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "severity": "error",
       "summary": "The repository's `Makefile` defines a `test:` target with no prerequisites and no executable command (empty body or comment/echo-only recipe).",
       "why": "An empty or echo-only `make test` target exits 0 while executing zero tests, giving humans, hooks, and CI pipelines a false green check even when packages do not compile or tests are broken.",
-      "fix": "Make the `test:` recipe run `go test ./...` (or depend on real test targets) so `make test` fails whenever tests fail.",
+      "fix": "Make the `test:` recipe run `go test ./...` (or depend on real test targets) so `make test` fails whenever tests fail. To waive a non-Go file, configure `contracts.rules` or a `contracts.allow` entry with a `file` selector in `gofastr.settings.yml`.",
       "examples": [
         {
           "bad": "test:\n\t@echo \"ok\"",
@@ -2663,7 +2663,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "severity": "error",
       "summary": "A project source, config, script, or documentation file contains an unresolved `\u003c\u003c\u003c\u003c\u003c\u003c\u003c `, `=======`, or `\u003e\u003e\u003e\u003e\u003e\u003e\u003e ` conflict marker.",
       "why": "Conflict markers left behind after a rebase or merge break builds, corrupt configs and templates, and can silently ship broken HTML or YAML to production.",
-      "fix": "Resolve the merge conflict cleanly, remove all conflict markers, and re-run `git diff --check`.",
+      "fix": "Resolve the merge conflict cleanly, remove all conflict markers, and re-run `git diff --check`. To waive an intentional fixture in a non-Go file (such as Markdown or YAML), configure `contracts.rules` or a `contracts.allow` entry with a `file` selector in `gofastr.settings.yml`.",
       "examples": [
         {
           "bad": "\u003c\u003c\u003c\u003c\u003c\u003c\u003c HEAD\nconst mode = \"a\"\n=======\nconst mode = \"b\"\n\u003e\u003e\u003e\u003e\u003e\u003e\u003e main",
@@ -2684,7 +2684,7 @@ gofastr verify --explain <id>   full description, why it matters, and the fix
       "severity": "error",
       "summary": "An all-caps Markdown file whose name contains `AUDIT`, `FINDINGS`, `NOTES`, `JOURNAL`, `HANDOFF`, `LEDGER`, or `FRAMEWORK-FEEDBACK` lives in the repository.",
       "why": "Session ledgers, audit dumps, and handoff notes go stale immediately, pollute search results, and confuse future agents into following outdated instructions instead of living code and rules.",
-      "fix": "Delete the scratch Markdown file and move lasting rules into `primitives/` (or commit rationale in Git history and regression tests).",
+      "fix": "Delete the scratch Markdown file and move lasting rules into `primitives/` (or commit rationale in Git history and regression tests). To waive a kept Markdown file, configure `contracts.rules` or a `contracts.allow` entry with a `file` selector in `gofastr.settings.yml`.",
       "examples": [
         {
           "bad": "// file: AUDIT_FINDINGS.md",
@@ -9641,7 +9641,9 @@ Why
 
 Fix
   Make the `test:` recipe run `go test ./...` (or depend on real test targets)
-  so `make test` fails whenever tests fail.
+  so `make test` fails whenever tests fail. To waive a non-Go file, configure
+  `contracts.rules` or a `contracts.allow` entry with a `file` selector in
+  `gofastr.settings.yml`.
 
 Example
   ✗ test:
@@ -9673,7 +9675,7 @@ Relax project-wide
       "severity": "error",
       "summary": "The repository's `Makefile` defines a `test:` target with no prerequisites and no executable command (empty body or comment/echo-only recipe).",
       "why": "An empty or echo-only `make test` target exits 0 while executing zero tests, giving humans, hooks, and CI pipelines a false green check even when packages do not compile or tests are broken.",
-      "fix": "Make the `test:` recipe run `go test ./...` (or depend on real test targets) so `make test` fails whenever tests fail.",
+      "fix": "Make the `test:` recipe run `go test ./...` (or depend on real test targets) so `make test` fails whenever tests fail. To waive a non-Go file, configure `contracts.rules` or a `contracts.allow` entry with a `file` selector in `gofastr.settings.yml`.",
       "examples": [
         {
           "bad": "test:\n\t@echo \"ok\"",
@@ -10706,7 +10708,9 @@ Why
 
 Fix
   Resolve the merge conflict cleanly, remove all conflict markers, and re-run
-  `git diff --check`.
+  `git diff --check`. To waive an intentional fixture in a non-Go file (such
+  as Markdown or YAML), configure `contracts.rules` or a `contracts.allow`
+  entry with a `file` selector in `gofastr.settings.yml`.
 
 Example
   ✗ <<<<<<< HEAD
@@ -10740,7 +10744,7 @@ Relax project-wide
       "severity": "error",
       "summary": "A project source, config, script, or documentation file contains an unresolved `\u003c\u003c\u003c\u003c\u003c\u003c\u003c `, `=======`, or `\u003e\u003e\u003e\u003e\u003e\u003e\u003e ` conflict marker.",
       "why": "Conflict markers left behind after a rebase or merge break builds, corrupt configs and templates, and can silently ship broken HTML or YAML to production.",
-      "fix": "Resolve the merge conflict cleanly, remove all conflict markers, and re-run `git diff --check`.",
+      "fix": "Resolve the merge conflict cleanly, remove all conflict markers, and re-run `git diff --check`. To waive an intentional fixture in a non-Go file (such as Markdown or YAML), configure `contracts.rules` or a `contracts.allow` entry with a `file` selector in `gofastr.settings.yml`.",
       "examples": [
         {
           "bad": "\u003c\u003c\u003c\u003c\u003c\u003c\u003c HEAD\nconst mode = \"a\"\n=======\nconst mode = \"b\"\n\u003e\u003e\u003e\u003e\u003e\u003e\u003e main",
@@ -10773,7 +10777,9 @@ Why
 
 Fix
   Delete the scratch Markdown file and move lasting rules into `primitives/`
-  (or commit rationale in Git history and regression tests).
+  (or commit rationale in Git history and regression tests). To waive a kept
+  Markdown file, configure `contracts.rules` or a `contracts.allow` entry with
+  a `file` selector in `gofastr.settings.yml`.
 
 Example
   ✗ // file: AUDIT_FINDINGS.md
@@ -10803,7 +10809,7 @@ Relax project-wide
       "severity": "error",
       "summary": "An all-caps Markdown file whose name contains `AUDIT`, `FINDINGS`, `NOTES`, `JOURNAL`, `HANDOFF`, `LEDGER`, or `FRAMEWORK-FEEDBACK` lives in the repository.",
       "why": "Session ledgers, audit dumps, and handoff notes go stale immediately, pollute search results, and confuse future agents into following outdated instructions instead of living code and rules.",
-      "fix": "Delete the scratch Markdown file and move lasting rules into `primitives/` (or commit rationale in Git history and regression tests).",
+      "fix": "Delete the scratch Markdown file and move lasting rules into `primitives/` (or commit rationale in Git history and regression tests). To waive a kept Markdown file, configure `contracts.rules` or a `contracts.allow` entry with a `file` selector in `gofastr.settings.yml`.",
       "examples": [
         {
           "bad": "// file: AUDIT_FINDINGS.md",

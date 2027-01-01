@@ -91,6 +91,9 @@ func Walk(root string, visit fs.WalkDirFunc) error {
 	return err
 }
 
+// Excluded reports whether a directory or symlink base name is skipped by Walk.
+func Excluded(name string) bool { return excluded(name) }
+
 func excluded(name string) bool {
 	switch name {
 	case "vendor", "node_modules", "dist", "bin", "build", "tmp":

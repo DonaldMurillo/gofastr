@@ -156,6 +156,9 @@ func (p *Pass) discoverDirs(dirs map[string]bool) error {
 func (p *Pass) discoverOneDir(root *os.Root, relDir string) {
 	dirName := "."
 	if relDir != "." && relDir != "" {
+		if p.isScopedDirSkipped(root, relDir) {
+			return
+		}
 		dirName = filepath.FromSlash(relDir)
 	}
 	dirFile, err := root.Open(dirName)
@@ -176,15 +179,45 @@ func (p *Pass) discoverOneDir(root *os.Root, relDir string) {
 	}
 }
 
+func (p *Pass) isScopedDirSkipped(root *os.Root, relDir string) bool {
+	parts := strings.Split(relDir, "/")
+	cur := ""
+	for _, seg := range parts {
+		if sourcewalk.Excluded(seg) {
+			return true
+		}
+		if cur == "" {
+			cur = seg
+		} else {
+			cur += "/" + seg
+		}
+		if buildoutput.StaticExport(root.FS(), cur) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Pass) discoverOneEntry(root *os.Root, dirName string, entry fs.DirEntry) {
-	if entry.IsDir() || !isAnalysablePath(entry.Name()) {
+	if entry.IsDir() {
+		return
+	}
+	if entry.Type()&fs.ModeSymlink != 0 && sourcewalk.Excluded(entry.Name()) {
+		return
+	}
+	if !isAnalysablePath(entry.Name()) {
 		return
 	}
 	relPath := entry.Name()
 	if dirName != "." {
 		relPath = filepath.Join(dirName, entry.Name())
 	}
-	if info, statErr := root.Stat(relPath); statErr == nil && info.IsDir() {
+	if entry.Type()&fs.ModeSymlink != 0 {
+		entryPath := filepath.Join(p.Root, relPath)
+		if info, err := os.Stat(entryPath); err == nil && info.IsDir() { //gofastr:allow(rootread) scoped discovery mirrors NewPass/sourcewalk.Walk by skipping symlinked directories
+			return
+		}
+		_ = p.recordSourceFile(entryPath) //gofastr:allow(rootread) scoped discovery mirrors NewPass/sourcewalk.Walk by reading checked-in symlinked source files
 		return
 	}
 	body, err := root.ReadFile(relPath)

@@ -130,17 +130,18 @@ substantive_line_comments=$(jq -r --arg sha "$head_sha" --arg author "$pr_author
   )) | length' <<<"$line_comments_json")
 substantive_bot_summaries=$(jq -r --arg skip "$skip_re" --arg sha "$head_sha" --arg short "$head_short" '
   map(select(
-    .user.type == "Bot" and $short != "" and (((.body // "") | contains($sha)) or ((.body // "") | contains($short))) and
-    ((.body // "") | test($skip; "i") | not) and (
+    .user.type == "Bot" and $short != "" and (((.body // "") | contains($sha)) or ((.body // "") | contains($short))) and (
       (((.body // "") | startswith("<!-- gofastr-agent-review summary -->")) and
        ((.body // "") | test("### Risk:|### Summary|<sub>Review "))) or
-      ((.body // "") | test("<!-- codex-pull-request-review-summary -->|<!-- This is an auto-generated comment: summarize by coderabbit"))
+      (((.body // "") | test("<!-- codex-pull-request-review-summary -->|<!-- This is an auto-generated comment: summarize by coderabbit")) and
+       ((.body // "") | test($skip; "i") | not))
     )
   )) | length' <<<"$issue_comments_json")
 substantive_reviews=$((substantive_pr_reviews + substantive_line_comments + substantive_bot_summaries))
 skipped_issue_notices=$(jq -r --arg skip "$skip_re" '
   map(select(
     .user.type == "Bot" and
+    (((.body // "") | startswith("<!-- gofastr-agent-review summary -->")) | not) and
     ((.body // "") | test($skip; "i"))
   )) | length' <<<"$issue_comments_json")
 skipped_review_notices=$(jq -r --arg skip "$skip_re" '
