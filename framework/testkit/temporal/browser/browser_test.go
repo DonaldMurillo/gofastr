@@ -133,27 +133,29 @@ func TestBrowserPropertiesDetectViolations(t *testing.T) {
 			}
 		})
 	}
-	t.Run("remaining_default_guards", func(t *testing.T) {
-		guards := []struct {
-			name string
-			prop temporal.Property[browser.State]
-			bad  browser.State
-			good browser.State
-		}{
-			{"empty_title", browser.HasDocumentTitle(), browser.State{ContentType: "text/html", Title: ""}, browser.State{ContentType: "text/html", Title: "OK"}},
-			{"unhydrated_runtime", browser.RuntimeHydrated(), browser.State{HasRuntimeScript: true, RuntimeLoaded: false}, browser.State{HasRuntimeScript: true, RuntimeLoaded: true}},
-			{"event_listeners_limit", browser.BoundedEventListeners(10), browser.State{JSEventListeners: 10}, browser.State{JSEventListeners: 9}},
-			{"live_dom_limit", browser.BoundedLiveDOMNodes(10), browser.State{LiveDOMNodes: 10}, browser.State{LiveDOMNodes: 9}},
+	t.Run("remaining_default_guards", assertRemainingDefaultGuards)
+}
+
+func assertRemainingDefaultGuards(t *testing.T) {
+	guards := []struct {
+		name string
+		prop temporal.Property[browser.State]
+		bad  browser.State
+		good browser.State
+	}{
+		{"empty_title", browser.HasDocumentTitle(), browser.State{ContentType: "text/html", Title: ""}, browser.State{ContentType: "text/html", Title: "OK"}},
+		{"unhydrated_runtime", browser.RuntimeHydrated(), browser.State{HasRuntimeScript: true, RuntimeLoaded: false}, browser.State{HasRuntimeScript: true, RuntimeLoaded: true}},
+		{"event_listeners_limit", browser.BoundedEventListeners(10), browser.State{JSEventListeners: 10}, browser.State{JSEventListeners: 9}},
+		{"live_dom_limit", browser.BoundedLiveDOMNodes(10), browser.State{LiveDOMNodes: 10}, browser.State{LiveDOMNodes: 9}},
+	}
+	now := time.Now()
+	for _, g := range guards {
+		badV := temporal.NewMonitor(g.prop).Step(0, now, g.bad)
+		goodV := temporal.NewMonitor(g.prop).Step(0, now, g.good)
+		if len(badV) == 0 || len(goodV) != 0 {
+			t.Fatalf("%s: bad viols=%v good viols=%v", g.name, badV, goodV)
 		}
-		now := time.Now()
-		for _, g := range guards {
-			badV := temporal.NewMonitor(g.prop).Step(0, now, g.bad)
-			goodV := temporal.NewMonitor(g.prop).Step(0, now, g.good)
-			if len(badV) == 0 || len(goodV) != 0 {
-				t.Fatalf("%s: bad viols=%v good viols=%v", g.name, badV, goodV)
-			}
-		}
-	})
+	}
 }
 
 func TestBrowserTraceShrinksMultiStepBug(t *testing.T) {
