@@ -1,11 +1,13 @@
-package siteradio
+package siteradio_test
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,18 +17,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/battery/admin"
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/netguard"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/examples/site/siteradio"
+	"github.com/DonaldMurillo/gofastr/examples/site/siteradio/radioadmin"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/tenant"
+	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
 )
 
-func newTestCache(t *testing.T, cfg CacheConfig) *Cache {
+func newTestCache(t *testing.T, cfg siteradio.CacheConfig) *siteradio.Cache {
 	t.Helper()
 	if cfg.Dir == "" {
 		cfg.Dir = t.TempDir()
 	}
 	cfg.AllowPrivate = true
-	c, err := NewCache(cfg)
+	c, err := siteradio.NewCache(cfg)
 	if err != nil {
 		t.Fatalf("NewCache: %v", err)
 	}
@@ -35,9 +45,9 @@ func newTestCache(t *testing.T, cfg CacheConfig) *Cache {
 }
 
 func TestMediaPreservesPolicy(t *testing.T) {
-	app := framework.NewApp(framework.WithoutDefaultMiddleware())
-	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
-	MountMedia(app)
+	fw := framework.NewApp(framework.WithoutDefaultMiddleware())
+	t.Cleanup(func() { _ = fw.Shutdown(context.Background()) })
+	siteradio.MountMedia(fw)
 	const header = "Content-Security-Policy"
 	for _, policy := range []string{"", "default-src 'self'; media-src 'none'", "default-src 'self'; Media-Src 'none'"} {
 		rec := httptest.NewRecorder()
@@ -46,7 +56,7 @@ func TestMediaPreservesPolicy(t *testing.T) {
 			rec.Header().Set(header, policy)
 			want = []string{policy}
 		}
-		app.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/manifest.json", nil))
+		fw.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/manifest.json", nil))
 		if rec.Code != http.StatusOK || !slices.Equal(rec.Header().Values(header), want) {
 			t.Errorf("policy %q returned %d with %q", policy, rec.Code, rec.Header().Values(header))
 		}
@@ -54,25 +64,25 @@ func TestMediaPreservesPolicy(t *testing.T) {
 }
 
 func TestCatalogAndTrackURLs(t *testing.T) {
-	tracks := Catalog()
+	tracks := siteradio.Catalog()
 	if len(tracks) == 0 {
 		t.Fatal("Catalog() is empty")
 	}
 	for _, tr := range tracks {
-		if tr.ID == "" || tr.Title == "" || tr.File == "" || !strings.HasPrefix(TrackURL(tr), "/radio/") {
+		if tr.ID == "" || tr.Title == "" || tr.File == "" || !strings.HasPrefix(siteradio.TrackURL(tr), "/radio/") {
 			t.Errorf("invalid track: %+v", tr)
 		}
 	}
-	ext := Track{ID: "ext", File: "https://cdn.example.com/song.mp3"}
-	if got := TrackURL(ext); got != ext.File {
+	ext := siteradio.Track{ID: "ext", File: "https://cdn.example.com/song.mp3"}
+	if got := siteradio.TrackURL(ext); got != ext.File {
 		t.Errorf("external TrackURL = %q; want %q", got, ext.File)
 	}
 }
 
 func TestMountServesAudioAndSupportsRange(t *testing.T) {
 	r := router.New()
-	Mount(r)
-	first := Catalog()[0]
+	siteradio.Mount(r)
+	first := siteradio.Catalog()[0]
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/"+first.File, nil))
@@ -104,14 +114,14 @@ func TestMountServesAudioAndSupportsRange(t *testing.T) {
 }
 
 func TestStaticExportWritesEmbeddedTracks(t *testing.T) {
-	files, err := StaticExport().ExportFiles(context.Background())
+	files, err := siteradio.StaticExport().ExportFiles(context.Background())
 	if err != nil {
 		t.Fatalf("ExportFiles: %v", err)
 	}
 	if d := string(files["/radio/manifest.json"]); !strings.Contains(d, "GoFastr FM") || !strings.Contains(d, `"play"`) {
 		t.Error("ExportFiles missing /radio/manifest.json or icon shapes")
 	}
-	for _, tr := range Catalog() {
+	for _, tr := range siteradio.Catalog() {
 		if data, ok := files["/radio/"+tr.File]; !ok || len(data) < 1024 {
 			t.Errorf("ExportFiles missing or empty /radio/%s", tr.File)
 		}
@@ -119,7 +129,7 @@ func TestStaticExportWritesEmbeddedTracks(t *testing.T) {
 }
 
 func TestInitialRenderDefersRadioCSS(t *testing.T) {
-	h := string(HeaderTrigger()) + string(Payload())
+	h := string(siteradio.HeaderTrigger()) + string(siteradio.Payload())
 	if !strings.Contains(h, "data-site-radio") || !strings.Contains(h, "data-site-radio-src") || strings.Contains(h, `data-cui-scope="docsite-radio"`) {
 		t.Error("initial radio SSR markers mismatch")
 	}
@@ -131,7 +141,7 @@ func TestCacheDownloadsOnceDeduplicatesAndServesRange(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		time.Sleep(40 * time.Millisecond)
-		if r.URL.Path != "/"+Catalog()[0].File {
+		if r.URL.Path != "/"+siteradio.Catalog()[0].File {
 			http.NotFound(w, r)
 			return
 		}
@@ -140,14 +150,14 @@ func TestCacheDownloadsOnceDeduplicatesAndServesRange(t *testing.T) {
 	t.Cleanup(up.Close)
 
 	r := router.New()
-	MountWithCache(r, newTestCache(t, CacheConfig{BaseURL: up.URL, TTL: time.Hour}))
+	siteradio.MountWithCache(r, newTestCache(t, siteradio.CacheConfig{BaseURL: up.URL, TTL: time.Hour}))
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			rec := httptest.NewRecorder()
-			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/"+Catalog()[0].File, nil))
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/"+siteradio.Catalog()[0].File, nil))
 			if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), payload) {
 				t.Errorf("GET cached track = %d (%d bytes)", rec.Code, rec.Body.Len())
 			}
@@ -158,7 +168,7 @@ func TestCacheDownloadsOnceDeduplicatesAndServesRange(t *testing.T) {
 		t.Errorf("upstream hits = %d; want 1", hits.Load())
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/radio/"+Catalog()[0].File, nil)
+	req := httptest.NewRequest(http.MethodGet, "/radio/"+siteradio.Catalog()[0].File, nil)
 	req.Header.Set("Range", "bytes=0-255")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -186,22 +196,22 @@ func TestCacheServesStaleOnUpstreamError(t *testing.T) {
 	t.Cleanup(up.Close)
 
 	dir := t.TempDir()
-	cache := newTestCache(t, CacheConfig{BaseURL: up.URL, Dir: dir, TTL: time.Second})
-	if err := cache.Ensure(context.Background(), Catalog()[0].File); err != nil {
+	cache := newTestCache(t, siteradio.CacheConfig{BaseURL: up.URL, Dir: dir, TTL: time.Second})
+	if err := cache.Ensure(context.Background(), siteradio.Catalog()[0].File); err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
 	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(filepath.Join(dir, Catalog()[0].File), old, old); err != nil {
+	if err := os.Chtimes(filepath.Join(dir, siteradio.Catalog()[0].File), old, old); err != nil {
 		t.Fatalf("Chtimes: %v", err)
 	}
 	fail.Store(true)
-	if got, err := cache.ReadFile(context.Background(), Catalog()[0].File); err != nil || !bytes.Equal(got, payload) {
+	if got, err := cache.ReadFile(context.Background(), siteradio.Catalog()[0].File); err != nil || !bytes.Equal(got, payload) {
 		t.Errorf("stale fallback mismatch: err=%v len=%d", err, len(got))
 	}
 }
 
 func TestCacheRefusesPrivateURLByDefault(t *testing.T) {
-	if _, err := NewCache(CacheConfig{BaseURL: "http://127.0.0.1:9999/radio"}); !errors.Is(err, netguard.ErrInternalTarget) {
+	if _, err := siteradio.NewCache(siteradio.CacheConfig{BaseURL: "http://127.0.0.1:9999/radio"}); !errors.Is(err, netguard.ErrInternalTarget) {
 		t.Errorf("NewCache(loopback) err = %v; want ErrInternalTarget", err)
 	}
 }
@@ -220,11 +230,11 @@ func TestCacheStripsBearerTokenOnCrossHostRedirect(t *testing.T) {
 	t.Cleanup(origin.Close)
 
 	originLocalhost := "http://localhost:" + filepath.Base(origin.Listener.Addr().String()[len("127.0.0.1:"):])
-	cache := newTestCache(t, CacheConfig{
+	cache := newTestCache(t, siteradio.CacheConfig{
 		BaseURL: originLocalhost,
 		Token:   "test-bearer-fixture", // not-a-secret: synthetic test token verifying cross-host header stripping
 	})
-	if err := cache.Ensure(context.Background(), Catalog()[0].File); err != nil {
+	if err := cache.Ensure(context.Background(), siteradio.Catalog()[0].File); err != nil {
 		t.Fatalf("Ensure across redirect: %v", err)
 	}
 	if initialAuth != "Bearer test-bearer-fixture" { // not-a-secret: synthetic test assertion
@@ -248,12 +258,12 @@ func TestCacheSharedDownloadSurvivesFirstCallerCancel(t *testing.T) {
 	}))
 	t.Cleanup(up.Close)
 
-	cache := newTestCache(t, CacheConfig{BaseURL: up.URL, TTL: time.Hour})
+	cache := newTestCache(t, siteradio.CacheConfig{BaseURL: up.URL, TTL: time.Hour})
 	ctx1, cancel1 := context.WithCancel(context.Background())
 	err1, err2 := make(chan error, 1), make(chan error, 1)
-	go func() { err1 <- cache.Ensure(ctx1, Catalog()[0].File) }()
+	go func() { err1 <- cache.Ensure(ctx1, siteradio.Catalog()[0].File) }()
 	<-started
-	go func() { err2 <- cache.Ensure(context.Background(), Catalog()[0].File) }()
+	go func() { err2 <- cache.Ensure(context.Background(), siteradio.Catalog()[0].File) }()
 	time.Sleep(25 * time.Millisecond)
 	cancel1()
 	if got := <-err1; !errors.Is(got, context.Canceled) {
@@ -271,11 +281,11 @@ func TestStaticExportWithCacheFetchesUpstreamTracks(t *testing.T) {
 	}))
 	t.Cleanup(up.Close)
 
-	files, err := StaticExportWithCache(newTestCache(t, CacheConfig{BaseURL: up.URL})).ExportFiles(context.Background())
+	files, err := siteradio.StaticExportWithCache(newTestCache(t, siteradio.CacheConfig{BaseURL: up.URL})).ExportFiles(context.Background())
 	if err != nil {
 		t.Fatalf("ExportFiles: %v", err)
 	}
-	for _, tr := range Catalog() {
+	for _, tr := range siteradio.Catalog() {
 		if got, want := string(files["/radio/"+tr.File]), "upstream:/"+tr.File; got != want {
 			t.Errorf("exported /radio/%s = %q; want %q", tr.File, got, want)
 		}
@@ -284,7 +294,7 @@ func TestStaticExportWithCacheFetchesUpstreamTracks(t *testing.T) {
 
 func TestMediaStorePersistenceOrderVisibilityAndValidation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "radio-playlist.json")
-	store, err := NewMediaStore(path)
+	store, err := siteradio.NewMediaStore(path)
 	if err != nil {
 		t.Fatalf("NewMediaStore: %v", err)
 	}
@@ -292,13 +302,11 @@ func TestMediaStorePersistenceOrderVisibilityAndValidation(t *testing.T) {
 		t.Fatalf("initial visible = %d; want 21", len(store.VisibleTracks()))
 	}
 
-	// Metadata tags include christmas/holiday for the two holiday songs.
 	tags := store.Tags()
 	if len(tags) < 2 || tags[0].Tag != "christmas" || tags[0].Total != 2 || tags[0].Visible != 2 {
 		t.Fatalf("unexpected tags summary: %+v", tags)
 	}
 
-	// Hide seasonal songs and verify persistence across reload.
 	if err := store.SetTagVisible("christmas", false); err != nil {
 		t.Fatalf("SetTagVisible: %v", err)
 	}
@@ -306,12 +314,11 @@ func TestMediaStorePersistenceOrderVisibilityAndValidation(t *testing.T) {
 		t.Fatalf("visible after hiding christmas = %d; want 19", got)
 	}
 
-	// Reorder and selectively enable tracks.
 	if err := store.Save([]string{"jagged-teeth", "full-control"}, map[string]bool{"jagged-teeth": true, "full-control": true}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 
-	reloaded, err := NewMediaStore(path)
+	reloaded, err := siteradio.NewMediaStore(path)
 	if err != nil {
 		t.Fatalf("reload NewMediaStore: %v", err)
 	}
@@ -323,40 +330,202 @@ func TestMediaStorePersistenceOrderVisibilityAndValidation(t *testing.T) {
 		t.Fatalf("reloaded total entries = %d; want 21", len(reloaded.Entries()))
 	}
 
-	// Validation rejects unknown IDs, duplicate IDs, and unknown tags.
-	if err := reloaded.Save([]string{"nope"}, map[string]bool{"nope": true}); !errors.Is(err, ErrUnknownTrack) {
+	if err := reloaded.Save([]string{"nope"}, map[string]bool{"nope": true}); !errors.Is(err, siteradio.ErrUnknownTrack) {
 		t.Errorf("unknown order err = %v; want ErrUnknownTrack", err)
 	}
-	if err := reloaded.Save([]string{"full-control", "full-control"}, map[string]bool{"full-control": true}); !errors.Is(err, ErrDuplicateTrack) {
+	if err := reloaded.Save([]string{"full-control", "full-control"}, map[string]bool{"full-control": true}); !errors.Is(err, siteradio.ErrDuplicateTrack) {
 		t.Errorf("duplicate order err = %v; want ErrDuplicateTrack", err)
 	}
-	if err := reloaded.Save([]string{"full-control"}, map[string]bool{"nope": true}); !errors.Is(err, ErrUnknownTrack) {
+	if err := reloaded.Save([]string{"full-control"}, map[string]bool{"nope": true}); !errors.Is(err, siteradio.ErrUnknownTrack) {
 		t.Errorf("unknown visible err = %v; want ErrUnknownTrack", err)
 	}
-	if err := reloaded.SetTagVisible("nonexistent", false); !errors.Is(err, ErrUnknownTag) {
+	if err := reloaded.SetTagVisible("nonexistent", false); !errors.Is(err, siteradio.ErrUnknownTag) {
 		t.Errorf("unknown tag err = %v; want ErrUnknownTag", err)
 	}
 
-	// MountMedia dynamically reflects mutations when MediaStore is registered on app.Batteries.
-	app := framework.NewApp(framework.WithoutDefaultMiddleware())
-	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
-	if err := app.Batteries.Register(reloaded); err != nil {
+	fw := framework.NewApp(framework.WithoutDefaultMiddleware())
+	t.Cleanup(func() { _ = fw.Shutdown(context.Background()) })
+	if err := fw.Batteries.Register(reloaded); err != nil {
 		t.Fatalf("Register MediaStore: %v", err)
 	}
-	MountMedia(app)
+	siteradio.MountMedia(fw)
 	rec := httptest.NewRecorder()
-	app.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/manifest.json", nil))
+	fw.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/manifest.json", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "jagged-teeth") || strings.Contains(rec.Body.String(), "trimming-the-evergreen") {
 		t.Fatalf("mounted manifest = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Corrupt JSON falls back cleanly to defaults without failing startup.
 	corruptPath := filepath.Join(t.TempDir(), "corrupt.json")
 	if err := os.WriteFile(corruptPath, []byte("{not valid json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fallback, err := NewMediaStore(corruptPath)
+	fallback, err := siteradio.NewMediaStore(corruptPath)
 	if err != nil || len(fallback.VisibleTracks()) != 21 {
 		t.Fatalf("corrupt fallback err=%v count=%d", err, len(fallback.VisibleTracks()))
+	}
+}
+
+type testRadioOperator struct{ roles []string }
+
+func (u testRadioOperator) GetID() string      { return "operator" }
+func (u testRadioOperator) GetRoles() []string { return u.roles }
+
+func setupRadioAdmin(t *testing.T) (*framework.App, *siteradio.MediaStore) {
+	t.Helper()
+	store, err := siteradio.NewMediaStore(filepath.Join(t.TempDir(), "radio-playlist.json"))
+	if err != nil {
+		t.Fatalf("NewMediaStore: %v", err)
+	}
+	fw := framework.NewUIHostApp(
+		uihost.New(app.NewApp("GoFastr Operations").WithTheme(theme.Default(theme.Overrides{}))),
+		framework.WithConfig(framework.AppConfig{Name: "site-ops-test", DisableSignalHandling: true}),
+	)
+	fw.RegisterBattery(admin.New(admin.Config{
+		PathPrefix: "/admin",
+		Title:      "GoFastr",
+		AdminRole:  "admin",
+		Pages:      []admin.Page{radioadmin.Page(store, "/admin")},
+	}))
+	if err := fw.Batteries.InitAll(fw); err != nil {
+		t.Fatalf("InitAll: %v", err)
+	}
+	t.Cleanup(func() { _ = fw.Shutdown(context.Background()) })
+	return fw, store
+}
+
+func doRadioAdminReq(fw *framework.App, req *http.Request, roles []string) *httptest.ResponseRecorder {
+	if roles != nil {
+		req = req.WithContext(handler.SetUser(req.Context(), testRadioOperator{roles: roles}))
+	}
+	rec := httptest.NewRecorder()
+	fw.Router().ServeHTTP(rec, req)
+	return rec
+}
+
+func postRadioAdminForm(fw *framework.App, vals url.Values, roles []string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "https://ops.example/admin/_action/radio", strings.NewReader(vals.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	return doRadioAdminReq(fw, req, roles)
+}
+
+func TestRadioAdminRenderAndMutations(t *testing.T) {
+	fw, store := setupRadioAdmin(t)
+
+	if rec := doRadioAdminReq(fw, httptest.NewRequest(http.MethodGet, "https://ops.example/admin/radio", nil), nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anon GET = %d; want 401", rec.Code)
+	}
+	if rec := doRadioAdminReq(fw, httptest.NewRequest(http.MethodGet, "https://ops.example/admin/radio", nil), []string{"viewer"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer GET = %d; want 403", rec.Code)
+	}
+	tenantReq := httptest.NewRequest(http.MethodGet, "https://ops.example/admin/radio", nil)
+	tenantReq = tenantReq.WithContext(tenant.SetTenantID(tenantReq.Context(), "tenant-a"))
+	if rec := doRadioAdminReq(fw, tenantReq, []string{"admin"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("tenant admin GET = %d; want 403", rec.Code)
+	}
+
+	rec := doRadioAdminReq(fw, httptest.NewRequest(http.MethodGet, "https://ops.example/admin/radio", nil), []string{"admin"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin GET = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"<title>Radio Playlist — GoFastr Operations</title>", "GoFastr FM Playlist", "21 / 21 live on site", "Hide christmas (2)", "Trimming the Evergreen", "A Gentle December", `name="order"`, `name="visible"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET /admin/radio missing %q", want)
+		}
+	}
+
+	rec = postRadioAdminForm(fw, url.Values{"op": {"hide-tag"}, "tag": {"christmas"}}, []string{"admin"}, nil)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/admin/radio?status=tag-hidden" {
+		t.Fatalf("hide-tag = %d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	if visible := store.VisibleTracks(); len(visible) != 19 {
+		t.Fatalf("visible after hiding christmas = %d; want 19", len(visible))
+	}
+
+	all := siteradio.MediaCatalog()
+	order := make([]string, len(all))
+	order[0], order[1] = "renset-for-alt", "jagged-teeth"
+	idx := 2
+	for _, tr := range all {
+		if tr.ID == "renset-for-alt" || tr.ID == "jagged-teeth" {
+			continue
+		}
+		order[idx] = tr.ID
+		idx++
+	}
+	vals := url.Values{"op": {"save"}, "order": order, "visible": {"renset-for-alt", "jagged-teeth"}}
+	rec = postRadioAdminForm(fw, vals, []string{"admin"}, nil)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/admin/radio?status=saved" {
+		t.Fatalf("save = %d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	var manifest struct {
+		Tracks []struct{ ID string }
+	}
+	if err := json.Unmarshal(store.ManifestJSON(), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Tracks) != 2 || manifest.Tracks[0].ID != "renset-for-alt" || manifest.Tracks[1].ID != "jagged-teeth" {
+		t.Fatalf("manifest tracks = %+v; want [renset-for-alt jagged-teeth]", manifest.Tracks)
+	}
+
+	rec = postRadioAdminForm(fw, url.Values{"op": {"save"}, "order": order}, []string{"admin"}, nil)
+	if rec.Code != http.StatusSeeOther || store.HasVisibleTracks() {
+		t.Fatalf("save all hidden = %d hasVisible=%v", rec.Code, store.HasVisibleTracks())
+	}
+	rec = doRadioAdminReq(fw, httptest.NewRequest(http.MethodGet, "https://ops.example/admin/radio?status=saved", nil), []string{"admin"})
+	if !strings.Contains(rec.Body.String(), "All tracks are hidden") || !strings.Contains(rec.Body.String(), "Playlist order and visibility saved.") {
+		t.Error("missing all-hidden warning or saved banner")
+	}
+
+	rec = postRadioAdminForm(fw, url.Values{"op": {"show-all"}}, []string{"admin"}, nil)
+	if rec.Code != http.StatusSeeOther || len(store.VisibleTracks()) != 21 || store.VisibleTracks()[0].ID != "renset-for-alt" {
+		t.Fatalf("show-all = %d count=%d first=%q", rec.Code, len(store.VisibleTracks()), store.VisibleTracks()[0].ID)
+	}
+	rec = postRadioAdminForm(fw, url.Values{"op": {"reset"}}, []string{"admin"}, nil)
+	if rec.Code != http.StatusSeeOther || store.VisibleTracks()[0].ID != "full-control" {
+		t.Fatalf("reset = %d first=%q", rec.Code, store.VisibleTracks()[0].ID)
+	}
+}
+
+func TestRadioAdminRejectsMaliciousOrInvalidRequests(t *testing.T) {
+	fw, _ := setupRadioAdmin(t)
+
+	rec := postRadioAdminForm(fw, url.Values{"op": {"reset"}}, []string{"admin"}, map[string]string{
+		"Origin":         "https://evil.example",
+		"Sec-Fetch-Site": "cross-site",
+	})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-site POST = %d; want 403", rec.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "https://ops.example/admin/_action/radio", strings.NewReader("op=reset"))
+	req.Header.Set("Content-Type", "text/plain")
+	if rec := doRadioAdminReq(fw, req, []string{"admin"}); rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("text/plain POST = %d; want 415", rec.Code)
+	}
+
+	huge := url.Values{"op": {"save"}, "order": {strings.Repeat("a", (16<<10)+1024)}}
+	if rec := postRadioAdminForm(fw, huge, []string{"admin"}, nil); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize POST = %d; want 413", rec.Code)
+	}
+
+	for _, vals := range []url.Values{
+		{"op": {"drop-table"}},
+		{"op": {"save"}},
+		{"op": {"save"}, "order": {"../etc/passwd"}},
+		{"op": {"save"}, "order": {"full-control", "full-control"}},
+		{"op": {"hide-tag"}, "tag": {"does-not-exist"}},
+	} {
+		if rec := postRadioAdminForm(fw, vals, []string{"admin"}, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("bad POST %v = %d; want 400", vals, rec.Code)
+		}
+	}
+
+	rec = doRadioAdminReq(fw, httptest.NewRequest(http.MethodGet, "https://ops.example/admin/radio?status=<script>alert(1)</script>", nil), []string{"admin"})
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "<script>alert(1)</script>") {
+		t.Fatalf("status query reflected or failed: code=%d", rec.Code)
 	}
 }
