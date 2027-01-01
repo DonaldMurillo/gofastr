@@ -1097,7 +1097,10 @@ func TestReinitStaysInsideTheProject(t *testing.T) {
 func assertQualitySettings(t *testing.T, root string) {
 	t.Helper()
 	raw := clitest.ReadFile(t, root, "gofastr.settings.yml")
-	for _, want := range []string{"contracts:", "complexity:", "max: 15", "duplication:", "tokens: 80", "include_tests: true"} {
+	for _, want := range []string{
+		"contracts:", "complexity:", "max: 15", "duplication:", "tokens: 80", "include_tests: true",
+		"GOFASTR1003: error", "GOFASTR1906: error", "GOFASTR2001: error", "GOFASTR2013: error",
+	} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("gofastr.settings.yml missing %q:\n%s", want, raw)
 		}
@@ -1115,10 +1118,10 @@ func TestInitScaffoldIncludesAndPassesQualityContracts(t *testing.T) {
 			noErr(t, err)
 			pass, err := contracts.NewPass(root, cfg)
 			noErr(t, err)
-			rep, err := contracts.Run(pass, contracts.RunOptions{Capabilities: []contracts.Capability{contracts.CapQuality}})
+			rep, err := contracts.Run(pass, contracts.RunOptions{})
 			noErr(t, err)
-			if len(rep.Diagnostics) != 0 {
-				t.Errorf("template %s tripped quality contracts: %+v", tmpl, rep.Diagnostics)
+			if rep.Counts.Errors != 0 {
+				t.Errorf("template %s tripped contract errors with default settings: %+v", tmpl, rep.Diagnostics)
 			}
 		})
 	}

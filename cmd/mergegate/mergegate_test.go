@@ -205,6 +205,7 @@ func ready5() fake {
 		base + "/pulls/5": `{"labels":[{"name":"ready-to-merge"}],"head":{"sha":"abc","ref":"a/b","repo":{"full_name":"someone/fork"}}}`,
 		activity:          `[{"after":"new","timestamp":"2026-01-02T11:00:00Z"},{"after":"abc","timestamp":"2026-01-02T10:00:00Z"},{"after":"abc","timestamp":"2026-01-02T09:00:00Z"}]`,
 		base + "/issues/5/events?per_page=100&page=1": `[{"event":"labeled","label":{"name":"ready-to-merge"},"created_at":"2026-01-02T10:01:00Z"}]`,
+		base + "/pulls/5/reviews?per_page=100&page=1": `[]`,
 		"graphql": "",
 	}
 }
@@ -306,6 +307,13 @@ func TestPullRequestState(t *testing.T) {
 		{name: "open threads", set: fake{"graphql": "false\ntrue\nfalse\n"}, want: "2 review threads"},
 		{name: "open thread over REST", drop: "graphql", set: fake{threads: "true\nfalse\n"}, want: "1 review threads"},
 		{name: "resolved over REST", drop: "graphql", set: fake{threads: "true\n"}},
+		{name: "active changes requested", set: fake{base + "/pulls/5/reviews?per_page=100&page=1": `[{"state":"CHANGES_REQUESTED","user":{"login":"codex"}},{"state":"COMMENTED","user":{"login":"codex"}}]`}, want: "active CHANGES_REQUESTED review from codex"},
+		{name: "changes requested cleared by approval", set: fake{base + "/pulls/5/reviews?per_page=100&page=1": `[{"state":"CHANGES_REQUESTED","user":{"login":"codex"}},{"state":"APPROVED","user":{"login":"codex"}}]`}},
+		{name: "changes requested cleared by dismissal", set: fake{base + "/pulls/5/reviews?per_page=100&page=1": `[{"state":"CHANGES_REQUESTED","user":{"login":"codex"}},{"state":"DISMISSED","user":{"login":"codex"}}]`}},
+		{name: "active changes requested on page two", set: fake{
+			base + "/pulls/5/reviews?per_page=100&page=1": "[" + strings.Repeat(`{"state":"COMMENTED","user":{"login":"other"}},`, 99) + `{"state":"COMMENTED","user":{"login":"other"}}]`,
+			base + "/pulls/5/reviews?per_page=100&page=2": `[{"state":"CHANGES_REQUESTED","user":{"login":"codex"}}]`,
+		}, want: "active CHANGES_REQUESTED review from codex"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := ready5()
@@ -505,6 +513,8 @@ func main() {
 	switch a := strings.Join(os.Args[1:], " "); {
 	case a == "api repos/DonaldMurillo/gofastr/pulls/5":
 		fmt.Print("{\"labels\":[{\"name\":\"agent-working\"}],\"head\":{\"sha\":\"abc\"}}")
+	case a == "api repos/DonaldMurillo/gofastr/pulls/5/reviews?per_page=100&page=1":
+		fmt.Print("[]")
 	case a == "api repos/DonaldMurillo/gofastr/commits/abc/status?per_page=100":
 		fmt.Print("{\"statuses\":[]}")
 	case !strings.HasPrefix(a, "api graphql"):

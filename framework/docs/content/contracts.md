@@ -53,7 +53,7 @@ Run all rules, or pass one or more capabilities (or short aliases like `a11y`, `
 
 ```bash
 gofastr verify routing security
-gofastr verify quality                    # cognitive complexity + duplicate code only
+gofastr verify quality                    # complexity, duplication, and repo hygiene (GOFASTR2201–2206)
 gofastr verify --list                     # list every rule in the catalog
 gofastr verify --explain GOFASTR1002      # print why, fix, and examples for one rule
 gofastr verify --changed                  # report only uncommitted + untracked files
@@ -70,7 +70,7 @@ gofastr verify --report                   # what the project uses, and why it wr
 |---|---|
 | `routing` | Duplicate routes, `:id` instead of ServeMux `{id}`, lowercase HTTP methods, in-page state modeled as navigation, untested routes, unsafe prefix checks, a second router beside the app's own (`GOFASTR1007`) |
 | `permissions` | Per-user entities missing `OwnerField`, mutating routes with no guard found on their group or directly around their handler, auth configured but unmounted |
-| `security` | SQL string concatenation, POST forms missing CSRF, raw `render.HTML` concatenation, insecure cookies, committed secrets, raw `encoding/json` bypassing `core/handler` strict decode, protections turned off by an option (`GOFASTR1419`) |
+| `security` | SQL string concatenation, POST forms missing CSRF, raw `render.HTML` concatenation, insecure cookies, committed secrets, raw `encoding/json` bypassing `core/handler` strict decode, protections turned off by an option (`GOFASTR1419`), deploy manifests with `battery/auth` missing `TrustedProxies` (`GOFASTR1420`) |
 | `data` | Discarded DB write errors (`db.Exec(...)`) |
 | `entities` | MCP tools on non-CRUD entities, public anonymous entities, exposed CRUD with no auth wired |
 | `architecture` | Upward layer imports and forbidden package edges |
@@ -78,9 +78,9 @@ gofastr verify --report                   # what the project uses, and why it wr
 | `seo` | [public page audits](seo.md#browser-audit) covering rendered metadata, reachability, sitemap membership, crawler directives and Core Web Vitals |
 | `accessibility` | Static WCAG floor: missing alt text, unnamed controls/landmarks, broken form wiring, skipped heading levels |
 | `performance` | Per-call `regexp.Compile`, N+1 queries, reflection on the request path |
-| `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor |
+| `testing` | Routes, permissions, roles, entity ops, hooks, and event subscribers unexercised by tests; coverage floor; empty or echo-only `Makefile` `test:` recipes (`GOFASTR1112`) |
 | `ai` | Hand-rolled CRUD, write routes by hand for a declared entity (`GOFASTR2004`), components and JavaScript the framework already has (`GOFASTR2005`, `GOFASTR2006`), reimplementing built-in batteries, raw SQL bypassing entity scoping |
-| `quality` | Functions exceeding the cognitive complexity ceiling (`GOFASTR2201`, default `15`) and duplicate Go AST blocks exceeding the token threshold (`GOFASTR2202`, default `80`), including `*_test.go` by default |
+| `quality` | Functions exceeding the cognitive complexity ceiling (`GOFASTR2201`, default `15`), duplicate Go AST blocks exceeding the token threshold (`GOFASTR2202`, default `80`), unresolved Git conflict markers (`GOFASTR2203`), all-caps process-artifact Markdown files (`GOFASTR2204`), ad-hoc phase/wave/round/hotfix `*_test.go` sprawl (`GOFASTR2205`), and hardcoded developer home paths or AI harness footers (`GOFASTR2206`) |
 | `meta` | Suppression directive checks: missing reasons (`GOFASTR0001`), stale suppressions (`GOFASTR0002`), unknown rules (`GOFASTR0003`), and file-level waivers on vet analyzers (`GOFASTR0004`) |
 
 The entity rules read `CRUD` from source: a literal such as `boolPtr(false)`, or `&noCRUD` when `noCRUD` is a local variable, or an unexported variable of the same package, that only ever holds `true` or only ever holds `false`. Taking the variable's address anywhere outside an `app.Entity` or `app.GroupEntity` call makes it unreadable. When a value cannot be read, such as `Exposure: headless()` or a variable set from the environment, `GOFASTR1901` still reports unscoped personal data and says it could not read the setting. `GOFASTR1701` and `GOFASTR1703` stay quiet, because they state that the routes are off or on.
@@ -265,7 +265,7 @@ gofastr verify --suppress --rule GOFASTR2202 --file pkg/a/handler.go --reason "i
 
 Each entry requires a `rule` (ID or slug, never `all`/`*`), a non-empty `reason`, and at least one selector (`file`, `files`, `function`, `functions`, or `match`). Entries are audited in `gofastr verify --report` and listed under config relaxations, and can never waive unwaivable findings.
 
-Use `quality: off` (or `quality: warn`) to disable or demote both complexity and duplication at once, or pass `--no-complexity`, `--no-dupl`, `--max-complexity <n>`, or `--dupl-tokens <n>` for a single run. Every active relaxation is printed in the report footer so silent downgrades can't hide.
+Use `quality: off` (or `quality: warn`) to disable or demote the entire `quality` capability (`GOFASTR2201`–`GOFASTR2206`: complexity, duplication, conflict markers, process-artifact Markdown, test-file sprawl, and local path leaks). To disable or demote only complexity and duplication while keeping the hygiene rules active, pass `--no-complexity` / `--no-dupl` for a single run or configure `GOFASTR2201` / `GOFASTR2202` individually under `contracts.rules`. Pass `--max-complexity <n>` or `--dupl-tokens <n>` to adjust thresholds once. Every active relaxation is printed in the report footer so silent downgrades can't hide.
 
 To swap out the built-in complexity or duplication analyzer for your own tool (such as `gocognit`, `gocyclo`, `dupl`, `golangci-lint`, or a custom script), set `command:` as an argv list under `contracts.complexity` or `contracts.duplication`. Placeholders `{threshold}`, `{root}`, and `{files}` expand in arguments (without a shell); when `{files}` is omitted, `-files` receives newline-separated relative file paths on stdin, otherwise stdin receives JSON (`{"rule_id", "root", "threshold", "include_tests", "files"}`). Stdout accepts JSON (`{"diagnostics": [...]}` or `[...]`), `gocognit`/`gocyclo` lines, `dupl` default or `-plumbing` output, or standard `file:line[:col]: message` lines. Commands declared in a discovered `gofastr.settings.yml` require explicit opt-in: `gofastr verify` takes `--allow-commands`, `--config <path>` or `GOFASTR_CONTRACTS_ALLOW_COMMANDS=1`, while commands without those flags, such as `gofastr build`, `gofastr dev` and `gofastr defer`, read the variable alone. The refusal names the choices the command you ran accepts; a program that calls `contracts.Run` itself lists its own flags in `Config.CommandFlags`. Commands run with an allowlisted environment (no app secrets).
 
@@ -296,6 +296,7 @@ free up an existing baseline slot for an unrelated finding.
 - **`gofastr dev`:** Runs changed-file contract analysis *after* each reload (coalescing rapid saves) and prints a compact summary only when findings change. An analyzer that failed or a file that did not parse is listed as `not checked`, and that report is never called clean.
 - **MCP tools:** With `framework.WithMCPIntrospection()`, agents can query `contracts_list`, `contracts_explain`, and `contracts_capabilities`. Under `gofastr dev`, `contracts_verify` (honors the baseline; skips `go vet` since the dev loop compiles) and `contracts_fix` (one rule at a time) let agents check and fix without shelling out. Those two need the analyzers in the binary: `gofastr dev` builds the app with `-tags gofastr_dev`, which links them, and a plain `go build` leaves them out. To get the tools without `gofastr dev`, run `GOFASTR_DEV=1 go run -tags gofastr_dev .`. An analyzer of your own does not turn them on without the tag.
 - **`--json` output:** Emits a single schema-versioned JSON object (`schema`, `passed`, `vet`, `counts`, `diagnostics` with embedded `ruleDoc`, `baselined`, `outsideChange`, `unparsed`, `relaxations`). Gate CI on `passed`.
+- **Scoped passes (`contracts.NewPassForFiles` / `Pass.Scoped()`):** Per-edit hooks can call `contracts.NewPassForFiles(root, cfg, relFiles)` instead of `contracts.NewPass(root, cfg)` to inspect only the directories containing `relFiles` (including sibling `.go`, `.css`, and script files in those directories so package-local rules stay sound). Passing an empty `relFiles` slice falls back to full project discovery (`Pass.Scoped() == false`). When `Pass.Scoped()` is `true`, non-missing directory read failures are recorded in `Pass.Unparsed()` while deleted directories are tolerated, and the `hygiene` analyzer skips repository-wide tree, `Makefile`, and deploy-manifest checks so fast hooks stay scoped to the edited package.
 
 ## Deferring work until production
 

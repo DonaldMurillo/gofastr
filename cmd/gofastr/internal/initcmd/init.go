@@ -59,7 +59,7 @@ func RunInit(args []string) {
 	}
 
 	if opts.reinit {
-		startReinit(name, opts.force)
+		startReinit(name, opts)
 		return
 	}
 
@@ -86,7 +86,7 @@ func RunInit(args []string) {
 	if !opts.noGit {
 		runGitInit(name)
 	}
-	printInitSummary(name, projName, opts.tmpl, pinnedVersion)
+	printInitSummary(name, projName, opts.tmpl, pinnedVersion, opts.ci)
 }
 
 type initOptions struct {
@@ -97,6 +97,8 @@ type initOptions struct {
 	noGit       bool
 	reinit      bool
 	force       bool
+	ci          bool
+	guardrails  bool
 	tmpl        initTemplate
 	templateSet bool
 }
@@ -115,6 +117,10 @@ func (o *initOptions) apply(arg string) {
 		o.reinit = true
 	case arg == "--force":
 		o.force = true
+	case arg == "--ci":
+		o.ci = true
+	case arg == "--guardrails":
+		o.guardrails = true
 	case strings.HasPrefix(arg, "--module="):
 		o.modulePath = parseModuleFlag(strings.TrimPrefix(arg, "--module="))
 	case arg == "--no-entity":
@@ -163,14 +169,14 @@ func parseDBFlag(choice, current string) string {
 	return current
 }
 
-func startReinit(name string, force bool) {
+func startReinit(name string, opts initOptions) {
 	if info, err := os.Stat(name); err != nil || !info.IsDir() {
 		cli.Fail("--reinit refreshes an existing project, and %q is not a directory.", name)
 		cli.Info("This invocation has not written any files. Check the name, or run `gofastr init %s` to create the project.", name)
 		cli.OsExit(1)
 		return
 	}
-	runReinit(name, force)
+	runReinitWithOptions(name, opts.force, opts.guardrails, opts.ci)
 }
 
 func resolveProjectName(name string, opts *initOptions) (string, bool) {
@@ -276,7 +282,7 @@ func initDatabaseURL(dbDriver, projName string) string {
 }
 
 func writeScaffold(name, projName, dbURL string, opts initOptions) bool {
-	if !createScaffoldDirs(name, opts.tmpl) {
+	if !createScaffoldDirs(name, opts.tmpl, opts.ci) {
 		return false
 	}
 	writeScaffoldSources(name, projName, dbURL, opts)
@@ -290,7 +296,7 @@ func writeScaffold(name, projName, dbURL string, opts initOptions) bool {
 	return true
 }
 
-func createScaffoldDirs(name string, tmpl initTemplate) bool {
+func createScaffoldDirs(name string, tmpl initTemplate, withCI bool) bool {
 	//gofastr:allow(worldreadable) the project checkout holds committed source and docs; 0755 is the mode git clone or mkdir gives it
 	if err := os.MkdirAll(name, 0o755); err != nil {
 		cli.Fail("Failed to create directory %q: %v", name, err)
@@ -302,7 +308,7 @@ func createScaffoldDirs(name string, tmpl initTemplate) bool {
 		cli.OsExit(1)
 		return false
 	}
-	if err := writeProjectDefaults(name, tmpl); err != nil {
+	if err := writeProjectDefaults(name, tmpl, withCI); err != nil {
 		cli.Fail("Cannot set up project rules and agent hooks: %v", err)
 		cli.OsExit(1)
 		return false
@@ -481,6 +487,10 @@ func runGitInit(name string) {
 			return
 		}
 	}
+	if handled, err := primitives.EnableTrackedHooks(name); handled && err == nil {
+		cli.Info("Enabled tracked Git hooks (.githooks/pre-commit and .githooks/pre-push). After cloning, run `gofastr primitives install-hooks`.")
+		return
+	}
 	if err := primitives.InstallHook(name); err != nil {
 		cli.Warn("Pre-commit hook not installed: %v. Add `%s` to your pre-commit hook.", err, primitives.HookCommand(name))
 		return
@@ -518,10 +528,10 @@ func ancestorStartDir(abs string) string {
 	return parent
 }
 
-func printInitSummary(name, projName string, tmpl initTemplate, pinnedVersion string) {
+func printInitSummary(name, projName string, tmpl initTemplate, pinnedVersion string, withCI bool) {
 	cli.Success("Created project %s in ./%s/ (template: %s)", projName, name, tmpl)
 	fmt.Println()
-	printCreatedFiles(tmpl)
+	printCreatedFiles(tmpl, withCI)
 	printInitNextSteps(name, tmpl)
 	cli.Info("Also try:")
 	if tmpl.hasUI() {
@@ -657,7 +667,7 @@ func scaffoldGoRequirements(dir string) (minimum, preferred string, err error) {
 	return minimum, preferred, nil
 }
 
-func printCreatedFiles(tmpl initTemplate) {
+func printCreatedFiles(tmpl initTemplate, withCI bool) {
 	fmt.Printf("  %s:\n", cli.Bold("App files"))
 	switch {
 	case tmpl == templateBarebones:
@@ -680,7 +690,12 @@ func printCreatedFiles(tmpl initTemplate) {
 	}
 	fmt.Println("    .gitignore           : Git ignore rules")
 	fmt.Println("    primitives/          : Project north stars, rules and review questions")
+	fmt.Println("    .githooks/           : Local pre-commit and pre-push gates (zero CI cost)")
+	fmt.Println("    scripts/             : Local PR review gate (pr-review-findings.sh --gate)")
 	fmt.Println("    .codex/hooks.json    : Check edits and the finished change in Codex")
+	if withCI {
+		fmt.Println("    .github/workflows/   : Opt-in CI workflow template (ci.yml)")
+	}
 	fmt.Println()
 	if !tmpl.hasFrameworkOnboarding() {
 		fmt.Printf("  %s (read by AI coding tools):\n", cli.Bold("AI-agent onboarding"))
@@ -742,6 +757,10 @@ Flags:
   --no-entity        Same as --template=minimal
   --no-git           Skip git init and hook setup (also skipped automatically
                      inside an existing Git worktree)
+  --ci               Write an opt-in .github/workflows/ci.yml template (off by
+                     default so private repos do not spend Actions minutes)
+  --guardrails       With --reinit, also install missing tracked .githooks/,
+                     scripts/pr-review-findings.sh, agent hooks and settings
   --reinit           Refresh AI onboarding files in an existing project
   --force            With --reinit, overwrite customized onboarding files;
                      with init ., overwrite the files the project already has
@@ -887,6 +906,20 @@ contracts:
   duplication:
     tokens: 80
     include_tests: true
+  rules:
+    GOFASTR1003: error
+    GOFASTR1420: error
+    GOFASTR1502: error
+    GOFASTR1703: error
+    GOFASTR1906: error
+    GOFASTR1907: error
+    GOFASTR2001: error
+    GOFASTR2003: error
+    GOFASTR2007: error
+    GOFASTR2008: error
+    GOFASTR2011: error
+    GOFASTR2012: error
+    GOFASTR2013: error
 isolation:
   enabled: true
   mode: worktree
@@ -1005,56 +1038,118 @@ func windowsDeviceName(name string) bool {
 const claudeMD = "@AGENTS.md\n"
 
 func runReinit(dir string, force bool) {
-	cli.Printf("\n  "+cli.Bold("Refreshing")+" AI onboarding files in "+cli.Bold("%s")+"\n\n", dir)
-	if isBarebonesProject(dir) {
-		reinitBarebones(dir, force)
-		return
-	}
-
-	if err := agentscmd.WriteHostSkill(dir, force); err != nil {
-		cli.Fail("Failed to refresh gofastr-host skill: %v", err)
-		cli.OsExit(1)
-	}
-	cli.Info("  ✓ .claude/skills/gofastr-host/SKILL.md refreshed")
-
-	if !reinitAgentsMD(dir, force) {
-		return
-	}
-	refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force)
-
-	fmt.Println()
-	cli.Success("Reinit complete. All AI onboarding files refreshed.")
+	runReinitWithOptions(dir, force, false, false)
 }
 
-func reinitAgentsMD(dir string, force bool) bool {
+func runReinitWithOptions(dir string, force, withGuardrails, withCI bool) {
+	cli.Printf("\n  "+cli.Bold("Refreshing")+" AI onboarding files in "+cli.Bold("%s")+"\n\n", dir)
+	barebones := isBarebonesProject(dir)
+	partial := false
+	if barebones {
+		reinitBarebones(dir, force)
+	} else {
+		var ok bool
+		ok, partial = reinitFrameworkOnboarding(dir, force, withGuardrails || withCI)
+		if !ok {
+			return
+		}
+	}
+	if err := writeReinitGuardrails(dir, !barebones, withGuardrails, withCI); err != nil {
+		cli.Fail("Failed to install project guardrails: %v", err)
+		cli.OsExit(1)
+	}
+	reportReinitGuardrails(dir, withGuardrails, withCI)
+	if !barebones {
+		fmt.Println()
+		if partial {
+			cli.Success("Reinit complete. Customized onboarding files were kept untouched.")
+		} else {
+			cli.Success("Reinit complete. All AI onboarding files refreshed.")
+		}
+	}
+}
+
+func reinitFrameworkOnboarding(dir string, force, preserveCustom bool) (ok, partial bool) {
+	ok, keptSkill := reinitHostSkill(dir, force, preserveCustom)
+	if !ok {
+		return false, false
+	}
+	ok, keptAgents := reinitAgentsMD(dir, force, preserveCustom)
+	if !ok {
+		return false, false
+	}
+	refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force)
+	return true, keptSkill || keptAgents
+}
+
+func reportReinitGuardrails(dir string, withGuardrails, withCI bool) {
+	if withGuardrails {
+		switch handled, err := primitives.EnableTrackedHooks(dir); {
+		case err != nil:
+			cli.Warn("  ⚠ guardrails synced, but tracked hooks were NOT enabled: %v", err)
+			cli.Info("    Review your existing hook(s), then run: git config core.hooksPath .githooks")
+		case handled:
+			cli.Info("  ✓ .githooks/ enabled via git config core.hooksPath .githooks")
+		default:
+			cli.Info("  ✓ guardrails synced (.githooks/, scripts/pr-review-findings.sh, agent hooks)")
+			cli.Info("    Run inside a git checkout: git config core.hooksPath .githooks")
+		}
+	}
+	if withCI {
+		cli.Info("  ✓ .github/workflows/ci.yml template written (opt-in)")
+	}
+}
+
+func reinitHostSkill(dir string, force, preserveCustom bool) (ok, kept bool) {
+	err := agentscmd.WriteHostSkill(dir, force)
+	switch {
+	case err == nil:
+		cli.Info("  ✓ .claude/skills/gofastr-host/SKILL.md refreshed")
+		return true, false
+	case preserveCustom && errors.Is(err, agentscmd.ErrHandWrittenSkill):
+		cli.Warn("  ⚠ .claude/skills/gofastr-host/SKILL.md kept untouched (%v)", err)
+		return true, true
+	default:
+		cli.Fail("Failed to refresh gofastr-host skill: %v", err)
+		cli.OsExit(1)
+		return false, false
+	}
+}
+
+func reinitAgentsMD(dir string, force, preserveCustom bool) (ok, kept bool) {
 	existing, err := agentscmd.ReadProjectFile(dir, "AGENTS.md")
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		cli.Fail("Cannot read AGENTS.md: %v", err)
 		cli.OsExit(1)
-		return false
+		return false, false
 	}
 	if err != nil {
 		writeReinitAgentsMD(dir, agentscmd.BuildAgentsMD(dir))
 		cli.Info("  ✓ AGENTS.md created")
-		return true
+		return true, false
 	}
 	refreshed, changed, err := agentscmd.RefreshAgentsMD(existing)
 	switch {
 	case err != nil && force:
 		writeReinitAgentsMD(dir, agentscmd.BuildAgentsMD(dir))
 		cli.Warn("  ⚠ AGENTS.md overwritten (--force): its markers were missing, so your changes were replaced")
+	case err != nil && preserveCustom && errors.Is(err, agentscmd.ErrNoAgentsMarkers):
+		cli.Warn("  ⚠ AGENTS.md kept untouched (%v)", err)
+		cli.Info("    Run `gofastr init %s --reinit --force` to overwrite it, or add the auto markers by hand.", dir)
+		return true, true
 	case err != nil:
 		cli.Fail("AGENTS.md sync failed: %v", err)
 		cli.Info("  The file may have been edited without preserving the auto-generated markers.")
 		cli.Info("  Run `gofastr init %s --reinit --force` to overwrite it, or fix the markers by hand.", dir)
 		cli.OsExit(1)
+		return false, false
 	case changed:
 		writeReinitAgentsMD(dir, refreshed)
 		cli.Info("  ✓ AGENTS.md synced (auto section updated, your changes preserved)")
 	default:
 		cli.Info("  ✓ AGENTS.md already up to date")
 	}
-	return true
+	return true, false
 }
 
 func writeReinitAgentsMD(dir string, content []byte) {

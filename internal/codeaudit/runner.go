@@ -29,6 +29,9 @@ type RunConfig struct {
 	Demote          []string
 	NeuralAuditor   NeuralCodeAuditor
 	BYOLLM          BYOLLMConfig
+	// TargetFiles scopes file discovery to the directories containing these
+	// project-relative paths (used by per-edit hooks to avoid whole-repo walks).
+	TargetFiles []string
 }
 
 // Run executes contracts AST checks, custom rules, Local S1, and optional BYO-LLM triage.
@@ -53,7 +56,12 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 		return nil, err
 	}
 
-	pass, err := contracts.NewPass(absRoot, cCfg)
+	var pass *contracts.Pass
+	if len(cfg.TargetFiles) > 0 {
+		pass, err = contracts.NewPassForFiles(absRoot, cCfg, cfg.TargetFiles)
+	} else {
+		pass, err = contracts.NewPass(absRoot, cCfg)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +69,9 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 	rep, err := contracts.Run(pass, contracts.RunOptions{Analyzers: cfg.Analyzers})
 	if err != nil {
 		return nil, err
+	}
+	if pass.Scoped() {
+		dropScopedProjectAbsenceRules(rep)
 	}
 	alreadyFlagged := collectFlaggedAccessRoutes(rep)
 	if err := applyRunBaseline(rep, cfg.BaselinePath); err != nil {
@@ -93,6 +104,24 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 	graph.HygieneScore, graph.RecipeScore = ComputeScores(graph)
 	graph.DurationMs = time.Since(t0).Milliseconds()
 	return graph, nil
+}
+
+func dropScopedProjectAbsenceRules(rep *contracts.Report) {
+	if rep == nil || len(rep.Diagnostics) == 0 {
+		return
+	}
+	kept := rep.Diagnostics[:0]
+	for _, d := range rep.Diagnostics {
+		switch d.RuleID {
+		case contracts.RuleAuthNotWired,
+			contracts.RuleUnregisteredPermission,
+			contracts.RuleUntestedRoute,
+			contracts.RuleEraseCover:
+			continue
+		}
+		kept = append(kept, d)
+	}
+	rep.Diagnostics = kept
 }
 
 func loadRunContractsConfig(absRoot string, cfg RunConfig) (*contracts.Config, error) {

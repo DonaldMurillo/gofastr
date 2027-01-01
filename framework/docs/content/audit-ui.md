@@ -9,7 +9,7 @@ standard DOM-presence tests miss:
 - **Unexpected layout shifts on feedback** measures `PerformanceObserver("layout-shift")` CLS and scroll-adjusted element `DOMRect` jumps on GET submissions. The probe checks the clicked button’s method and encoding overrides and skips non-GET RPCs on the button or form. Use `--probe-mutations` only on a disposable development app. It allows writes and can bypass native validation on SPA and island forms to measure server-side feedback. Custom page scripts can still send requests independently of the probe.
 - **Dashboard sidebar scroll-out**: scrolls long pages and verifies that sidebars stay sticky or independently scrollable instead of disappearing off the top of the viewport.
 - **Visual hierarchy & wrap bloat**: detects stacked search/button/filter rows (including mobile-stacked filter `<aside>` blocks above card grids) consuming too much above-the-fold space before primary tables/lists/card grids, orphan inline button wraps, squeezed `<115px` toolbar search inputs, multi-line header nav/CTA wrapping or 3+ row mobile top bars (`header_wrap_bloat`), tiny mobile touch targets, and `<16px` mobile inputs that trigger iOS Safari auto-zoom, while exempting dedicated POST creation forms.
-- **Text crush, occlusion, clipping & media integrity**: detects text columns crushed into narrow vertical ribbons (`crushed_text_column`), overlapping sibling card/header elements, `DetailList`/`MetricBand` Range text collisions, or stuck-open initial dropdown overlays (`element_occlusion`), desktop tables clipping row actions inside scroll wrappers (`desktop_table_clip`), horizontally clipped headings, breadcrumbs, or detail values (`text_truncation_clip`), staggered sibling card cover-art baselines (`card_media_misaligned`), and broken visible `<img>` assets (`broken_media`). Lazy images below the fold are loaded first, for up to 3 seconds; one still loading then is listed as not checked.
+- **Text crush, occlusion, clipping & media integrity**: detects text columns crushed into narrow vertical ribbons (`crushed_text_column`), overlapping sibling card/header elements, `DetailList`/`MetricBand` Range text collisions, or stuck-open initial dropdown overlays (`element_occlusion`), desktop tables clipping row actions inside scroll wrappers (`desktop_table_clip`), horizontally clipped headings, breadcrumbs, or detail values (`text_truncation_clip`), focusable controls within `<2px` of an `overflow-x: hidden`/`clip` ancestor edge (`focus_ring_clipped`), fixed or sticky full-viewport overlays declaring `dvh` height (`viewport_dvh_overlay`), simulated HTTP 500 RPC/form failures under `--probe-mutations` that wedge buttons or block the body without an error alert (`error_recovery_wedge`), staggered sibling card cover-art baselines (`card_media_misaligned`), and broken visible `<img>` assets (`broken_media`). Lazy images below the fold are loaded first, for up to 3 seconds; one still loading then is listed as not checked.
 - **Accessibility (`--a11y`)**: optionally includes axe-core scans on the same settled pages.
 
 ## Quick start
@@ -225,8 +225,8 @@ gofastr audit taste train --pairs .gofastr/taste/pairs.jsonl --out .gofastr/tast
 ## Code, Recipe & App Hygiene Audit (`gofastr audit code`)
 
 `gofastr audit code` runs the contract errors `gofastr verify` enforces and an
-**optional best-practices and recipe-nudge lane**. A blocking error exits 1 and a
-nudge exits 0. Both lanes use the
+**optional best-practices and recipe-nudge lane**. A blocking error
+or an analyzer that did not run exits 1, and a nudge exits 0. Both lanes use the
 same shared `framework/contracts` AST engine plus a Tier 1 zero-download Local S1 semantic
 evaluator for borderline route/tenant/UI-kit cases (and optional Tier 2 BYO-LLM escalation
 on `ESCALATE` items).
@@ -289,9 +289,8 @@ after installing or replacing it. Verification, hooks and `dev_verify` stay
 local even when an external LLM is configured for `gofastr audit code`.
 
 If a contract analyzer fails, or is refused because it runs a command nobody
-allowed, the report lists it with the reason, under `errors` in the JSON. The
-exit code still follows the findings, so read the list before you trust a
-report with none.
+allowed, the report lists it with the reason, under `errors` in the JSON, and
+the command exits 1: the findings of that analyzer are unknown.
 
 To see what ran, inspect `traces` in `gofastr audit code --json` or
 `code_audit.traces` in `gofastr verify --audit --json`. The `neural_gguf`

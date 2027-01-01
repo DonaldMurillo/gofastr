@@ -55,6 +55,7 @@ the package is in brackets.
 | Name | What it catches |
 | --- | --- |
 | asciifold | A registry lookup keyed on `strings.ToLower`/`ToUpper`, or two folds compared: Unicode folding maps look-alikes onto ASCII. |
+| atomicwrite [appguard] | A direct `os.WriteFile` call writing a durable state, config, manifest, or JSON/YAML/TOML file instead of temp-file + rename. |
 | authpresence | An Authorization header's presence used as a scheme test, and a cookie list that reads the bare name before its `__Host-`/`__Secure-` twin. |
 | bareduration | A bare integer constant passed as a `time.Duration`, which counts nanoseconds. |
 | callbackunderlock | A callback (func field, map element) called while a `sync` mutex is held. |
@@ -78,6 +79,7 @@ the package is in brackets.
 | fixedtmp | A constant or pid-based path under the shared temp directory that is created, made or run. |
 | floatnum | JSON decoded into `any` without UseNumber, so integers past 2^53 lose digits. |
 | fmtformat | URL-encoder output (`url.Values.Encode`, `url.QueryEscape`, `url.PathEscape`) used as a `fmt` format string, where `%XX` escapes are read as verbs. |
+| globalstate [appguard] | An unlocked write or delete on a package-level map inside an HTTP handler, risking fatal concurrent map write panics. |
 | growmap | A long-lived map a request grows by caller identity with no cap, sweep or release. |
 | guardbypass | A direct call to an interface method that a recover guard already wraps. |
 | hookedread | A crud read or write in framework/entityui or battery/admin without `crud.WithReadHooks`. |
@@ -123,10 +125,13 @@ the package is in brackets.
 | textbind | Request text bound into SQL with no check that Postgres can store it (valid UTF-8, no NUL). |
 | tightenshared | An owner-only chmod of a caller-named directory that the create call may not have made. |
 | timestampid | An id, token, session or key minted from the clock. |
+| txmultiwrite [appguard] | Two or more sequential SQL DML writes on `*sql.DB` in one block without wrapping them in a `*sql.Tx` transaction. |
 | unboundedbody | An inbound request body read or parsed with no size cap. |
 | unboundedresp | An outbound response body read to EOF with no size cap. |
 | unrechecked [unseated] | A long-lived stream that never re-checks its principal or its connect-time decisions. |
 | unseated | A long-lived stream admitted with no seat from core/stream's seat policy. |
+| wallclockdate [appguard] | A calendar-day calculation (`Format("2006-01-02")`, `Weekday`, `YearDay`, `ISOWeek`, `Truncate(24*time.Hour)`) directly on local `time.Now()` without `.UTC()` or `.In(loc)`. |
+| wireomitempty [appguard] | A non-pointer integer index, position, sort-order, slot, priority, or exit-code struct field tagged `json:"...,omitempty"` or `omitzero`, silently dropping valid 0 values. |
 | worldreadable | State or secret files and directories created with group or other permission bits. |
 | wrapwriter | A ResponseWriter wrapper with no Unwrap, one that latches on some send paths only, or a header changed after the next handler ran. |
 

@@ -56,6 +56,7 @@ const (
 	RuleRoleNotExercised       = "GOFASTR1109"
 	RuleCoverageManifestBroken = "GOFASTR1110"
 	RuleMissingTests           = "GOFASTR1111"
+	RuleEmptyTestRecipe        = "GOFASTR1112"
 )
 
 // Accessibility rules.
@@ -77,25 +78,26 @@ const (
 
 // Security rules.
 const (
-	RuleSQLStringConcat    = "GOFASTR1401"
-	RuleFormWithoutCSRF    = "GOFASTR1402"
-	RuleHTMLConcat         = "GOFASTR1403"
-	RuleInsecureCookie     = "GOFASTR1404"
-	RuleHardcodedSecret    = "GOFASTR1405"
-	RuleForwardedProtoEnum = "GOFASTR1406"
-	RuleRawJSONBodyDecode  = "GOFASTR1407"
-	RuleAbsoluteAttempts   = "GOFASTR1408"
-	RuleUnfencedClaim      = "GOFASTR1409"
-	RuleFoldedKey          = "GOFASTR1410"
-	RuleFetchMetadata      = "GOFASTR1411"
-	RuleURLAttrEscape      = "GOFASTR1412"
-	RuleVarySet            = "GOFASTR1413"
-	RuleDialectDrift       = "GOFASTR1414"
-	RuleEraseCover         = "GOFASTR1415"
-	RuleDDLConstraint      = "GOFASTR1416"
-	RuleSettleStamp        = "GOFASTR1417"
-	RuleNullableKey        = "GOFASTR1418"
-	RuleSafeDefaultOff     = "GOFASTR1419"
+	RuleSQLStringConcat         = "GOFASTR1401"
+	RuleFormWithoutCSRF         = "GOFASTR1402"
+	RuleHTMLConcat              = "GOFASTR1403"
+	RuleInsecureCookie          = "GOFASTR1404"
+	RuleHardcodedSecret         = "GOFASTR1405"
+	RuleForwardedProtoEnum      = "GOFASTR1406"
+	RuleRawJSONBodyDecode       = "GOFASTR1407"
+	RuleAbsoluteAttempts        = "GOFASTR1408"
+	RuleUnfencedClaim           = "GOFASTR1409"
+	RuleFoldedKey               = "GOFASTR1410"
+	RuleFetchMetadata           = "GOFASTR1411"
+	RuleURLAttrEscape           = "GOFASTR1412"
+	RuleVarySet                 = "GOFASTR1413"
+	RuleDialectDrift            = "GOFASTR1414"
+	RuleEraseCover              = "GOFASTR1415"
+	RuleDDLConstraint           = "GOFASTR1416"
+	RuleSettleStamp             = "GOFASTR1417"
+	RuleNullableKey             = "GOFASTR1418"
+	RuleSafeDefaultOff          = "GOFASTR1419"
+	RuleDeployMissingProxyTrust = "GOFASTR1420"
 )
 
 // Performance rules.
@@ -198,8 +200,12 @@ const (
 
 // Code quality rules.
 const (
-	RuleCognitiveComplexity = "GOFASTR2201"
-	RuleDuplicateCode       = "GOFASTR2202"
+	RuleCognitiveComplexity     = "GOFASTR2201"
+	RuleDuplicateCode           = "GOFASTR2202"
+	RuleConflictMarker          = "GOFASTR2203"
+	RuleProcessArtifactMarkdown = "GOFASTR2204"
+	RuleTestFileSprawl          = "GOFASTR2205"
+	RuleLocalPathLeak           = "GOFASTR2206"
 )
 
 func registerBuiltinRulesLocked() {
@@ -517,6 +523,16 @@ func testingRules() []Rule {
 		Doc: "testkit",
 		Examples: example(`r.Get("/orders", listOrders) // package has no *_test.go file`,
 			`func TestOrdersRoute(t *testing.T) { _ = t } // paired *_test.go covers the route`),
+	}, {
+		ID: RuleEmptyTestRecipe, Slug: "testing/empty-test-recipe",
+		Title: "Makefile test target runs no tests", Severity: SeverityError,
+		Summary: "The repository's `Makefile` defines a `test:` target with no prerequisites and no executable command (empty body or comment/echo-only recipe).",
+		Why: "An empty or echo-only `make test` target exits 0 while executing zero tests, giving humans, " +
+			"hooks, and CI pipelines a false green check even when packages do not compile or tests are broken.",
+		Fix: "Make the `test:` recipe run `go test ./...` (or depend on real test targets) so `make test` fails whenever tests fail.",
+		Doc: "contracts",
+		Examples: example("test:\n\t@echo \"ok\"",
+			"test:\n\tgo test -race ./..."),
 	}}
 }
 
@@ -831,6 +847,17 @@ func securityRules() []Rule {
 		Doc: "security",
 		Examples: example("app = framework.NewApp(framework.WithoutDefaultMiddleware())",
 			"app = framework.NewApp()"),
+	}, {
+		ID: RuleDeployMissingProxyTrust, Slug: "security/deploy-missing-proxy-trust",
+		Title: "Deployed auth app does not configure trusted proxies", Severity: SeverityWarn,
+		Summary: "The project ships a container or PaaS deploy manifest (`Dockerfile`, `deploy.toml`, `captain-definition`, `fly.toml`, `render.yaml`, or `railway.toml`) and mounts `battery/auth`, but never configures `TrustedProxies`.",
+		Why: "Containerized and PaaS apps terminate TLS at a reverse proxy. Without `AppConfig.TrustedProxies` " +
+			"(or `uihost.WithTrustedProxies`), GoFastr treats proxied requests as plain HTTP, dropping `__Host-` " +
+			"cookie prefixes, `Secure` cookie attributes, and HTTPS discovery links in production while working locally.",
+		Fix: "Configure `framework.WithConfig(framework.AppConfig{TrustedProxies: []string{...}})` (and `uihost.WithTrustedProxies` if using `uihost` directly) with your proxy CIDR, or waive with `//gofastr:allow(GOFASTR1420) <why>` if TLS terminates directly on the Go process.",
+		Doc: "security",
+		Examples: example("app := framework.NewApp()\nmgr := auth.New(auth.AuthConfig{})\napp.Use(auth.SessionMiddleware(mgr))",
+			"app := framework.NewApp(framework.WithConfig(framework.AppConfig{TrustedProxies: []string{\"10.0.0.0/8\"}}))\nmgr := auth.New(auth.AuthConfig{})\napp.Use(auth.SessionMiddleware(mgr))"),
 	}, {
 		ID: RuleFoldedKey, Slug: "security/folded-key-save",
 		Title:    "Local-filesystem Save with no folded-key refusal",
@@ -1639,5 +1666,45 @@ func validateOrder(in OrderInput) error { /* ... 80+ AST tokens ... */ }
 func validateInvoice(in InvoiceInput) error { /* ... same 80+ AST tokens ... */ }`,
 			`// shared helper called by both sites
 func validateLineItems(items []LineItem) error { /* ... one implementation ... */ }`),
+	}, {
+		ID: RuleConflictMarker, Slug: "quality/conflict-marker",
+		Title: "Unresolved Git merge conflict marker left in source", Severity: SeverityError,
+		Summary: "A project source, config, script, or documentation file contains an unresolved `<<<<<<< `, `=======`, or `>>>>>>> ` conflict marker.",
+		Why: "Conflict markers left behind after a rebase or merge break builds, corrupt configs and templates, " +
+			"and can silently ship broken HTML or YAML to production.",
+		Fix: "Resolve the merge conflict cleanly, remove all conflict markers, and re-run `git diff --check`.",
+		Doc: "contracts",
+		Examples: example("<<<<<<< HEAD\nconst mode = \"a\"\n=======\nconst mode = \"b\"\n>>>>>>> main",
+			"const mode = \"b\""),
+	}, {
+		ID: RuleProcessArtifactMarkdown, Slug: "quality/process-artifact-markdown",
+		Title: "All-caps process artifact markdown committed in repository", Severity: SeverityError,
+		Summary: "An all-caps Markdown file whose name contains `AUDIT`, `FINDINGS`, `NOTES`, `JOURNAL`, `HANDOFF`, `LEDGER`, or `FRAMEWORK-FEEDBACK` lives in the repository.",
+		Why: "Session ledgers, audit dumps, and handoff notes go stale immediately, pollute search results, " +
+			"and confuse future agents into following outdated instructions instead of living code and rules.",
+		Fix: "Delete the scratch Markdown file and move lasting rules into `primitives/` (or commit rationale in Git history and regression tests).",
+		Doc: "contracts",
+		Examples: example("// file: AUDIT_FINDINGS.md",
+			"// lasting invariant recorded in primitives/app/primitive.yml"),
+	}, {
+		ID: RuleTestFileSprawl, Slug: "quality/test-file-sprawl",
+		Title: "Ad-hoc phase, wave, round, or hotfix test file sprawl", Severity: SeverityError,
+		Summary: "A `*_test.go` filename matches an ad-hoc sprint or fix prefix (`review_phase*`, `phaseN*`, `waveN*`, `roundN*`, `hotfix*`, `bugfix*`).",
+		Why: "Spawning a new test file per review round or bug fix scatters coverage across dozens of tiny files, " +
+			"duplicates fixtures and helpers, and makes suites slower to navigate and maintain.",
+		Fix: "Append table-driven tests to the package's existing domain `*_test.go` suite and delete the ad-hoc file.",
+		Doc: "contracts",
+		Examples: example("// file: review_phase2_fixes_test.go",
+			"// append cases to handler_test.go"),
+	}, {
+		ID: RuleLocalPathLeak, Slug: "quality/local-path-leak",
+		Title: "Hardcoded developer machine path or AI harness footer in source", Severity: SeverityError,
+		Summary: "A non-test source, script, config, or doc file embeds a hardcoded `/Users/<name>/` or `C:\\Users\\<name>\\` machine path or an AI harness attribution footer.",
+		Why: "Machine-specific paths fail on every other developer's workstation and in containers, and leaked " +
+			"harness footers add noise that does not belong in application source or user-facing documentation.",
+		Fix: "Use relative paths, environment variables, or `os.UserHomeDir()` / `os.UserConfigDir()` instead of hardcoded home paths, and remove harness footers (or waive fixtures with `//gofastr:allow(GOFASTR2206) <reason>`).",
+		Doc: "contracts",
+		Examples: example(`const cfgPath = "/Users/dom/code/app/config.json"`, //gofastr:allow(GOFASTR2206) catalog bad-example fixture
+			`const cfgPath = "config.json"`),
 	}}
 }

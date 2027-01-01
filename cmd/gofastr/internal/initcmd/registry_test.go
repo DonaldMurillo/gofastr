@@ -163,7 +163,21 @@ func newToolProject(t *testing.T) string {
 	root := scaffoldApp(t, "app", "--template=barebones")
 	clitest.UseLocalGoFastr(t, root)
 	runProjectCommand(t, root, true, "go", "mod", "tidy")
+	waiveLocalGoModReplace(t, root)
 	return root
+}
+
+func waiveLocalGoModReplace(t *testing.T, root string) {
+	t.Helper()
+	path := filepath.Join(root, "go.mod")
+	data := clitest.ReadFile(t, root, "go.mod")
+	lines := strings.Split(data, "\n")
+	for i, ln := range lines {
+		if strings.Contains(ln, "replace github.com/DonaldMurillo/gofastr =>") {
+			lines[i] = ln + " // gofastr:allow(GOFASTR2206) test fixture local checkout replace"
+		}
+	}
+	clitest.WriteTestFile(t, path, strings.Join(lines, "\n"))
 }
 
 func gitCommitProject(t *testing.T, dir string, success bool, msg string) string {
@@ -498,7 +512,8 @@ func TestProjectCommitHookChecksIndex(t *testing.T) {
 func TestProjectNestedCommitHook(t *testing.T) {
 	root := newToolProject(t)
 	repo := filepath.Dir(root)
-	noErr(t, os.Rename(filepath.Join(root, ".git"), filepath.Join(repo, ".git")))
+	noErr(t, os.RemoveAll(filepath.Join(root, ".git")))
+	runProjectCommand(t, repo, true, "git", "init", "-q")
 	dir := filepath.Join(repo, "my app")
 	noErr(t, os.Rename(root, dir))
 	command := primitives.HookCommand(dir)
@@ -786,10 +801,220 @@ func TestReinitLeavesOlderProjectsAlone(t *testing.T) {
 	if clitest.ReadFile(t, root, "go.mod") != module {
 		t.Error("reinit changed go.mod")
 	}
-	for _, name := range []string{"primitives", ".git/hooks/pre-commit", ".claude/settings.json", ".mcp.json", ".codex/hooks.json"} {
+	for _, name := range []string{"primitives", ".git/hooks/pre-commit", ".githooks/pre-commit", ".githooks/pre-push", "scripts/pr-review-findings.sh", ".github/workflows/ci.yml", ".claude/settings.json", ".mcp.json", ".codex/hooks.json"} {
 		if clitest.FileExists(root, name) {
 			t.Errorf("reinit created %s", name)
 		}
+	}
+}
+
+func TestInitGuardrailsAndOptInCI(t *testing.T) {
+	root := scaffoldApp(t, "guarded", "--template=fullstack")
+	for _, rel := range []string{".githooks/pre-commit", ".githooks/pre-push", "scripts/pr-review-findings.sh"} {
+		info, err := os.Stat(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatalf("missing %s: %v", rel, err)
+		}
+		if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+			t.Errorf("%s is not executable: %v", rel, info.Mode())
+		}
+	}
+	if clitest.FileExists(root, ".github/workflows/ci.yml") {
+		t.Error("default init must not create .github/workflows/ci.yml (private repo CI is opt-in)")
+	}
+	if got := strings.TrimSpace(runProjectCommand(t, root, true, "git", "config", "--get", "core.hooksPath")); got != ".githooks" {
+		t.Errorf("core.hooksPath = %q, want .githooks", got)
+	}
+	withCI := scaffoldApp(t, "withci", "--template=minimal", "--ci")
+	if !clitest.FileExists(withCI, ".github/workflows/ci.yml") {
+		t.Error("init --ci did not create .github/workflows/ci.yml")
+	}
+	assertContainsAll(t, "ci.yml", clitest.ReadFile(t, withCI, ".github/workflows/ci.yml"), "gofastr verify --strict", "go test -race")
+	if code := runInitCode(t, "badguard", "--guardrails"); code != 2 {
+		t.Errorf("init --guardrails without --reinit exited %d, want 2", code)
+	}
+}
+
+func TestReinitGuardrailsAndOptInCI(t *testing.T) {
+	root := inPlaceDir(t, "legacy-upgrade")
+	const module = "module example.test/legacy\n\ngo 1.27\n\nrequire github.com/DonaldMurillo/gofastr v0.50.0\n"
+	clitest.WriteTestFile(t, filepath.Join(root, "go.mod"), module)
+	runProjectCommand(t, root, true, "git", "init", "-q")
+	const customHook = "#!/bin/sh\necho custom\ngofastr primitives check --staged\n"
+	clitest.WriteFileAll(t, filepath.Join(root, ".githooks/pre-commit"), customHook)
+	noErr(t, os.Chmod(filepath.Join(root, ".githooks/pre-commit"), 0o755))
+	if code := runInitCode(t, ".", "--reinit", "--guardrails"); code != -1 {
+		t.Fatalf("reinit --guardrails exited %d", code)
+	}
+	if got := clitest.ReadFile(t, root, ".githooks/pre-commit"); got != customHook {
+		t.Errorf("reinit --guardrails overwrote custom pre-commit hook: %q", got)
+	}
+	for _, rel := range []string{".githooks/pre-push", "scripts/pr-review-findings.sh", ".claude/settings.json", ".codex/hooks.json", settings.FileName} {
+		if !clitest.FileExists(root, rel) {
+			t.Errorf("reinit --guardrails missing %s", rel)
+		}
+	}
+	if clitest.FileExists(root, ".github/workflows/ci.yml") {
+		t.Error("reinit --guardrails must not create .github/workflows/ci.yml without --ci")
+	}
+	if got := strings.TrimSpace(runProjectCommand(t, root, true, "git", "config", "--get", "core.hooksPath")); got != ".githooks" {
+		t.Errorf("core.hooksPath = %q, want .githooks", got)
+	}
+	if code := runInitCode(t, ".", "--reinit", "--ci"); code != -1 {
+		t.Fatalf("reinit --ci exited %d", code)
+	}
+	if !clitest.FileExists(root, ".github/workflows/ci.yml") {
+		t.Error("reinit --ci did not create .github/workflows/ci.yml")
+	}
+	assertReinitGuardrailsPreservesCustomOnboarding(t, module)
+}
+
+func assertReinitGuardrailsPreservesCustomOnboarding(t *testing.T, module string) {
+	t.Helper()
+	customRoot := inPlaceDir(t, "legacy-custom-agents")
+	clitest.WriteTestFile(t, filepath.Join(customRoot, "go.mod"), module)
+	const customAgents = "# Custom Repo Instructions\n\nDo not overwrite me.\n"
+	const customSkill = "---\nname: gofastr-host\n---\n\n# Hand-written skill\n"
+	clitest.WriteTestFile(t, filepath.Join(customRoot, "AGENTS.md"), customAgents)
+	clitest.WriteFileAll(t, filepath.Join(customRoot, ".claude/skills/gofastr-host/SKILL.md"), customSkill)
+	runProjectCommand(t, customRoot, true, "git", "init", "-q")
+	out, code := capExitStdout(t, func() { RunInit([]string{".", "--reinit", "--guardrails"}) })
+	if code != -1 {
+		t.Fatalf("reinit --guardrails with custom onboarding files exited %d:\n%s", code, out)
+	}
+	if strings.Contains(out, "All AI onboarding files refreshed") || !strings.Contains(out, "Customized onboarding files were kept untouched") {
+		t.Errorf("expected partial refresh message, got:\n%s", out)
+	}
+	if got := clitest.ReadFile(t, customRoot, "AGENTS.md"); got != customAgents {
+		t.Errorf("reinit --guardrails overwrote custom AGENTS.md: %q", got)
+	}
+	if got := clitest.ReadFile(t, customRoot, ".claude/skills/gofastr-host/SKILL.md"); got != customSkill {
+		t.Errorf("reinit --guardrails overwrote custom SKILL.md: %q", got)
+	}
+	for _, rel := range []string{".githooks/pre-commit", ".githooks/pre-push", "scripts/pr-review-findings.sh", settings.FileName} {
+		if !clitest.FileExists(customRoot, rel) {
+			t.Errorf("reinit --guardrails with custom onboarding files missing %s", rel)
+		}
+	}
+	if code := runInitCode(t, ".", "--reinit"); code != 1 {
+		t.Errorf("plain --reinit with custom onboarding files exited %d, want 1", code)
+	}
+	// Malformed marker pairs still error even with --guardrails.
+	clitest.WriteTestFile(t, filepath.Join(customRoot, "AGENTS.md"), "<!-- gofastr-batteries:end -->\n<!-- gofastr-batteries:start -->\n")
+	if code := runInitCode(t, ".", "--reinit", "--guardrails"); code != 1 {
+		t.Errorf("reinit --guardrails with reversed markers exited %d, want 1", code)
+	}
+}
+
+func TestReinitGuardrailsUpgradesLegacyHookAndWarnsOnCustomHook(t *testing.T) {
+	// Legacy gofastr pre-commit hook upgrades cleanly to .githooks/.
+	legacy := inPlaceDir(t, "legacy-hook-upgrade")
+	clitest.WriteFileAll(t, filepath.Join(legacy, "go.mod"), "module example.test/legacy\n\ngo 1.26\n\ntool "+primitives.ToolPath+"\n")
+	runProjectCommand(t, legacy, true, "git", "init", "-q")
+	noErr(t, primitives.InstallHook(legacy))
+	if code := runInitCode(t, ".", "--reinit", "--guardrails"); code != -1 {
+		t.Fatalf("reinit --guardrails on legacy hook exited %d", code)
+	}
+	if got := strings.TrimSpace(runProjectCommand(t, legacy, true, "git", "config", "--get", "core.hooksPath")); got != ".githooks" {
+		t.Errorf("core.hooksPath = %q, want .githooks after upgrading legacy hook", got)
+	}
+
+	// Custom local hook warns loudly instead of claiming hooks are enabled.
+	custom := inPlaceDir(t, "custom-hook-warn")
+	clitest.WriteFileAll(t, filepath.Join(custom, "go.mod"), "module example.test/custom\n\ngo 1.26\n")
+	runProjectCommand(t, custom, true, "git", "init", "-q")
+	clitest.WriteFileAll(t, filepath.Join(custom, ".git/hooks/pre-push"), "#!/bin/sh\necho custom\n")
+	out, code := capExitStdout(t, func() { RunInit([]string{".", "--reinit", "--guardrails"}) })
+	if code != -1 {
+		t.Fatalf("reinit --guardrails with custom hook exited %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "tracked hooks were NOT enabled") || !strings.Contains(out, "git config core.hooksPath .githooks") {
+		t.Errorf("expected explicit warning and hooksPath command, got:\n%s", out)
+	}
+}
+
+func TestPrePushHookSkipsRemovedPackages(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pre-push hook uses POSIX sh")
+	}
+	root := inPlaceDir(t, "prepush-deleted-pkg")
+	clitest.WriteFileAll(t, filepath.Join(root, "go.mod"), "module example.test/prepush\n\ngo 1.26\n")
+	clitest.WriteFileAll(t, filepath.Join(root, "keeppkg/keep.go"), "package keeppkg\nfunc Val() int { return 1 }\n")
+	clitest.WriteFileAll(t, filepath.Join(root, "keeppkg/keep_test.go"), "package keeppkg\nimport \"testing\"\nfunc TestVal(t *testing.T) { if Val() < 1 { t.Fatal(\"bad\") } }\n")
+	clitest.WriteFileAll(t, filepath.Join(root, "oldpkg/old.go"), "package oldpkg\nfunc Old() int { return 0 }\n")
+	clitest.WriteFileAll(t, filepath.Join(root, ".githooks/pre-commit"), preCommitHook)
+	clitest.WriteFileAll(t, filepath.Join(root, ".githooks/pre-push"), prePushHook)
+	runProjectCommand(t, root, true, "git", "init", "-q")
+	runProjectCommand(t, root, true, "git", "config", "user.email", "test@example.com")
+	runProjectCommand(t, root, true, "git", "config", "user.name", "Test")
+	runProjectCommand(t, root, true, "git", "add", ".")
+
+	binDir := filepath.Dir(clitest.BuildGofastrBinary(t))
+	// First commit (unborn HEAD) runs full contract verification: bad file fails, clean file passes.
+	clitest.WriteFileAll(t, filepath.Join(root, "keeppkg/leak.go"), "package keeppkg\nconst leak = \"/Users/dom/secret\"\n")
+	runProjectCommand(t, root, true, "git", "add", "keeppkg/leak.go")
+	if out, err := runHookScript(root, ".githooks/pre-commit", binDir, "", nil); err == nil || !strings.Contains(out, "GOFASTR2206") {
+		t.Fatalf("pre-commit hook did not verify staged files before first commit: err=%v\n%s", err, out)
+	}
+	noErr(t, os.Remove(filepath.Join(root, "keeppkg/leak.go")))
+	runProjectCommand(t, root, true, "git", "rm", "-q", "-f", "keeppkg/leak.go")
+	if out, err := runHookScript(root, ".githooks/pre-commit", binDir, "", nil); err != nil {
+		t.Fatalf("pre-commit hook failed on clean first commit: %v\n%s", err, out)
+	}
+	runProjectCommand(t, root, true, "git", "commit", "-q", "-m", "initial")
+	baseSHA := strings.TrimSpace(runProjectCommand(t, root, true, "git", "rev-parse", "HEAD"))
+
+	noErr(t, os.RemoveAll(filepath.Join(root, "oldpkg")))
+	clitest.WriteTestFile(t, filepath.Join(root, "keeppkg/keep.go"), "package keeppkg\nfunc Val() int { return 2 }\n")
+	clitest.WriteFileAll(t, filepath.Join(root, "constrained/only_other.go"), "//go:build ignore_prepush_test_tag\n\npackage constrained\n")
+	runProjectCommand(t, root, true, "git", "add", "-A")
+	runProjectCommand(t, root, true, "git", "commit", "-q", "-m", "remove oldpkg, update keeppkg, add build-constrained pkg")
+	headSHA := strings.TrimSpace(runProjectCommand(t, root, true, "git", "rev-parse", "HEAD"))
+
+	assertPrePushCases(t, root, binDir, baseSHA, headSHA)
+}
+
+func runHookScript(root, relHook, binDir, stdin string, extraEnv []string) (string, error) {
+	cmd := exec.Command("sh", filepath.Join(root, filepath.FromSlash(relHook)))
+	cmd.Dir = root
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.Env = append(append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH")), extraEnv...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func assertPrePushCases(t *testing.T, root, binDir, baseSHA, headSHA string) {
+	t.Helper()
+	const zero = "0000000000000000000000000000000000000000"
+	runProjectCommand(t, root, true, "git", "tag", "-a", "v1.0.0", "-m", "release", baseSHA)
+	tagSHA := strings.TrimSpace(runProjectCommand(t, root, true, "git", "rev-parse", "refs/tags/v1.0.0"))
+	rangeStdin := "refs/heads/main " + headSHA + " refs/heads/main " + baseSHA + "\n"
+	for _, tc := range []struct {
+		name     string
+		stdin    string
+		extra    []string
+		wantFail bool
+		wantSub  string
+	}{
+		{name: "remote range skips removed and build-constrained pkgs", stdin: rangeStdin, wantSub: "keeppkg"},
+		{name: "cgo disabled falls back to plain go test", stdin: rangeStdin, extra: []string{"CGO_ENABLED=0"}, wantSub: "skipping -race"},
+		{name: "annotated tag push is accepted", stdin: "refs/tags/v1.0.0 " + tagSHA + " refs/tags/v1.0.0 " + zero + "\n"},
+		{name: "non-HEAD push is refused", stdin: "refs/heads/other " + baseSHA + " refs/heads/other " + zero + "\n", wantFail: true, wantSub: "refusing to push"},
+	} {
+		out, err := runHookScript(root, ".githooks/pre-push", binDir, tc.stdin, tc.extra)
+		if (err != nil) != tc.wantFail || (tc.wantSub != "" && !strings.Contains(out, tc.wantSub)) {
+			t.Fatalf("%s: err=%v (wantFail=%v), want %q in:\n%s", tc.name, err, tc.wantFail, tc.wantSub, out)
+		}
+	}
+
+	// Without origin/main or a known remote SHA, a docs-only final commit falls back to full tests instead of HEAD~1.
+	clitest.WriteFileAll(t, filepath.Join(root, "README.md"), "# docs\n")
+	runProjectCommand(t, root, true, "git", "add", "README.md")
+	runProjectCommand(t, root, true, "git", "commit", "-q", "-m", "docs")
+	docsSHA := strings.TrimSpace(runProjectCommand(t, root, true, "git", "rev-parse", "HEAD"))
+	out, err := runHookScript(root, ".githooks/pre-push", binDir, "refs/heads/main "+docsSHA+" refs/heads/main "+zero+"\n", nil)
+	if err != nil || !strings.Contains(out, "keeppkg") {
+		t.Fatalf("unknown push range did not run full tests on keeppkg (%v):\n%s", err, out)
 	}
 }
 
@@ -797,7 +1022,7 @@ func TestInitPreflightsProjectRulesAndHooks(t *testing.T) {
 	for _, name := range []string{"primitives", ".codex"} {
 		t.Run(name, func(t *testing.T) { initRefusesLinkedOut(t, name) })
 	}
-	for _, name := range []string{"primitives/app", "primitives/northstars", settings.FileName, ".codex/hooks.json", ".claude/settings.json", ".mcp.json", "main_test.go"} {
+	for _, name := range []string{"primitives/app", "primitives/northstars", settings.FileName, ".githooks/pre-commit", "scripts/pr-review-findings.sh", ".codex/hooks.json", ".claude/settings.json", ".mcp.json", "main_test.go"} {
 		t.Run(name, func(t *testing.T) { checkLinkedDefault(t, inPlaceDir(t, "linked"), name) })
 	}
 }

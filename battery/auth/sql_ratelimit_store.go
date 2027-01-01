@@ -86,6 +86,7 @@ func (s *SQLRateLimitStore) Allow(ctx context.Context, key string, cfg RateLimit
 	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE rl_key = $1 AND attempted_at_ms <= $2", attempts), key, cutoffMs); err != nil {
 		return false, 0, err
 	}
+	//gofastr:allow(txmultiwrite) pruning expired attempts before recording the current attempt is idempotent
 	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (rl_key, attempted_at_ms) VALUES ($1, $2)", attempts), key, nowMs); err != nil {
 		return false, 0, err
 	}
@@ -119,6 +120,7 @@ func (s *SQLRateLimitStore) sweepScopeIfDue(ctx context.Context, cfg RateLimiter
 	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND attempted_at_ms <= $2`, attempts, inScope), scopePrefix, cutoffMs); err != nil {
 		return err
 	}
+	//gofastr:allow(txmultiwrite) retention sweep deletes expired rows independently and retries safely on partial progress
 	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND EXISTS (SELECT 1 FROM %s b WHERE b.rl_key = a.rl_key AND b.blocked_until_ms <= $2 AND a.attempted_at_ms < b.blocked_until_ms)`, attempts, inScope, blocks), scopePrefix, nowMs); err != nil {
 		return err
 	}
@@ -145,6 +147,7 @@ func (s *SQLRateLimitStore) checkActiveBlock(ctx context.Context, key string, no
 	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE rl_key = $1 AND blocked_until_ms = $2", blocks), key, blockedUntilMs); err != nil {
 		return false, 0, err
 	}
+	//gofastr:allow(txmultiwrite) clearing expired block and older attempt history is idempotent across retries
 	_, err = s.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE rl_key = $1 AND attempted_at_ms < $2", attempts), key, blockedUntilMs)
 	return false, 0, err
 }
