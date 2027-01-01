@@ -735,8 +735,9 @@ func TestE2E_FileUpload_DirectPresignedChunkedAndFormTransfers(t *testing.T) {
 	})()`), waitFor(`(() => {
 		const root = document.getElementById('guide-upload-chunked').closest('[data-hui-upload-mode]');
 		const hidden = root.querySelector('[data-hui-upload-values] input[type="hidden"][name="chunked_key"]');
-		const prog = root.querySelector('[data-hui-upload-progress]');
-		return root.getAttribute('data-hui-upload-state') === 'done' && prog.value === 100 && !!hidden && hidden.value.includes('large-notes');
+		const slot = root.querySelector('[data-hui-upload-progress]');
+		const prog = slot && (slot.tagName === 'PROGRESS' ? slot : slot.querySelector('progress'));
+		return root.getAttribute('data-hui-upload-state') === 'done' && !!prog && prog.value === 100 && !!hidden && hidden.value.includes('large-notes');
 	})()`))
 
 	// 4. Form XHR progress upload intercepts form submit and reports completion.

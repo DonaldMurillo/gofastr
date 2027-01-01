@@ -332,6 +332,7 @@
   font-weight: var(--font-weight-normal, 400);
   color: var(--color-text-muted, #52525B);
 }
+.fui-upload__progress-slot[hidden],
 .fui-upload__progress-text[hidden],
 .fui-upload__action[hidden] {
   display: none;
@@ -362,7 +363,7 @@
 .fui-upload__controls:not(:has(button:not([hidden]))) {
   display: none;
 }
-.fui-upload__transfer:not(:has(progress:not([hidden]), span:not([hidden]), button:not([hidden]))) {
+.fui-upload__transfer:not(:has([data-hui-upload-progress]:not([hidden]), span:not([hidden]), button:not([hidden]))) {
   display: none;
 }
 .fui-upload__values {

@@ -18,7 +18,7 @@
     const row = r.querySelector('[data-hui-drop-item-index="' + CSS.escape(String(i)) + '"]');
     if (!row) return;
     const b = row.querySelector('[data-hui-drop-item-progress]'), s = row.querySelector('[data-hui-drop-item-status]');
-    if (b) { b.hidden = false; b.value = Math.max(0, Math.min(100, p)); }
+    if (b) { b.hidden = false; (b.querySelector('progress') || b).value = Math.max(0, Math.min(100, p)); }
     if (s && txt !== undefined) s.textContent = txt;
   };
   const fail = (r, st, status, h) => { const msg = r.dataset.huiUploadFailed || ''; h.settle(r, 'error', st.percent, msg, true, !!h.inpOf(r)?.files.length, 'upload-error', { error: msg, status, retryable: true }); return msg; };

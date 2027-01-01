@@ -25,7 +25,7 @@
   }
   function prog(r, p, txt, bar, st) {
     const b = q(r, '[data-hui-upload-progress]'), l = q(r, '[data-hui-upload-progress-text]');
-    if (b) { b.hidden = !bar; b.value = clamp(p); }
+    if (b) { b.hidden = !bar; (q(b, 'progress') || b).value = clamp(p); }
     if (l) { l.hidden = !(st ?? bar); l.textContent = txt || ''; }
   }
   function sync(r, ph, has) {

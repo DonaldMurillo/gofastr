@@ -441,6 +441,17 @@ func uploadStandalonePreview(cfg FileUploadConfig, id string) render.HTML {
 	return render.Tag("div", prevAttrs, initial)
 }
 
+func uploadProgressSlot(label string, hooks map[string]string) render.HTML {
+	delete(hooks, "max")
+	delete(hooks, "value")
+	hooks["class"] = "fui-upload__progress-slot"
+	hooks["data-cui-internal"] = ""
+	if label == "" {
+		label = "Upload progress"
+	}
+	return render.Tag("div", hooks, Progress(ProgressConfig{Value: 0, Max: 100, Label: label}))
+}
+
 func uploadCardTemplate(withThumb, withRemove, withProgress bool, label string) render.HTML {
 	var rowKids []render.HTML
 	if withThumb {
@@ -456,7 +467,7 @@ func uploadCardTemplate(withThumb, withRemove, withProgress bool, label string) 
 	if withProgress {
 		st := headless.DropItemStatusHooks()
 		st["class"] = "fui-upload__card-status"
-		metaKids = append(metaKids, progressWithBarAttrs(label, headless.DropItemProgressHooks()), render.Tag("span", st))
+		metaKids = append(metaKids, uploadProgressSlot(label, headless.DropItemProgressHooks()), render.Tag("span", st))
 	}
 	rowKids = append(rowKids, render.Tag("div", map[string]string{"class": "fui-upload__card-meta"}, metaKids...))
 	if withRemove {
@@ -490,7 +501,7 @@ func uploadTransferControls(w *headless.Strings, label string) []render.HTML {
 	))
 	return []render.HTML{
 		render.Tag("div", map[string]string{"class": "fui-upload__transfer", "data-cui-internal": ""},
-			progressWithBarAttrs(label, headless.DropProgressHooks()),
+			uploadProgressSlot(label, headless.DropProgressHooks()),
 			render.Tag("span", progTxt),
 			controls,
 		),
