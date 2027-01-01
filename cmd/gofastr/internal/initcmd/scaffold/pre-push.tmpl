@@ -72,10 +72,16 @@ head_sha=$(git rev-parse --verify HEAD 2>/dev/null || true)
 saw_updates=0
 checked=0
 
-while read -r local_ref local_sha _remote_ref remote_sha; do
+while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "${local_ref:-}" ] && continue
   saw_updates=1
   if [ "$local_sha" = "$zero" ]; then
+    continue
+  fi
+  case "$local_ref:${remote_ref:-}" in
+    refs/tags/*:*|*:refs/tags/*) continue ;;
+  esac
+  if [ "$(git cat-file -t "$local_sha" 2>/dev/null || true)" != "commit" ]; then
     continue
   fi
   if [ "$local_sha" != "$head_sha" ]; then

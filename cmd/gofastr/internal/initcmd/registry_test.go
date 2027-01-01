@@ -948,6 +948,8 @@ func runHookScript(root, relHook, binDir, stdin string, extraEnv []string) (stri
 func assertPrePushCases(t *testing.T, root, binDir, baseSHA, headSHA string) {
 	t.Helper()
 	const zero = "0000000000000000000000000000000000000000"
+	runProjectCommand(t, root, true, "git", "tag", "-a", "v1.0.0", "-m", "release", baseSHA)
+	tagSHA := strings.TrimSpace(runProjectCommand(t, root, true, "git", "rev-parse", "refs/tags/v1.0.0"))
 	rangeStdin := "refs/heads/main " + headSHA + " refs/heads/main " + baseSHA + "\n"
 	for _, tc := range []struct {
 		name     string
@@ -958,10 +960,11 @@ func assertPrePushCases(t *testing.T, root, binDir, baseSHA, headSHA string) {
 	}{
 		{name: "remote range skips removed and build-constrained pkgs", stdin: rangeStdin, wantSub: "keeppkg"},
 		{name: "cgo disabled falls back to plain go test", stdin: rangeStdin, extra: []string{"CGO_ENABLED=0"}, wantSub: "skipping -race"},
+		{name: "annotated tag push is accepted", stdin: "refs/tags/v1.0.0 " + tagSHA + " refs/tags/v1.0.0 " + zero + "\n"},
 		{name: "non-HEAD push is refused", stdin: "refs/heads/other " + baseSHA + " refs/heads/other " + zero + "\n", wantFail: true, wantSub: "refusing to push"},
 	} {
 		out, err := runHookScript(root, ".githooks/pre-push", binDir, tc.stdin, tc.extra)
-		if (err != nil) != tc.wantFail || !strings.Contains(out, tc.wantSub) {
+		if (err != nil) != tc.wantFail || (tc.wantSub != "" && !strings.Contains(out, tc.wantSub)) {
 			t.Fatalf("%s: err=%v (wantFail=%v), want %q in:\n%s", tc.name, err, tc.wantFail, tc.wantSub, out)
 		}
 	}
