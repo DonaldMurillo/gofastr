@@ -72,7 +72,9 @@ func skipZeroNpmDir(root, path, name string) bool {
 		return false
 	}
 	switch filepath.ToSlash(rel) {
-	case "benchmarks/compare/apps/nextjs",
+	case ".claude/worktrees",
+		"worktrees",
+		"benchmarks/compare/apps/nextjs",
 		"benchmarks/compare/full-ui/apps/htmx",
 		"benchmarks/compare/full-ui/apps/nextjs",
 		"benchmarks/compare/full-ui/apps/astro",

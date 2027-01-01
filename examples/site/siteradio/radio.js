@@ -150,7 +150,8 @@
     st.open = true;
     syncTriggers();
     loadConfig().then((c) => {
-      if (!c || !st.open) return;
+      if (!c) { st.open = false; syncTriggers(); return; }
+      if (!st.open) return;
       return waitCSS(c.scope).then(() => {
         if (!st.open) return;
         if (!view && typeof NS._radioUI === 'function') view = NS._radioUI(c, ctrl);

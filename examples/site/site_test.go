@@ -929,6 +929,12 @@ func TestSiteRadioProductionCatalog(t *testing.T) {
 	if strings.Count(policy, "media.gofastr.dev") != 1 {
 		t.Errorf("unexpected media.gofastr.dev count in %q", policy)
 	}
+	if !strings.Contains(string(siteHeader(context.Background(), "", true)), "data-site-radio") {
+		t.Error("expected radio header trigger when visible")
+	}
+	if strings.Contains(string(siteHeader(context.Background(), "", false)), "data-site-radio") {
+		t.Error("expected radio header trigger to be omitted when all tracks are hidden")
+	}
 }
 
 func TestSearchTopResults(t *testing.T) {

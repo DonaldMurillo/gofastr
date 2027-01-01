@@ -281,3 +281,82 @@ func TestStaticExportWithCacheFetchesUpstreamTracks(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaStorePersistenceOrderVisibilityAndValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state", "radio-playlist.json")
+	store, err := NewMediaStore(path)
+	if err != nil {
+		t.Fatalf("NewMediaStore: %v", err)
+	}
+	if !store.HasVisibleTracks() || len(store.VisibleTracks()) != 21 {
+		t.Fatalf("initial visible = %d; want 21", len(store.VisibleTracks()))
+	}
+
+	// Metadata tags include christmas/holiday for the two holiday songs.
+	tags := store.Tags()
+	if len(tags) < 2 || tags[0].Tag != "christmas" || tags[0].Total != 2 || tags[0].Visible != 2 {
+		t.Fatalf("unexpected tags summary: %+v", tags)
+	}
+
+	// Hide seasonal songs and verify persistence across reload.
+	if err := store.SetTagVisible("christmas", false); err != nil {
+		t.Fatalf("SetTagVisible: %v", err)
+	}
+	if got := len(store.VisibleTracks()); got != 19 {
+		t.Fatalf("visible after hiding christmas = %d; want 19", got)
+	}
+
+	// Reorder and selectively enable tracks.
+	if err := store.Save([]string{"jagged-teeth", "full-control"}, map[string]bool{"jagged-teeth": true, "full-control": true}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	reloaded, err := NewMediaStore(path)
+	if err != nil {
+		t.Fatalf("reload NewMediaStore: %v", err)
+	}
+	vis := reloaded.VisibleTracks()
+	if len(vis) != 2 || vis[0].ID != "jagged-teeth" || vis[1].ID != "full-control" {
+		t.Fatalf("reloaded visible = %+v; want [jagged-teeth full-control]", vis)
+	}
+	if len(reloaded.Entries()) != 21 {
+		t.Fatalf("reloaded total entries = %d; want 21", len(reloaded.Entries()))
+	}
+
+	// Validation rejects unknown IDs, duplicate IDs, and unknown tags.
+	if err := reloaded.Save([]string{"nope"}, map[string]bool{"nope": true}); !errors.Is(err, ErrUnknownTrack) {
+		t.Errorf("unknown order err = %v; want ErrUnknownTrack", err)
+	}
+	if err := reloaded.Save([]string{"full-control", "full-control"}, map[string]bool{"full-control": true}); !errors.Is(err, ErrDuplicateTrack) {
+		t.Errorf("duplicate order err = %v; want ErrDuplicateTrack", err)
+	}
+	if err := reloaded.Save([]string{"full-control"}, map[string]bool{"nope": true}); !errors.Is(err, ErrUnknownTrack) {
+		t.Errorf("unknown visible err = %v; want ErrUnknownTrack", err)
+	}
+	if err := reloaded.SetTagVisible("nonexistent", false); !errors.Is(err, ErrUnknownTag) {
+		t.Errorf("unknown tag err = %v; want ErrUnknownTag", err)
+	}
+
+	// MountMedia dynamically reflects mutations when MediaStore is registered on app.Batteries.
+	app := framework.NewApp(framework.WithoutDefaultMiddleware())
+	t.Cleanup(func() { _ = app.Shutdown(context.Background()) })
+	if err := app.Batteries.Register(reloaded); err != nil {
+		t.Fatalf("Register MediaStore: %v", err)
+	}
+	MountMedia(app)
+	rec := httptest.NewRecorder()
+	app.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/radio/manifest.json", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "jagged-teeth") || strings.Contains(rec.Body.String(), "trimming-the-evergreen") {
+		t.Fatalf("mounted manifest = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Corrupt JSON falls back cleanly to defaults without failing startup.
+	corruptPath := filepath.Join(t.TempDir(), "corrupt.json")
+	if err := os.WriteFile(corruptPath, []byte("{not valid json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fallback, err := NewMediaStore(corruptPath)
+	if err != nil || len(fallback.VisibleTracks()) != 21 {
+		t.Fatalf("corrupt fallback err=%v count=%d", err, len(fallback.VisibleTracks()))
+	}
+}
