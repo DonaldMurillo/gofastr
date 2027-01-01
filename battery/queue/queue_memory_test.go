@@ -2660,41 +2660,52 @@ func (d *memQueueDriver) Close() error {
 func (d *memQueueDriver) Apply(ctx context.Context, a memQueueAction) (memQueueState, error) {
 	var replayed bool
 	var replayErr error
+	var err error
 	switch a.Kind {
 	case "enqueue":
-		d.nextID++
-		id := fmt.Sprintf("job-%d", d.nextID)
-		uid := fmt.Sprintf("user-%d", (d.nextID%3)+1)
-		d.userByJob[id] = uid
-		if err := d.q.Enqueue(ctx, Job{ID: id, Type: "work", MaxAttempts: (d.nextID % 3) + 1, UserID: uid}); err != nil {
-			return memQueueState{}, err
-		}
+		err = d.enqueueNext(ctx)
 	case "dequeue":
-		job, err := d.q.Dequeue(ctx, "work")
-		if err != nil && !errors.Is(err, ErrNoJob) {
-			return memQueueState{}, err
-		}
-		if err == nil {
-			d.inflight[job.ID] = job
-		}
+		err = d.dequeueOne(ctx)
 	case "ack":
-		if job, ok := d.inflight[a.ID]; ok {
-			delete(d.inflight, a.ID)
-			if err := d.q.Ack(ctx, job); err != nil {
-				return memQueueState{}, err
-			}
-		}
+		err = d.finishInflight(ctx, a.ID, d.q.Ack)
 	case "nack":
-		if job, ok := d.inflight[a.ID]; ok {
-			delete(d.inflight, a.ID)
-			if err := d.q.Nack(ctx, job); err != nil {
-				return memQueueState{}, err
-			}
-		}
+		err = d.finishInflight(ctx, a.ID, d.q.Nack)
 	case "replay-dead", "replay-unknown", "replay-inflight":
 		replayed, replayErr = d.q.ReplayJob(ctx, a.ID)
 	}
+	if err != nil {
+		return memQueueState{}, err
+	}
 	return d.snapshot(ctx, a, replayed, replayErr)
+}
+
+func (d *memQueueDriver) enqueueNext(ctx context.Context) error {
+	d.nextID++
+	id := fmt.Sprintf("job-%d", d.nextID)
+	uid := fmt.Sprintf("user-%d", (d.nextID%3)+1)
+	d.userByJob[id] = uid
+	return d.q.Enqueue(ctx, Job{ID: id, Type: "work", MaxAttempts: (d.nextID % 3) + 1, UserID: uid})
+}
+
+func (d *memQueueDriver) dequeueOne(ctx context.Context) error {
+	job, err := d.q.Dequeue(ctx, "work")
+	if errors.Is(err, ErrNoJob) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	d.inflight[job.ID] = job
+	return nil
+}
+
+func (d *memQueueDriver) finishInflight(ctx context.Context, id string, settle func(context.Context, Job) error) error {
+	job, ok := d.inflight[id]
+	if !ok {
+		return nil
+	}
+	delete(d.inflight, id)
+	return settle(ctx, job)
 }
 
 func (d *memQueueDriver) snapshot(ctx context.Context, last memQueueAction, replayed bool, replayErr error) (memQueueState, error) {

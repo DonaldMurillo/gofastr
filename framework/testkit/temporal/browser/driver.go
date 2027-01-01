@@ -220,6 +220,7 @@ func (d *Driver) Init(ctx context.Context) (State, error) {
 	if frameTree.FrameTree != nil && frameTree.FrameTree.Frame != nil {
 		d.mu.Lock()
 		d.mainFrameID = frameTree.FrameTree.Frame.ID
+		d.mainFrameLoading = false
 		d.mu.Unlock()
 	}
 	if err := d.setCookies(runCtx); err != nil {
@@ -390,7 +391,7 @@ func (d *Driver) attachListeners(callerCtx context.Context) error {
 		return nil
 	}
 	listenCtx, cancel := context.WithCancel(d.ctx)
-	if err := chromedp.Listen(listenCtx, d.handleEvent); err != nil {
+	if err := chromedp.Listen(listenCtx, func(ev any) { d.handleEvent(listenCtx, ev) }); err != nil {
 		cancel()
 		return fmt.Errorf("browser: listen target: %w", err)
 	}
@@ -476,7 +477,7 @@ func wrapAttachErr(err error) error {
 	return fmt.Errorf("browser: attach target: %w", err)
 }
 
-func (d *Driver) handleEvent(ev any) {
+func (d *Driver) handleEvent(listenCtx context.Context, ev any) {
 	switch e := ev.(type) {
 	case *cdruntime.EventExceptionThrown:
 		d.recordException(e)
@@ -485,7 +486,7 @@ func (d *Driver) handleEvent(ev any) {
 	case *network.EventResponseReceived:
 		d.recordHTTP(e)
 	case *page.EventJavascriptDialogOpening:
-		go d.acceptDialog()
+		go d.acceptDialog(listenCtx)
 	case *page.EventFrameNavigated:
 		d.recordMainFrame(e)
 	case *page.EventFrameStartedLoading:
@@ -497,11 +498,11 @@ func (d *Driver) handleEvent(ev any) {
 	}
 }
 
-func (d *Driver) acceptDialog() {
-	if d.checkAttachNeeded() != nil {
+func (d *Driver) acceptDialog(listenCtx context.Context) {
+	if d.checkAttachNeeded() != nil || listenCtx.Err() != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(d.ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(listenCtx, 2*time.Second)
 	defer cancel()
 	_ = chromedp.Do(ctx, chromedptest.Send(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{
 		Accept: true,

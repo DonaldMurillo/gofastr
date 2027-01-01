@@ -1,5 +1,7 @@
 package browser
 
+import "github.com/DonaldMurillo/gofastr/framework/testkit/temporal"
+
 // ActionKind identifies the kind of browser interaction.
 type ActionKind string
 
@@ -102,4 +104,31 @@ type State struct {
 	LastAction            *Action        `json:"last_action,omitempty"`
 	RecoveredOffOrigin    bool           `json:"recovered_off_origin,omitempty"`
 	Custom                map[string]any `json:"custom,omitempty"`
+}
+
+// TraceSummary aggregates coverage and resource ceilings from a recorded browser run.
+type TraceSummary struct {
+	Paths        int
+	Forms        int
+	MaxListeners int
+	MaxLiveDOM   int
+}
+
+// SummarizeTrace computes distinct visited paths, submitted forms, and peak
+// listener/DOM counts from tr.
+func SummarizeTrace(tr temporal.Trace[State, Action]) TraceSummary {
+	var out TraceSummary
+	seen := make(map[string]bool)
+	for _, s := range tr.Steps {
+		if s.State.Path != "" {
+			seen[s.State.Path] = true
+		}
+		if s.Action != nil && s.Action.Kind == ActionSubmitForm {
+			out.Forms++
+		}
+		out.MaxListeners = max(out.MaxListeners, s.State.JSEventListeners)
+		out.MaxLiveDOM = max(out.MaxLiveDOM, s.State.LiveDOMNodes)
+	}
+	out.Paths = len(seen)
+	return out
 }

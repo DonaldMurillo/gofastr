@@ -11,30 +11,44 @@ func isHTMLDocument(contentType string) bool {
 	return contentType == "" || strings.HasPrefix(strings.ToLower(contentType), "text/html")
 }
 
-// NoUncaughtExceptions asserts that no uncaught JavaScript exception occurs on any step.
-func NoUncaughtExceptions() temporal.Property[State] {
+func alwaysNoErrors(name, label string, get func(State) []string) temporal.Property[State] {
 	return temporal.Property[State]{
-		Name: "no-uncaught-exceptions",
+		Name: name,
 		Formula: temporal.Always(temporal.Observe(func(st State) temporal.Formula[State] {
-			if len(st.UncaughtExceptions) == 0 {
+			errs := get(st)
+			if len(errs) == 0 {
 				return temporal.True[State]()
 			}
-			return temporal.False[State](fmt.Sprintf("uncaught JS exception on %s: %s", st.Path, st.UncaughtExceptions[0]))
+			return temporal.False[State](fmt.Sprintf("%s on %s: %s", label, st.Path, errs[0]))
 		})),
 	}
 }
 
-// NoConsoleErrors asserts that nothing is logged via console.error on any step.
-func NoConsoleErrors() temporal.Property[State] {
+func alwaysBelowLimit(name, metric string, limit int, get func(State) int) temporal.Property[State] {
 	return temporal.Property[State]{
-		Name: "no-console-errors",
+		Name: name,
 		Formula: temporal.Always(temporal.Observe(func(st State) temporal.Formula[State] {
-			if len(st.ConsoleErrors) == 0 {
+			v := get(st)
+			if v < limit {
 				return temporal.True[State]()
 			}
-			return temporal.False[State](fmt.Sprintf("console.error on %s: %s", st.Path, st.ConsoleErrors[0]))
+			return temporal.False[State](fmt.Sprintf("%s=%d reached limit %d on %s", metric, v, limit, st.Path))
 		})),
 	}
+}
+
+// NoUncaughtExceptions asserts that no uncaught JavaScript exception occurs on any step.
+func NoUncaughtExceptions() temporal.Property[State] {
+	return alwaysNoErrors("no-uncaught-exceptions", "uncaught JS exception", func(st State) []string {
+		return st.UncaughtExceptions
+	})
+}
+
+// NoConsoleErrors asserts that nothing is logged via console.error on any step.
+func NoConsoleErrors() temporal.Property[State] {
+	return alwaysNoErrors("no-console-errors", "console.error", func(st State) []string {
+		return st.ConsoleErrors
+	})
 }
 
 // NoHTTPErrors asserts that no same-origin HTTP response returns status >= 400.
@@ -109,15 +123,9 @@ func NoHorizontalOverflow(maxPx int) temporal.Property[State] {
 // BoundedEventListeners upholds runtime/per-instance-weakmap-and-navigate-cleanup
 // by asserting JS event listeners stay strictly below limit.
 func BoundedEventListeners(limit int) temporal.Property[State] {
-	return temporal.Property[State]{
-		Name: "bounded-event-listeners",
-		Formula: temporal.Always(temporal.Observe(func(st State) temporal.Formula[State] {
-			if st.JSEventListeners < limit {
-				return temporal.True[State]()
-			}
-			return temporal.False[State](fmt.Sprintf("js_event_listeners=%d reached limit %d on %s", st.JSEventListeners, limit, st.Path))
-		})),
-	}
+	return alwaysBelowLimit("bounded-event-listeners", "js_event_listeners", limit, func(st State) int {
+		return st.JSEventListeners
+	})
 }
 
 func isHardNavExempt(act *Action) bool {
@@ -188,15 +196,9 @@ func NoHardNavigationPrefix(prefix string) temporal.Property[State] {
 // BoundedLiveDOMNodes asserts that live DOM nodes (document.querySelectorAll('*').length)
 // remain strictly below limit, independent of V8/Blink detached-node GC timing.
 func BoundedLiveDOMNodes(limit int) temporal.Property[State] {
-	return temporal.Property[State]{
-		Name: "bounded-live-dom-nodes",
-		Formula: temporal.Always(temporal.Observe(func(st State) temporal.Formula[State] {
-			if st.LiveDOMNodes < limit {
-				return temporal.True[State]()
-			}
-			return temporal.False[State](fmt.Sprintf("live_dom_nodes=%d reached limit %d on %s", st.LiveDOMNodes, limit, st.Path))
-		})),
-	}
+	return alwaysBelowLimit("bounded-live-dom-nodes", "live_dom_nodes", limit, func(st State) int {
+		return st.LiveDOMNodes
+	})
 }
 
 // GoFastrDefaults returns the standard set of GoFastr web UI temporal properties.
