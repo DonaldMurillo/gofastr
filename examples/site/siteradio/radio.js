@@ -7,7 +7,7 @@
   NS.loadedModules = NS.loadedModules || {};
   NS.loadedModules[NAME] = true;
 
-  let cfg = null, audio = null, view = null;
+  let cfg = null, audio = null, view = null, openSeq = 0;
   const st = { open: false, mode: 'bar', queue: false, idx: 0, playing: false, vol: 0.8, muted: false };
 
   function loadPrefs() {
@@ -128,6 +128,7 @@
   }
 
   function closeRadio() {
+    openSeq++;
     st.open = false; st.queue = false;
     if (audio) audio.pause();
     sync();
@@ -147,12 +148,14 @@
   };
 
   function openRadio() {
+    const seq = ++openSeq;
     st.open = true;
     syncTriggers();
     loadConfig().then((c) => {
-      if (!c || !st.open) return;
+      if (seq !== openSeq || !st.open) return;
+      if (!c) { st.open = false; syncTriggers(); return; }
       return waitCSS(c.scope).then(() => {
-        if (!st.open) return;
+        if (seq !== openSeq || !st.open) return;
         if (!view && typeof NS._radioUI === 'function') view = NS._radioUI(c, ctrl);
         pick(st.idx, true);
       });
