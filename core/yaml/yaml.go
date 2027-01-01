@@ -278,10 +278,10 @@ func (p *parser) parseList(indent int) (*Node, error) {
 		itemCol := line.indent + len(line.text) - len(item) + 1
 		p.pos++
 		if strings.HasPrefix(item, "- ") || item == "-" {
-			return nil, fmt.Errorf("yaml:%d:%d: a nested list on the same line as its parent dash is not supported; put the inner list on its own indented lines", line.line, line.indent+3)
+			return nil, fmt.Errorf("yaml:%d:%d: a nested list on the same line as its parent dash is not supported; put the inner list on its own indented lines", line.line, itemCol)
 		}
 		if strings.HasPrefix(item, "{") {
-			return nil, flowMapError(line.line, line.indent+3)
+			return nil, flowMapError(line.line, itemCol)
 		}
 		if item == "" {
 			if p.pos >= len(p.lines) || p.lines[p.pos].indent <= indent {
@@ -550,9 +550,9 @@ func parseInlineList(raw string, line, column, depth int) ([]*Node, error) {
 	if strings.TrimSpace(body) == "" {
 		return nil, nil
 	}
-	parts, err := splitInline(body)
+	parts, err := splitInline(body, line, column+1)
 	if err != nil {
-		return nil, fmt.Errorf("yaml:%d:%d: %w", line, column, err)
+		return nil, err
 	}
 	out := make([]*Node, 0, len(parts))
 	itemStart := column + 1 // skip the opening bracket
@@ -572,20 +572,27 @@ func parseInlineList(raw string, line, column, depth int) ([]*Node, error) {
 	return out, nil
 }
 
-func splitInline(body string) ([]string, error) {
+func splitInline(body string, line, column int) ([]string, error) {
 	var out []string
 	var q quoteScanner
-	start := 0
+	start, quoteStart := 0, 0
 	for i := 0; i < len(body); {
+		inQuote := q.quote != 0
 		n, unquoted := q.next(body, i, true)
+		if !inQuote && q.quote != 0 {
+			quoteStart = i
+		}
 		if unquoted && body[i] == ',' {
+			if strings.TrimSpace(body[start:i]) == "" {
+				return nil, fmt.Errorf("yaml:%d:%d: empty inline list item; write \"\" for an empty string", line, column+i)
+			}
 			out = append(out, body[start:i])
 			start = i + 1
 		}
 		i += n
 	}
 	if q.quote != 0 {
-		return nil, fmt.Errorf("unterminated quoted scalar")
+		return nil, fmt.Errorf("yaml:%d:%d: unterminated quoted scalar", line, column+quoteStart)
 	}
 	// A trailing comma ends the list (YAML 1.2 allows it) and adds no
 	// item: appended, the empty last part became a "" value that an
@@ -593,11 +600,6 @@ func splitInline(body string) ([]string, error) {
 	// is refused; an empty item is spelled "".
 	if last := body[start:]; strings.TrimSpace(last) != "" || len(out) == 0 {
 		out = append(out, last)
-	}
-	for _, part := range out {
-		if strings.TrimSpace(part) == "" {
-			return nil, fmt.Errorf("empty inline list item; write \"\" for an empty string")
-		}
 	}
 	return out, nil
 }
