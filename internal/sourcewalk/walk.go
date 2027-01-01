@@ -22,7 +22,7 @@ func Walk(root string, visit fs.WalkDirFunc) error {
 	}
 	var walk func(string, fs.DirEntry) error
 	walk = func(path string, entry fs.DirEntry) error {
-		if path != root && (entry.IsDir() || entry.Type()&os.ModeSymlink != 0) && Excluded(filepath.Base(path)) {
+		if path != root && (entry.IsDir() || entry.Type()&os.ModeSymlink != 0) && excluded(filepath.Base(path)) {
 			return nil
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
@@ -92,7 +92,9 @@ func Walk(root string, visit fs.WalkDirFunc) error {
 }
 
 // Excluded reports whether a directory or symlink base name is skipped by Walk.
-func Excluded(name string) bool {
+func Excluded(name string) bool { return excluded(name) }
+
+func excluded(name string) bool {
 	switch name {
 	case "vendor", "node_modules", "dist", "bin", "build", "tmp":
 		return true

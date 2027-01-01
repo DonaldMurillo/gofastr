@@ -141,61 +141,64 @@ func NewPassForFiles(root string, cfg *Config, relFiles []string) (*Pass, error)
 }
 
 func (p *Pass) discoverDirs(dirs map[string]bool) error {
-	if _, err := os.ReadDir(p.Root); err != nil {
-		return fmt.Errorf("read root %q: %w", p.Root, err)
+	root, err := os.OpenRoot(p.Root)
+	if err != nil {
+		return err
 	}
+	defer root.Close()
 	for relDir := range dirs {
-		p.discoverOneDir(relDir)
+		p.discoverOneDir(root, relDir)
 	}
 	sort.Slice(p.files, func(i, j int) bool { return p.files[i].Rel < p.files[j].Rel })
 	return nil
 }
 
-func (p *Pass) discoverOneDir(relDir string) {
-	if relDir == "" {
-		relDir = "."
-	}
-	if relDir != "." {
-		if !filepath.IsLocal(filepath.FromSlash(relDir)) {
-			p.readFailures[relDir] = "path escapes project root"
+func (p *Pass) discoverOneDir(root *os.Root, relDir string) {
+	dirName := "."
+	if relDir != "." && relDir != "" {
+		if p.isScopedDirSkipped(root, relDir) {
 			return
 		}
-		if p.isScopedDirSkipped(relDir) {
-			return
-		}
+		dirName = filepath.FromSlash(relDir)
 	}
-	absDir := p.Root
-	if relDir != "." {
-		absDir = filepath.Join(p.Root, filepath.FromSlash(relDir))
-	}
-	entries, err := os.ReadDir(absDir)
+	dirFile, err := root.Open(dirName)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			p.readFailures[relDir] = err.Error()
+			p.readFailures[filepath.ToSlash(dirName)] = err.Error()
 		}
 		return
 	}
+	entries, readErr := dirFile.ReadDir(-1)
+	_ = dirFile.Close()
+	if readErr != nil {
+		p.readFailures[filepath.ToSlash(dirName)] = readErr.Error()
+		return
+	}
 	for _, entry := range entries {
-		p.discoverOneEntry(absDir, entry)
+		p.discoverOneEntry(root, dirName, entry)
 	}
 }
 
-func (p *Pass) isScopedDirSkipped(relDir string) bool {
+func (p *Pass) isScopedDirSkipped(root *os.Root, relDir string) bool {
 	parts := strings.Split(relDir, "/")
-	cur := p.Root
+	cur := ""
 	for _, seg := range parts {
 		if sourcewalk.Excluded(seg) {
 			return true
 		}
-		cur = filepath.Join(cur, seg)
-		if info, err := os.Stat(cur); err == nil && info.IsDir() && buildoutput.StaticExport(os.DirFS(cur), ".") {
+		if cur == "" {
+			cur = seg
+		} else {
+			cur += "/" + seg
+		}
+		if buildoutput.StaticExport(root.FS(), cur) {
 			return true
 		}
 	}
 	return false
 }
 
-func (p *Pass) discoverOneEntry(absDir string, entry fs.DirEntry) {
+func (p *Pass) discoverOneEntry(root *os.Root, dirName string, entry fs.DirEntry) {
 	if entry.IsDir() {
 		return
 	}
@@ -205,13 +208,24 @@ func (p *Pass) discoverOneEntry(absDir string, entry fs.DirEntry) {
 	if !isAnalysablePath(entry.Name()) {
 		return
 	}
-	entryPath := filepath.Join(absDir, entry.Name())
+	relPath := entry.Name()
+	if dirName != "." {
+		relPath = filepath.Join(dirName, entry.Name())
+	}
 	if entry.Type()&fs.ModeSymlink != 0 {
-		if info, err := os.Stat(entryPath); err == nil && info.IsDir() {
+		entryPath := filepath.Join(p.Root, relPath)
+		if info, err := os.Stat(entryPath); err == nil && info.IsDir() { //gofastr:allow(rootread) scoped discovery mirrors NewPass/sourcewalk.Walk by skipping symlinked directories
 			return
 		}
+		_ = p.recordSourceFile(entryPath) //gofastr:allow(rootread) scoped discovery mirrors NewPass/sourcewalk.Walk by reading checked-in symlinked source files
+		return
 	}
-	_ = p.recordSourceFile(entryPath)
+	body, err := root.ReadFile(relPath)
+	if err != nil {
+		p.readFailures[filepath.ToSlash(relPath)] = err.Error()
+		return
+	}
+	p.appendSourceFile(filepath.ToSlash(relPath), filepath.Join(p.Root, relPath), body)
 }
 
 func resolvePassRoot(root string) (string, error) {

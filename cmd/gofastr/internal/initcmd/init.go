@@ -493,7 +493,9 @@ func runGitInit(name string) {
 			return
 		}
 		cli.Warn("Tracked Git hooks (.githooks/) were NOT enabled: %v", err)
-		cli.Info("Review your existing hook(s), then run: git config core.hooksPath .githooks")
+		if strings.Contains(err.Error(), ".git/hooks/") {
+			cli.Info("Review your existing hook(s), then run: git config core.hooksPath .githooks")
+		}
 	}
 	if err := primitives.InstallHook(name); err != nil {
 		cli.Warn("Pre-commit hook not installed: %v. Add `%s` to your pre-commit hook.", err, primitives.HookCommand(name))
