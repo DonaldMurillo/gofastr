@@ -227,7 +227,7 @@
 }
 .fui-upload__preview img[data-state="loading"],
 .fui-upload__card-thumb img[data-state="loading"] {
-  opacity: var(--opacity-muted, 0.5);
+  opacity: var(--opacity-muted, 0.6);
 }
 .fui-upload__placeholder {
   position: relative;
@@ -241,7 +241,7 @@
 }
 .fui-upload__surface--avatar .fui-upload__placeholder .fui-upload__label {
   font-size: var(--text-xs, 0.75rem);
-  line-height: 1.2;
+  line-height: var(--leading-tight, 1.2);
   overflow-wrap: anywhere;
 }
 .fui-upload__surface:has([data-hui-drop-preview-state="ready"]) .fui-upload__placeholder,
@@ -276,7 +276,7 @@
 }
 @media (pointer: coarse) {
   .fui-upload-field:not(:has(.fui-upload__input:disabled)) .fui-upload__surface:has([data-hui-drop-preview-state="ready"]) .fui-upload__overlay {
-    opacity: 0.92;
+    opacity: 1;
   }
 }
 

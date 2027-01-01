@@ -110,7 +110,7 @@
   transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
 }
 .fui-drop__preview[data-state="loading"] {
-  opacity: var(--opacity-muted, 0.5);
+  opacity: var(--opacity-muted, 0.6);
 }
 .fui-drop__previews--cover .fui-drop__preview {
   inline-size: 100%;

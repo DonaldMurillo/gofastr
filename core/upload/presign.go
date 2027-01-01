@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -127,14 +126,7 @@ func decodeUploadJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, bodylimit.MaxJSONBodyBytes)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		writeDecodeJSONErr(w, r, err)
-		return false
-	}
-	var trailing json.RawMessage
-	if err := dec.Decode(&trailing); err != io.EOF {
+	if err := handler.DecodeStrict(r.Body, dst); err != nil {
 		writeDecodeJSONErr(w, r, err)
 		return false
 	}

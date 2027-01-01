@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/upload"
@@ -793,4 +794,139 @@ func TestChunkedUploader_ClampsAdvertisedChunkSizeAndUnblocksHTTP1Patch(t *testi
 	case <-time.After(3 * time.Second):
 		t.Fatal("stalled HTTP/1.1 PATCH did not unwind after DELETE")
 	}
+}
+
+func TestChunkedAndPresignEdgeCases(t *testing.T) {
+	store := teststorage.New(t, t.TempDir())
+	up := upload.NewChunkedUploader(upload.ChunkedConfig{
+		MaxSize: 64, ChunkSize: 8, MaxChunkSize: 8, MaxSessions: 1, SessionTTL: time.Hour,
+		TempDir: t.TempDir(), Storage: store,
+	})
+	defer up.Close()
+
+	// ChunkedHandler wrapper + root path init + GET status + PathValue routing.
+	h := upload.ChunkedHandler(upload.ChunkedConfig{MaxSize: 32, Storage: store})
+	rec := httptest.NewRecorder()
+	h(rec, newJSONPost("/", `{"filename":"root.txt","size":4}`))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("ChunkedHandler init status=%d", rec.Code)
+	}
+
+	// Negative size init, session cap (429), GET status, PathValue, 405s, bad offsets, oversized chunk, 404s.
+	chunkedReqStatus(t, up, newJSONPost("/api/chunked", `{"filename":"neg.txt","size":-5}`), http.StatusBadRequest, "negative size")
+	rec = chunkedReqStatus(t, up, newJSONPost("/api/chunked", `{"filename":"one.txt","size":16}`), http.StatusCreated, "slot 1")
+	var s1 upload.ChunkedSession
+	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &s1))
+	chunkedReqStatus(t, up, newJSONPost("/api/chunked", `{"filename":"two.txt","size":4}`), http.StatusTooManyRequests, "session cap")
+
+	rec = chunkedReqStatus(t, up, httptest.NewRequest(http.MethodGet, "/api/chunked/"+s1.UploadID, nil), http.StatusOK, "GET status")
+	if !strings.Contains(rec.Body.String(), s1.UploadID) {
+		t.Fatalf("GET status body=%s", rec.Body.String())
+	}
+
+	pvReq := httptest.NewRequest(http.MethodHead, "/x", nil)
+	pvReq.SetPathValue("id", s1.UploadID)
+	chunkedReqStatus(t, up, pvReq, http.StatusOK, "PathValue valid")
+	badPV := httptest.NewRequest(http.MethodHead, "/x", nil)
+	badPV.SetPathValue("id", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")
+	chunkedReqStatus(t, up, badPV, http.StatusNotFound, "PathValue non-hex")
+
+	for _, tc := range []struct {
+		name string
+		req  *http.Request
+		want int
+	}{
+		{"405 collection", httptest.NewRequest(http.MethodPut, "/", nil), http.StatusMethodNotAllowed},
+		{"405 complete", httptest.NewRequest(http.MethodGet, "/api/chunked/"+s1.UploadID+"/complete", nil), http.StatusMethodNotAllowed},
+		{"405 item", httptest.NewRequest(http.MethodPut, "/api/chunked/"+s1.UploadID, nil), http.StatusMethodNotAllowed},
+		{"bad offset header", chunkedPatchReq(s1.UploadID, "-1", "abcd"), http.StatusBadRequest},
+		{"oversize chunk", chunkedPatchReq(s1.UploadID, "0", "0123456789"), http.StatusRequestEntityTooLarge},
+		{"patch missing session", chunkedPatchReq("0123456789abcdef0123456789abcdef", "0", "a"), http.StatusNotFound},
+		{"delete missing session", httptest.NewRequest(http.MethodDelete, "/api/chunked/0123456789abcdef0123456789abcdef", nil), http.StatusNotFound},
+		{"complete missing session", httptest.NewRequest(http.MethodPost, "/api/chunked/0123456789abcdef0123456789abcdef/complete", nil), http.StatusNotFound},
+	} {
+		chunkedReqStatus(t, up, tc.req, tc.want, tc.name)
+	}
+
+	// Unwritable TempDir returns 500 and releases reserved slot.
+	badTmp := upload.NewChunkedUploader(upload.ChunkedConfig{MaxSize: 32, TempDir: filepath.Join(t.TempDir(), "missing"), Storage: store})
+	defer badTmp.Close()
+	chunkedReqStatus(t, badTmp, newJSONPost("/api/chunked", `{"filename":"a.txt","size":1}`), http.StatusInternalServerError, "bad tempdir")
+
+	// Strict JSON decode rejects duplicate keys and >1 MiB bodies (413), plus invalid media type.
+	ph := upload.PresignHandler(upload.PresignConfig{
+		MaxSize: 1024, AllowedTypes: []string{"image/png"},
+		Presign: func(_ context.Context, req upload.PresignRequest) (upload.PresignResult, error) {
+			return upload.PresignResult{URL: "https://s3.example.test/" + req.Key}, nil
+		},
+	})
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{"duplicate key", `{"filename":"a.png","filename":"b.png","size":1,"contentType":"image/png"}`, http.StatusBadRequest},
+		{"malformed mime", `{"filename":"a.png","size":1,"contentType":"not/a/valid/type"}`, http.StatusUnsupportedMediaType},
+		{"oversize json", `{"filename":"` + strings.Repeat("a", 1<<20) + `","size":1}`, http.StatusRequestEntityTooLarge},
+	} {
+		rec = httptest.NewRecorder()
+		ph(rec, newJSONPost("/presign", tc.body))
+		if rec.Code != tc.want {
+			t.Errorf("presign %s: status=%d, want %d", tc.name, rec.Code, tc.want)
+		}
+	}
+
+	// Nil Presign callback fails closed with 500.
+	rec = httptest.NewRecorder()
+	upload.PresignHandler(upload.PresignConfig{})(rec, newJSONPost("/presign", `{"filename":"a.png","size":1}`))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("nil Presign status=%d, want 500", rec.Code)
+	}
+
+	// NewChunkedUploader panics without Storage, defaults MaxSize/MaxChunkSize, and completes 0-byte uploads.
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("NewChunkedUploader(nil Storage) did not panic")
+			}
+		}()
+		_ = upload.NewChunkedUploader(upload.ChunkedConfig{})
+	}()
+	defUp := upload.NewChunkedUploader(upload.ChunkedConfig{ChunkSize: upload.DefaultMaxChunkSize + 1, Storage: store})
+	defer defUp.Close()
+	rec = chunkedReqStatus(t, defUp, newJSONPost("/api/chunked", `{"filename":"zero.bin","size":0}`), http.StatusCreated, "zero init")
+	var zs upload.ChunkedSession
+	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &zs))
+	rec = chunkedReqStatus(t, defUp, httptest.NewRequest(http.MethodPost, "/api/chunked/"+zs.UploadID+"/complete", nil), http.StatusOK, "zero complete")
+	if !strings.Contains(rec.Body.String(), `"size":0`) {
+		t.Fatalf("zero complete body=%s", rec.Body.String())
+	}
+
+	// Expired session before reaper fires exercises checkAliveLocked on HEAD/PATCH/complete and reserveSessionSlot expiry sweep.
+	expUp := upload.NewChunkedUploader(upload.ChunkedConfig{MaxSize: 32, SessionTTL: time.Nanosecond, Storage: store})
+	defer expUp.Close()
+	for _, tc := range []struct {
+		name string
+		call func(id string) *http.Request
+	}{
+		{"expired HEAD", func(id string) *http.Request { return httptest.NewRequest(http.MethodHead, "/api/chunked/"+id, nil) }},
+		{"expired PATCH", func(id string) *http.Request { return chunkedPatchReq(id, "0", "a") }},
+		{"expired complete", func(id string) *http.Request {
+			return httptest.NewRequest(http.MethodPost, "/api/chunked/"+id+"/complete", nil)
+		}},
+	} {
+		r1 := chunkedReqStatus(t, expUp, newJSONPost("/api/chunked", `{"filename":"e.txt","size":1}`), http.StatusCreated, tc.name+" init")
+		var es upload.ChunkedSession
+		mustOK(t, json.Unmarshal(r1.Body.Bytes(), &es))
+		time.Sleep(time.Millisecond)
+		chunkedReqStatus(t, expUp, tc.call(es.UploadID), http.StatusNotFound, tc.name)
+	}
+	_ = chunkedReqStatus(t, expUp, newJSONPost("/api/chunked", `{"filename":"e1.txt","size":1}`), http.StatusCreated, "sweep seed")
+	time.Sleep(time.Millisecond)
+	_ = chunkedReqStatus(t, expUp, newJSONPost("/api/chunked", `{"filename":"e2.txt","size":1}`), http.StatusCreated, "sweep reap")
+
+	// Broken PATCH reader rolls back and answers 400.
+	errPatch := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+s1.UploadID, iotest.ErrReader(errors.New("drop")))
+	errPatch.Header.Set("Upload-Offset", "0")
+	chunkedReqStatus(t, up, errPatch, http.StatusBadRequest, "broken patch body")
 }
