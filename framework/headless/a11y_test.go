@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -675,7 +676,9 @@ func TestToastStackCarriesTheToneWords(t *testing.T) {
 }
 
 func TestToastFamilyRefusesTheEdgesOfItsRanges(t *testing.T) {
-	mustPanic(t, "timer's range", func() { Toast(ToastProps{Title: "x", TTLMS: math.MaxInt64}, nil) })
+	if strconv.IntSize == 64 { // every 32-bit int fits the timer
+		mustPanic(t, "timer's range", func() { Toast(ToastProps{Title: "x", TTLMS: math.MaxInt}, nil) })
+	}
 	mustPanic(t, "Label", func() { ToastStack(ToastStackProps{Label: "   ", Max: 4}, nil) })
 	mustPanic(t, "Label", func() {
 		NotificationBell(NotificationBellProps{Href: "/notifications", Label: "   ", UnreadCount: 3}, nil)

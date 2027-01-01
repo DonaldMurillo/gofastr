@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
 // Bundle is an opened, verified bundle directory.
@@ -40,7 +41,7 @@ func Open(dir string, installed, requireHost bool) (*Bundle, error) {
 		return nil, err
 	}
 	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("bundle must be a directory, not a symlink")
+		return nil, fmt.Errorf("bundle must be the extracted folder, not the archive or a symlink")
 	}
 	root, err := os.OpenRoot(absolute)
 	if err != nil {
@@ -377,52 +378,69 @@ func OpenDirectory(name string, create bool) (*os.Root, error) {
 		return nil, err
 	}
 	parts := strings.Split(strings.TrimPrefix(filepath.Clean(name), "/"), "/")
+	walked := "/"
 	for _, part := range parts {
-		st, e := root.Lstat(part)
-		if os.IsNotExist(e) && create {
-			if e = root.Mkdir(part, 0700); e == nil {
-				st, e = root.Lstat(part)
-			}
-		}
-		if e != nil {
-			root.Close()
-			return nil, e
-		}
-		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
-			root.Close()
-			return nil, fmt.Errorf("refusing non-directory or symlink in installation path %q", name)
-		}
-		stat, ok := st.Sys().(*syscall.Stat_t)
-		if !ok || !DirectoryPolicy(stat.Uid, st.Mode(), false) {
-			root.Close()
-			return nil, fmt.Errorf("refusing foreign-owned or writable ancestor in installation path %q", name)
-		}
-		next, e := root.OpenRoot(part)
+		walked = filepath.Join(walked, part)
+		next, err := openPart(root, part, name, walked, create)
 		root.Close()
-		if e != nil {
-			return nil, e
+		if err != nil {
+			return nil, err
 		}
 		root = next
 	}
-	st, err := root.Stat(".")
-	if err != nil {
+	if err := checkInstallDirectory(root, name, walked); err != nil {
 		root.Close()
 		return nil, err
-	}
-	stat, ok := st.Sys().(*syscall.Stat_t)
-	if !ok || !DirectoryPolicy(stat.Uid, st.Mode(), true) {
-		root.Close()
-		return nil, fmt.Errorf("installation directory %q must be owned by the current user and not writable by group/others", name)
 	}
 	return root, nil
 }
 
+// openPart opens part, the directory at walked on the way to name.
+func openPart(root *os.Root, part, name, walked string, create bool) (*os.Root, error) {
+	st, err := root.Lstat(part)
+	if os.IsNotExist(err) && create {
+		if err = root.Mkdir(part, 0o700); err == nil {
+			st, err = root.Lstat(part)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("refusing non-directory or symlink in installation path %q", name)
+	}
+	stat, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || !DirectoryPolicy(stat.Uid, st.Mode(), fileperm.OnlyOwnerWrites(walked, st), false) {
+		return nil, fmt.Errorf("refusing foreign-owned or writable ancestor in installation path %q: %s has mode %04o and owner %d; make it yours and run chmod go-w on it", name, walked, st.Mode().Perm(), statUID(stat))
+	}
+	return root.OpenRoot(part)
+}
+
+func checkInstallDirectory(root *os.Root, name, walked string) error {
+	st, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	stat, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || !DirectoryPolicy(stat.Uid, st.Mode(), fileperm.OnlyOwnerWrites(walked, st), true) {
+		return fmt.Errorf("installation directory %q must be owned by the current user and not writable by others or by a shared group; run chmod go-w on it", name)
+	}
+	return nil
+}
+
+func statUID(st *syscall.Stat_t) int64 {
+	if st == nil {
+		return -1
+	}
+	return int64(st.Uid)
+}
+
 // DirectoryPolicy reports whether a directory with this owner and mode may
-// sit in an installation path.
-func DirectoryPolicy(owner uint32, mode fs.FileMode, leaf bool) bool {
+// sit in an installation path. private is [fileperm.OnlyOwnerWrites].
+func DirectoryPolicy(owner uint32, mode fs.FileMode, private, leaf bool) bool {
 	uid := uint32(os.Geteuid())
 	if leaf {
-		return owner == uid && mode.Perm()&0022 == 0
+		return owner == uid && private
 	}
-	return (owner == uid || owner == 0) && (mode.Perm()&0022 == 0 || mode&os.ModeSticky != 0)
+	return (owner == uid || owner == 0) && (private || mode&os.ModeSticky != 0)
 }

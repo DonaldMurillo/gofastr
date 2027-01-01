@@ -1,3 +1,5 @@
+//go:build linux && (amd64 || arm64)
+
 package linuxbundle_test
 
 import (
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 	"github.com/DonaldMurillo/gofastr/internal/linuxbundle"
 	"github.com/DonaldMurillo/gofastr/internal/linuxbundle/linuxbundletest"
 )
@@ -255,90 +258,129 @@ func TestManifestSizeIsCheckedWhenBuilding(t *testing.T) {
 	}
 }
 
+// onlyOwnerWrites is false where this user has no private group, which is what
+// makes the 0775 folders of Ubuntu safe.
+func onlyOwnerWrites(t *testing.T, path string) bool {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fileperm.OnlyOwnerWrites(path, info)
+}
+
+func directoryMode(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	st, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Mode().Perm()
+}
+
+func refusesDirectory(t *testing.T, name string) {
+	t.Helper()
+	if root, err := linuxbundle.OpenDirectory(name, true); err == nil {
+		root.Close()
+		t.Fatalf("OpenDirectory accepted %s", name)
+	}
+}
+
+func acceptsDirectory(t *testing.T, name string) {
+	t.Helper()
+	root, err := linuxbundle.OpenDirectory(name, true)
+	if err != nil {
+		t.Fatalf("OpenDirectory refused %s: %v", name, err)
+	}
+	root.Close()
+}
+
 func TestOpenDirectoryRefusesAnUnsafeChain(t *testing.T) {
-	mode := func(t *testing.T, path string) os.FileMode {
-		t.Helper()
-		st, err := os.Lstat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return st.Mode().Perm()
+	t.Run("a symlink in the chain", chainWithSymlink)
+	t.Run("a file in the chain", chainWithFile)
+	t.Run("a writable ancestor without the sticky bit", chainWithWritableAncestor)
+	t.Run("a sticky final directory writable by others", chainWithStickyLeaf)
+	t.Run("missing parts are created owner-only and existing modes kept", chainWithMissingParts)
+	t.Run("a missing directory is not created without create", chainNotCreated)
+}
+
+func chainWithSymlink(t *testing.T) {
+	base, target := t.TempDir(), t.TempDir()
+	if err := os.Symlink(target, filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
 	}
-	refused := func(t *testing.T, name string) {
-		t.Helper()
-		if root, err := linuxbundle.OpenDirectory(name, true); err == nil {
-			root.Close()
-			t.Fatalf("OpenDirectory accepted %s", name)
-		}
+	refusesDirectory(t, filepath.Join(base, "link", "apps"))
+	if _, err := os.Lstat(filepath.Join(target, "apps")); !os.IsNotExist(err) {
+		t.Fatalf("created through the symlink: %v", err)
 	}
-	t.Run("a symlink in the chain", func(t *testing.T) {
-		base, target := t.TempDir(), t.TempDir()
-		if err := os.Symlink(target, filepath.Join(base, "link")); err != nil {
+}
+
+func chainWithFile(t *testing.T) {
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refusesDirectory(t, filepath.Join(base, "file", "apps"))
+}
+
+func chainWithWritableAncestor(t *testing.T) {
+	shared := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, perm := range []os.FileMode{0o777, 0o757, 0o775} {
+		if err := os.Chmod(shared, perm); err != nil {
 			t.Fatal(err)
 		}
-		refused(t, filepath.Join(base, "link", "apps"))
-		if _, err := os.Lstat(filepath.Join(target, "apps")); !os.IsNotExist(err) {
-			t.Fatalf("created through the symlink: %v", err)
+		if perm == 0o775 && onlyOwnerWrites(t, shared) {
+			acceptsDirectory(t, filepath.Join(shared, "apps"))
+		} else {
+			refusesDirectory(t, filepath.Join(shared, "apps"))
 		}
-	})
-	t.Run("a file in the chain", func(t *testing.T) {
-		base := t.TempDir()
-		if err := os.WriteFile(filepath.Join(base, "file"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		refused(t, filepath.Join(base, "file", "apps"))
-	})
-	t.Run("a group-writable ancestor without the sticky bit", func(t *testing.T) {
-		base := t.TempDir()
-		shared := filepath.Join(base, "shared")
-		if err := os.Mkdir(shared, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(shared, 0o775); err != nil {
-			t.Fatal(err)
-		}
-		refused(t, filepath.Join(shared, "apps"))
-		if got := mode(t, shared); got != 0o775 {
+		if got := directoryMode(t, shared); got != perm {
 			t.Fatalf("ancestor mode changed to %v", got)
 		}
-	})
-	t.Run("a sticky final directory writable by others", func(t *testing.T) {
-		leaf := filepath.Join(t.TempDir(), "apps")
-		if err := os.Mkdir(leaf, 0o700); err != nil {
-			t.Fatal(err)
+	}
+}
+
+func chainWithStickyLeaf(t *testing.T) {
+	leaf := filepath.Join(t.TempDir(), "apps")
+	if err := os.Mkdir(leaf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(leaf, os.ModeSticky|0o777); err != nil {
+		t.Fatal(err)
+	}
+	refusesDirectory(t, leaf)
+	if got := directoryMode(t, leaf); got != 0o777 {
+		t.Fatalf("final directory mode changed to %v", got)
+	}
+}
+
+func chainWithMissingParts(t *testing.T) {
+	base := t.TempDir()
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := linuxbundle.OpenDirectory(filepath.Join(base, "a", "b"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.Close()
+	for path, want := range map[string]os.FileMode{base: 0o755, filepath.Join(base, "a"): 0o700, filepath.Join(base, "a", "b"): 0o700} {
+		if got := directoryMode(t, path); got != want {
+			t.Fatalf("%s mode %v want %v", path, got, want)
 		}
-		if err := os.Chmod(leaf, os.ModeSticky|0o777); err != nil {
-			t.Fatal(err)
-		}
-		refused(t, leaf)
-		if got := mode(t, leaf); got != 0o777 {
-			t.Fatalf("final directory mode changed to %v", got)
-		}
-	})
-	t.Run("missing parts are created owner-only and existing modes kept", func(t *testing.T) {
-		base := t.TempDir()
-		if err := os.Chmod(base, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		root, err := linuxbundle.OpenDirectory(filepath.Join(base, "a", "b"), true)
-		if err != nil {
-			t.Fatal(err)
-		}
+	}
+}
+
+func chainNotCreated(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "apps")
+	if root, err := linuxbundle.OpenDirectory(missing, false); err == nil {
 		root.Close()
-		for path, want := range map[string]os.FileMode{base: 0o755, filepath.Join(base, "a"): 0o700, filepath.Join(base, "a", "b"): 0o700} {
-			if got := mode(t, path); got != want {
-				t.Fatalf("%s mode %v want %v", path, got, want)
-			}
-		}
-	})
-	t.Run("a missing directory is not created without create", func(t *testing.T) {
-		missing := filepath.Join(t.TempDir(), "apps")
-		if root, err := linuxbundle.OpenDirectory(missing, false); err == nil {
-			root.Close()
-			t.Fatal("opened a missing directory")
-		}
-		if _, err := os.Lstat(missing); !os.IsNotExist(err) {
-			t.Fatalf("created without create: %v", err)
-		}
-	})
+		t.Fatal("opened a missing directory")
+	}
+	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+		t.Fatalf("created without create: %v", err)
+	}
 }

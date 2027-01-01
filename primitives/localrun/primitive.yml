@@ -18,7 +18,7 @@ invariants:
     enforced_by:
       - test: framework/localrun.TestOldReaderDecodesRecord
   - id: list-drops-dead-and-recycled
-    rule: List returns live runs newest first, and removes the record and sidecar of a run whose pid is gone or now held by a process with another start value, reading the sidecar before the record.
+    rule: List, and ListIn for a named directory, returns live runs newest first, and removes the record and sidecar of a run whose pid is gone or now held by a process with another start value, reading the sidecar before the record.
     enforced_by:
       - test: framework/localrun.TestListDropsDeadRun
       - test: framework/localrun.TestListDropsRecycledPID

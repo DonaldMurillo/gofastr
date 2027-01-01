@@ -23,6 +23,10 @@ invariants:
       - test: framework.TestApp_UntrustedModuleNonConformingPanicsWithReport
       - test: framework.TestProbePanicRefusesSandbox
       - test: framework.TestNewSandboxRunner_UnavailableBackendErrors
+  - id: host-refusal-is-named
+    rule: When the host does not let bwrap make its namespaces, the SandboxConformanceError leads with what bwrap said, and with the AppArmor setting and the docs page when that setting is on.
+    enforced_by:
+      - test: framework.TestBwrapHostRefusalNamesTheCause
   - id: wrap-failure-never-execs
     rule: A sandbox backend whose Wrap returns an error or panics fails the spawn before exec, so an untrusted child never runs unconfined, and the runner removes the scratch dir it made.
     enforced_by:

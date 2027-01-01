@@ -17,6 +17,25 @@ When registered on `framework.App`, the host manages the child process lifecycle
 - Forwards only allowlisted request headers to the child. Joins `Accept`, `Accept-Language`, and `Accept-Encoding` field lines in request order, skipping empty lines and lines containing only spaces or tabs. If no lines remain for a header, the proxy omits it.
 - Exposes module routes/tools behind the same module enable/disable gate as in-process modules (see [Modules](modules.md)).
 
+## Linux sandbox
+
+Untrusted modules run under `bwrap` (package `bubblewrap`) and `prlimit` (`util-linux`). `bwrap` needs user namespaces, and GoFastr runs seven checks before it accepts any untrusted module.
+
+Ubuntu 23.10 and later keep user namespaces from programs that have no AppArmor profile, so registration fails there with `this host does not let bwrap start`. Give your server one. Save this as `/etc/apparmor.d/my-app`, with the full path of its executable:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile my-app /opt/my-app/my-app flags=(unconfined) {
+  userns,
+}
+```
+
+Load it with `sudo apparmor_parser -r /etc/apparmor.d/my-app` and restart the app. The profile limits nothing else: it only lets this program, and the `bwrap` it starts, make user namespaces. Keep the executable where only the administrator can write. Setting `kernel.apparmor_restrict_unprivileged_userns=0` also works, but lifts the rule for every program on the machine.
+
+A server that runs as root needs the profile too, because GoFastr starts `bwrap` as an account with no rights.
+
 ## macOS sandbox posture
 
 The built-in macOS `sandbox-exec` backend does not conform: it lacks distinct-principal and resource-limit guarantees. `TrustUntrusted` registration therefore **refuses to proceed** on the built-in backend; it never silently falls back to an unsandboxed child (a conforming caller-supplied backend passed via `WithSandboxBackend` is accepted). Windows and other non-Linux targets also have no conforming built-in backend. Linux untrusted execution requires an available, conforming backend.

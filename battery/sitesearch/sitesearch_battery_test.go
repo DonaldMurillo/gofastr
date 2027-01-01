@@ -495,7 +495,7 @@ func TestScreenPages(t *testing.T) {
 	first, second := get(t, app.Router(), "/search?q=walrus").Body.String(), get(t, app.Router(), "/search?q=walrus&page=2").Body.String()
 	assert(t, strings.Count(first, `class="fui-search-results__item"`) == 20 && strings.Count(second, `class="fui-search-results__item"`) == 5 &&
 		strings.Contains(first, "25 results for “walrus”") && strings.Contains(first, "page=2"), "page 1/2 wrong")
-	for p, want := range map[string]int{"0": 20, "-3": 20, "x": 20, "99999999999999999999": 20, "3": 0, "9223372036854775807": 0} {
+	for p, want := range map[string]int{"0": 20, "-3": 20, "x": 20, "99999999999999999999": 20, "3": 0, strconv.Itoa(math.MaxInt): 0} {
 		rec := get(t, app.Router(), "/search?q=walrus&page="+p)
 		expect(t, rec.Code == 200 && strings.Count(rec.Body.String(), `class="fui-search-results__item"`) == want, "page=%s", p)
 	}

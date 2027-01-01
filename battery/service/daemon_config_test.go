@@ -1871,6 +1871,26 @@ func TestSystemdInstallNeedsSystemd(t *testing.T) {
 	}
 }
 
+func TestSystemdWithoutAUserSessionSaysToLogIn(t *testing.T) {
+	setHome(t)
+	bootedSystemd(t, true)
+	for said, want := range map[string]bool{"Failed to connect to bus: No medium found": true, "Unit not found": false} {
+		b, _, _ := testBattery(t, "linux", Config{})
+		b.tool = refusingTool{said}
+		err := (systemdUser{}).install(b, "/opt/hello", 47811)
+		if err == nil || !strings.Contains(err.Error(), said) || strings.Contains(err.Error(), "log in as the user") != want {
+			t.Errorf("%q: err = %v, want the advice to log in: %v", said, err, want)
+		}
+	}
+}
+
+type refusingTool struct{ said string }
+
+func (r refusingTool) output(string, ...string) ([]byte, error) {
+	return []byte(r.said), errors.New("exit status 1")
+}
+func (r refusingTool) stream(io.Writer, string, ...string) error { return errors.New("exit status 1") }
+
 func TestSystemdUninstallRemovesDropIns(t *testing.T) {
 	home := setHome(t)
 	bootedSystemd(t, true)

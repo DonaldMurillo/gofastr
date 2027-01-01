@@ -1463,6 +1463,12 @@ func TestSandboxConformance(t *testing.T) {
 		t.Skip("-race build: ThreadSanitizer's startup reservation exceeds the bwrap backend's data cap")
 	}
 	skipIfSandboxAccountCannotReachTestBinary(t, b)
+	if why := hostRefusal(b); why != "" {
+		if os.Getenv(requireConformanceEnv) != "" {
+			t.Fatalf("%s is set but%s", requireConformanceEnv, why)
+		}
+		t.Skipf("untrusted modules fail-closed here:%s", why)
+	}
 	report := RunConformance(pmTestCtx(t, 2*time.Minute), b, t)
 	t.Logf("conformance report for %s:\n%s", b.Name(), report.Summary())
 	var failed []string

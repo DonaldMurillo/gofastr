@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,6 +41,32 @@ func hasSeq(args []string, want ...string) bool {
 		}
 	}
 	return false
+}
+
+// A host that forbids bwrap's namespaces must say so and say what to do, not
+// only list seven dead probes.
+func TestBwrapHostRefusalNamesTheCause(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("bwrap starts as another account on a root host")
+	}
+	script := func(body string) string {
+		path := filepath.Join(t.TempDir(), "bwrap")
+		wantNoErr(t, os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700))
+		return path
+	}
+	refused := &bwrapBackend{bwrapPath: script("echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1"), prlimitPath: "/usr/bin/prlimit", available: true}
+	if why := hostRefusal(refused); !strings.Contains(why, "setting up uid map: Permission denied") {
+		t.Errorf("refusal = %q, want bwrap's own words", why)
+	}
+	if why := hostRefusal(&bwrapBackend{bwrapPath: script("exit 0"), prlimitPath: "/usr/bin/prlimit", available: true}); why != "" {
+		t.Errorf("refusal = %q on a host where bwrap starts", why)
+	}
+	if why := bwrapRefusal("x", true); !strings.Contains(why, "AppArmor") || !strings.Contains(why, "process-modules") {
+		t.Errorf("AppArmor refusal = %q, want the setting and the docs page", why)
+	}
+	if why := bwrapRefusal("x", false); strings.Contains(why, "AppArmor") {
+		t.Errorf("refusal = %q blames AppArmor on a host without the restriction", why)
+	}
 }
 
 func TestBwrapWrapCommandLine(t *testing.T) {

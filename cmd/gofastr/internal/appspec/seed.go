@@ -146,7 +146,7 @@ func appSpecSeedIntKeyStart(f framework.FieldDeclaration) int {
 		return 1001
 	}
 	if f.Min != nil && *f.Min > 2 {
-		return int(math.Ceil(math.Min(*f.Min, 1<<62)))
+		return int(math.Ceil(math.Min(*f.Min, math.MaxInt/2+1)))
 	}
 	return 2
 }

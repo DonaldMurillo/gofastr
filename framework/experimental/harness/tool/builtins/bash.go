@@ -39,7 +39,7 @@ func (bashImpl) InputSchema() []byte {
 func (b bashImpl) Run(ctx context.Context, call tool.ToolCall, _ tool.EventSink) (*tool.ToolResult, error) {
 	args, err := decodeArgs[struct {
 		Cmd, Cwd  string
-		TimeoutMs int `json:"timeout_ms"`
+		TimeoutMs int64 `json:"timeout_ms"`
 		Env       map[string]string
 	}]("Bash", call.Input)
 	if err != nil {
@@ -53,7 +53,7 @@ func (b bashImpl) Run(ctx context.Context, call tool.ToolCall, _ tool.EventSink)
 	}
 	const maxTimeout = 10 * time.Minute
 	timeout := 2 * time.Minute
-	if args.TimeoutMs > int(maxTimeout/time.Millisecond) {
+	if args.TimeoutMs > int64(maxTimeout/time.Millisecond) {
 		timeout = maxTimeout
 	} else if args.TimeoutMs > 0 {
 		timeout = time.Duration(args.TimeoutMs) * time.Millisecond

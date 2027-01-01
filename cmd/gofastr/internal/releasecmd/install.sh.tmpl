@@ -92,7 +92,7 @@ main() {
 	tar -xzf "$tmp/$archive" -C "$tmp/x" || fail "could not unpack $archive"
 	[ -f "$tmp/x/$name" ] || fail "$archive does not hold $name"
 
-	mkdir -p "$install_dir" || fail "could not create $install_dir"
+	(umask 022 && mkdir -p "$install_dir") || fail "could not create $install_dir"
 	# Copy beside the destination, then rename over it: the rename is atomic,
 	# and it works while an old copy of the binary is running.
 	staged="$install_dir/.$name.install.$$"

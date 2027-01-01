@@ -1218,6 +1218,45 @@ func TestTrayIconARGB(t *testing.T) {
 	}
 }
 
+func TestTrayIconIsShrunkToTheBusLimit(t *testing.T) {
+	for _, c := range []struct{ w, h, wantW, wantH int }{{512, 512, 256, 256}, {1024, 256, 256, 64}, {256, 256, 256, 256}, {1024, 1, 256, 1}} {
+		img := image.NewNRGBA(image.Rect(0, 0, c.w, c.h))
+		for i := range img.Pix {
+			img.Pix[i] = 255
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		w, h, argb, err := trayIcon(buf.Bytes())
+		if err != nil || w != c.wantW || h != c.wantH || len(argb) != w*h*4 || bytes.Count(argb, []byte{255}) != len(argb) {
+			t.Errorf("%dx%d: got %dx%d with %d bytes, %v; want %dx%d opaque white", c.w, c.h, w, h, len(argb), err, c.wantW, c.wantH)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, trayIconSource+1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := trayIcon(buf.Bytes()); err == nil {
+		t.Error("an icon wider than the decode limit was accepted")
+	}
+}
+
+func TestTrayItemIsMatchesEveryWatcherSpelling(t *testing.T) {
+	const kde, free = "org.kde.StatusNotifierWatcher", "org.freedesktop.StatusNotifierWatcher"
+	for _, c := range []struct {
+		watcher, entry string
+		want           bool
+	}{
+		{kde, ":1.42" + trayPath, true}, {kde, ":1.42@" + trayPath, true}, {free, ":1.42", true},
+		{kde, ":1.42", false}, {kde, ":1.4" + trayPath, false}, {kde, ":1.42@/other", false}, {free, ":1.42" + trayPath, false}, {kde, "", false},
+	} {
+		if got := trayItemIs(c.watcher, c.entry, ":1.42"); got != c.want {
+			t.Errorf("trayItemIs(%s, %q) = %v, want %v", c.watcher, c.entry, got, c.want)
+		}
+	}
+}
+
 func TestTrayRecoveryState(t *testing.T) {
 	b := newTrayBroker(&trayModel{}, nil, nil)
 	b.setAvailable(false)

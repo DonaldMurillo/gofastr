@@ -421,7 +421,8 @@ func TestWideDeliveryAttemptBudgetParity(t *testing.T) {
 	if strconv.IntSize < 64 {
 		t.Skip("requires a 64-bit int")
 	}
-	wideBudget := int(int64(1) << 31)
+	wide := int64(1) << 31
+	wideBudget := int(wide)
 	for _, dialect := range outboxDialects {
 		t.Run(dialect.name, func(t *testing.T) {
 			db, o := dialect.open(t, WithMaxAttempts(wideBudget))

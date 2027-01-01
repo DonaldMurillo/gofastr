@@ -10,6 +10,11 @@ obligations:
     surface: cross_os
     instruction: Run `go test ./internal/fileperm/...` on Windows to verify Restrict, RestrictDirectoryTree, RestrictOpenFile, and TightenOpenFile DACL behavior.
 invariants:
+  - id: only-owner-writes
+    rule: On Linux OnlyOwnerWrites is true for a group-writable path only when the group is the owner's private one, with the owner's name, no other member, nobody else's primary group and no ACL entry for another user or group; world-writable is never true, root has no private group, and anything that cannot be read counts as shared.
+    enforced_by:
+      - test: internal/fileperm.TestPrivateGroupOfNeedsAGroupNobodyElseIsIn
+      - test: internal/fileperm.TestOnlyOwnerWrites
   - id: mode-fixed-before-the-first-byte
     rule: WriteOwnerOnly, CreateOwnerOnly and SeedOwnerOnly leave the file at 0600 whether they created it or found it looser, tightening the open handle before any data is written.
     enforced_by:

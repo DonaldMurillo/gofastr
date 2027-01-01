@@ -494,7 +494,7 @@ func TestLinuxInstallDirectoryOwnership(t *testing.T) {
 		{"root sticky temp", 0, os.ModeSticky | 0o777, false, true}, {"own sticky temp", uid, os.ModeSticky | 0o777, false, true},
 		{"foreign 0755", foreign, 0o755, false, false}, {"foreign sticky", foreign, os.ModeSticky | 0o777, false, false},
 		{"root writable", 0, 0o777, false, false}, {"own leaf", uid, 0o700, true, true},
-		{"own writable leaf", uid, 0o777, true, false}, {"foreign leaf", foreign, 0o700, true, false},
+		{"own writable leaf", uid, 0o777, true, false}, {"own shared group", uid, 0o775, false, false}, {"foreign leaf", foreign, 0o700, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := linuxInstallDirectoryPolicy(tc.owner, tc.mode, tc.leaf); got != tc.want {
@@ -740,6 +740,7 @@ type updateE2EReport struct {
 	Available        bool   `json:"available"`
 	FeedVersion      string `json:"feed_version"`
 	Window           bool   `json:"window"`
+	Page             bool   `json:"page"`
 	Shell            string `json:"shell"`
 	SessionLeader    bool   `json:"session_leader"`
 	PredecessorAlive bool   `json:"predecessor_alive"`
@@ -766,7 +767,9 @@ func runLinuxUpdateEndToEnd(t *testing.T, native bool) {
 	first, second := buildUpdateRelease(t, dist, "1.0.0"), buildUpdateRelease(t, dist, "2.0.0")
 	env := append(serveUpdateRelease(t, second), "GOFASTR_DESKTOP_UPDATE_PREDECESSOR=")
 	if native {
-		env = append(env, "UPDATEMAIN_NATIVE=1")
+		// The install home hides the machine's data folders, and WebKit aborts
+		// its network process without GTK's settings schemas.
+		env = append(env, "UPDATEMAIN_NATIVE=1", "GSETTINGS_SCHEMA_DIR=/usr/share/glib-2.0/schemas")
 	}
 	paths := linuxInstallTestHome(t)
 	extracted := filepath.Join(t.TempDir(), "v1")
@@ -778,7 +781,7 @@ func runLinuxUpdateEndToEnd(t *testing.T, native bool) {
 	}
 	checkRelaunchedRelease(t, before, after)
 	for version, r := range map[string]updateE2EReport{"1.0.0": before, "2.0.0": after} {
-		if strings.Contains(r.Shell, "desktoptest") == native || r.Helper != "helper "+version {
+		if strings.Contains(r.Shell, "desktoptest") == native || native && !r.Page || r.Helper != "helper "+version {
 			t.Errorf("version %s report mismatch: %+v", version, r)
 		}
 	}

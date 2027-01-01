@@ -984,7 +984,11 @@ func TestConsoleColorsThroughTheDevLoopsPipe(t *testing.T) {
 	t.Setenv("GOFASTR_DEV", "1")
 	t.Setenv(devmode.TerminalEnv, "1")
 	mustLogIf(t, !shouldColor(os.Stderr), "stderr should color under dev terminal hint")
-	mustLogIf(t, shouldColor(os.Stdout), "hint is stderr only")
+	// Not os.Stdout: under go test -json that is the same file as os.Stderr.
+	other, err := os.Open(os.DevNull)
+	mustNoErr(t, err)
+	defer other.Close()
+	mustLogIf(t, shouldColor(other), "hint is stderr only")
 	t.Setenv("NO_COLOR", "1")
 	mustLogIf(t, shouldColor(os.Stderr), "NO_COLOR must win over hint")
 	t.Setenv("NO_COLOR", "")

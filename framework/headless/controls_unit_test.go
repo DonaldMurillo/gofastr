@@ -88,11 +88,14 @@ func TestCounterRefusesAReservedSignalAndBadStep(t *testing.T) {
 }
 
 func TestCounterHugeValueSkipsAnimation(t *testing.T) {
-	from := 0
-	huge := Counter(CounterProps{Signal: "n", Display: true, Value: 1<<53 + 1, AnimateFrom: &from}, nil)
+	if strconv.IntSize < 64 {
+		t.Skip("every 32-bit int is exact in JavaScript")
+	}
+	from, past := 0, int64(1<<53+1)
+	huge := Counter(CounterProps{Signal: "n", Display: true, Value: int(past), AnimateFrom: &from}, nil)
 	hasNone(t, huge, "data-hui-counter-animate")
 	hasAll(t, huge, ">9,007,199,254,740,993</span>")
-	hasAll(t, Counter(CounterProps{Signal: "n", Display: true, Value: 1<<53 - 1, AnimateFrom: &from}, nil), `data-hui-counter-animate=""`)
+	hasAll(t, Counter(CounterProps{Signal: "n", Display: true, Value: int(past - 2), AnimateFrom: &from}, nil), `data-hui-counter-animate=""`)
 }
 
 func TestCounterWhitespaceLabelTakesTheDefault(t *testing.T) {

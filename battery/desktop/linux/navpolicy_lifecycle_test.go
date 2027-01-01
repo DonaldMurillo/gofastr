@@ -68,3 +68,37 @@ func TestCloseIsIdempotent(t *testing.T) {
 		t.Fatalf("closed refusal = %#v, want ErrWindowClosed", err)
 	}
 }
+
+func TestGrantCaptureOnlyToTheAppsOwnPages(t *testing.T) {
+	own := func(url string) bool { return url == "http://127.0.0.1:4000/record" }
+	for _, c := range []struct {
+		name   string
+		device bool
+		page   string
+		origin func(string) bool
+		want   bool
+	}{
+		{"own page", true, "http://127.0.0.1:4000/record", own, true},
+		{"another site", true, "https://example.com/", own, false},
+		{"screen capture", false, "http://127.0.0.1:4000/record", own, false},
+		{"no page address", true, "", own, false},
+		{"no origin rule", true, "http://127.0.0.1:4000/record", nil, false},
+	} {
+		if got := grantCapture(c.device, c.page, c.origin); got != c.want {
+			t.Errorf("%s: grantCapture = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestFrameErrorReportsAPositionThatCannotBeApplied(t *testing.T) {
+	var refusal *desktop.Error
+	if err := frameError(false, desktop.Frame{X: 40, Y: 0, Width: 800, Height: 600}); !errors.As(err, &refusal) || refusal.Code != desktop.CodeUnsupported {
+		t.Errorf("a moved frame without placement: %v, want unsupported", err)
+	}
+	if err := frameError(false, desktop.Frame{Width: 800, Height: 600}); err != nil {
+		t.Errorf("a frame read back and resized: %v, want nil", err)
+	}
+	if err := frameError(true, desktop.Frame{X: 40, Y: 30, Width: 800, Height: 600}); err != nil {
+		t.Errorf("X11: %v, want nil", err)
+	}
+}

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,6 +64,18 @@ func quoteSystemd(s string) string {
 	return `"` + r.Replace(s) + `"`
 }
 
+func (systemdUser) ctl(b *Battery, args ...string) error {
+	out, err := b.tool.output("systemctl", args...)
+	if err == nil {
+		return nil
+	}
+	failed := toolError("systemctl", args, out, err)
+	if bytes.Contains(out, []byte("Failed to connect to bus")) {
+		return fmt.Errorf("%w\nthis shell has no systemd user session, as after su or sudo: log in as the user who will run the service (over SSH or on the desktop) and try again", failed)
+	}
+	return failed
+}
+
 func (s systemdUser) install(b *Battery, exe string, port int) error {
 	if !systemdBooted() {
 		return fmt.Errorf("service: systemd is not running on this machine; run `%s service daemon --port %d` under your own supervisor", exe, port)
@@ -82,13 +95,13 @@ func (s systemdUser) install(b *Battery, exe string, port int) error {
 	if err := fileperm.WriteOwnerOnly(path, s.unit(b, args)); err != nil {
 		return fmt.Errorf("service: write %s: %w", path, err)
 	}
-	if err := b.run("systemctl", "--user", "daemon-reload"); err != nil {
+	if err := s.ctl(b, "--user", "daemon-reload"); err != nil {
 		return err
 	}
-	if err := b.run("systemctl", "--user", "enable", path); err != nil {
+	if err := s.ctl(b, "--user", "enable", path); err != nil {
 		return err
 	}
-	return b.run("systemctl", "--user", "restart", s.unitName(b))
+	return s.ctl(b, "--user", "restart", s.unitName(b))
 }
 
 func (s systemdUser) uninstall(b *Battery) error {
@@ -101,7 +114,7 @@ func (s systemdUser) uninstall(b *Battery) error {
 		return err
 	}
 	if fileExists(path) { //gofastr:allow(rootread) the user's own systemd unit path, developer configuration like the rootwrite allowance above
-		if err := b.run("systemctl", "--user", "disable", "--now", s.unitName(b)); err != nil {
+		if err := s.ctl(b, "--user", "disable", "--now", s.unitName(b)); err != nil {
 			return err
 		}
 	}
@@ -131,15 +144,15 @@ func removeIn(dir, name string) error {
 }
 
 func (s systemdUser) start(b *Battery) error {
-	return b.run("systemctl", "--user", "start", s.unitName(b))
+	return s.ctl(b, "--user", "start", s.unitName(b))
 }
 
 func (s systemdUser) stop(b *Battery) error {
-	return b.run("systemctl", "--user", "stop", s.unitName(b))
+	return s.ctl(b, "--user", "stop", s.unitName(b))
 }
 
 func (s systemdUser) restart(b *Battery) error {
-	return b.run("systemctl", "--user", "restart", s.unitName(b))
+	return s.ctl(b, "--user", "restart", s.unitName(b))
 }
 
 func (s systemdUser) installed(b *Battery) (bool, error) {

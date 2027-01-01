@@ -100,7 +100,7 @@ func (v *Vault) Write(data []byte) error {
 	}
 	sealed, err := v.protect(data, true)
 	if err != nil {
-		return ErrVault
+		return err
 	}
 	if _, err = atomicfile.WriteFileNoFollow(v.path, sealed, fileperm.RestrictOpenFile); err != nil {
 		return ErrVault

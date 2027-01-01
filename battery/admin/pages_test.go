@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1015,7 +1016,7 @@ func TestQueueReplayAllIsBounded(t *testing.T) {
 
 func TestQueueHugePageWithoutCountsShowsNoJobs(t *testing.T) {
 	q := &fakeQueue{jobs: []queue.Job{{ID: "q2", Status: "pending"}, {ID: "q1", Status: "pending"}}, statsErr: errors.New("counts unavailable")}
-	body := mustStatus(t, get(setup(t, nil, Config{Queue: q}, nil).as(theAdmin), "/admin/queue?p=4611686018427387905&limit=2"), http.StatusOK)
+	body := mustStatus(t, get(setup(t, nil, Config{Queue: q}, nil).as(theAdmin), fmt.Sprintf("/admin/queue?p=%d&limit=2", math.MaxInt/2+2)), http.StatusOK)
 	if len(jobIDsShown(body)) != 0 {
 		t.Errorf("huge page showed jobs")
 	}
@@ -1735,7 +1736,7 @@ func usersShown(body string) []string {
 }
 
 func TestUsersHugePageOffsetStays(t *testing.T) {
-	r := httptest.NewRequest(http.MethodGet, "/admin/rbac/users?limit=500&p=9223372036854775807", nil)
+	r := httptest.NewRequest(http.MethodGet, "/admin/rbac/users?limit=500&p="+strconv.Itoa(math.MaxInt), nil)
 	if opts, _ := listUsersOpts(r.URL.Query()); opts.Offset < 0 {
 		t.Errorf("negative offset %d", opts.Offset)
 	}
@@ -1773,7 +1774,7 @@ func TestUsersPagePagesAccounts(t *testing.T) {
 		t.Errorf("seen = %v", seen)
 	}
 	last := usersShown(get(r.as(theAdmin), "/admin/rbac/users?limit=2&p=3").Body.String())
-	for _, p := range []string{"99", "9223372036854775807"} {
+	for _, p := range []string{"99", strconv.Itoa(math.MaxInt)} {
 		if !slices.Equal(usersShown(get(r.as(theAdmin), "/admin/rbac/users?limit=2&p="+p).Body.String()), last) {
 			t.Errorf("page %s mismatch", p)
 		}

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -180,7 +181,8 @@ func TestBombGuardCoversEverySniffedFormat(t *testing.T) {
 			if Sniff(c.data) == FormatUnknown {
 				t.Fatal("fixture did not sniff")
 			}
-			if _, err := DecodeBytes(c.data); !errors.Is(err, ErrDecompressionBomb) {
+			// With a 32-bit int Go's own decoder refuses some of these first.
+			if _, err := DecodeBytes(c.data); err == nil || strconv.IntSize == 64 && !errors.Is(err, ErrDecompressionBomb) {
 				t.Fatalf("%s: err=%v want ErrDecompressionBomb", c.name, err)
 			}
 		})

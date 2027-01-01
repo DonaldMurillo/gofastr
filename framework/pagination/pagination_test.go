@@ -102,7 +102,7 @@ func TestOffsetForPage(t *testing.T) {
 	}{
 		{"page1", 1, 20, 0}, {"page2", 2, 20, 20}, {"page3-limit1", 3, 1, 2},
 		{"limit1-huge-exact", math.MaxInt, 1, math.MaxInt - 1},
-		{"maxint-limit2", math.MaxInt, 2, 0}, {"wrap-positive", 1<<62 + 2, 4, 0},
+		{"maxint-limit2", math.MaxInt, 2, 0}, {"wrap-positive", math.MaxInt/2 + 3, 4, 0},
 		{"just-over-boundary", math.MaxInt/100 + 2, 100, 0},
 		{"at-boundary-exact", math.MaxInt / 100, 100, (math.MaxInt/100 - 1) * 100},
 		{"negative-page", -5, 20, 0}, {"limit0-page2", 2, 0, 0}, {"negative-limit", 2, -3, 0},

@@ -263,7 +263,7 @@ func openLinuxInstallDirectory(name string, create bool) (*os.Root, error) {
 }
 
 func linuxInstallDirectoryPolicy(owner uint32, mode fs.FileMode, leaf bool) bool {
-	return linuxbundle.DirectoryPolicy(owner, mode, leaf)
+	return linuxbundle.DirectoryPolicy(owner, mode, mode.Perm()&0o022 == 0, leaf)
 }
 
 func openLinuxInstallBundle(name string, installed, requireHost bool) (*linuxbundle.Bundle, error) {

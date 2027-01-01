@@ -244,38 +244,42 @@ func (b *Battery) dispatchMenuMode(id string, async bool) {
 	}
 	switch {
 	case item.Navigate != "":
-		path, err := json.Marshal(item.Navigate)
-		if err != nil {
-			b.logger.Error("desktop: menu navigate path marshal failed", "id", id)
-			return
-		}
-		js := "window.__gofastr.navigate(" + string(path) + ")"
-		w, wok := b.Window()
-		if !wok {
-			b.logger.Warn("desktop: menu navigate before the window opened", "id", id)
-			return
-		}
-		if err := w.Eval(b.inAppJS(js)); err != nil {
-			b.logger.Error("desktop: menu navigate eval failed", "id", id, "error", err)
-		}
+		b.navigateFromMenu(id, item.Navigate)
+	case item.Handler != nil && async:
+		go b.runMenuHandler(id, item.Handler)
 	case item.Handler != nil:
-		handlerFn := item.Handler
-		run := func() {
-			defer func() {
-				if v := recover(); v != nil {
-					b.logger.Error("desktop: menu handler panicked", "id", id, "panic", textsafe.Recovered(v))
-				}
-			}()
-			ctx, cancel := context.WithTimeout(context.Background(), menuHandlerTimeout)
-			defer cancel()
-			if err := handlerFn(ctx); err != nil {
-				b.logger.Error("desktop: menu handler failed", "id", id, "error", err)
-			}
+		b.runMenuHandler(id, item.Handler)
+	}
+}
+
+func (b *Battery) navigateFromMenu(id, to string) {
+	path, err := json.Marshal(to)
+	if err != nil {
+		b.logger.Error("desktop: menu navigate path marshal failed", "id", id)
+		return
+	}
+	w, ok := b.Window()
+	if !ok {
+		b.logger.Warn("desktop: menu navigate before the window opened", "id", id)
+		return
+	}
+	if err := w.Focus(); err != nil {
+		b.logger.Warn("desktop: menu navigate could not show the window", "id", id, "error", err)
+	}
+	if err := w.Eval(b.inAppJS("window.__gofastr.navigate(" + string(path) + ")")); err != nil {
+		b.logger.Error("desktop: menu navigate eval failed", "id", id, "error", err)
+	}
+}
+
+func (b *Battery) runMenuHandler(id string, handler func(context.Context) error) {
+	defer func() {
+		if v := recover(); v != nil {
+			b.logger.Error("desktop: menu handler panicked", "id", id, "panic", textsafe.Recovered(v))
 		}
-		if async {
-			go run()
-		} else {
-			run()
-		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), menuHandlerTimeout)
+	defer cancel()
+	if err := handler(ctx); err != nil {
+		b.logger.Error("desktop: menu handler failed", "id", id, "error", err)
 	}
 }

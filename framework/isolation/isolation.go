@@ -6,6 +6,7 @@ package isolation
 import (
 	"cmp"
 	"crypto/sha1"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -514,11 +515,8 @@ func (r *Runtime) choosePort(base int, host string) int {
 
 func hashInt(s string, mod int) int {
 	sum := sha1.Sum([]byte(s))
-	n := int(sum[0])<<24 | int(sum[1])<<16 | int(sum[2])<<8 | int(sum[3])
-	if n < 0 {
-		n = -n
-	}
-	return n % mod
+	// Unsigned, so a 32-bit build maps a port to the same place.
+	return int(binary.BigEndian.Uint32(sum[:4]) % uint32(mod))
 }
 
 func normalizePort(port int) int {

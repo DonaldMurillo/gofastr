@@ -263,7 +263,10 @@ func (room *rtcRoom) signal(from string, in rtcInbound) {
 	default:
 		return
 	}
-	if len(in.Data) > 48*1024 {
+	// Room for an offer of any size: twelve tracks make one of about 50 KB,
+	// and a relay that dropped it would look like a call that hangs.
+	// battery/rtc tests the server's own limit.
+	if len(in.Data) > 1<<20 {
 		return
 	}
 	room.seq++

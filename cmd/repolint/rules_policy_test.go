@@ -672,7 +672,7 @@ func linuxDesktopEnv(dir, trace, mode string) []string {
 	env = append(env, "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"TRACE="+trace, "MODE="+mode, "CGO_ENABLED=1", "GOFASTR_LINUX_NATIVE=0", "GOFASTR_LINUX_FILEMANAGER=0",
 		"GOFASTR_LINUX_ACTIVATION=0", "GOFASTR_LINUX_PROFILE=0", "GOFASTR_LINUX_TRAY=0", "GOFASTR_LINUX_NOTIFICATIONS=0",
-		"GOFASTR_LINUX_COMPOSITOR=0", "GOFASTR_LINUX_PICKERS=0", "GOOS=windows", "GOARCH=arm64", "LC_ALL=C", "LANGUAGE=es")
+		"GOFASTR_LINUX_COMPOSITOR=0", "GOFASTR_LINUX_PICKERS=0", "XDG_RUNTIME_DIR="+dir, "LIVE_RUNTIME_DIR="+dir, "GOOS=windows", "GOARCH=arm64", "LC_ALL=C", "LANGUAGE=es")
 	if v, ok := map[string]string{"unsafe-sandbox": "1", "empty-sandbox": "", "safe-zero": "0"}[mode]; ok {
 		env = append(env, "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS="+v)
 	}
@@ -753,6 +753,7 @@ printf 'go %s\n' "$*" >> "$TRACE"
 [[ $CGO_ENABLED = 0 && $GOFASTR_LINUX_NATIVE = 1 && $GDK_BACKEND = x11 ]]
 [[ $GOFASTR_LINUX_ACTIVATION = 1 && $GOFASTR_LINUX_PROFILE = 1 && $GOFASTR_LINUX_TRAY = 1 && $GOFASTR_LINUX_NOTIFICATIONS = 1 ]]
 [[ $GOFASTR_LINUX_COMPOSITOR = 1 && $GOFASTR_LINUX_PICKERS = 1 && $GOFASTR_LINUX_FILEMANAGER = 1 ]]
+[[ -d $XDG_RUNTIME_DIR && $XDG_RUNTIME_DIR != "$LIVE_RUNTIME_DIR" ]]
 [[ $GOOS = linux && $GOARCH = amd64 && $LC_ALL = C.UTF-8 && $LANGUAGE = en ]]
 [[ $GOFASTR_LINUX_TEST_OUTPUT = "$PWD/dist/ci/linux-native" ]]
 [[ $1 = test && $3 = -run && $5 = -count=1 && $7 = -v ]]

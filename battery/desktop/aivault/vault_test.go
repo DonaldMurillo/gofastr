@@ -4,11 +4,17 @@ package aivault
 
 import (
 	"bytes"
+	"context"
 	"errors"
-	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/battery/desktop"
 )
 
 func TestSealedScope(t *testing.T) {
@@ -115,6 +121,36 @@ func TestReadIsEmptyForAnAbsentSlotAndRefusedAfterClose(t *testing.T) {
 	}
 	if err := v.Close(); err != nil {
 		t.Fatalf("second Close = %v, want nil", err)
+	}
+}
+
+func TestKeyringRefusalSaysWhatToFix(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the Secret Service is Linux only")
+	}
+	timeout, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		argv []string
+		want string
+	}{
+		"tool missing": {t.Context(), []string{filepath.Join(t.TempDir(), "secret-tool")}, "install libsecret-tools"},
+		"no keyring":   {t.Context(), []string{"/bin/sh", "-c", "echo 'The name org.freedesktop.secrets\x1b[2J was not provided' >&2; exit 1"}, "org.freedesktop.secrets"},
+		"no answer":    {timeout, []string{"/bin/sleep", "30"}, "did not answer"},
+		"no such key":  {t.Context(), []string{"/bin/sh", "-c", "exit 1"}, ""},
+	} {
+		_, err := exec.CommandContext(c.ctx, c.argv[0], c.argv[1:]...).Output()
+		got := keyringRefusal(err)
+		if c.want == "" {
+			if got != nil {
+				t.Errorf("%s: %v, want nil", name, got)
+			}
+			continue
+		}
+		if !errors.Is(got, ErrVault) || !strings.Contains(got.Error(), c.want) || strings.Contains(got.Error(), "\x1b") {
+			t.Errorf("%s: %v, want ErrVault naming %q", name, got, c.want)
+		}
 	}
 }
 

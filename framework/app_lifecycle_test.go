@@ -1761,8 +1761,9 @@ func TestProdMemoryLimitIs80PercentOfAContainerOf64MiBOrMore(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("cgroups are Linux only")
 	}
-	files := cgroupMemoryLimitFiles
-	t.Cleanup(func() { cgroupMemoryLimitFiles = files })
+	files, membership := cgroupMemoryLimitFiles, cgroupMembershipFile
+	t.Cleanup(func() { cgroupMemoryLimitFiles, cgroupMembershipFile = files, membership })
+	cgroupMembershipFile = filepath.Join(t.TempDir(), "none")
 	for _, tc := range []struct {
 		container string
 		want      int64
@@ -1782,6 +1783,43 @@ func TestProdMemoryLimitIs80PercentOfAContainerOf64MiBOrMore(t *testing.T) {
 			configureProdRuntimeMemory()
 			if got := debug.SetMemoryLimit(-1); got != tc.want {
 				t.Errorf("memory limit = %d in a container of %s, want %d", got, tc.container, tc.want)
+			}
+		})
+	}
+}
+
+// A systemd unit's MemoryMax sits on the unit's own cgroup, which a container's
+// root file does not show.
+func TestProdMemoryLimitFollowsTheSystemdUnit(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("cgroups are Linux only")
+	}
+	files, membership, root := cgroupMemoryLimitFiles, cgroupMembershipFile, cgroupRoot
+	t.Cleanup(func() { cgroupMemoryLimitFiles, cgroupMembershipFile, cgroupRoot = files, membership, root })
+	for _, tc := range []struct {
+		name, membership string
+		limits           map[string]string
+		want             int64
+	}{
+		{"unit", "0::/system.slice/app.service\n", map[string]string{"system.slice/app.service/memory.max": "268435456\n", "system.slice/memory.max": "max\n"}, 268435456 / 5 * 4},
+		{"tighter slice", "0::/system.slice/app.service\n", map[string]string{"system.slice/app.service/memory.max": "1000000000\n", "system.slice/memory.max": "500000000\n"}, 400_000_000},
+		{"cgroup v1", "3:cpu,cpuacct:/x\n5:memory:/system.slice/app.service\n", map[string]string{"memory/system.slice/app.service/memory.limit_in_bytes": "500000000\n"}, 400_000_000},
+		{"below 64 MiB under a large slice", "0::/a.slice/app.service\n", map[string]string{"a.slice/app.service/memory.max": "1048576\n", "a.slice/memory.max": "1000000000\n"}, math.MaxInt64},
+		{"no limit", "0::/system.slice/app.service\n", map[string]string{"system.slice/app.service/memory.max": "max\n"}, math.MaxInt64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			untunedProcess(t)
+			cgroupRoot, cgroupMemoryLimitFiles = t.TempDir(), nil
+			cgroupMembershipFile = filepath.Join(cgroupRoot, "membership")
+			must(t, os.WriteFile(cgroupMembershipFile, []byte(tc.membership), 0o600))
+			for name, body := range tc.limits {
+				path := filepath.Join(cgroupRoot, name)
+				must(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				must(t, os.WriteFile(path, []byte(body), 0o600))
+			}
+			configureProdRuntimeMemory()
+			if got := debug.SetMemoryLimit(-1); got != tc.want {
+				t.Errorf("memory limit = %d, want %d", got, tc.want)
 			}
 		})
 	}
