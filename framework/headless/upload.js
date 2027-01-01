@@ -1,6 +1,6 @@
 // headless-upload: validation (size, type, count, total), append queue,
-// per-file removal, clipboard paste, custom item templates, trigger sync,
-// and hui:upload-change events. Image previews live in headless-upload-preview.
+// per-file removal, clipboard paste, standalone trigger disabled/focus sync,
+// and hui:upload-change events. Previews & item templates live in headless-upload-preview.
 (function () {
   'use strict';
   const NAME = 'headless-upload';
@@ -11,14 +11,14 @@
   const doc = document, on = (t, ev, fn, o) => t.addEventListener(ev, fn, o);
   const q = (n, s) => n.querySelector(s), qa = (n, s) => n.querySelectorAll(s);
   const inpOf = (r) => r && doc.getElementById(r.dataset.huiDropInput);
+  const rootOf = (i) => i?.type === 'file' && (i.closest('[data-hui-drop]') || (i.id && q(doc, '[data-hui-drop][data-hui-drop-input="' + CSS.escape(i.id) + '"]')));
   const fireChange = (i) => i.dispatchEvent(new Event('change', { bubbles: true }));
   const fmt = (n) => (NS.formatNumber ? NS.formatNumber(n) : String(n));
   const kept = new WeakMap();
 
-  const fmtSize = (b) => b < 1024 ? fmt(b) + ' B' : b < 1048576 ? fmt(Math.round(b / 102.4) / 10) + ' KB' : fmt(Math.round(b / 104857.6) / 10) + ' MB';
-  const accepts = (f, types) => {
+  const accepts = (f, ts) => {
     const m = (f.type || '').toLowerCase();
-    return types.some((t) => t.startsWith('.') ? f.name.toLowerCase().endsWith(t) : !m || t === '*/*' || (t.endsWith('/*') ? m.startsWith(t.slice(0, -1)) : m === t));
+    return ts.some((t) => t.startsWith('.') ? f.name.toLowerCase().endsWith(t) : !m || t === '*/*' || (t.endsWith('/*') ? m.startsWith(t.slice(0, -1)) : m === t));
   };
   const setFiles = (i, fs) => { const dt = new DataTransfer(); for (const f of fs) dt.items.add(f); i.files = dt.files; };
   const fkey = (f) => f.name + '\x00' + f.size + '\x00' + f.lastModified;
@@ -47,23 +47,14 @@
     const list = q(r, '[data-hui-drop-list]'), tpl = q(r, 'template[data-hui-drop-item-template]');
     r._list = !!(tpl || r.hasAttribute('data-hui-drop-removable'));
     if (!list || !r._list) return;
+    if (tpl) {
+      if (NS._renderItems) NS._renderItems(r, inp);
+      else NS.loadModule?.('headless-upload-preview')?.then(() => { if (r.isConnected) NS._renderItems?.(r, inp); }).catch(() => {});
+      return;
+    }
     list.textContent = '';
     const rmFmt = r.dataset.huiDropRemoveLabel || '';
-    let hasItemPreview = false;
     [...(inp.files || [])].forEach((f, i) => {
-      if (tpl) {
-        const frag = tpl.content.cloneNode(true), el = frag.firstElementChild;
-        if (el) el.setAttribute('data-hui-drop-item-index', String(i));
-        const n = q(frag, '[data-hui-drop-item-name]'); if (n) n.textContent = f.name;
-        const s = q(frag, '[data-hui-drop-item-size]'); if (s) s.textContent = fmtSize(f.size);
-        if (q(frag, '[data-hui-drop-item-preview]')) hasItemPreview = true;
-        const b = q(frag, '[data-hui-drop-item-remove]');
-        if (b) { b.setAttribute('data-hui-drop-item-index', String(i)); if (rmFmt) b.setAttribute('aria-label', sub(rmFmt, '{{name}}', f.name)); }
-        const pr = q(frag, '[data-hui-drop-item-progress]'); if (pr) pr.hidden = true;
-        const st = q(frag, '[data-hui-drop-item-status]'); if (st) st.textContent = '';
-        list.appendChild(frag);
-        return;
-      }
       const li = doc.createElement('li'), sp = doc.createElement('span'), b = doc.createElement('button');
       li.setAttribute('data-hui-drop-item-index', String(i));
       sp.setAttribute('data-hui-drop-item-name', ''); sp.textContent = f.name;
@@ -73,24 +64,22 @@
       b.textContent = '×';
       li.append(sp, b); list.appendChild(li);
     });
-    if (hasItemPreview && !NS._previewItems && NS.loadModule) {
-      NS.loadModule('headless-upload-preview').then(() => NS._previewItems?.(r, inp)).catch(() => {});
-    }
   }
-  const emitChange = (r, fs, rej) => r.dispatchEvent(new CustomEvent('hui:upload-change', {
-    bubbles: true, detail: { files: [...fs], rejected: rej || null, count: fs.length, totalBytes: fs.reduce((a, f) => a + (f.size || 0), 0) },
+  const emitChange = (r, fs, rej, keptUnchanged) => r.dispatchEvent(new CustomEvent('hui:upload-change', {
+    bubbles: true, detail: { files: [...fs], rejected: rej || null, keptUnchanged: !!keptUnchanged, count: fs.length, totalBytes: fs.reduce((a, f) => a + (f.size || 0), 0) },
   }));
 
   let telling, explicit;
   function validate(i) {
-    const r = i.type === 'file' && i.closest('[data-hui-drop]');
+    const r = rootOf(i);
     if (!r) return;
     const box = r.closest('[data-hui-field]') || r;
     const max = +r.dataset.huiDropMax || 0, maxF = +r.dataset.huiDropMaxFiles || 0, maxT = +r.dataset.huiDropMaxTotal || 0;
     const app = r.hasAttribute('data-hui-drop-append') && i.multiple;
     const inc = [...(i.files || [])], prev = kept.get(i) || [];
     let cand = inc;
-    if (app && !explicit && inc.length && prev.length) {
+    if (app && !explicit && prev.length) {
+      if (!inc.length) { setFiles(i, prev); return; }
       const seen = new Set(prev.map(fkey));
       cand = [...prev, ...inc.filter((f) => !seen.has(fkey(f)))];
     }
@@ -102,33 +91,51 @@
     const overT = !big && !badT && !many && maxT > 0 && sum > maxT * 1048576;
 
     clearErr(box, i);
-    let rej = null, msg = '';
+    let rej = null, msg = '', keptPrev = false;
     if (big) { rej = { reason: 'size', file: big }; msg = sub(sub(r.dataset.huiDropBig, '{{size}}', fmt(Math.ceil(big.size / 1048576))), '{{name}}', big.name); }
     else if (badT) { rej = { reason: 'type', file: badT }; msg = sub(sub(r.dataset.huiDropType, '{{accept}}', i.accept), '{{name}}', badT.name); }
     else if (many) { rej = { reason: 'count', max: maxF }; msg = sub(r.dataset.huiDropManyErr, '{{max}}', fmt(maxF)); }
     else if (overT) { rej = { reason: 'total_size', max: maxT }; msg = sub(sub(r.dataset.huiDropTotalErr, '{{size}}', fmt(Math.ceil(sum / 1048576))), '{{max}}', fmt(maxT)); }
     if (rej) {
-      if (app && prev.length && !explicit) setFiles(i, prev);
+      if (app && prev.length && !explicit) { setFiles(i, prev); keptPrev = true; }
       else { i.value = ''; kept.set(i, []); }
       showErr(box, i, msg);
     } else {
-      if (app && cand.length !== inc.length) setFiles(i, cand);
+      if (app && prev.length) setFiles(i, cand);
       kept.set(i, [...(i.files || [])]);
     }
     const final = [...(i.files || [])], clr = q(r, '[data-hui-drop-clear]');
     if (clr) clr.hidden = !rej && !final.length;
     renderList(r, i);
-    emitChange(r, final, rej);
+    if (!i.closest('[data-hui-drop]')) {
+      const st = q(r, '[data-hui-drop-status]');
+      if (st) st.textContent = final.length === 1 ? sub(r.dataset.huiDropOne, '{{name}}', final[0].name) : final.length > 1 ? sub(sub(r.dataset.huiDropMany, '{{n}}', fmt(final.length)), '{{names}}', final.map((f) => f.name).join(', ')) : '';
+      const list = !r._list && q(r, '[data-hui-drop-list]');
+      if (list) { list.textContent = ''; for (const f of final) list.appendChild(doc.createElement('li')).textContent = f.name; }
+    }
+    emitChange(r, final, rej, keptPrev);
   }
 
+  function syncFocus(i, onF) {
+    if (i?.type !== 'file' || !i.id) return;
+    const v = onF && i.matches(':focus-visible');
+    for (const t of qa(doc, '[data-hui-drop-trigger][for="' + CSS.escape(i.id) + '"]')) {
+      if (v) t.setAttribute('data-hui-drop-focus', ''); else t.removeAttribute('data-hui-drop-focus');
+    }
+  }
+  on(doc, 'focusin', (e) => syncFocus(e.target, true));
+  on(doc, 'focusout', (e) => syncFocus(e.target, false));
+  on(doc, 'drop', (e) => {
+    const r = e.target?.closest?.('[data-hui-drop]');
+    if (!r) return;
+    if (!e.dataTransfer?.files?.length || inpOf(r)?.matches(':disabled')) { delete r.dataset.huiDropOver; e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
   on(doc, 'change', (e) => { if (!telling) validate(e.target); }, true);
   on(doc, 'paste', (e) => {
     const r = e.target?.closest?.('[data-hui-drop][data-hui-drop-paste]') || doc.activeElement?.closest?.('[data-hui-drop][data-hui-drop-paste]');
     const fs = r && e.clipboardData?.files, i = fs?.length && inpOf(r);
-    if (!i || i.disabled) return;
-    e.preventDefault();
-    setFiles(i, i.multiple ? [...fs] : [fs[0]]);
-    fireChange(i);
+    if (!i || i.matches(':disabled')) return;
+    e.preventDefault(); setFiles(i, i.multiple ? [...fs] : [fs[0]]); fireChange(i);
   });
   on(doc, 'reset', (e) => setTimeout(() => {
     for (const r of qa(doc, '[data-hui-drop]')) {
@@ -139,30 +146,38 @@
       if (q(box, '[data-hui-drop-error]')) clearErr(box, i);
       q(r, '[data-hui-drop-clear]')?.setAttribute('hidden', '');
       for (const s of qa(r, '[data-hui-drop-list],[data-hui-drop-status]')) s.textContent = '';
-      emitChange(r, [], null);
+      emitChange(r, [], null, false);
     }
   }));
   on(doc, 'submit', (e) => {
-    let box, clr;
+    let box, tgt;
     for (const no of qa(doc, '[data-hui-drop-error]')) {
-      if (doc.getElementById(no.id.slice(0, -6))?.form !== e.target) continue;
+      const inp = doc.getElementById(no.id.slice(0, -6));
+      if (inp?.form !== e.target) continue;
       box = no.closest('[data-hui-field],[data-hui-drop]');
-      clr = box && q(box, '[data-hui-drop-clear]:not([hidden])');
-      if (clr) break;
+      tgt = (box && q(box, '[data-hui-drop-clear]:not([hidden])')) || inp;
+      if (tgt) break;
     }
-    if (!clr) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    clr.focus(); box.scrollIntoView({ block: 'nearest' });
+    if (!tgt) return;
+    e.preventDefault(); e.stopImmediatePropagation(); tgt.focus(); box?.scrollIntoView({ block: 'nearest' });
   }, true);
   on(doc, 'click', (e) => {
     const rm = e.target?.closest?.('[data-hui-drop-item-remove]');
     const r = (rm || e.target?.closest?.('[data-hui-drop-clear]'))?.closest('[data-hui-drop]');
     const i = inpOf(r);
-    if (!i) return;
+    if (!i || i.matches(':disabled')) return;
     explicit = true;
     if (rm) {
-      const idx = +rm.getAttribute('data-hui-drop-item-index'), cur = [...(i.files || [])];
-      if (idx >= 0 && idx < cur.length) { cur.splice(idx, 1); setFiles(i, cur); kept.set(i, cur); }
+      const raw = rm.getAttribute('data-hui-drop-item-index') ?? rm.closest('[data-hui-drop-item-index]')?.getAttribute('data-hui-drop-item-index');
+      if (raw == null) { explicit = false; return; }
+      const idx = +raw, cur = [...(i.files || [])];
+      if (idx >= 0 && idx < cur.length) {
+        cur.splice(idx, 1); setFiles(i, cur); kept.set(i, cur);
+        fireChange(i); explicit = false;
+        const btns = qa(r, '[data-hui-drop-item-remove]');
+        (btns[Math.min(idx, btns.length - 1)] || i).focus();
+        return;
+      }
     } else { i.value = ''; kept.set(i, []); }
     fireChange(i); explicit = false; i.focus();
   });
@@ -171,11 +186,11 @@
     const area = scope?.querySelectorAll ? scope : doc;
     for (const t of qa(area, '[data-hui-drop-trigger]')) {
       const i = doc.getElementById(t.getAttribute('for') || '');
-      if (!i) continue;
-      if (i.disabled) t.setAttribute('aria-disabled', 'true'); else t.removeAttribute('aria-disabled');
+      if (i) { if (i.matches(':disabled')) t.setAttribute('aria-disabled', 'true'); else t.removeAttribute('aria-disabled'); }
     }
-    for (const i of qa(area, '[data-hui-drop] input[type="file"]')) {
-      if (!i.files.length) continue;
+    for (const r of qa(area, '[data-hui-drop]')) {
+      const i = inpOf(r);
+      if (!i?.files.length) continue;
       validate(i);
       if (!i.files.length) { telling = true; fireChange(i); telling = false; }
     }

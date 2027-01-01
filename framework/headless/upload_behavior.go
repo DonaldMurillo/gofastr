@@ -6,16 +6,16 @@ import (
 	uiregistry "github.com/DonaldMurillo/gofastr/core-ui/registry"
 )
 
-// UploadBehaviorName is the module that refuses a file over a field's limit, manages queues, and takes chosen files back.
+// UploadBehaviorName is the module that validates chosen files, manages queues, syncs standalone triggers, and takes chosen files back.
 const UploadBehaviorName = "headless-upload"
 
-// UploadPreviewBehaviorName is the demand-loaded module that renders object-URL image previews (strip, avatar, cover) with automatic revocation.
+// UploadPreviewBehaviorName is the demand-loaded module that renders object-URL image previews (strip, avatar, cover, and custom card thumbnails) with automatic revocation.
 const UploadPreviewBehaviorName = "headless-upload-preview"
 
-// UploadTransferBehaviorName is the demand-loaded module that drives XHR progress, form, direct, and presigned uploads.
+// UploadTransferBehaviorName is the demand-loaded module that owns XHR progress UI, transfer controls, and form-submit XHR progress, delegating async file pipelines to headless-upload-chunked.
 const UploadTransferBehaviorName = "headless-upload-transfer"
 
-// UploadChunkedBehaviorName is the demand-loaded module that implements resumable Upload-Offset chunked uploads for headless-upload-transfer.
+// UploadChunkedBehaviorName is the demand-loaded module that implements direct multipart, presigned PUT, and resumable Upload-Offset chunked upload pipelines for headless-upload-transfer.
 const UploadChunkedBehaviorName = "headless-upload-chunked"
 
 var (
@@ -28,14 +28,14 @@ var (
 func ensureUploadBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureUploadBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(UploadBehaviorName, behaviorsFS.MustString("upload.js"),
-			uiregistry.Markers("[data-hui-drop]"))
+			uiregistry.Markers("[data-hui-drop]", "[data-hui-drop-trigger]"))
 	})
 }
 
 func ensureUploadPreviewBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureUploadPreviewBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(UploadPreviewBehaviorName, behaviorsFS.MustString("upload_preview.js"),
-			uiregistry.Markers("[data-hui-drop-preview-for]"))
+			uiregistry.Markers("[data-hui-drop-preview-for]", "[data-hui-drop-item-template]"))
 	})
 }
 

@@ -863,10 +863,12 @@ func headlessFileUploadCustomSurfaceExample() render.HTML {
 		render.Tag("div", headless.DropPreviewHooks("custom-media", "cover", demoUploadCoverImgPath)),
 		render.Tag("ul", headless.DropListHooks()),
 		render.Tag("progress", headless.DropProgressHooks()),
+		render.Tag("span", headless.DropProgressTextHooks()),
 		render.Tag("button", headless.DropStartHooks(), render.Text("Upload")),
 		render.Tag("button", headless.DropPauseHooks(), render.Text("Pause")),
 		render.Tag("button", headless.DropCancelHooks(), render.Text("Cancel")),
 		render.Tag("button", headless.DropRetryHooks(), render.Text("Retry")),
+		render.Tag("button", headless.DropClearHooks(), render.Text("Remove")),
 		render.Tag("div", headless.DropValuesHooks()),
 		render.Tag("span", headless.DropStatusHooks()),
 	)

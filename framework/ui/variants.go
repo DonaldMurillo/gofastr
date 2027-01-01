@@ -164,12 +164,6 @@ var (
 			headless.PartRoot: "fui-upload", headless.PartDropZone: "fui-upload__zone", headless.PartText: "fui-upload__label",
 			headless.PartDropCTA: "fui-upload__cta", headless.PartDropHint: "fui-upload__hint", headless.PartDropInput: "fui-upload__input",
 			headless.PartDropList: "fui-upload__list", headless.PartDropClear: "fui-upload__clear", headless.PartStatus: "fui-upload__status",
-			headless.PartDropPreview: "fui-upload__preview", headless.PartDropProgress: "fui-upload__progress",
-			headless.PartDropProgressText: "fui-upload__progress-text", headless.PartDropStart: "fui-upload__action fui-button fui-button--primary fui-button--small",
-			headless.PartDropPause:  "fui-upload__action fui-button fui-button--secondary fui-button--small",
-			headless.PartDropCancel: "fui-upload__action fui-button fui-button--ghost fui-button--small",
-			headless.PartDropRetry:  "fui-upload__action fui-button fui-button--secondary fui-button--small",
-			headless.PartDropValues: "fui-upload__values",
 		}
 	}}
 	textAreaClasses = lazyClasses{fn: func() headless.Classes { return headless.Classes{headless.PartRoot: "fui-textarea"} }}

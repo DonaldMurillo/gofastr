@@ -3503,14 +3503,30 @@ func TestFileUploadVariantsAndComplexOptions(t *testing.T) {
 	btn := string(FileUpload(FileUploadConfig{
 		Name: "cv", Label: "Resume", Variant: FileUploadButton, ButtonLabel: "Add CV", Icon: "file-plus", Removable: true,
 	}))
-	mustContainS(t, btn, `fui-upload--button`, `data-hui-drop-trigger=""`, `Add CV`, `data-hui-drop-removable=""`, `data-hui-drop-item-template=""`)
+	mustContainS(t, btn, `fui-upload--button`, `data-hui-drop-trigger=""`, `Add CV`, `Resume`, `aria-labelledby="cv-label"`, `data-hui-drop-removable=""`, `data-hui-drop-item-template=""`)
+	assertHasSheets := func(label, markup string, want ...string) {
+		t.Helper()
+		got := map[string]bool{}
+		for _, n := range registry.Scan(markup) {
+			got[n] = true
+		}
+		for _, w := range want {
+			if !got[w] {
+				t.Errorf("%s: registry.Scan missed %q (got %v)", label, w, registry.Scan(markup))
+			}
+		}
+	}
+	assertHasSheets("FileUploadButton", btn, "ui-fileupload", "ui-button")
+	trig := string(FileTrigger(FileTriggerConfig{For: "f1", Label: "Pick"}))
+	assertHasSheets("FileTrigger", trig, "ui-button", "ui-fileupload")
 
 	avatar := string(FileUpload(FileUploadConfig{
 		Name: "photo", Label: "Profile photo", Variant: FileUploadAvatar, Square: true,
 		CurrentPreviewURL: "/img/me.png", ButtonLabel: "Change photo",
 	}))
 	mustContainS(t, avatar, `fui-upload--avatar`, `fui-upload--square`, `data-hui-drop-preview-mode="avatar"`,
-		`data-hui-drop-preview-current="/img/me.png"`, `src="/img/me.png"`, `Change photo`)
+		`data-hui-drop-preview-current="/img/me.png"`, `src="/img/me.png"`, `Change photo`, `<span class="fui-upload__preview fui-upload__preview--avatar"`)
+	mustNotContainS(t, avatar, `<div class="fui-upload__preview`, `class="fui-upload__placeholder" aria-hidden="true"`)
 
 	// Unsafe CurrentPreviewURL must be stripped.
 	unsafeCover := string(FileUpload(FileUploadConfig{
@@ -3528,7 +3544,8 @@ func TestFileUploadVariantsAndComplexOptions(t *testing.T) {
 	mustContainS(t, complex, `data-hui-drop-append=""`, `data-hui-drop-max-files="5"`, `data-hui-drop-max-total="20"`,
 		`data-hui-drop-paste=""`, `data-hui-upload-mode="chunked"`, `data-hui-upload-url="/api/chunked"`,
 		`data-hui-upload-auto=""`, `data-hui-upload-value-name="media_keys"`, `data-hui-upload-chunk-kb="128"`,
-		`data-hui-upload-progress=""`, `data-hui-upload-pause=""`, `data-hui-upload-cancel=""`, `data-hui-upload-retry=""`)
+		`data-hui-upload-progress=""`, `aria-label="Media"`, `data-hui-upload-pause=""`, `data-hui-upload-cancel=""`, `data-hui-upload-retry=""`)
+	assertHasSheets("FileUpload(Upload)", complex, "ui-fileupload", "ui-button")
 
 	dz := string(FileDropzone(FileDropzoneConfig{
 		Name: "hero", Label: "Hero", PreviewMode: FilePreviewCover, CurrentPreviewURL: "/img/hero.png",
@@ -3538,4 +3555,5 @@ func TestFileUploadVariantsAndComplexOptions(t *testing.T) {
 	mustContainS(t, dz, `data-fui-dropzone-preview=""`, `data-fui-dropzone-preview-mode="cover"`,
 		`data-fui-dropzone-preview-current="/img/hero.png"`, `data-hui-drop-append=""`,
 		`data-hui-upload-mode="presigned"`, `data-hui-upload-url="/api/presign"`)
+	assertHasSheets("FileDropzone(Removable+Upload)", dz, "ui-dropzone", "ui-fileupload", "ui-button")
 }

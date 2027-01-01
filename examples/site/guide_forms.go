@@ -91,13 +91,13 @@ var formGuides = map[string]componentGuide{
 	),
 	"fileupload": cg(
 		"Use FileUpload for flexible file picking over a native <input type=\"file\"> — from a compact dashed drop zone to a button trigger (\"Add CV\"), circular/square avatar frame, full-bleed cover preview, multi-file queue, or live XHR/direct/presigned/chunked upload with progress, pause/resume, cancel, and retry.",
-		"Name and Label are required and panic if empty; ID defaults to Name. Set Variant to FileUploadButton (or compose standalone ui.FileTrigger), FileUploadAvatar (with optional Square and CurrentPreviewURL), or FileUploadCover. Image previews use URL.createObjectURL with automatic URL revocation and img.decode() loading states. Enable Append, MaxFiles, MaxTotalMB, Paste, and Removable for multi-file queues, and opt into Upload (&FileUploadTransfer{Mode: \"form\"|\"direct\"|\"presigned\"|\"chunked\", URL: ...}) to demand-load headless-upload-transfer for byte-level <progress>, Cancel, Pause/Resume, and Retry while keeping native multipart submission as the zero-JS fallback.",
+		"Name and Label are required and panic if empty; ID defaults to Name. Set Variant to FileUploadButton (or compose standalone ui.FileTrigger), FileUploadAvatar (with optional Square and CurrentPreviewURL), or FileUploadCover. Image previews and custom cards demand-load headless-upload-preview (URL.createObjectURL with automatic URL revocation and img.decode() loading states). Enable Append, MaxFiles, MaxTotalMB, Paste, and Removable for multi-file queues, and opt into Upload (&FileUploadTransfer{Mode: \"form\"|\"direct\"|\"presigned\"|\"chunked\", URL: ...}) to demand-load headless-upload-transfer and headless-upload-chunked for byte-level <progress>, Cancel, Pause/Resume, and Retry while keeping native multipart submission as the zero-JS fallback.",
 		"FileUpload FileUploadConfig FileUploadVariant FilePreviewMode FileUploadTransfer FileTrigger FileTriggerConfig", "dropzone form formfield validationsummary",
 		ex("example", "Multiple selection with size hint", "Multiple and MaxSizeMB update the prompt and hint; picked filenames list below and announce in role=status locally without uploading.", exampleFileUploadMultiple, "exampleFileUploadMultiple"),
 		ex("button-trigger", "Compact button trigger (\"Add CV\") and standalone FileTrigger", "Variant: FileUploadButton renders a compact button trigger beside the file list; standalone ui.FileTrigger renders a native <label for=\"...\"> styled as a button so you can place triggers anywhere with zero JS.", exampleFileUploadButtonTrigger, "exampleFileUploadButtonTrigger"),
 		ex("avatar-cover", "Avatar and Cover in-place preview modes", "FileUploadAvatar and FileUploadCover render CurrentPreviewURL on SSR and swap to local URL.createObjectURL previews on pick or drop with a hover/tap replace overlay.", exampleFileUploadAvatarAndCover, "exampleFileUploadAvatarAndCover"),
 		ex("queue", "Multi-file queue (append, per-file remove, paste, limits)", "Append keeps prior picks across selections, Removable adds per-file remove buttons, Paste accepts pasted screenshots, and MaxFiles / MaxTotalMB pre-check before upload.", exampleFileUploadQueue, "exampleFileUploadQueue"),
-		ex("progress", "Live XHR progress, direct, presigned PUT, and resumable chunked uploads", "Demand-loads headless-upload-transfer to stream FormData progress, direct async uploads, presigned PUTs, or resumable chunked uploads with Pause/Resume, Cancel, and Retry.", exampleFileUploadTransfers, "exampleFileUploadTransfers"),
+		ex("progress", "Live XHR progress, direct, presigned PUT, and resumable chunked uploads", "Demand-loads headless-upload-transfer and headless-upload-chunked to stream FormData progress, direct async uploads, presigned PUTs, or resumable chunked uploads with Pause/Resume, Cancel, and Retry.", exampleFileUploadTransfers, "exampleFileUploadTransfers"),
 		ex("states", "Server-rejected and disabled states", "Error marks the picker invalid and describes it with the rejection sentence; Disabled blocks both clicks and drops.", exampleFileUploadStates, "exampleFileUploadStates"),
 	),
 	"dropzone": cg(
@@ -1154,8 +1154,8 @@ func exampleFileUploadButtonTrigger() render.HTML {
 				Variant: ui.ButtonPrimary,
 				Icon:    "upload",
 			}),
-			html.Span(html.TextConfig{Class: "fui-upload__hint"}, render.Text("Standalone native <label for> trigger")),
-			headless.Input(headless.InputProps{ID: "guide-standalone-input", Name: "cover_letter", Type: "file", Extra: html.Attrs{"accept": ".pdf"}}, headless.Classes{headless.PartRoot: "fui-upload__input"}),
+			ui.Muted("Standalone native <label for> trigger"),
+			headless.Input(headless.InputProps{ID: "guide-standalone-input", Name: "cover_letter", Type: "file", Extra: html.Attrs{"accept": ".pdf"}}, headless.Classes{headless.PartRoot: "cui-visually-hidden"}),
 		),
 	)
 }

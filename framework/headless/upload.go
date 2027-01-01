@@ -9,7 +9,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
-// FileUpload and FileTrigger parts.
+// FileUpload parts.
 const (
 	PartDropZone         Part = "drop-zone"
 	PartDropCTA          Part = "drop-cta"
@@ -17,7 +17,6 @@ const (
 	PartDropInput        Part = "drop-input"
 	PartDropList         Part = "drop-list"
 	PartDropClear        Part = "drop-clear"
-	PartDropTrigger      Part = "drop-trigger"
 	PartDropPreview      Part = "drop-preview"
 	PartDropProgress     Part = "drop-progress"
 	PartDropProgressText Part = "drop-progress-text"
@@ -150,8 +149,10 @@ func FileUpload(p FileUploadProps, s Classes) render.HTML {
 		kids = append(kids, b.El("div", PartDropPreview, DropPreviewHooks(p.ID, p.PreviewMode, p.CurrentPreviewURL), initial))
 	}
 	if p.Transfer != nil {
+		progAttrs := DropProgressHooks()
+		progAttrs["aria-label"] = p.Label
 		kids = append(kids,
-			b.El("progress", PartDropProgress, DropProgressHooks()),
+			b.El("progress", PartDropProgress, progAttrs),
 			b.El("span", PartDropProgressText, DropProgressTextHooks()),
 			b.El("button", PartDropStart, DropStartHooks(), render.Text(w.FileStartUpload)),
 			b.El("button", PartDropPause, DropPauseHooks(), render.Text(w.FilePause)),
@@ -258,9 +259,7 @@ func TransferDrop(root html.Attrs, opts DropTransferOptions, s *Strings) html.At
 		panic("headless: TransferDrop URL " + strconv.Quote(opts.URL) + " must be a same-origin path starting with /")
 	}
 	ensureUploadTransferBehavior()
-	if mode != "form" || opts.URL != "" {
-		ensureUploadChunkedBehavior()
-	}
+	ensureUploadChunkedBehavior()
 	w := s.readOnly()
 	root = putKV(root,
 		"data-hui-upload-mode", mode,
@@ -319,6 +318,7 @@ func DropPreviewHooks(inputID, mode, currentURL string) html.Attrs {
 
 // DropItemTemplateHooks returns the attributes for a custom per-file <template> inside a drop root.
 func DropItemTemplateHooks() html.Attrs {
+	ensureUploadPreviewBehavior()
 	return Internal(Mark(nil, "data-hui-drop-item-template"))
 }
 

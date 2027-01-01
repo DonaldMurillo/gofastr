@@ -20,9 +20,11 @@ var fileDropzoneJS string
 var fileDropzoneBehOnce sync.Once
 
 func ensureFileDropzoneBehavior() {
+	headless.EnsureUploadPreviewRegistered()
 	registry.RegisterBuiltinsOnce(&fileDropzoneBehOnce, func() {
 		_ = registry.RegisterBehavior("filedropzone", fileDropzoneJS,
-			registry.Markers("[data-fui-dropzone-preview]"))
+			registry.Markers("[data-fui-dropzone-preview]"),
+			registry.Requires(headless.UploadPreviewBehaviorName))
 	})
 }
 
@@ -191,12 +193,16 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 	if cfg.Removable || cfg.Upload != nil {
 		list["class"] = "fui-drop__list fui-upload__list--cards"
 	}
-	children := []render.HTML{zone, render.Tag("ul", list)}
+	listEl := render.Tag("ul", list)
 	if cfg.Removable || cfg.Upload != nil {
-		children = append(children, uploadCardTemplate(false, cfg.Removable, cfg.Upload != nil))
+		listEl = fileUploadStyle.WrapHTML(listEl)
+	}
+	children := []render.HTML{zone, listEl}
+	if cfg.Removable || cfg.Upload != nil {
+		children = append(children, uploadCardTemplate(false, cfg.Removable, cfg.Upload != nil, cfg.Label))
 	}
 	if cfg.Upload != nil {
-		children = append(children, uploadTransferControls(w)...)
+		children = append(children, uploadTransferControls(w, cfg.Label)...)
 	}
 	children = append(children, render.Tag("button", clear, render.Text(w.FileClear)), render.Tag("span", status))
 	if cfg.ShowPreview || cfg.PreviewMode != FilePreviewNone {
@@ -227,11 +233,7 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 			"id": id + "-error", "class": "fui-drop__error", "data-hui-field-error": "filled", "data-cui-internal": "",
 		}, render.Text(cfg.Error)))
 	}
-	out := dropzoneStyle.WrapHTML(render.Tag("div", dropzoneRootAttrs(cfg, id, ctx), children...))
-	if cfg.Removable || cfg.Upload != nil {
-		out = fileUploadStyle.WrapHTML(buttonStyle.WrapHTML(out))
-	}
-	return out
+	return dropzoneStyle.WrapHTML(render.Tag("div", dropzoneRootAttrs(cfg, id, ctx), children...))
 }
 
 func dropzonePrompt(cfg FileDropzoneConfig, ctx context.Context) string {
