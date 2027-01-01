@@ -120,28 +120,72 @@ func BoundedEventListeners(limit int) temporal.Property[State] {
 	}
 }
 
-// NoHardNavigation upholds runtime/no-hard-navigation by asserting that clicking
-// between any two distinct paths listed in sameShellPaths never reloads the
+func isHardNavExempt(act *Action) bool {
+	if act == nil {
+		return false
+	}
+	switch act.Kind {
+	case ActionBack, ActionForward, ActionReload, ActionSubmitForm:
+		return true
+	default:
+		return false
+	}
+}
+
+func noHardNavigationMatcher(name string, inShell func(string) bool) temporal.Property[State] {
+	return temporal.Property[State]{
+		Name: name,
+		Formula: temporal.Always(temporal.Observe(func(prev State) temporal.Formula[State] {
+			if !inShell(prev.Path) {
+				return temporal.True[State]()
+			}
+			return temporal.Next(temporal.Observe(func(cur State) temporal.Formula[State] {
+				if !isHardNavExempt(cur.LastAction) &&
+					cur.Path != prev.Path && inShell(cur.Path) &&
+					cur.TimeOrigin != prev.TimeOrigin {
+					kind := ActionKind("unknown")
+					if cur.LastAction != nil {
+						kind = cur.LastAction.Kind
+					}
+					return temporal.False[State](fmt.Sprintf("hard reload on %s %s -> %s", kind, prev.Path, cur.Path))
+				}
+				return temporal.True[State]()
+			}))
+		})),
+	}
+}
+
+// NoHardNavigation upholds runtime/no-hard-navigation by asserting that
+// navigating between any two distinct paths listed in sameShellPaths (other
+// than explicit Back, Forward, Reload, or SubmitForm actions) never reloads the
 // document (performance.timeOrigin remains unchanged).
 func NoHardNavigation(sameShellPaths ...string) temporal.Property[State] {
 	inShell := make(map[string]bool, len(sameShellPaths))
 	for _, p := range sameShellPaths {
 		inShell[p] = true
 	}
+	return noHardNavigationMatcher("no-hard-navigation", func(p string) bool { return inShell[p] })
+}
+
+// NoHardNavigationPrefix upholds runtime/no-hard-navigation for every pair of
+// distinct routes under prefix (for example "/app" or "/admin"): SPA transitions
+// between two routes in that shell must not reload the document.
+func NoHardNavigationPrefix(prefix string) temporal.Property[State] {
+	return noHardNavigationMatcher("no-hard-navigation:"+prefix, func(p string) bool {
+		return p == prefix || strings.HasPrefix(p, prefix+"/")
+	})
+}
+
+// BoundedLiveDOMNodes asserts that live DOM nodes (document.querySelectorAll('*').length)
+// remain strictly below limit, independent of V8/Blink detached-node GC timing.
+func BoundedLiveDOMNodes(limit int) temporal.Property[State] {
 	return temporal.Property[State]{
-		Name: "no-hard-navigation",
-		Formula: temporal.Always(temporal.Observe(func(prev State) temporal.Formula[State] {
-			if !inShell[prev.Path] {
+		Name: "bounded-live-dom-nodes",
+		Formula: temporal.Always(temporal.Observe(func(st State) temporal.Formula[State] {
+			if st.LiveDOMNodes < limit {
 				return temporal.True[State]()
 			}
-			return temporal.Next(temporal.Observe(func(cur State) temporal.Formula[State] {
-				if cur.LastAction != nil && cur.LastAction.Kind == ActionClick &&
-					cur.Path != prev.Path && inShell[cur.Path] &&
-					cur.TimeOrigin != prev.TimeOrigin {
-					return temporal.False[State](fmt.Sprintf("hard reload on click %s -> %s", prev.Path, cur.Path))
-				}
-				return temporal.True[State]()
-			}))
+			return temporal.False[State](fmt.Sprintf("live_dom_nodes=%d reached limit %d on %s", st.LiveDOMNodes, limit, st.Path))
 		})),
 	}
 }
@@ -157,5 +201,6 @@ func GoFastrDefaults() []temporal.Property[State] {
 		RuntimeHydrated(),
 		NoHorizontalOverflow(2),
 		BoundedEventListeners(3000),
+		BoundedLiveDOMNodes(10000),
 	}
 }

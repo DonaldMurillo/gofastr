@@ -4,32 +4,35 @@ package browser
 type ActionKind string
 
 const (
-	ActionClick    ActionKind = "click"
-	ActionHover    ActionKind = "hover"
-	ActionType     ActionKind = "type"
-	ActionKey      ActionKind = "key"
-	ActionScroll   ActionKind = "scroll"
-	ActionViewport ActionKind = "viewport"
-	ActionBack     ActionKind = "back"
-	ActionForward  ActionKind = "forward"
-	ActionReload   ActionKind = "reload"
-	ActionWait     ActionKind = "wait"
+	ActionClick      ActionKind = "click"
+	ActionHover      ActionKind = "hover"
+	ActionType       ActionKind = "type"
+	ActionKey        ActionKind = "key"
+	ActionScroll     ActionKind = "scroll"
+	ActionViewport   ActionKind = "viewport"
+	ActionBack       ActionKind = "back"
+	ActionForward    ActionKind = "forward"
+	ActionReload     ActionKind = "reload"
+	ActionWait       ActionKind = "wait"
+	ActionSubmitForm ActionKind = "submit_form"
 )
 
 // Action is one concrete browser interaction that can be executed, recorded,
 // replayed, and shrunk.
 type Action struct {
-	Kind   ActionKind `json:"kind"`
-	Label  string     `json:"label,omitempty"`
-	Tag    string     `json:"tag,omitempty"`
-	Href   string     `json:"href,omitempty"`
-	X      float64    `json:"x,omitempty"`
-	Y      float64    `json:"y,omitempty"`
-	DeltaY float64    `json:"delta_y,omitempty"`
-	Text   string     `json:"text,omitempty"`
-	Key    string     `json:"key,omitempty"`
-	Width  int        `json:"width,omitempty"`
-	Height int        `json:"height,omitempty"`
+	Kind       ActionKind        `json:"kind"`
+	Label      string            `json:"label,omitempty"`
+	Tag        string            `json:"tag,omitempty"`
+	Href       string            `json:"href,omitempty"`
+	X          float64           `json:"x,omitempty"`
+	Y          float64           `json:"y,omitempty"`
+	DeltaY     float64           `json:"delta_y,omitempty"`
+	Text       string            `json:"text,omitempty"`
+	Key        string            `json:"key,omitempty"`
+	Width      int               `json:"width,omitempty"`
+	Height     int               `json:"height,omitempty"`
+	FormIndex  int               `json:"form_index,omitempty"`
+	FormValues map[string]string `json:"form_values,omitempty"`
 }
 
 // Target describes a visible, hit-tested DOM element discovered on the page.
@@ -39,6 +42,22 @@ type Target struct {
 	Href  string  `json:"href,omitempty"`
 	X     float64 `json:"x"`
 	Y     float64 `json:"y"`
+}
+
+// FormField describes an editable control inside a discovered HTML form.
+type FormField struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Required bool   `json:"required,omitempty"`
+}
+
+// FormTarget describes a visible HTML form with an enabled submit control.
+type FormTarget struct {
+	Index  int         `json:"index"`
+	Action string      `json:"action,omitempty"`
+	Method string      `json:"method,omitempty"`
+	Label  string      `json:"label,omitempty"`
+	Fields []FormField `json:"fields,omitempty"`
 }
 
 // HTTPError records an HTTP response with status >= 400 observed during a step.
@@ -63,6 +82,7 @@ type State struct {
 	ScrollHeight          int            `json:"scroll_height"`
 	ScrollY               int            `json:"scroll_y"`
 	HasFocusedInput       bool           `json:"has_focused_input"`
+	LiveDOMNodes          int            `json:"live_dom_nodes"`
 	DOMNodes              int            `json:"dom_nodes"`
 	JSEventListeners      int            `json:"js_event_listeners"`
 	JSHeapUsed            float64        `json:"js_heap_used"`
@@ -73,6 +93,7 @@ type State struct {
 	HTTPErrors            []HTTPError    `json:"http_errors,omitempty"`
 	ClickTargets          []Target       `json:"click_targets,omitempty"`
 	HoverTargets          []Target       `json:"hover_targets,omitempty"`
+	FormTargets           []FormTarget   `json:"form_targets,omitempty"`
 	MediaWidths           []int          `json:"media_widths,omitempty"`
 	LastAction            *Action        `json:"last_action,omitempty"`
 	Custom                map[string]any `json:"custom,omitempty"`

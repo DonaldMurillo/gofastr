@@ -16,6 +16,8 @@ invariants:
     enforced_by:
       - test: framework/testkit/temporal/browser.TestBrowserPropertiesDetectViolations
       - test: framework/testkit/temporal/browser.TestBrowserTraceShrinksMultiStepBug
+      - test: framework/testkit/temporal/browser.TestBrowserSubmitFormsAndPrefixSPA
+      - property: framework/uihost.TestPropertyUIHostRuntimeTemporal
       - property: examples/meridian.TestPropertyMeridianTemporal
 decisions:
   - id: chromedp-driver-in-opt-in-subpackage

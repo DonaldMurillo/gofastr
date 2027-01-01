@@ -179,19 +179,167 @@ func TestBrowserTraceShrinksMultiStepBug(t *testing.T) {
 }
 
 func TestBrowserContextCancellationClean(t *testing.T) {
-	srv := startDemoServer(t, "clean")
-	drv := browser.NewTestDriver(t, browser.Config{Origin: srv.URL + "/", SettleDelay: 10 * time.Millisecond})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	res := temporal.Check(t, ctx, temporal.Config[browser.State, browser.Action]{
-		Driver:     drv,
-		Properties: browser.GoFastrDefaults(),
-		Actions:    browser.DefaultActions(),
-		Seed:       9,
-		MaxSteps:   12,
+	t.Run("control_complete", func(t *testing.T) {
+		srv := startDemoServer(t, "clean")
+		drv := browser.NewTestDriver(t, browser.Config{Origin: srv.URL + "/", SettleDelay: 10 * time.Millisecond})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		res := temporal.Check(t, ctx, temporal.Config[browser.State, browser.Action]{
+			Driver:     drv,
+			Properties: browser.GoFastrDefaults(),
+			Actions:    browser.DefaultActions(),
+			Seed:       9,
+			MaxSteps:   12,
+		})
+		if res.Steps != 13 {
+			t.Fatalf("expected 13 steps, got %d", res.Steps)
+		}
 	})
-	if res.Steps != 13 {
-		t.Fatalf("expected 13 steps, got %d", res.Steps)
+
+	t.Run("cancel_during_blocked_init", func(t *testing.T) {
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		mux := http.NewServeMux()
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		})
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+
+		drv := browser.NewTestDriver(t, browser.Config{Origin: srv.URL + "/", SettleDelay: 10 * time.Millisecond})
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := drv.Init(ctx)
+		if err == nil {
+			t.Fatal("expected Init to fail when canceled during blocked navigation")
+		}
+		if elapsed := time.Since(start); elapsed > 4*time.Second {
+			t.Fatalf("Init did not honor cancellation promptly (took %s)", elapsed)
+		}
+	})
+}
+
+func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
+	var submissions int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			submissions++
+			http.Redirect(w, r, "/app", http.StatusSeeOther)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><title>App</title><style>
+			@layer gofastr-kit {
+				@media (min-width: 48rem) { body { font-size: 16px; } }
+				@media (width >= 920px) { body { margin: 0; } }
+			}
+		</style></head><body><main>
+			<a href="/app/other" onclick="event.preventDefault(); history.pushState({}, '', '/app/other'); document.title='Other';">Other</a>
+			<button style="visibility:hidden">GhostButton</button>
+			<form method="POST" action="/app">
+				<input name="title" required>
+				<input name="email" type="email" required>
+				<button type="submit">Create</button>
+			</form>
+		</main></body></html>`))
+	})
+	mux.HandleFunc("/app/other", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><title>Other</title></head><body><main>
+			<a href="/app" onclick="event.preventDefault(); history.pushState({}, '', '/app'); document.title='App';">Back</a>
+		</main></body></html>`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	drv := browser.NewTestDriver(t, browser.Config{Origin: srv.URL + "/app", SettleDelay: 15 * time.Millisecond})
+	initState, err := drv.Init(context.Background())
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	assertLayeredBreakpointsAndHitTest(t, initState)
+
+	props := append(browser.GoFastrDefaults(), browser.NoHardNavigationPrefix("/app"))
+	temporal.Check(t, context.Background(), temporal.Config[browser.State, browser.Action]{
+		Driver:     drv,
+		Properties: props,
+		Actions:    browser.DefaultActionsWithForms(),
+		Seed:       5,
+		MaxSteps:   20,
+	})
+	if submissions == 0 {
+		t.Fatal("expected DefaultActionsWithForms to submit the form at least once")
 	}
 }
 
+func assertLayeredBreakpointsAndHitTest(t *testing.T, st browser.State) {
+	t.Helper()
+	has768, has920 := false, false
+	for _, w := range st.MediaWidths {
+		if w == 768 {
+			has768 = true
+		}
+		if w == 920 {
+			has920 = true
+		}
+	}
+	if !has768 || !has920 {
+		t.Fatalf("expected nested @layer rem/range breakpoints [768, 920], got %v", st.MediaWidths)
+	}
+	for _, target := range st.ClickTargets {
+		if target.Label == "GhostButton" {
+			t.Fatalf("visibility:hidden button should not be discovered as a click target: %+v", target)
+		}
+	}
+}
+
+func TestBrowserDelayedHardNavDetected(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><title>Home</title></head><body><main>
+			<button onclick="setTimeout(() => { window.location.href = '/other'; }, 80)">DelayedNav</button>
+		</main></body></html>`))
+	})
+	mux.HandleFunc("/other", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><title>Other</title></head><body><main><p>Other</p></main></body></html>`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	drv := browser.NewTestDriver(t, browser.Config{Origin: srv.URL + "/", SettleDelay: 15 * time.Millisecond})
+	initState, err := drv.Init(context.Background())
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if len(initState.ClickTargets) == 0 {
+		t.Fatal("expected DelayedNav button target")
+	}
+	btn := initState.ClickTargets[0]
+	actions := []browser.Action{
+		{Kind: browser.ActionClick, X: btn.X, Y: btn.Y, Label: btn.Label},
+		{Kind: browser.ActionWait},
+		{Kind: browser.ActionWait},
+	}
+	res, err := temporal.Replay(context.Background(), drv, []temporal.Property[browser.State]{
+		browser.NoHardNavigation("/", "/other"),
+	}, actions)
+	if err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+	if len(res.Violations) == 0 {
+		t.Fatalf("expected NoHardNavigation to catch delayed hard reload completing during Wait, steps=%d", res.Steps)
+	}
+}

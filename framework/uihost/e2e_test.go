@@ -31,6 +31,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal"
+	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal/browser"
 	_ "github.com/DonaldMurillo/gofastr/framework/ui" // registers component styles & options compiler
 	"github.com/DonaldMurillo/gofastr/framework/ui/theme"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
@@ -1216,4 +1218,121 @@ type statusCaptureWriter struct {
 func (w *statusCaptureWriter) WriteHeader(code int) {
 	w.code = code
 	w.ResponseWriter.WriteHeader(code)
+}
+
+type temporalItemStore struct {
+	mu    sync.Mutex
+	items []string
+}
+
+func (s *temporalItemStore) add(title string) {
+	s.mu.Lock()
+	s.items = append(s.items, title)
+	s.mu.Unlock()
+}
+
+func (s *temporalItemStore) snapshot() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.items)
+}
+
+func (s *temporalItemStore) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.items)
+}
+
+type temporalItemsScreen struct {
+	component.ContextOnly
+	store *temporalItemStore
+}
+
+func (s *temporalItemsScreen) ScreenTitle(context.Context) string       { return "Items" }
+func (s *temporalItemsScreen) ScreenDescription(context.Context) string { return "" }
+func (s *temporalItemsScreen) ScreenType() app.ScreenType               { return app.ScreenPage }
+func (s *temporalItemsScreen) RenderCtx(ctx context.Context) render.HTML {
+	items := s.store.snapshot()
+	var b strings.Builder
+	fmt.Fprintf(&b, `<h1>Items (<span id="item-count">%d</span>)</h1>`, len(items))
+	b.WriteString(`<p><a href="/items?sort=asc">Asc</a> <a href="/items?sort=desc">Desc</a> <a href="/about">About</a></p>`)
+	b.WriteString(`<form method="post" action="/items"><input name="title" required><button type="submit">Add</button></form><ul>`)
+	for _, it := range items {
+		fmt.Fprintf(&b, `<li>%s</li>`, render.Escape(it))
+	}
+	b.WriteString(`</ul>`)
+	return render.HTML(b.String())
+}
+
+func TestPropertyUIHostRuntimeTemporal(t *testing.T) {
+	skipShortBrowser(t)
+	registry.IsolateForTest(t)
+
+	store := &temporalItemStore{items: []string{"Alpha", "Beta"}}
+	layout := app.NewLayout("temporal-shell", app.LayoutSpec{}, func(_ context.Context, l *app.LayoutTree) render.HTML {
+		return `<nav><a href="/items">Items</a> <a href="/about">About</a></nav>` + l.Primary()
+	})
+	a := app.NewApp("temporal-runtime")
+	a.Register("/items", &temporalItemsScreen{store: store}, layout)
+	a.Register("/about", htmlComp(`<h1>About</h1><p><a href="/items">Back to items</a></p>`), layout)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /items", func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "bad form", http.StatusBadRequest)
+			return
+		}
+		if title := strings.TrimSpace(r.PostFormValue("title")); title != "" {
+			store.add(title)
+		}
+		http.Redirect(w, r, "/items", http.StatusSeeOther)
+	})
+	mux.Handle("/", New(a))
+	srv := e2eServer(t, mux)
+
+	drv := browser.NewTestDriver(t, browser.Config{
+		Origin:      srv.URL + "/items",
+		SettleDelay: 25 * time.Millisecond,
+		Extractors: map[string]string{
+			"itemCount":         `(() => { const el = document.getElementById('item-count'); return el ? parseInt(el.textContent || '-1', 10) : -1; })()`,
+			"injectedBoldCount": `Array.from(document.querySelectorAll('b')).filter(b => /^\d+$/.test((b.textContent || '').trim())).length`,
+		},
+	})
+	props := append(browser.GoFastrDefaults(),
+		browser.NoHardNavigation("/items", "/about"),
+		temporal.Property[browser.State]{
+			Name: "ui-count-matches-server",
+			Formula: temporal.Always(temporal.Observe(func(st browser.State) temporal.Formula[browser.State] {
+				if st.Path != "/items" {
+					return temporal.True[browser.State]()
+				}
+				got, ok := st.Custom["itemCount"].(float64)
+				if !ok || int(got) != store.count() {
+					return temporal.False[browser.State](fmt.Sprintf("UI item-count=%v, server has %d", st.Custom["itemCount"], store.count()))
+				}
+				return temporal.True[browser.State]()
+			})),
+		},
+		temporal.Property[browser.State]{
+			Name: "no-unescaped-bold-injection",
+			Formula: temporal.Always(temporal.Observe(func(st browser.State) temporal.Formula[browser.State] {
+				if n, _ := st.Custom["injectedBoldCount"].(float64); n > 0 {
+					return temporal.False[browser.State](fmt.Sprintf("injected %d <b> nodes on %s", int(n), st.Path))
+				}
+				return temporal.True[browser.State]()
+			})),
+		},
+	)
+	res := temporal.Check(t, context.Background(), temporal.Config[browser.State, browser.Action]{
+		Driver:          drv,
+		Properties:      props,
+		Actions:         browser.DefaultActionsWithForms(),
+		Seed:            31,
+		MaxSteps:        50,
+		ExitOnViolation: true,
+	})
+	if store.count() <= 2 {
+		t.Fatalf("expected DefaultActionsWithForms to create new items, count stayed at %d (steps=%d)", store.count(), res.Steps)
+	}
+	t.Logf("uihost runtime temporal run: steps=%d serverItems=2->%d", res.Steps, store.count())
 }

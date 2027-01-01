@@ -2623,6 +2623,7 @@ type memQueueState struct {
 	Stats         JobStats
 	FailedList    []Job
 	AllList       []Job
+	PendingJobs   []Job
 	InflightIDs   []string
 	DeadIDs       []string
 	ExpectedUsers map[string]string
@@ -2666,9 +2667,10 @@ func (d *memQueueDriver) Apply(ctx context.Context, a memQueueAction) (memQueueS
 			return memQueueState{}, err
 		}
 	case "dequeue":
-		dctx, cancel := context.WithTimeout(ctx, 2*time.Millisecond)
-		job, err := d.q.Dequeue(dctx, "work")
-		cancel()
+		job, err := d.q.Dequeue(ctx, "work")
+		if err != nil && !errors.Is(err, ErrNoJob) {
+			return memQueueState{}, err
+		}
 		if err == nil {
 			d.inflight[job.ID] = job
 		}
@@ -2705,6 +2707,12 @@ func (d *memQueueDriver) snapshot(ctx context.Context, last memQueueAction, repl
 	if err != nil {
 		return memQueueState{}, err
 	}
+	d.q.pmu.Lock()
+	pending := make([]Job, 0, len(d.q.pending.items))
+	for _, pj := range d.q.pending.items {
+		pending = append(pending, pj.job)
+	}
+	d.q.pmu.Unlock()
 	inflightIDs := make([]string, 0, len(d.inflight))
 	for id := range d.inflight {
 		inflightIDs = append(inflightIDs, id)
@@ -2722,6 +2730,7 @@ func (d *memQueueDriver) snapshot(ctx context.Context, last memQueueAction, repl
 		Stats:         stats,
 		FailedList:    failed,
 		AllList:       all,
+		PendingJobs:   pending,
 		InflightIDs:   inflightIDs,
 		DeadIDs:       deadIDs,
 		ExpectedUsers: users,
@@ -2794,13 +2803,29 @@ func memQueueDeadExhausted(s memQueueState) bool {
 	return true
 }
 
+func memQueueReplayRequeuedOnce(pending []Job, id string) bool {
+	hits := 0
+	for _, j := range pending {
+		if j.ID != id {
+			continue
+		}
+		if j.Attempts != 0 {
+			return false
+		}
+		hits++
+	}
+	return hits == 1
+}
+
 func memQueueReplayTruthful(s memQueueState) bool {
 	if s.LastReplayErr != nil {
 		return false
 	}
 	switch s.LastAction.Kind {
 	case "replay-dead":
-		return s.LastReplayed && !slices.Contains(s.DeadIDs, s.LastAction.ID)
+		return s.LastReplayed &&
+			!slices.Contains(s.DeadIDs, s.LastAction.ID) &&
+			memQueueReplayRequeuedOnce(s.PendingJobs, s.LastAction.ID)
 	case "replay-unknown", "replay-inflight":
 		return !s.LastReplayed
 	default:
@@ -2832,4 +2857,3 @@ func TestPropertyMemoryQueueTemporal(t *testing.T) {
 		t.Fatalf("expected 401 steps, got %d", res.Steps)
 	}
 }
-

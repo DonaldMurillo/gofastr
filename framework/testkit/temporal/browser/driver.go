@@ -51,6 +51,7 @@ type Driver struct {
 	allowedOrigins map[string]bool
 	ctx            context.Context
 	ownCancel      func()
+	listenCancel   context.CancelFunc
 
 	mu         sync.Mutex
 	exceptions []string
@@ -62,16 +63,23 @@ type Driver struct {
 }
 
 // NewTestDriver creates a [Driver] backed by the test binary's shared Chrome
-// pool via chromedptest.Context.
+// pool via chromedptest.ContextWithClose.
 func NewTestDriver(t testing.TB, cfg Config) *Driver {
 	t.Helper()
 	w, h := resolveDimensions(cfg.Width, cfg.Height)
+	var ownClose func()
 	if cfg.Context == nil {
-		cfg.Context = chromedptest.Context(t, chromedptest.WindowSize(w, h), chromedptest.Timeout(120*time.Second))
+		cfg.Context, ownClose = chromedptest.ContextWithClose(t, chromedptest.WindowSize(w, h), chromedptest.Timeout(120*time.Second))
 	}
 	drv, err := NewDriver(cfg)
 	if err != nil {
+		if ownClose != nil {
+			ownClose()
+		}
 		t.Fatalf("browser.NewTestDriver: %v", err)
+	}
+	if ownClose != nil {
+		drv.ownCancel = ownClose
 	}
 	t.Cleanup(func() { _ = drv.Close() })
 	return drv
@@ -117,6 +125,8 @@ func (d *Driver) startOwnedChrome(w, h int) error {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("disable-dev-shm-usage", true),
 		chromedp.WindowSize(w, h),
+		chromedp.WSURLReadTimeout(defaultStartTimeout),
+		chromedp.StartTimeout(defaultStartTimeout),
 	)
 	if bin, ok := browserpath.Find(); ok && bin != "" {
 		opts = append(opts, chromedp.ExecPath(bin))
@@ -136,8 +146,17 @@ func (d *Driver) startOwnedChrome(w, h int) error {
 	return nil
 }
 
-// Close releases any Chrome process owned by this Driver.
+// Close detaches event listeners and releases any browser context owned by
+// this Driver.
 func (d *Driver) Close() error {
+	d.mu.Lock()
+	cancelListen := d.listenCancel
+	d.listenCancel = nil
+	d.listened = false
+	d.mu.Unlock()
+	if cancelListen != nil {
+		cancelListen()
+	}
 	if d.ownCancel != nil {
 		d.ownCancel()
 		d.ownCancel = nil
@@ -148,9 +167,14 @@ func (d *Driver) Close() error {
 // Init enables CDP observers, injects cookies, navigates to Origin, and
 // returns the initial [State].
 func (d *Driver) Init(ctx context.Context) (State, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return State{}, ctx.Err()
+	}
 	runCtx, done := d.execCtx(ctx)
 	defer done()
-	d.attachListeners()
+	if err := d.attachListeners(runCtx); err != nil {
+		return State{}, err
+	}
 	d.resetBuffers()
 	if err := chromedp.Do(runCtx,
 		chromedptest.Send(cdruntime.Enable, cdp.Empty{}),
@@ -170,41 +194,97 @@ func (d *Driver) Init(ctx context.Context) (State, error) {
 	if err := chromedp.Do(runCtx, chromedp.Navigate(d.cfg.Origin)); err != nil {
 		return State{}, fmt.Errorf("browser: navigate origin: %w", err)
 	}
-	d.waitSettled(runCtx)
-	return d.captureState(runCtx, nil)
+	if err := d.waitSettled(runCtx); err != nil {
+		return State{}, err
+	}
+	st, err := d.captureState(runCtx, nil)
+	if err != nil {
+		return State{}, err
+	}
+	if !d.isAllowedURL(st.URL) {
+		return State{}, fmt.Errorf("browser: origin redirected outside allowed origins to %q", st.URL)
+	}
+	return st, nil
 }
 
 // Apply performs action in the browser, enforces the allowed-origin boundary,
 // waits for document readiness and settle delay, and returns the updated [State].
 func (d *Driver) Apply(ctx context.Context, action Action) (State, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return State{}, ctx.Err()
+	}
 	runCtx, done := d.execCtx(ctx)
 	defer done()
 	if err := d.performAction(runCtx, action); err != nil {
 		return State{}, err
 	}
-	d.waitSettled(runCtx)
+	if err := d.waitSettled(runCtx); err != nil {
+		return State{}, err
+	}
 	st, err := d.captureState(runCtx, &action)
 	if err != nil {
 		return State{}, err
 	}
 	if !d.isAllowedURL(st.URL) {
-		if navErr := chromedp.Do(runCtx, chromedp.Navigate(d.cfg.Origin)); navErr == nil {
-			d.waitSettled(runCtx)
-			return d.captureState(runCtx, &action)
-		}
+		return d.recoverOffOrigin(runCtx, st, &action)
 	}
 	return st, nil
 }
 
-func (d *Driver) waitSettled(ctx context.Context) {
-	_ = chromedp.Do(ctx, chromedp.Poll[chromedp.Void](
-		`document.readyState === 'complete'`,
-		chromedp.WithPollingInterval(15*time.Millisecond),
-		chromedp.WithPollingTimeout(3*time.Second),
-	))
-	if d.cfg.SettleDelay > 0 {
-		_ = chromedp.Do(ctx, chromedp.Sleep(d.cfg.SettleDelay))
+func (d *Driver) recoverOffOrigin(runCtx context.Context, prior State, action *Action) (State, error) {
+	if err := chromedp.Do(runCtx, chromedp.Navigate(d.cfg.Origin)); err != nil {
+		return State{}, fmt.Errorf("browser: recover from off-origin %q: %w", prior.URL, err)
 	}
+	if err := d.waitSettled(runCtx); err != nil {
+		return State{}, err
+	}
+	recovered, err := d.captureState(runCtx, action)
+	if err != nil {
+		return State{}, err
+	}
+	if !d.isAllowedURL(recovered.URL) {
+		return State{}, fmt.Errorf("browser: recovery redirected outside allowed origins to %q", recovered.URL)
+	}
+	recovered.UncaughtExceptions = append(prior.UncaughtExceptions, recovered.UncaughtExceptions...)
+	recovered.ConsoleErrors = append(prior.ConsoleErrors, recovered.ConsoleErrors...)
+	recovered.HTTPErrors = append(prior.HTTPErrors, recovered.HTTPErrors...)
+	return recovered, nil
+}
+
+func (d *Driver) waitSettled(ctx context.Context) error {
+	if d.cfg.SettleDelay > 0 {
+		if err := chromedp.Do(ctx, chromedp.Sleep(d.cfg.SettleDelay)); err != nil {
+			return fmt.Errorf("browser: settle sleep: %w", err)
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return errors.New("browser: wait readyState complete: timed out")
+		}
+		err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](
+			`document.readyState === 'complete'`,
+			chromedp.WithPollingInterval(15*time.Millisecond),
+			chromedp.WithPollingTimeout(remaining),
+		))
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil || !isTransientNavContextErr(err) {
+			return fmt.Errorf("browser: wait readyState complete: %w", err)
+		}
+		if sleepErr := chromedp.Do(ctx, chromedp.Sleep(25*time.Millisecond)); sleepErr != nil {
+			return fmt.Errorf("browser: wait readyState complete: %w", sleepErr)
+		}
+	}
+}
+
+func isTransientNavContextErr(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "Cannot find context with specified id") ||
+		strings.Contains(msg, "Execution context was destroyed") ||
+		strings.Contains(msg, "Inspected target navigated")
 }
 
 func (d *Driver) execCtx(ctx context.Context) (context.Context, func()) {
@@ -219,12 +299,32 @@ func (d *Driver) execCtx(ctx context.Context) (context.Context, func()) {
 	}
 }
 
-func (d *Driver) attachListeners() {
+func (d *Driver) attachListeners(runCtx context.Context) error {
+	d.mu.Lock()
+	already := d.listened
+	d.mu.Unlock()
+	if already {
+		return nil
+	}
+	// Boot or attach the target under runCtx first so caller cancellation is honored.
+	if err := chromedp.Do(runCtx); err != nil {
+		return fmt.Errorf("browser: attach target: %w", err)
+	}
+	listenCtx, cancel := context.WithCancel(d.ctx)
+	if err := chromedp.Listen(listenCtx, d.handleEvent); err != nil {
+		cancel()
+		return fmt.Errorf("browser: listen target: %w", err)
+	}
+	d.mu.Lock()
 	if d.listened {
-		return
+		d.mu.Unlock()
+		cancel()
+		return nil
 	}
 	d.listened = true
-	chromedp.Listen(d.ctx, d.handleEvent)
+	d.listenCancel = cancel
+	d.mu.Unlock()
+	return nil
 }
 
 func (d *Driver) handleEvent(ev any) {
@@ -340,9 +440,46 @@ func (d *Driver) performAction(ctx context.Context, a Action) error {
 		return chromedp.Do(ctx, chromedptest.Send(page.Reload, page.ReloadParams{}))
 	case ActionWait:
 		return chromedp.Do(ctx, chromedp.Sleep(50*time.Millisecond))
+	case ActionSubmitForm:
+		return d.dispatchSubmitForm(ctx, a.FormIndex, a.FormValues)
 	default:
 		return fmt.Errorf("browser: unknown action kind %q", a.Kind)
 	}
+}
+
+func (d *Driver) dispatchSubmitForm(ctx context.Context, formIdx int, values map[string]string) error {
+	payload, err := json.Marshal(values)
+	if err != nil {
+		return err
+	}
+	js := fmt.Sprintf(`(() => {
+		const forms = Array.from(document.querySelectorAll('form'));
+		const form = forms[%d];
+		if (!form) return false;
+		const vals = %s;
+		for (const [name, val] of Object.entries(vals)) {
+			const el = form.elements.namedItem(name);
+			if (!el) continue;
+			const target = el instanceof RadioNodeList ? el[0] : el;
+			if (!target || target.disabled) continue;
+			if (target.tagName === 'SELECT') {
+				const opt = Array.from(target.options).find(o => !o.disabled && o.value !== '');
+				if (opt) target.value = opt.value;
+			} else if (target.type === 'checkbox') {
+				target.checked = val === 'true' || val === '1';
+			} else {
+				target.focus();
+				target.value = val;
+			}
+			target.dispatchEvent(new Event('input', { bubbles: true }));
+			target.dispatchEvent(new Event('change', { bubbles: true }));
+		}
+		const btn = form.querySelector('button[type="submit"]:not([disabled]), input[type="submit"]:not([disabled]), button:not([type]):not([disabled])');
+		if (btn) { btn.click(); return true; }
+		if (typeof form.requestSubmit === 'function') { form.requestSubmit(); return true; }
+		return false;
+	})()`, formIdx, string(payload))
+	return chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](js))
 }
 
 type wheelParams struct {
@@ -461,8 +598,10 @@ type domSnapshot struct {
 	ScrollHeight          int            `json:"scrollHeight"`
 	ScrollY               int            `json:"scrollY"`
 	HasFocusedInput       bool           `json:"hasFocusedInput"`
+	LiveDOMNodes          int            `json:"liveDomNodes"`
 	ClickTargets          []Target       `json:"clickTargets"`
 	HoverTargets          []Target       `json:"hoverTargets"`
+	FormTargets           []FormTarget   `json:"formTargets"`
 	MediaWidths           []int          `json:"mediaWidths"`
 	Custom                map[string]any `json:"custom"`
 }
@@ -506,6 +645,7 @@ func (d *Driver) captureState(ctx context.Context, lastAction *Action) (State, e
 		ScrollHeight:          snap.ScrollHeight,
 		ScrollY:               snap.ScrollY,
 		HasFocusedInput:       snap.HasFocusedInput,
+		LiveDOMNodes:          snap.LiveDOMNodes,
 		BackCount:             int(hist.CurrentIndex),
 		ForwardCount:          max(0, len(hist.Entries)-1-int(hist.CurrentIndex)),
 		UncaughtExceptions:    exc,
@@ -513,6 +653,7 @@ func (d *Driver) captureState(ctx context.Context, lastAction *Action) (State, e
 		HTTPErrors:            httpErrs,
 		ClickTargets:          d.filterAllowedTargets(snap.ClickTargets),
 		HoverTargets:          snap.HoverTargets,
+		FormTargets:           snap.FormTargets,
 		MediaWidths:           snap.MediaWidths,
 		LastAction:            lastAction,
 		Custom:                snap.Custom,
@@ -598,7 +739,7 @@ const snapshotJSTemplate = `(() => {
     const y = r.top + r.height / 2;
     if (x < 1 || y < 1 || x >= vw - 1 || y >= vh - 1) return null;
     const hit = doc.elementFromPoint(x, y);
-    if (!hit || (hit !== el && !el.contains(hit) && !hit.contains(el))) return null;
+    if (!hit || (hit !== el && !el.contains(hit))) return null;
     return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
   }
 
@@ -638,19 +779,59 @@ const snapshotJSTemplate = `(() => {
   }
 
   const mediaSet = new Set();
-  const rePx = /(?:min|max)-width\s*:\s*(\d+)px/g;
+  const rootFontPx = docEl ? (parseFloat(win.getComputedStyle(docEl).fontSize) || 16) : 16;
+  const reWidth = /(?:(?:min|max)-width\s*:\s*|width\s*(?:<=|>=|<|>)\s*)(\d+(?:\.\d+)?)(px|rem|em)|(\d+(?:\.\d+)?)(px|rem|em)\s*(?:<=|>=|<|>)\s*width/gi;
+  function addWidth(val, unit) {
+    const num = parseFloat(val);
+    if (!Number.isFinite(num)) return;
+    const px = Math.round(unit.toLowerCase() === 'px' ? num : num * rootFontPx);
+    if (px >= 360 && px <= 1440) mediaSet.add(px);
+  }
+  function scanMediaText(text) {
+    if (!text) return;
+    reWidth.lastIndex = 0;
+    let m;
+    while ((m = reWidth.exec(text)) !== null) {
+      if (m[1]) addWidth(m[1], m[2]);
+      else if (m[3]) addWidth(m[3], m[4]);
+    }
+  }
+  function scanRules(rules) {
+    if (!rules) return;
+    for (const rule of Array.from(rules)) {
+      if (rule.media && rule.media.mediaText) scanMediaText(rule.media.mediaText);
+      if (rule.cssRules) scanRules(rule.cssRules);
+    }
+  }
   for (const sheet of Array.from(doc.styleSheets || [])) {
     let rules;
     try { rules = sheet.cssRules; } catch (_) { continue; }
-    if (!rules) continue;
-    for (const rule of Array.from(rules)) {
-      if (!rule.media || !rule.media.mediaText) continue;
-      let m;
-      while ((m = rePx.exec(rule.media.mediaText)) !== null) {
-        const px = parseInt(m[1], 10);
-        if (px >= 360 && px <= 1440) mediaSet.add(px);
-      }
+    scanRules(rules);
+  }
+
+  const formTargets = [];
+  const allForms = Array.from(doc.querySelectorAll('form'));
+  for (let i = 0; i < allForms.length && formTargets.length < 10; i++) {
+    const form = allForms[i];
+    const r = form.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) continue;
+    const action = (form.getAttribute('action') || '').trim();
+    if (action.toLowerCase().includes('/logout')) continue;
+    const submitBtn = form.querySelector('button[type="submit"], input[type="submit"], button:not([type])');
+    if (!submitBtn) continue;
+    const fields = [];
+    const seen = new Set();
+    for (const el of Array.from(form.elements || [])) {
+      const name = (el.getAttribute && el.getAttribute('name')) || '';
+      if (!name || name === '_csrf' || seen.has(name) || el.disabled) continue;
+      const t = (el.type || el.tagName || '').toLowerCase();
+      if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'reset' || t === 'file') continue;
+      seen.add(name);
+      fields.push({ name, type: t, required: !!el.required });
     }
+    if (fields.length === 0) continue;
+    const label = ((submitBtn.getAttribute('aria-label') || submitBtn.textContent || action || 'form').replace(/\s+/g, ' ').trim()).slice(0, 64);
+    formTargets.push({ index: i, action, method: (form.getAttribute('method') || 'get').toLowerCase(), label, fields });
   }
 
   const ae = doc.activeElement;
@@ -677,8 +858,10 @@ const snapshotJSTemplate = `(() => {
     scrollHeight,
     scrollY: Math.round(win.scrollY || 0),
     hasFocusedInput,
+    liveDomNodes: doc.querySelectorAll('*').length,
     clickTargets,
     hoverTargets,
+    formTargets,
     mediaWidths: Array.from(mediaSet).sort((a, b) => a - b),
     custom
   };

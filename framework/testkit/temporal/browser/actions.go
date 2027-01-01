@@ -1,8 +1,14 @@
 package browser
 
 import (
+	"fmt"
+	"strings"
+	"sync/atomic"
+
 	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal"
 )
+
+var formSeq atomic.Int64
 
 var inputSamples = []string{
 	"meridian",
@@ -141,5 +147,60 @@ func DefaultActions() temporal.Generator[State, Action] {
 		temporal.WeightedEntry[State, Action]{Weight: 15, Generator: Viewports()},
 		temporal.WeightedEntry[State, Action]{Weight: 10, Generator: Navigation()},
 		temporal.WeightedEntry[State, Action]{Weight: 5, Generator: WaitOnce()},
+	)
+}
+
+func formValueForField(f FormField, seq int64, hostile bool) string {
+	if hostile {
+		if f.Type == "email" {
+			return fmt.Sprintf("xss+%d@example.com", seq)
+		}
+		return fmt.Sprintf("O'Connor <b>%d</b>", seq)
+	}
+	name := strings.ToLower(f.Name)
+	switch {
+	case f.Type == "email" || strings.Contains(name, "email"):
+		return fmt.Sprintf("temporal-%d@example.com", seq)
+	case f.Type == "number" || strings.Contains(name, "amount") || strings.Contains(name, "price") || strings.Contains(name, "cents"):
+		return "1250"
+	case f.Type == "url" || strings.Contains(name, "url"):
+		return "https://example.com/hook"
+	case f.Type == "password":
+		return "TemporalPass!123"
+	case f.Type == "checkbox":
+		return "true"
+	default:
+		return fmt.Sprintf("Temporal Item %d", seq)
+	}
+}
+
+// SubmitForms generates complete multi-field form submissions (both valid and
+// special-character payloads) for visible forms discovered in st.
+func SubmitForms() temporal.Generator[State, Action] {
+	return func(st State) temporal.Tree[Action] {
+		acts := make([]Action, 0, len(st.FormTargets)*2)
+		for _, f := range st.FormTargets {
+			seq := formSeq.Add(1)
+			validVals := make(map[string]string, len(f.Fields))
+			hostileVals := make(map[string]string, len(f.Fields))
+			for _, fld := range f.Fields {
+				validVals[fld.Name] = formValueForField(fld, seq, false)
+				hostileVals[fld.Name] = formValueForField(fld, seq, true)
+			}
+			acts = append(acts,
+				Action{Kind: ActionSubmitForm, Label: f.Label + " (valid)", FormIndex: f.Index, FormValues: validVals},
+				Action{Kind: ActionSubmitForm, Label: f.Label + " (edge)", FormIndex: f.Index, FormValues: hostileVals},
+			)
+		}
+		return temporal.Leaves(acts...)
+	}
+}
+
+// DefaultActionsWithForms combines [DefaultActions] with [SubmitForms] so
+// autonomous runs exercise end-to-end form mutations as well as navigation.
+func DefaultActionsWithForms() temporal.Generator[State, Action] {
+	return temporal.Weighted(
+		temporal.WeightedEntry[State, Action]{Weight: 100, Generator: DefaultActions()},
+		temporal.WeightedEntry[State, Action]{Weight: 35, Generator: SubmitForms()},
 	)
 }

@@ -2,7 +2,10 @@ package temporal_test
 
 import (
 	"context"
+	"errors"
+	"math"
 	"math/rand"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -67,6 +70,7 @@ func TestFormulaOperatorsAndEquivalences(t *testing.T) {
 	pos := temporal.Now("positive", func(v int) bool { return v > 0 })
 	zero := temporal.Now("zero", func(v int) bool { return v == 0 })
 	big := temporal.Now("big", func(v int) bool { return v >= 5 })
+	evBig := temporal.Eventually(big)
 
 	cases := []struct {
 		name     string
@@ -81,14 +85,22 @@ func TestFormulaOperatorsAndEquivalences(t *testing.T) {
 		{"eventually_fails_at_end", temporal.Eventually(big), []int{1, 2, 3}, time.Second, true},
 		{"within_eventually_ok", temporal.Within(temporal.Eventually(big), 2*time.Second), []int{1, 2, 5}, time.Second, false},
 		{"within_eventually_late", temporal.Within(temporal.Eventually(big), time.Second), []int{1, 2, 5}, time.Second, true},
+		{"within_eventually_zero_bound_fails", temporal.Within(temporal.Eventually(big), 0), []int{1, 5}, time.Second, true},
+		{"within_eventually_zero_bound_immediate_ok", temporal.Within(temporal.Eventually(big), 0), []int{5}, time.Second, false},
+		{"within_dedup_or_keeps_longer_bound", temporal.Or(temporal.Within(evBig, time.Second), temporal.Within(evBig, 3*time.Second)), []int{1, 2, 5}, time.Second, false},
+		{"within_dedup_and_keeps_tighter_bound", temporal.And(temporal.Within(evBig, 5*time.Second), temporal.Within(evBig, time.Second)), []int{1, 2, 5}, time.Second, true},
 		{"within_always_ok", temporal.Within(temporal.Always(pos), time.Second), []int{1, 2, 0}, time.Second, false},
 		{"within_always_boundary_fail", temporal.Within(temporal.Always(pos), time.Second), []int{1, 0, 2}, time.Second, true},
 		{"until_holds", temporal.Until(pos, zero), []int{1, 2, 0, -1}, time.Second, false},
 		{"until_lhs_breaks", temporal.Until(pos, big), []int{1, -1, 5}, time.Second, true},
 		{"until_never_reaches_goal", temporal.Until(pos, big), []int{1, 2, 3}, time.Second, true},
+		{"until_pending_goal_survives_false_lhs", temporal.Until(temporal.False[int]("lhs false"), temporal.Next(temporal.True[int]())), []int{0, 1}, time.Second, false},
 		{"implies_triggers_next_ok", temporal.Always(temporal.Implies(zero, temporal.Next(pos))), []int{0, 1, 0, 2}, time.Second, false},
 		{"implies_triggers_next_fail", temporal.Always(temporal.Implies(zero, temporal.Next(pos))), []int{0, 0, 1}, time.Second, true},
 		{"weak_next_at_trace_end", temporal.Always(temporal.Implies(zero, temporal.Next(pos))), []int{1, 0}, time.Second, false},
+		{"weak_next_false_one_state", temporal.Next(temporal.False[int]("boom")), []int{0}, time.Second, false},
+		{"weak_next_eventually_one_state", temporal.Next(temporal.Eventually(big)), []int{0}, time.Second, false},
+		{"weak_next_false_two_states_fails", temporal.Next(temporal.False[int]("boom")), []int{0, 1}, time.Second, true},
 		{"observe_monotonic_ok", temporal.Always(temporal.Observe(func(prev int) temporal.Formula[int] {
 			return temporal.Next(temporal.Now("monotonic", func(cur int) bool { return cur >= prev }))
 		})), []int{1, 1, 2, 5}, time.Second, false},
@@ -313,3 +325,95 @@ func FuzzFormulaDuality(f *testing.F) {
 	})
 }
 
+func TestWeightedOverflowAndTraceCleanup(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	tree := temporal.Branches(
+		temporal.Branch[string]{Weight: math.MaxInt, Tree: temporal.Leaf("a")},
+		temporal.Branch[string]{Weight: 1, Tree: temporal.Leaf("b")},
+	)
+	if got, ok := tree.Pick(rng); !ok || (got != "a" && got != "b") {
+		t.Fatalf("Pick on MaxInt+1 weights failed: got=%q ok=%v", got, ok)
+	}
+
+	dir := t.TempDir()
+	err := temporal.SaveTrace(dir, temporal.Trace[int, string]{Seed: 1})
+	if err == nil {
+		t.Fatal("expected SaveTrace to fail when destination is a directory")
+	}
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatalf("ReadDir: %v", readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected no leaked temp files after rename failure, found %d", len(entries))
+	}
+}
+
+type failingInitDriver struct{ err error }
+
+func (d failingInitDriver) Init(context.Context) (int, error)          { return 0, d.err }
+func (d failingInitDriver) Apply(context.Context, string) (int, error) { return 0, nil }
+func (d failingInitDriver) Close() error                               { return nil }
+
+type cancelAfterInitDriver struct{ cancel context.CancelFunc }
+
+func (d cancelAfterInitDriver) Init(context.Context) (int, error) {
+	d.cancel()
+	return 0, nil
+}
+func (d cancelAfterInitDriver) Apply(context.Context, string) (int, error) { return 1, nil }
+func (d cancelAfterInitDriver) Close() error                               { return nil }
+
+func TestShrinkClockErrorAndCancellation(t *testing.T) {
+	newAdvancingClock := func() func() time.Time {
+		cur := time.Unix(1_700_000_000, 0)
+		return func() time.Time {
+			out := cur
+			cur = cur.Add(2 * time.Second)
+			return out
+		}
+	}
+	props := []temporal.Property[counterState]{
+		{
+			Name: "hit-within-1s",
+			Formula: temporal.Within(temporal.Eventually(temporal.Now("v>=2", func(s counterState) bool {
+				return s.Value >= 2
+			})), time.Second),
+		},
+	}
+	actions := []string{"inc", "inc"}
+	replayed, err := temporal.ReplayWithClock(context.Background(), &counterDriver{}, props, actions, newAdvancingClock())
+	if err != nil || len(replayed.Violations) == 0 {
+		t.Fatalf("ReplayWithClock expected timed violation, err=%v viols=%v", err, replayed.Violations)
+	}
+	shrunk, err := temporal.Shrink(context.Background(), temporal.ShrinkConfig[counterState, string]{
+		NewDriver:      func() temporal.Driver[counterState, string] { return &counterDriver{} },
+		Properties:     props,
+		TargetProperty: "hit-within-1s",
+		NewClock:       newAdvancingClock,
+		MaxAttempts:    16,
+	}, actions)
+	if err != nil || !shrunk.Reproduced {
+		t.Fatalf("Shrink with NewClock failed: err=%v res=%+v", err, shrunk)
+	}
+
+	initErr := errors.New("offline")
+	_, err = temporal.Shrink(context.Background(), temporal.ShrinkConfig[int, string]{
+		NewDriver:  func() temporal.Driver[int, string] { return failingInitDriver{err: initErr} },
+		Properties: []temporal.Property[int]{{Name: "p", Formula: temporal.True[int]()}},
+	}, []string{"a"})
+	if !errors.Is(err, initErr) {
+		t.Fatalf("expected initial error %v to propagate, got %v", initErr, err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err = temporal.Shrink(ctx, temporal.ShrinkConfig[int, string]{
+		NewDriver: func() temporal.Driver[int, string] { return cancelAfterInitDriver{cancel: cancel} },
+		Properties: []temporal.Property[int]{
+			{Name: "ev", Formula: temporal.Eventually(temporal.Now("one", func(v int) bool { return v == 1 }))},
+		},
+	}, []string{"hit"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected canceled replay to return context.Canceled, got %v", err)
+	}
+}

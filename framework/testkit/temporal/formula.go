@@ -19,6 +19,7 @@ const (
 	kindAnd
 	kindOr
 	kindNext
+	kindPendingNext
 	kindAlways
 	kindEventually
 	kindUntil
@@ -28,15 +29,16 @@ const (
 // Formula describes a temporal property evaluated step-by-step over a finite
 // sequence of states of type S.
 type Formula[S any] struct {
-	id       uint64
-	kind     formulaKind
-	label    string
-	pred     func(S) bool
-	observe  func(S) Formula[S]
-	children []Formula[S]
-	within   time.Duration
-	started  bool
-	origin   time.Time
+	id        uint64
+	kind      formulaKind
+	label     string
+	pred      func(S) bool
+	observe   func(S) Formula[S]
+	children  []Formula[S]
+	hasWithin bool
+	within    time.Duration
+	started   bool
+	origin    time.Time
 }
 
 // Property pairs a human-readable name with a temporal [Formula].
@@ -78,9 +80,11 @@ func Not[S any](f Formula[S]) Formula[S] {
 }
 
 type dedupKey struct {
-	kind   formulaKind
-	id     uint64
-	origin int64
+	kind      formulaKind
+	id        uint64
+	hasWithin bool
+	within    time.Duration
+	origin    int64
 }
 
 func canDeduplicate[S any](f Formula[S]) (dedupKey, bool) {
@@ -91,10 +95,10 @@ func canDeduplicate[S any](f Formula[S]) (dedupKey, bool) {
 		return dedupKey{}, false
 	}
 	var origin int64
-	if f.within > 0 && f.started {
+	if f.hasWithin && f.started {
 		origin = f.origin.UnixNano()
 	}
-	return dedupKey{kind: f.kind, id: f.id, origin: origin}, true
+	return dedupKey{kind: f.kind, id: f.id, hasWithin: f.hasWithin, within: f.within, origin: origin}, true
 }
 
 func flattenInto[S any](kind, identity, absorb formulaKind, f Formula[S], flat *[]Formula[S], seen map[dedupKey]bool) *Formula[S] {
@@ -198,6 +202,7 @@ func Until[S any](a, b Formula[S]) Formula[S] {
 // On [Eventually] and [Until], the goal must be met before d elapses.
 // On [Always], the formula is satisfied once it holds for duration d.
 func Within[S any](f Formula[S], d time.Duration) Formula[S] {
+	f.hasWithin = true
 	f.within = d
 	return f
 }
@@ -233,7 +238,9 @@ func stepFormula[S any](f Formula[S], st S, at time.Time) evalResult[S] {
 	case kindOr:
 		return stepOr(f.children, st, at)
 	case kindNext:
-		return evalResult[S]{verdict: verdictPending, next: f.children[0]}
+		return evalResult[S]{verdict: verdictPending, next: Formula[S]{kind: kindPendingNext, children: f.children}}
+	case kindPendingNext:
+		return stepFormula(f.children[0], st, at)
 	case kindAlways:
 		return stepAlways(f, st, at)
 	case kindEventually:
@@ -310,14 +317,14 @@ func stepOr[S any](children []Formula[S], st S, at time.Time) evalResult[S] {
 
 func stepAlways[S any](f Formula[S], st S, at time.Time) evalResult[S] {
 	f = markOrigin(f, at)
-	if f.within > 0 && at.Sub(f.origin) > f.within {
+	if f.hasWithin && at.Sub(f.origin) > f.within {
 		return evalResult[S]{verdict: verdictTrue}
 	}
 	r := stepFormula(f.children[0], st, at)
 	if r.verdict == verdictFalse {
 		return r
 	}
-	if f.within > 0 && at.Sub(f.origin) >= f.within {
+	if f.hasWithin && at.Sub(f.origin) >= f.within {
 		if r.verdict == verdictPending {
 			return r
 		}
@@ -331,7 +338,7 @@ func stepAlways[S any](f Formula[S], st S, at time.Time) evalResult[S] {
 
 func stepEventually[S any](f Formula[S], st S, at time.Time) evalResult[S] {
 	f = markOrigin(f, at)
-	if f.within > 0 && at.Sub(f.origin) > f.within {
+	if f.hasWithin && at.Sub(f.origin) > f.within {
 		return evalResult[S]{verdict: verdictFalse, reason: fmt.Sprintf("not satisfied within %s", f.within)}
 	}
 	r := stepFormula(f.children[0], st, at)
@@ -346,7 +353,7 @@ func stepEventually[S any](f Formula[S], st S, at time.Time) evalResult[S] {
 
 func stepUntil[S any](f Formula[S], st S, at time.Time) evalResult[S] {
 	f = markOrigin(f, at)
-	if f.within > 0 && at.Sub(f.origin) > f.within {
+	if f.hasWithin && at.Sub(f.origin) > f.within {
 		return evalResult[S]{verdict: verdictFalse, reason: fmt.Sprintf("until goal not reached within %s", f.within)}
 	}
 	rb := stepFormula(f.children[1], st, at)
@@ -355,6 +362,9 @@ func stepUntil[S any](f Formula[S], st S, at time.Time) evalResult[S] {
 	}
 	ra := stepFormula(f.children[0], st, at)
 	if ra.verdict == verdictFalse {
+		if rb.verdict == verdictPending {
+			return rb
+		}
 		return ra
 	}
 	nextUntil := f
@@ -377,7 +387,7 @@ func markOrigin[S any](f Formula[S], at time.Time) Formula[S] {
 
 func finishFormula[S any](f Formula[S]) evalResult[S] {
 	switch f.kind {
-	case kindTrue, kindNext, kindAlways:
+	case kindTrue, kindNext, kindPendingNext, kindAlways:
 		return evalResult[S]{verdict: verdictTrue}
 	case kindFalse:
 		return evalResult[S]{verdict: verdictFalse, reason: nonEmpty(f.label, "false")}
@@ -513,8 +523,12 @@ func (m *Monitor[S]) Finish(stepIdx int, at time.Time) []Violation {
 	return out
 }
 
-// AllDefinite reports whether every monitored property has already resolved.
+// AllDefinite reports whether at least one property is monitored and every
+// monitored property has already resolved.
 func (m *Monitor[S]) AllDefinite() bool {
+	if len(m.props) == 0 {
+		return false
+	}
 	for _, p := range m.props {
 		if !p.done {
 			return false

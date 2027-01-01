@@ -1,6 +1,9 @@
 package temporal
 
-import "math/rand"
+import (
+	"math"
+	"math/rand"
+)
 
 // Generator produces a weighted tree of candidate actions valid in state S.
 type Generator[S, A any] func(S) Tree[A]
@@ -62,28 +65,52 @@ func (t Tree[A]) Pick(rng *rand.Rand) (A, bool) {
 	if t.isLeaf {
 		return t.leaf, true
 	}
-	total := 0
-	for _, b := range t.branches {
-		if b.Weight > 0 && !b.Tree.IsEmpty() {
-			total += b.Weight
-		}
-	}
+	total := t.totalWeight()
 	if total == 0 {
 		var zero A
 		return zero, false
 	}
-	target := rng.Intn(total)
+	target := randUint64n(rng, total)
 	for _, b := range t.branches {
 		if b.Weight <= 0 || b.Tree.IsEmpty() {
 			continue
 		}
-		if target < b.Weight {
+		w := uint64(b.Weight)
+		if target < w {
 			return b.Tree.Pick(rng)
 		}
-		target -= b.Weight
+		target -= w
 	}
 	var zero A
 	return zero, false
+}
+
+func (t Tree[A]) totalWeight() uint64 {
+	var total uint64
+	for _, b := range t.branches {
+		if b.Weight <= 0 || b.Tree.IsEmpty() {
+			continue
+		}
+		w := uint64(b.Weight)
+		if w > math.MaxUint64-total {
+			return math.MaxUint64
+		}
+		total += w
+	}
+	return total
+}
+
+func randUint64n(rng *rand.Rand, n uint64) uint64 {
+	if n <= math.MaxInt64 {
+		return uint64(rng.Int63n(int64(n)))
+	}
+	limit := math.MaxUint64 - (math.MaxUint64 % n)
+	for {
+		v := rng.Uint64()
+		if v < limit {
+			return v % n
+		}
+	}
 }
 
 // Filter returns a tree keeping only leaves that satisfy pred, preserving weights.

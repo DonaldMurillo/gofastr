@@ -48,14 +48,14 @@ Built-in test guards active automatically in Go test binaries:
   }
   ```
   `Weight.Bytes()` is the raw total and `Weight.Gzip()` the total with each sheet gzipped on its own; `Weight.Sheets` lists them. `Measure` errors on a non-200 answer or a redirect.
-- **Temporal property testing (`framework/testkit/temporal` & `framework/testkit/temporal/browser`):** pure-Go linear temporal logic (`Always`, `Eventually`, `Next`, `Until`, `Within`, `Observe`), weighted action generator trees, deterministic JSON `Replay`, and delta-debugging `Shrink` over any `Driver[S, A]`. The core `temporal` package is pure stdlib (for backend state machines, protocols, or TUIs); the opt-in `temporal/browser` subpackage drives headless Chrome through `chromedptest` with hit-tested DOM actions, media-query viewport fuzzing, and GoFastr's default property pack (`browser.GoFastrDefaults()`, `browser.NoHardNavigation`):
+- **Temporal property testing (`framework/testkit/temporal` & `framework/testkit/temporal/browser`):** pure-Go linear temporal logic (`Always`, `Eventually`, `Next`, `Until`, `Within`, `Observe`), weighted action generator trees, deterministic JSON `Replay` / `ReplayWithClock`, and delta-debugging `Shrink` over any `Driver[S, A]`. The core `temporal` package is pure stdlib (for backend state machines, protocols, or TUIs); the opt-in `temporal/browser` subpackage drives headless Chrome through `chromedptest` with hit-tested DOM actions, form filling and submission (`browser.SubmitForms`, `browser.DefaultActionsWithForms`), media-query viewport fuzzing, and GoFastr's default property pack (`browser.GoFastrDefaults()`, `browser.BoundedLiveDOMNodes`, `browser.NoHardNavigation`, `browser.NoHardNavigationPrefix`):
   ```go
   drv := browser.NewTestDriver(t, browser.Config{Origin: baseURL + "/"})
-  props := append(browser.GoFastrDefaults(), browser.NoHardNavigation("/", "/pricing", "/about"))
+  props := append(browser.GoFastrDefaults(), browser.NoHardNavigationPrefix("/app"))
   temporal.Check(t, t.Context(), temporal.Config[browser.State, browser.Action]{
   	Driver:          drv,
   	Properties:      props,
-  	Actions:         browser.DefaultActions(),
+  	Actions:         browser.DefaultActionsWithForms(),
   	Seed:            17,
   	MaxSteps:        60,
   	ExitOnViolation: true,

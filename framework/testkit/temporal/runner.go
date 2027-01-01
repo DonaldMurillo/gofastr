@@ -50,11 +50,13 @@ func (tr Trace[S, A]) Actions() []A {
 
 // Config configures one autonomous exploration run.
 type Config[S, A any] struct {
-	Driver          Driver[S, A]
-	Properties      []Property[S]
-	Actions         Generator[S, A]
-	Seed            int64
-	MaxSteps        int
+	Driver     Driver[S, A]
+	Properties []Property[S]
+	Actions    Generator[S, A]
+	Seed       int64
+	MaxSteps   int
+	// TimeLimit bounds the exploration loop between observations. To also bound
+	// cooperative Driver.Init or Driver.Apply calls, set a deadline on ctx.
 	TimeLimit       time.Duration
 	ExitOnViolation bool
 	OnStep          func(Step[S, A])
@@ -218,29 +220,44 @@ func Replay[S, A any](
 	props []Property[S],
 	actions []A,
 ) (Result[S, A], error) {
+	return ReplayWithClock(ctx, drv, props, actions, nil)
+}
+
+// ReplayWithClock is like [Replay] but uses now for observation timestamps so
+// time-bounded formulas ([Within]) reproduce deterministically under a custom clock.
+func ReplayWithClock[S, A any](
+	ctx context.Context,
+	drv Driver[S, A],
+	props []Property[S],
+	actions []A,
+	now func() time.Time,
+) (Result[S, A], error) {
 	if drv == nil {
 		return Result[S, A]{}, errors.New("temporal: Driver is required")
 	}
+	if now == nil {
+		now = time.Now
+	}
 	mon := NewMonitor(props...)
 	res := Result[S, A]{}
-	start := time.Now()
+	start := now()
 	st, err := drv.Init(ctx)
 	if err != nil {
 		return res, fmt.Errorf("temporal: replay init: %w", err)
 	}
-	recordStep(&res, mon, 0, start, time.Now(), nil, st, nil)
+	recordStep(&res, mon, 0, start, now(), nil, st, nil)
 	for i, act := range actions {
 		if ctx.Err() != nil {
-			return finalizeRun(&res, mon, time.Now(), "canceled"), nil
+			return finalizeRun(&res, mon, now(), "canceled"), nil
 		}
 		st, err = drv.Apply(ctx, act)
 		if err != nil {
 			return res, fmt.Errorf("temporal: replay step %d: %w", i+1, err)
 		}
 		actCopy := act
-		recordStep(&res, mon, i+1, start, time.Now(), &actCopy, st, nil)
+		recordStep(&res, mon, i+1, start, now(), &actCopy, st, nil)
 	}
-	return finalizeRun(&res, mon, time.Now(), "replayed"), nil
+	return finalizeRun(&res, mon, now(), "replayed"), nil
 }
 
 // SaveTrace atomically writes tr as JSON to path.
@@ -255,16 +272,24 @@ func SaveTrace[S, A any](path string, tr Trace[S, A]) error {
 		return err
 	}
 	tmpName := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(tmpName)
+		}
+	}()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
 		return err
 	}
-	return os.Rename(tmpName, path)
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 // LoadTrace reads a JSON trace written by [SaveTrace].
