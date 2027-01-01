@@ -338,6 +338,12 @@ go run ./examples/meridian # run the SaaS example locally
 
 Postgres tests (`make test-pg`), race detection (`make test-race`), and git hooks live in [CONTRIBUTING.md](CONTRIBUTING.md); contributor process rules, analyzers, and architecture conventions live in [docs/contributing.md](docs/contributing.md).
 
+## Inspirations & credits
+
+Ideas and design patterns from open-source projects that shaped parts of GoFastr:
+
+- **[Bombadil](https://github.com/antithesishq/bombadil)** (Antithesis, MIT) — autonomous linear temporal logic (LTL) property testing, weighted action trees, media-query viewport exploration, and trace shrinking that inspired [`framework/testkit/temporal`](framework/testkit/temporal) and [`framework/testkit/temporal/browser`](framework/testkit/temporal/browser).
+
 ## License
 
 [MIT](LICENSE)
