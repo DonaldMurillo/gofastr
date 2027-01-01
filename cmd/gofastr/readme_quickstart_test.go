@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	_ "github.com/DonaldMurillo/gofastr/framework/contracts/analyzers"
 )
 
 func readmeContent(t *testing.T) string {
@@ -336,5 +338,48 @@ func TestReadmeDocsNoUnpublishedGuidance(t *testing.T) {
 				t.Errorf("%s still contains %q — the framework is published; drop local-replace/unpublished guidance", rel, needle)
 			}
 		}
+	}
+}
+
+//gofastr:test-reads /README.md
+func TestReadmeCatchingMistakesExample(t *testing.T) {
+	t.Parallel()
+	section, err := clitest.ReadmeSection(readmeContent(t), "### Catching mistakes")
+	if err != nil {
+		t.Fatalf("missing README Catching mistakes section: %v", err)
+	}
+	badSnippet, err := clitest.FencedBlock(section, "go", `Src: "/avatar.png"}`)
+	if err != nil {
+		t.Fatalf("missing bad Go snippet: %v", err)
+	}
+	goodSnippet, err := clitest.FencedBlock(section, "go", `Alt: "Profile photo"`)
+	if err != nil {
+		t.Fatalf("missing fixed Go snippet: %v", err)
+	}
+	const header = "package main\n\nimport (\n\t\"github.com/DonaldMurillo/gofastr/core-ui/html\"\n\t\"github.com/DonaldMurillo/gofastr/core/render\"\n)\n\n"
+	runCheck := func(snippet string) *contracts.Report {
+		dir := t.TempDir()
+		clitest.WriteTestFile(t, filepath.Join(dir, "go.mod"), "module example.com/demo\n\ngo 1.27\n")
+		clitest.WriteTestFile(t, filepath.Join(dir, "avatar.go"), header+snippet+"\n")
+		p, err := contracts.NewPass(dir, contracts.DefaultConfig())
+		if err != nil {
+			t.Fatalf("NewPass: %v", err)
+		}
+		rep, err := contracts.Run(p, contracts.RunOptions{Capabilities: []contracts.Capability{contracts.CapAccessibility}})
+		if err != nil {
+			t.Fatalf("contracts.Run: %v", err)
+		}
+		return rep
+	}
+	badRep := runCheck(badSnippet)
+	if len(badRep.Diagnostics) != 1 || badRep.Diagnostics[0].RuleID != contracts.RuleMissingAlt {
+		t.Fatalf("bad README snippet diagnostics = %+v, want single %s", badRep.Diagnostics, contracts.RuleMissingAlt)
+	}
+	if !strings.Contains(section, badRep.Diagnostics[0].RuleID) || !strings.Contains(section, badRep.Diagnostics[0].Message) {
+		t.Errorf("README diagnostic output does not match live finding (%s: %s)", badRep.Diagnostics[0].RuleID, badRep.Diagnostics[0].Message)
+	}
+	goodRep := runCheck(goodSnippet)
+	if len(goodRep.Diagnostics) != 0 {
+		t.Fatalf("fixed README snippet diagnostics = %+v, want none", goodRep.Diagnostics)
 	}
 }

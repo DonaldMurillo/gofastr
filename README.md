@@ -294,6 +294,57 @@ func main() {
 
 </details>
 
+### Catching mistakes
+
+Ordinary Go compiles cleanly even when accessibility, routing, or security details slip through. `gofastr verify` checks those rules on your source and prints the file, reason, and fix so you—or a coding agent—can inspect a finding and correct it in the same loop.
+
+For example, leaving `Alt` off an `html.Image` compiles and passes `go vet`, then fails `gofastr verify accessibility`:
+
+```go
+func avatar() render.HTML {
+	return html.Image(html.ImageConfig{Src: "/avatar.png"})
+}
+```
+
+```text
+  → Running go vet...
+  ✓ go vet passed
+
+✗ error GOFASTR1201  Image without alt text
+  accessibility · accessibility/missing-alt
+
+  avatar.go:9
+    html.Image: missing required field "Alt" in ImageConfig
+    │ return html.Image(html.ImageConfig{Src: "/avatar.png"})
+
+  why: A screen reader announces an image with no alt by reading its filename, or
+       skips it silently. Either way the user gets nothing. Omission is also
+       ambiguous: the linter cannot tell a forgotten alt from a decorative image.
+  fix: Set Alt. Informative image → describe what it shows ("Team photo at
+       launch"). Decorative → explicit empty Alt: "" so it is skipped
+       deliberately.
+  docs: gofastr docs accessibility
+```
+
+Adding `Alt` clears the finding:
+
+```go
+func avatar() render.HTML {
+	return html.Image(html.ImageConfig{Src: "/avatar.png", Alt: "Profile photo"})
+}
+```
+
+```text
+  → Running go vet...
+  ✓ go vet passed
+  ✓ Contracts verified: no findings.
+  · only checked: accessibility
+
+  ✓ Contracts verified.
+```
+
+See [Contracts & `gofastr verify`](framework/docs/content/contracts.md) for the rule catalog and [Building with agents](framework/docs/content/building-with-agents.md) for how hooks and MCP tools pair with it.
+
 ## What's in the repo
 
 | Directory | Role |
