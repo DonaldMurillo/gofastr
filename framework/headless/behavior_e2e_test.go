@@ -108,105 +108,109 @@ func TestE2E_RuntimeHandlerHydratesInsertedTabs(t *testing.T) {
 	t.Run("full", func(t *testing.T) {
 		checkInsertedTabs(t, widget.RuntimeHandler(), widget.RuntimeTag())
 	})
-	t.Run("hydration", func(t *testing.T) {
-		ctx := checkInsertedTabs(t, widget.HydrationHandler(), widget.HydrationTag())
-		mustEval(t, ctx, `(() => {
-			const btn = document.createElement('button');
-			btn.setAttribute('data-cui-toast', JSON.stringify({ title: 'Saved it' }));
-			document.body.appendChild(btn);
-			btn.click();
-		})()`)
-		mustPoll(t, ctx, `document.querySelector('[data-cui-toast-fallback]')?.textContent.includes('Saved it')`, "toast click lost without widget discovery")
-		if evalBool(t, ctx, `!!window.__gofastr.invalidate || !!document.__fuiOpenDispatch`) {
-			t.Fatal("hydration took over navigation or widget dispatch")
+	t.Run("hydration", checkHydrationBundleBehavior)
+	t.Run("in-flight-second-insertion", checkInFlightSecondTabInsertion)
+	t.Run("startup-transport-loadModule", checkStartupTransportLoadModule)
+}
+
+func checkHydrationBundleBehavior(t *testing.T) {
+	ctx := checkInsertedTabs(t, widget.HydrationHandler(), widget.HydrationTag())
+	mustEval(t, ctx, `(() => {
+		const btn = document.createElement('button');
+		btn.setAttribute('data-cui-toast', JSON.stringify({ title: 'Saved it' }));
+		document.body.appendChild(btn);
+		btn.click();
+	})()`)
+	mustPoll(t, ctx, `document.querySelector('[data-cui-toast-fallback]')?.textContent.includes('Saved it')`, "toast click lost without widget discovery")
+	if evalBool(t, ctx, `!!window.__gofastr.invalidate || !!document.__fuiOpenDispatch`) {
+		t.Fatal("hydration took over navigation or widget dispatch")
+	}
+	if evalBool(t, ctx, `performance.getEntriesByType('resource').some(e => ['/__gofastr/widgets','/__gofastr/runtime/activelink.js'].includes(new URL(e.name).pathname))`) {
+		t.Fatal("hydration requested the widget catalog or active links")
+	}
+	// A node added and removed in the same mutation batch is not scanned.
+	mustEval(t, ctx, `(() => {
+		const el = document.createElement('div');
+		el.setAttribute('data-cui-poll', '/never');
+		document.body.appendChild(el);
+		el.remove();
+		setTimeout(() => { window.__batchSettled = true; }, 50);
+	})()`)
+	mustPoll(t, ctx, `window.__batchSettled === true`, "mutation batch never settled")
+	if evalBool(t, ctx, `performance.getEntriesByType('resource').some(e => new URL(e.name).pathname === '/__gofastr/runtime/poll.js')`) {
+		t.Fatal("a node added and removed in the same batch triggered a module load")
+	}
+}
+
+func checkInFlightSecondTabInsertion(t *testing.T) {
+	ctx := behaviorBrowserCtx(t)
+	var hits atomic.Int32
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	base := widget.HydrationHandler()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /__gofastr/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__gofastr/runtime/headless-tabs.js" && hits.Add(1) == 1 {
+			started <- struct{}{}
+			<-release
 		}
-		if evalBool(t, ctx, `performance.getEntriesByType('resource').some(e => ['/__gofastr/widgets','/__gofastr/runtime/activelink.js'].includes(new URL(e.name).pathname))`) {
-			t.Fatal("hydration requested the widget catalog or active links")
-		}
-		// A node added and removed in the same mutation batch is not scanned.
-		mustEval(t, ctx, `(() => {
-			const el = document.createElement('div');
-			el.setAttribute('data-cui-poll', '/never');
-			document.body.appendChild(el);
-			el.remove();
-			setTimeout(() => { window.__batchSettled = true; }, 50);
-		})()`)
-		mustPoll(t, ctx, `window.__batchSettled === true`, "mutation batch never settled")
-		if evalBool(t, ctx, `performance.getEntriesByType('resource').some(e => new URL(e.name).pathname === '/__gofastr/runtime/poll.js')`) {
-			t.Fatal("a node added and removed in the same batch triggered a module load")
-		}
+		base.ServeHTTP(w, r)
 	})
-	t.Run("in-flight-second-insertion", func(t *testing.T) {
-		ctx := behaviorBrowserCtx(t)
-		var hits atomic.Int32
-		started := make(chan struct{}, 2)
-		release := make(chan struct{})
-		base := widget.HydrationHandler()
-		mux := http.NewServeMux()
-		mux.HandleFunc("GET /__gofastr/", func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/__gofastr/runtime/headless-tabs.js" {
-				if hits.Add(1) == 1 {
-					started <- struct{}{}
-					<-release
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><body><main id="area"></main>`, widget.HydrationTag())
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
+	mustEval(t, ctx, `window.__tabClicks = 0;
+		document.querySelector('main').addEventListener('click', (e) => {
+			if (e.target.closest?.('[role="tab"]')) window.__tabClicks++;
+		});`)
+	mustEval(t, ctx, fmt.Sprintf(`document.querySelector('main').insertAdjacentHTML('beforeend', %q)`, tabsStrip("first", "A", "B", "C")))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first tabs insertion never requested headless-tabs.js")
+	}
+	mustEval(t, ctx, fmt.Sprintf(`document.querySelector('main').insertAdjacentHTML('beforeend', %q)`, tabsStrip("second", "A", "B", "C")))
+	close(release)
+	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "tabs module never loaded")
+	for i, name := range []string{"first", "second"} {
+		mustFocus(t, ctx, "#"+name+"-tab-0")
+		dispatchKey(t, ctx, "", "ArrowRight")
+		mustPoll(t, ctx, fmt.Sprintf(`document.activeElement.matches('#%s-tab-1[aria-selected="true"]') &&
+			document.querySelector('#%s-panel-0').hasAttribute('hidden') &&
+			!document.querySelector('#%s-panel-1').hasAttribute('hidden')`, name, name, name), "tabs did not hydrate after concurrent insertion")
+		if got := evalInt(t, ctx, `window.__tabClicks`); got != i+1 {
+			t.Fatalf("after %s ArrowRight got %d tab clicks, want %d", name, got, i+1)
+		}
+	}
+	if n := hits.Load(); n != 1 {
+		t.Fatalf("concurrent insertions sent %d headless-tabs.js requests, want 1", n)
+	}
+}
+
+func checkStartupTransportLoadModule(t *testing.T) {
+	ctx := behaviorBrowserCtx(t)
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", widget.RuntimeHandler())
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><body><script>
+			window.__gofastr_transport = function(input, init) {
+				if (!window.__earlyLoad) {
+					window.__earlyLoad = window.__gofastr.loadModule('headless-tabs').then(() => 'ok', (e) => String(e));
 				}
-			}
-			base.ServeHTTP(w, r)
-		})
-		mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
-			fmt.Fprint(w, `<!doctype html><body><main id="area"></main>`, widget.HydrationTag())
-		})
-		srv := httptest.NewServer(mux)
-		t.Cleanup(srv.Close)
-		chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
-		mustPoll(t, ctx, bootSettledExpr, "runtime never started")
-		mustEval(t, ctx, `window.__tabClicks = 0;
-			document.querySelector('main').addEventListener('click', (e) => {
-				if (e.target.closest?.('[role="tab"]')) window.__tabClicks++;
-			});`)
-		mustEval(t, ctx, fmt.Sprintf(`document.querySelector('main').insertAdjacentHTML('beforeend', %q)`, tabsStrip("first", "A", "B", "C")))
-		select {
-		case <-started:
-		case <-time.After(5 * time.Second):
-			t.Fatal("first tabs insertion never requested headless-tabs.js")
-		}
-		mustEval(t, ctx, fmt.Sprintf(`document.querySelector('main').insertAdjacentHTML('beforeend', %q)`, tabsStrip("second", "A", "B", "C")))
-		close(release)
-		mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "tabs module never loaded")
-		for i, name := range []string{"first", "second"} {
-			mustFocus(t, ctx, "#"+name+"-tab-0")
-			dispatchKey(t, ctx, "", "ArrowRight")
-			mustPoll(t, ctx, fmt.Sprintf(`document.activeElement.matches('#%s-tab-1[aria-selected="true"]') &&
-				document.querySelector('#%s-panel-0').hasAttribute('hidden') &&
-				!document.querySelector('#%s-panel-1').hasAttribute('hidden')`, name, name, name), "tabs did not hydrate after concurrent insertion")
-			if got := evalInt(t, ctx, `window.__tabClicks`); got != i+1 {
-				t.Fatalf("after %s ArrowRight got %d tab clicks, want %d", name, got, i+1)
-			}
-		}
-		if n := hits.Load(); n != 1 {
-			t.Fatalf("concurrent insertions sent %d headless-tabs.js requests, want 1", n)
-		}
+				return fetch(input, init);
+			};
+		</script>`, widget.RuntimeTag())
 	})
-	t.Run("startup-transport-loadModule", func(t *testing.T) {
-		ctx := behaviorBrowserCtx(t)
-		mux := http.NewServeMux()
-		mux.Handle("GET /__gofastr/", widget.RuntimeHandler())
-		mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
-			fmt.Fprint(w, `<!doctype html><body><script>
-				window.__gofastr_transport = function(input, init) {
-					if (!window.__earlyLoad) {
-						window.__earlyLoad = window.__gofastr.loadModule('headless-tabs').then(() => 'ok', (e) => String(e));
-					}
-					return fetch(input, init);
-				};
-			</script>`, widget.RuntimeTag())
-		})
-		srv := httptest.NewServer(mux)
-		t.Cleanup(srv.Close)
-		chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
-		mustPoll(t, ctx, `!!window.__earlyLoad`, "startup transport never ran")
-		mustEval(t, ctx, `window.__earlyLoad.then(v => { window.__earlyResult = v; })`)
-		mustPoll(t, ctx, `window.__earlyResult === 'ok' && `+modLoadedExpr(TabsBehaviorName), "loadModule during startup transport failed")
-	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, `!!window.__earlyLoad`, "startup transport never ran")
+	mustEval(t, ctx, `window.__earlyLoad.then(v => { window.__earlyResult = v; })`)
+	mustPoll(t, ctx, `window.__earlyResult === 'ok' && `+modLoadedExpr(TabsBehaviorName), "loadModule during startup transport failed")
 }
 
 func TestE2E_HydrationRoot(t *testing.T) {

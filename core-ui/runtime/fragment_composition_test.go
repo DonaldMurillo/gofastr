@@ -479,33 +479,42 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 // boot-root.js does not monkey-patch _G.loadModule, and every fragment in
 // every composition order appears after all of its declared dependencies.
 func TestHydrationEngineBoundary(t *testing.T) {
-	orders := map[string][]string{
+	for name, order := range map[string][]string{
 		"full":      fullFragmentOrder,
 		"hydration": hydrationFragmentOrder,
 		"root":      rootFragmentOrder,
 		"static":    staticFragmentOrder,
 		"embed":     embedFragmentOrder,
+	} {
+		checkCompositionHydrateAndDeps(t, name, order)
 	}
-	for name, order := range orders {
-		if !slices.Contains(order, "hydrate") {
-			t.Errorf("composition %q omits shared hydrate fragment", name)
-		}
-		seen := make(map[string]bool, len(order))
-		for _, frag := range order {
-			def, ok := fragments[frag]
-			if !ok {
-				t.Errorf("composition %q references undeclared fragment %q", name, frag)
-				continue
-			}
-			for _, dep := range def.deps {
-				if !seen[dep] {
-					t.Errorf("composition %q places %q before its dependency %q", name, frag, dep)
-				}
-			}
-			seen[frag] = true
-		}
-	}
+	checkSingleMutationObserverFragment(t)
+	checkHydrateFragmentIsHostAgnostic(t)
+}
 
+func checkCompositionHydrateAndDeps(t *testing.T, name string, order []string) {
+	t.Helper()
+	if !slices.Contains(order, "hydrate") {
+		t.Errorf("composition %q omits shared hydrate fragment", name)
+	}
+	seen := make(map[string]bool, len(order))
+	for _, frag := range order {
+		def, ok := fragments[frag]
+		if !ok {
+			t.Errorf("composition %q references undeclared fragment %q", name, frag)
+			continue
+		}
+		for _, dep := range def.deps {
+			if !seen[dep] {
+				t.Errorf("composition %q places %q before its dependency %q", name, frag, dep)
+			}
+		}
+		seen[frag] = true
+	}
+}
+
+func checkSingleMutationObserverFragment(t *testing.T) {
+	t.Helper()
 	entries, err := fs.ReadDir(fragFS, "frag")
 	if err != nil {
 		t.Fatalf("read frag dir: %v", err)
@@ -526,7 +535,10 @@ func TestHydrationEngineBoundary(t *testing.T) {
 	if !slices.Equal(observers, []string{"hydrate.js"}) {
 		t.Errorf("new MutationObserver found in %v, want only [hydrate.js]", observers)
 	}
+}
 
+func checkHydrateFragmentIsHostAgnostic(t *testing.T) {
+	t.Helper()
 	hydrateSrc, err := readFragment("hydrate")
 	if err != nil {
 		t.Fatalf("read hydrate fragment: %v", err)
@@ -546,7 +558,6 @@ func TestHydrationEngineBoundary(t *testing.T) {
 			t.Errorf("frag/hydrate.js references host runtime token %q", hostToken)
 		}
 	}
-
 	bootRootSrc, err := readFragment("boot-root")
 	if err != nil {
 		t.Fatalf("read boot-root fragment: %v", err)
