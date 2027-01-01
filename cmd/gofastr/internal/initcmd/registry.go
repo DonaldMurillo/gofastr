@@ -27,10 +27,19 @@ var (
 	agentHooks string
 	//go:embed scaffold/mcp.json.tmpl
 	agentMCP string
+	//go:embed scaffold/pre-commit.tmpl
+	preCommitHook string
+	//go:embed scaffold/pre-push.tmpl
+	prePushHook string
+	//go:embed scaffold/pr-review-findings.sh.tmpl
+	prReviewGateScript string
+	//go:embed scaffold/ci.yml.tmpl
+	ciWorkflowTemplate string
 )
 
 type projectDefault struct {
 	name, body string
+	mode       os.FileMode
 }
 
 type starterFlags struct{ ui, fullstack, tests bool }
@@ -57,7 +66,7 @@ func renderStarter(name string, tmpl initTemplate, tests bool) (projectDefault, 
 	}
 	flags := starterFlags{ui: tmpl.hasUI(), fullstack: tmpl.hasEntities(), tests: tests}
 	body, err := evalStarterTemplate(string(raw), flags)
-	return projectDefault{name, body}, err
+	return projectDefault{name: name, body: body}, err
 }
 
 type condFrame struct {
@@ -276,7 +285,7 @@ func starterRegistry(root *os.Root, tmpl initTemplate) ([]projectDefault, error)
 		return nil, nil
 	}
 	files := []projectDefault{
-		{"primitives/northstars/architecture.yml", architectureYAML},
+		{name: "primitives/northstars/architecture.yml", body: architectureYAML},
 	}
 	names := []string{"primitives/app/primitive.yml"}
 	if tests {
@@ -292,29 +301,80 @@ func starterRegistry(root *os.Root, tmpl initTemplate) ([]projectDefault, error)
 	return files, nil
 }
 
-func projectDefaults(root *os.Root, tmpl initTemplate) ([]projectDefault, error) {
+func guardrailFiles(withFramework, withCI bool) []projectDefault {
+	files := []projectDefault{
+		{name: ".githooks/pre-commit", body: preCommitHook, mode: 0o755},
+		{name: ".githooks/pre-push", body: prePushHook, mode: 0o755},
+		{name: "scripts/pr-review-findings.sh", body: prReviewGateScript, mode: 0o755},
+		{name: ".codex/hooks.json", body: fmt.Sprintf(agentHooks, ".*")},
+	}
+	if withFramework {
+		files = append(files,
+			projectDefault{name: ".claude/settings.json", body: fmt.Sprintf(agentHooks, "Edit|Write|MultiEdit|Bash")},
+			projectDefault{name: ".mcp.json", body: agentMCP},
+		)
+	}
+	if withCI {
+		files = append(files, projectDefault{name: ".github/workflows/ci.yml", body: ciWorkflowTemplate})
+	}
+	return files
+}
+
+func projectDefaults(root *os.Root, tmpl initTemplate, withCI bool) ([]projectDefault, error) {
 	files, err := starterRegistry(root, tmpl)
 	if err != nil {
 		return nil, err
 	}
-	files = append(files, projectDefault{".codex/hooks.json", fmt.Sprintf(agentHooks, ".*")})
-	if tmpl.hasFrameworkOnboarding() {
-		files = append(files, projectDefault{".claude/settings.json", fmt.Sprintf(agentHooks, "Edit|Write|MultiEdit|Bash")},
-			projectDefault{".mcp.json", agentMCP})
-	}
+	files = append(files, guardrailFiles(tmpl.hasFrameworkOnboarding(), withCI)...)
 	return files, nil
 }
 
-func writeProjectDefaults(dir string, tmpl initTemplate) error {
+func writeProjectDefaults(dir string, tmpl initTemplate, withCI bool) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	files, err := projectDefaults(root, tmpl)
+	files, err := projectDefaults(root, tmpl, withCI)
 	if err != nil {
 		return err
 	}
+	if err := validateDefaultTargets(root, files); err != nil {
+		return err
+	}
+	if tmpl.hasUI() {
+		writeSettingsFile(dir, "")
+	}
+	return writeDefaultFiles(root, files)
+}
+
+func writeReinitGuardrails(dir string, withFramework, withGuardrails, withCI bool) error {
+	if !withGuardrails && !withCI {
+		return nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var files []projectDefault
+	if withGuardrails {
+		files = guardrailFiles(withFramework, withCI)
+	} else {
+		files = []projectDefault{{name: ".github/workflows/ci.yml", body: ciWorkflowTemplate}}
+	}
+	if err := validateDefaultTargets(root, files); err != nil {
+		return err
+	}
+	if withGuardrails && withFramework {
+		if err := initializeSettings(dir); err != nil {
+			return err
+		}
+	}
+	return writeDefaultFiles(root, files)
+}
+
+func validateDefaultTargets(root *os.Root, files []projectDefault) error {
 	for _, file := range files {
 		if _, err := projectfs.Resolve(root, file.name); err != nil {
 			return err
@@ -325,9 +385,10 @@ func writeProjectDefaults(dir string, tmpl initTemplate) error {
 			return err
 		}
 	}
-	if tmpl.hasUI() {
-		writeSettingsFile(dir, "")
-	}
+	return nil
+}
+
+func writeDefaultFiles(root *os.Root, files []projectDefault) error {
 	for _, file := range files {
 		if err := file.create(root); err != nil {
 			return err
@@ -337,10 +398,16 @@ func writeProjectDefaults(dir string, tmpl initTemplate) error {
 }
 
 func (file projectDefault) create(root *os.Root) error {
+	//gofastr:allow(worldreadable) scaffolded project hooks and config directories use standard checkout permissions
 	if err := root.MkdirAll(path.Dir(file.name), 0o755); err != nil {
 		return err
 	}
-	f, err := root.OpenFile(file.name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	mode := file.mode
+	if mode == 0 {
+		mode = 0o644
+	}
+	//gofastr:allow(worldreadable) scaffolded repo files and tracked .githooks scripts are non-secret checkout files
+	f, err := root.OpenFile(file.name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if errors.Is(err, fs.ErrExist) {
 		cli.Info("Keeping existing %s. See `gofastr docs building-with-agents` for what to add to it.", file.name)
 		return nil

@@ -1,0 +1,38 @@
+# Opt-in CI workflow scaffolded by `gofastr init --ci`.
+# Not created by default so private GitHub repositories do not spend Actions minutes unexpectedly.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install gofastr CLI
+        run: go install github.com/DonaldMurillo/gofastr/cmd/gofastr@latest
+
+      - name: Primitives check
+        if: hashFiles('primitives/**') != ''
+        run: gofastr primitives check --strict
+
+      - name: Verify contracts and vet analyzers
+        run: gofastr verify --strict
+
+      - name: Test with race detector
+        run: go test -race -count=1 ./...

@@ -251,6 +251,10 @@ if [ "$1 $2" = "api graphql" ]; then
 else
   case "$*" in
     *ccr/review_threads*) [ -z "$REST_FAIL" ] || exit 1; PAGE1="$REST"; PAGE2="$REST2"; rest=1 ;;
+    */pulls/*/reviews*) PAGE1="${REVIEWS:-[]}"; PAGE2="" ;;
+    */issues/*/comments*) PAGE1="${ISSUE_COMMENTS:-[]}"; PAGE2="" ;;
+    */pulls/*/comments*) PAGE1="${LINE_COMMENTS:-[]}"; PAGE2="" ;;
+    */pulls/*) PAGE1="${PR_JSON:-{}}"; PAGE2="" ;;
     *) exit 0 ;;
   esac
 fi
@@ -265,7 +269,7 @@ while [ $# -gt 0 ]; do
 done
 emit() { if [ -n "$jqexpr" ]; then printf '%s' "$1" | jq -r "$jqexpr"; else printf '%s\n' "$1"; fi; }
 emit "$PAGE1"
-if [ "$paginate" = 1 ] && { [ -n "$rest" ] || { [[ "$query" == *'$endCursor: String'* ]] && [[ "$query" == *pageInfo* ]]; }; }; then
+if [ "$paginate" = 1 ] && [ -n "$PAGE2" ] && { [ -n "$rest" ] || { [[ "$query" == *'$endCursor: String'* ]] && [[ "$query" == *pageInfo* ]]; }; }; then
   emit "$PAGE2"
 fi
 `
@@ -346,6 +350,103 @@ func TestReviewGateFailsWhenNoRouteAnswers(t *testing.T) {
 	t.Parallel()
 	if out, err := runReviewGate(t, "", "", "GQL_FAIL=1", "REST_FAIL=1"); err == nil || strings.Contains(out, "GATE: all review threads resolved.") {
 		t.Fatalf("gate passed (%v):\n%s", err, out)
+	}
+}
+
+//gofastr:test-reads scripts/pr-review-findings.sh
+func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
+	t.Parallel()
+	resolved := threadsPage(false, reviewThread(true, `"ok"`))
+	const (
+		okGate      = "GATE: all review threads resolved."
+		quotaNotice = `{"user":{"login":"chatgpt-codex-connector[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"You have reached your Codex usage limits"}`
+	)
+	cases := []struct {
+		name     string
+		env      []string
+		wantFail bool
+		wantSub  string
+	}{
+		{
+			name:     "active CHANGES_REQUESTED blocks even after COMMENTED",
+			env:      []string{`REVIEWS=[{"user":{"login":"alice"},"state":"CHANGES_REQUESTED","commit_id":"abc1234567","body":"fix bug"},{"user":{"login":"alice"},"state":"COMMENTED","commit_id":"abc1234567","body":"following up"}]`},
+			wantFail: true,
+			wantSub:  "active CHANGES_REQUESTED",
+		},
+		{
+			name:    "subsequent APPROVED clears CHANGES_REQUESTED",
+			env:     []string{`REVIEWS=[{"user":{"login":"alice"},"state":"CHANGES_REQUESTED","commit_id":"abc1234567","body":"fix bug"},{"user":{"login":"alice"},"state":"APPROVED","commit_id":"def7890123","body":"lgtm"}]`},
+			wantSub: okGate,
+		},
+		{
+			name:     "bot must-fix summary blocks even after human spoof",
+			env:      []string{`PR_JSON={"head":{"sha":"abc1234567"}}`, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"},{"user":{"login":"attacker","type":"User"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\nApproved"}]`},
+			wantFail: true,
+			wantSub:  "unaddressed must-fix",
+		},
+		{
+			name:    "non-bot spoofed must-fix summary ignored",
+			env:     []string{`PR_JSON={"head":{"sha":"abc1234567"}}`, `ISSUE_COMMENTS=[{"user":{"login":"attacker","type":"User"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- fake"}]`},
+			wantSub: okGate,
+		},
+		{
+			name:     "bot usage-limit skip with zero substantive reviews blocks",
+			env:      []string{`ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			wantFail: true,
+			wantSub:  "usage/size limits",
+		},
+		{
+			name:    "bot agent-review summary counts as coverage even when mentioning rate limit",
+			env:     []string{`ISSUE_COMMENTS=[` + quotaNotice + `,{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\n### Risk: low\nAdds per-IP rate limit middleware."}]`},
+			wantSub: okGate,
+		},
+		{
+			name:    "empty-body COMMENTED review with inline comment counts as coverage",
+			env:     []string{`REVIEWS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"state":"COMMENTED","body":""}]`, `LINE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"path":"a.go","line":3,"body":"checked"}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			wantSub: okGate,
+		},
+		{
+			name:    "human comment mentioning rate limit is not a bot skip notice",
+			env:     []string{`ISSUE_COMMENTS=[{"user":{"login":"alice","type":"User"},"created_at":"2026-01-01T00:00:00Z","body":"Does this rate limit middleware handle bursts?"}]`},
+			wantSub: okGate,
+		},
+		{
+			name:     "human spoofed summary does not satisfy coverage beside bot skip notice",
+			env:      []string{`ISSUE_COMMENTS=[` + quotaNotice + `,{"user":{"login":"attacker","type":"User"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\nApproved"}]`},
+			wantFail: true,
+			wantSub:  "usage/size limits",
+		},
+		{
+			name:    "bot COMMENTED review about rate limit exceeded HTTP 429 counts as coverage",
+			env:     []string{`REVIEWS=[{"user":{"login":"reviewer[bot]","type":"Bot"},"state":"COMMENTED","body":"Verified a client that exceeded the rate limit receives HTTP 429; the rate limit exceeded response is handled correctly in this review."}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			wantSub: okGate,
+		},
+		{
+			name:    "human COMMENTED review mentioning rate limit exceeded counts as coverage",
+			env:     []string{`REVIEWS=[{"user":{"login":"alice","type":"User"},"state":"COMMENTED","body":"Verified rate limit exceeded 429 handling."}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			wantSub: okGate,
+		},
+		{
+			name:     "failed agent-review notice without completed summary does not satisfy coverage",
+			env:      []string{`ISSUE_COMMENTS=[` + quotaNotice + `,{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\n> The latest review did not finish: [the run](https://example.com)."}]`},
+			wantFail: true,
+			wantSub:  "usage/size limits",
+		},
+		{
+			name:     "bot review-body skip notice alone triggers zero-coverage block",
+			env:      []string{`REVIEWS=[{"user":{"login":"coderabbitai[bot]","type":"Bot"},"state":"COMMENTED","body":"Review skipped: usage limit reached"}]`},
+			wantFail: true,
+			wantSub:  "usage/size limits",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := runReviewGate(t, resolved, "", tc.env...)
+			if (err != nil) != tc.wantFail || !strings.Contains(out, tc.wantSub) {
+				t.Fatalf("err=%v (wantFail=%v), want %q in:\n%s", err, tc.wantFail, tc.wantSub, out)
+			}
+		})
 	}
 }
 

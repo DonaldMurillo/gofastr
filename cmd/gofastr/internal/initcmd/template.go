@@ -33,6 +33,9 @@ func checkTemplateFlags(o initOptions) error {
 	if o.reinit {
 		return checkReinitFlags(o)
 	}
+	if o.guardrails {
+		return errors.New("--guardrails applies with --reinit only; new projects already include guardrails")
+	}
 	t := o.tmpl
 	if o.noEntity && o.templateSet && t != templateMinimal {
 		return errors.New("--no-entity is the same as --template=minimal; pass one starter, not both")

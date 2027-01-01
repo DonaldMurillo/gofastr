@@ -136,11 +136,12 @@ func dispatch(c *primitives.Registry, findings []primitives.Finding, cmd string,
 	case "check":
 		return checkCmd(c, findings, args, stdout, stderr)
 	case "install-hooks":
-		if err := primitives.InstallHook(c.Root); err != nil {
+		target, err := primitives.InstallHookWithTarget(c.Root)
+		if err != nil {
 			fmt.Fprintf(stderr, "primitives: %v. Add `%s` to your pre-commit hook.\n", err, primitives.HookCommand(c.Root))
 			return 1
 		}
-		fmt.Fprintln(stdout, "Installed .git/hooks/pre-commit")
+		fmt.Fprintf(stdout, "Installed %s\n", target)
 		return 0
 	case "hook":
 		return hook(c, stdin, stdout)

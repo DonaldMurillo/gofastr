@@ -1,0 +1,103 @@
+#!/bin/sh
+# Local pre-push guardrail installed by GoFastr (runs full vettool + contracts + tests locally, $0 CI cost).
+# Enable after cloning with: gofastr primitives install-hooks
+set -eu
+
+has_go_files() {
+  for f in "$1"/*.go; do
+    [ -f "$f" ] && return 0
+  done
+  return 1
+}
+
+run_go_test() {
+  if [ "$(go env CGO_ENABLED 2>/dev/null || echo 0)" = "1" ]; then
+    echo "  -> go test -race $*"
+    go test -race "$@"
+  else
+    echo "  -> go test $* (skipping -race: CGO_ENABLED!=1)"
+    go test "$@"
+  fi
+}
+
+default_base() {
+  target_sha="$1"
+  if git rev-parse --verify origin/main >/dev/null 2>&1; then
+    git merge-base origin/main "$target_sha" 2>/dev/null || true
+  elif git rev-parse --verify origin/master >/dev/null 2>&1; then
+    git merge-base origin/master "$target_sha" 2>/dev/null || true
+  fi
+}
+
+run_checks_for_base() {
+  base="$1"
+  if [ -n "$base" ]; then
+    echo "  -> gofastr verify --strict --changed=$base"
+    gofastr verify --strict --changed="$base"
+    mod_path=$(go list -m 2>/dev/null || true)
+    buildable=""
+    if [ -n "$mod_path" ]; then
+      buildable=$(go list ./...)
+    fi
+    changed_pkgs=""
+    for dir in $(git diff --name-only "$base"...HEAD -- '*.go' | awk -F/ 'NF==1{print "."} NF>1{sub(/\/[^\/]*$/, ""); print "./"$0}' | sort -u || true); do
+      if [ ! -d "$dir" ] || ! has_go_files "$dir"; then
+        continue
+      fi
+      if [ -n "$mod_path" ]; then
+        if [ "$dir" = "." ]; then
+          pkg="$mod_path"
+        else
+          pkg="$mod_path/${dir#./}"
+        fi
+        if ! printf '%s\n' "$buildable" | grep -Fxq "$pkg"; then
+          continue
+        fi
+      fi
+      changed_pkgs="$changed_pkgs $dir"
+    done
+    if [ -n "$changed_pkgs" ]; then
+      # shellcheck disable=SC2086
+      run_go_test $changed_pkgs
+    fi
+  else
+    echo "  -> gofastr verify --strict"
+    gofastr verify --strict
+    run_go_test ./...
+  fi
+}
+
+zero="0000000000000000000000000000000000000000"
+head_sha=$(git rev-parse --verify HEAD 2>/dev/null || true)
+saw_updates=0
+checked=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_ref:-}" ] && continue
+  saw_updates=1
+  if [ "$local_sha" = "$zero" ]; then
+    continue
+  fi
+  case "$local_ref:${remote_ref:-}" in
+    refs/tags/*:*|*:refs/tags/*) continue ;;
+  esac
+  if [ "$(git cat-file -t "$local_sha" 2>/dev/null || true)" != "commit" ]; then
+    continue
+  fi
+  if [ "$local_sha" != "$head_sha" ]; then
+    echo "pre-push: refusing to push $local_ref ($local_sha) while HEAD is ${head_sha:-unborn}; check out $local_ref first" >&2
+    exit 1
+  fi
+  checked=1
+  if [ -n "${remote_sha:-}" ] && [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    run_checks_for_base "$remote_sha"
+  else
+    run_checks_for_base "$(default_base "$local_sha")"
+  fi
+done
+
+if [ "$saw_updates" = "0" ]; then
+  run_checks_for_base "$(default_base HEAD)"
+elif [ "$checked" = "0" ]; then
+  exit 0
+fi

@@ -3,6 +3,7 @@ package auditcmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -175,7 +176,7 @@ func runAuditCodeHook(stdin io.Reader, stdout io.Writer, fallbackRoot string) {
 		_ = primitives.WriteHookOutput(stdout, payload.HookEvent, "")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	allTargets, notes := auditHookGroups(ctx, groups, auditgguf.ResolveCodeAuditor(""))
 	if len(notes) == 0 {
@@ -191,13 +192,23 @@ func runAuditCodeHook(stdin io.Reader, stdout io.Writer, fallbackRoot string) {
 
 func auditHookGroups(ctx context.Context, groups []hookAuditGroup, auditor codeaudit.NeuralCodeAuditor) (targets, notes []string) {
 	for _, grp := range groups {
-		graph, err := codeaudit.Run(ctx, codeaudit.RunConfig{Root: grp.root, NeuralAuditor: auditor})
+		targets = append(targets, grp.targets...)
+		graph, err := codeaudit.Run(ctx, codeaudit.RunConfig{
+			Root:          grp.root,
+			TargetFiles:   grp.targets,
+			NeuralAuditor: auditor,
+		})
 		if err != nil {
+			if ctx.Err() != nil {
+				notes = append(notes, fmt.Sprintf("- [hook timeout] audit skipped after deadline on %s; run `gofastr audit code`", strings.Join(grp.targets, ", ")))
+			}
 			continue
 		}
-		targets = append(targets, grp.targets...)
 		for _, relEdited := range grp.targets {
 			notes = append(notes, collectHookNotes(graph, relEdited)...)
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			notes = append(notes, fmt.Sprintf("- [hook timeout] audit hit deadline on %s; run `gofastr audit code`", strings.Join(grp.targets, ", ")))
 		}
 	}
 	return targets, notes
