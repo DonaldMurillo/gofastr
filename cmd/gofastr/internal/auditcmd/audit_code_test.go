@@ -146,24 +146,29 @@ func list(db *sql.DB, id string) { db.Query("SELECT name FROM users WHERE id=" +
 func TestAuditHookScopesDiscoveryToTargetDirectory(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/scopedhook\n\ngo 1.26\n"), 0o644)
-	if err := os.MkdirAll(filepath.Join(dir, "edited"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, sub := range []string{"edited", "unrelated", "setup"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "unrelated"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_ = os.WriteFile(filepath.Join(dir, "edited", "handler.go"), []byte(`package edited
-import (
-	"fmt"
-	"net/http"
-)
-func Stream(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	fmt.Fprint(w, "data: hi\n\n")
-}
-`), 0o644)
+	const sseHandler = "package %s\nimport (\"fmt\"; \"net/http\")\nfunc Stream(w http.ResponseWriter, r *http.Request) {\n\tw.Header().Set(\"Content-Type\", \"text/event-stream\")\n\tfmt.Fprint(w, \"data: hi\\n\\n\")\n}\n"
+	_ = os.WriteFile(filepath.Join(dir, "edited", "handler.go"), []byte(strings.Replace(sseHandler, "%s", "edited", 1)), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "unrelated", "other.go"), []byte(strings.Replace(sseHandler, "%s", "unrelated", 1)), 0o644)
 	// Broken syntax in an unrelated package must not slow down or break package-scoped hook auditing.
 	_ = os.WriteFile(filepath.Join(dir, "unrelated", "broken.go"), []byte("package unrelated\nfunc {\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "setup", "setup.go"), []byte("package setup\nimport \"github.com/DonaldMurillo/gofastr/battery/auth\"\nfunc NewAuth() *auth.Manager { return auth.New(auth.AuthConfig{}) }\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nimport (\"github.com/DonaldMurillo/gofastr/battery/auth\"; \"github.com/DonaldMurillo/gofastr/framework\"; \"example.com/scopedhook/setup\")\nfunc main() { app := framework.NewApp(); app.Use(auth.SessionMiddleware(setup.NewAuth())) }\n"), 0o644)
+
+	// Assert discovery scope directly on the unfiltered CodeGraph before collectHookNotes filters by target file.
+	graph, err := codeaudit.Run(t.Context(), codeaudit.RunConfig{Root: dir, TargetFiles: []string{"edited/handler.go"}})
+	if err != nil {
+		t.Fatalf("scoped codeaudit.Run error: %v", err)
+	}
+	if len(graph.Traces) == 0 || !strings.Contains(graph.Traces[0].Reason, "across 1 app file(s)") {
+		t.Fatalf("expected scoped discovery of exactly 1 app file, traces=%+v", graph.Traces)
+	}
+	assertNoFindingInDir(t, graph, "unrelated/")
+	assertScopedCrossPackageAuthClean(t, dir)
 
 	groups := []hookAuditGroup{{root: dir, targets: []string{"edited/handler.go"}}}
 	_, notes := auditHookGroups(t.Context(), groups, nil)
@@ -171,8 +176,27 @@ func Stream(w http.ResponseWriter, r *http.Request) {
 	if !strings.Contains(output, "GOFASTR2012") || !strings.Contains(output, "edited/handler.go") {
 		t.Fatalf("expected scoped hook to report GOFASTR2012 in edited/handler.go, got:\n%s", output)
 	}
-	if strings.Contains(output, "unrelated/broken.go") {
-		t.Fatalf("scoped hook unexpectedly scanned unrelated package:\n%s", output)
+}
+
+func assertNoFindingInDir(t *testing.T, graph *codeaudit.CodeGraph, prefix string) {
+	t.Helper()
+	for _, f := range append(append([]codeaudit.CodeFinding(nil), graph.VerifyFindings...), graph.AuditFindings...) {
+		if strings.HasPrefix(f.File, prefix) {
+			t.Fatalf("scoped codeaudit unexpectedly reported finding in %s: %+v", prefix, f)
+		}
+	}
+}
+
+func assertScopedCrossPackageAuthClean(t *testing.T, dir string) {
+	t.Helper()
+	graph, err := codeaudit.Run(t.Context(), codeaudit.RunConfig{Root: dir, TargetFiles: []string{"setup/setup.go"}})
+	if err != nil {
+		t.Fatalf("scoped auth codeaudit.Run error: %v", err)
+	}
+	for _, f := range append(append([]codeaudit.CodeFinding(nil), graph.VerifyFindings...), graph.AuditFindings...) {
+		if f.RuleID == contracts.RuleAuthNotWired {
+			t.Fatalf("scoped audit falsely emitted cross-package %s: %+v", contracts.RuleAuthNotWired, f)
+		}
 	}
 }
 

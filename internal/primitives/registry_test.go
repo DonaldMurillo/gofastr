@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -1884,10 +1885,20 @@ func TestRunProofCommand(t *testing.T) {
 	}
 }
 
+const trackedGoFastrPreCommit = "#!/bin/sh\ngofastr primitives check --staged\n"
+
+func writeExecHook(t *testing.T, root, name, body string) {
+	t.Helper()
+	write(t, root, name, body)
+	if err := os.Chmod(filepath.Join(root, filepath.FromSlash(name)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func repoWithTrackedPreCommit(t *testing.T) string {
 	t.Helper()
 	root := gitRepo(t)
-	write(t, root, ".githooks/pre-commit", "#!/bin/sh\nexit 0\n")
+	writeExecHook(t, root, ".githooks/pre-commit", trackedGoFastrPreCommit)
 	return root
 }
 
@@ -1931,6 +1942,61 @@ func TestEnableTrackedHooksPreservesExistingLocalHooks(t *testing.T) {
 	}
 	write(t, fileHooks, ".git/hooks", "not a dir\n")
 	assertTrackedHooksState(t, fileHooks, "read .git/hooks")
+
+	assertNonExecTrackedHookRefused(t)
+	assertUnrelatedTrackedHookIgnored(t)
+	assertTrackedHooksIgnoresForeignGitEnv(t)
+}
+
+func assertNonExecTrackedHookRefused(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	const goMod = "module example.test/nonexec\n\ntool " + ToolPath + "\n"
+	root := gitRepo(t)
+	write(t, root, "go.mod", goMod)
+	write(t, root, ".githooks/pre-commit", trackedGoFastrPreCommit)
+	assertTrackedHooksState(t, root, "not executable")
+	wantErrText(t, "InstallHook(non-exec)", InstallHook(root), "not executable")
+	if out, cfgErr := exec.Command("git", "-C", root, "config", "--get", "core.hooksPath").Output(); cfgErr == nil {
+		t.Fatalf("non-executable tracked hook set core.hooksPath=%q", strings.TrimSpace(string(out)))
+	}
+}
+
+func assertUnrelatedTrackedHookIgnored(t *testing.T) {
+	t.Helper()
+	const goMod = "module example.test/unrelated\n\ntool " + ToolPath + "\n"
+	root := gitRepo(t)
+	write(t, root, "go.mod", goMod)
+	writeExecHook(t, root, ".githooks/pre-commit", "#!/bin/sh\necho unrelated repo hook\n")
+	handled, err := EnableTrackedHooks(root)
+	if handled || err != nil {
+		t.Fatalf("unrelated .githooks/pre-commit should not be handled: handled=%v err=%v", handled, err)
+	}
+	target, err := InstallHookWithTarget(root)
+	if err != nil || target != ".git/hooks/pre-commit" {
+		t.Fatalf("InstallHookWithTarget(unrelated .githooks) = (%q, %v), want (.git/hooks/pre-commit, nil)", target, err)
+	}
+	if out, cfgErr := exec.Command("git", "-C", root, "config", "--get", "core.hooksPath").Output(); cfgErr == nil {
+		t.Fatalf("unrelated .githooks unexpectedly set core.hooksPath=%q", strings.TrimSpace(string(out)))
+	}
+}
+
+func assertTrackedHooksIgnoresForeignGitEnv(t *testing.T) {
+	t.Helper()
+	repoA := repoWithTrackedPreCommit(t)
+	repoB := gitRepo(t)
+	t.Setenv("GIT_DIR", filepath.Join(repoB, ".git"))
+	t.Setenv("GIT_WORK_TREE", repoB)
+	assertTrackedHooksState(t, repoA, "")
+	outA, err := gitSymCmd(repoA, "config", "--get", "core.hooksPath").Output()
+	if err != nil || strings.TrimSpace(string(outA)) != ".githooks" {
+		t.Fatalf("repoA core.hooksPath = %q (err=%v), want .githooks", strings.TrimSpace(string(outA)), err)
+	}
+	if outB, cfgErr := gitSymCmd(repoB, "config", "--get", "core.hooksPath").Output(); cfgErr == nil {
+		t.Fatalf("foreign GIT_DIR leaked core.hooksPath=%q into repoB", strings.TrimSpace(string(outB)))
+	}
 }
 
 func TestEnableTrackedHooksUpgradesOwnPreCommit(t *testing.T) {
@@ -1940,8 +2006,11 @@ func TestEnableTrackedHooksUpgradesOwnPreCommit(t *testing.T) {
 	if err := InstallHook(root); err != nil {
 		t.Fatalf("legacy InstallHook: %v", err)
 	}
-	write(t, root, ".githooks/pre-commit", "#!/bin/sh\nexit 0\n")
-	assertTrackedHooksState(t, root, "")
+	writeExecHook(t, root, ".githooks/pre-commit", trackedGoFastrPreCommit)
+	target, err := InstallHookWithTarget(root)
+	if err != nil || target != ".githooks (core.hooksPath)" {
+		t.Fatalf("InstallHookWithTarget(upgrade) = (%q, %v), want (.githooks (core.hooksPath), nil)", target, err)
+	}
 	if got := git(t, root, "config", "--get", "core.hooksPath"); got != ".githooks" {
 		t.Fatalf("core.hooksPath = %q, want .githooks", got)
 	}
@@ -1951,10 +2020,10 @@ func TestEnableTrackedHooksUpgradesOwnPreCommit(t *testing.T) {
 	withOther := gitRepo(t)
 	write(t, withOther, "go.mod", goMod)
 	write(t, withOther, ".git/hooks/pre-push", "#!/bin/sh\nexit 0\n")
-	write(t, withOther, ".githooks/pre-commit", "#!/bin/sh\nexit 0\n")
+	writeExecHook(t, withOther, ".githooks/pre-commit", trackedGoFastrPreCommit)
 	assertTrackedHooksState(t, withOther, ".git/hooks/pre-push")
-	if err := InstallHook(withOther); err != nil {
-		t.Fatalf("InstallHook fallback with unrelated pre-push: %v", err)
+	if target, err := InstallHookWithTarget(withOther); err != nil || target != ".git/hooks/pre-commit" {
+		t.Fatalf("InstallHookWithTarget fallback with unrelated pre-push: (%q, %v)", target, err)
 	}
 	if err := InstallHook(withOther); err != nil {
 		t.Fatalf("idempotent InstallHook fallback with unrelated pre-push: %v", err)

@@ -309,6 +309,11 @@ func TestPullRequestState(t *testing.T) {
 		{name: "resolved over REST", drop: "graphql", set: fake{threads: "true\n"}},
 		{name: "active changes requested", set: fake{base + "/pulls/5/reviews?per_page=100&page=1": `[{"state":"CHANGES_REQUESTED","user":{"login":"codex"}},{"state":"COMMENTED","user":{"login":"codex"}}]`}, want: "active CHANGES_REQUESTED review from codex"},
 		{name: "changes requested cleared by approval", set: fake{base + "/pulls/5/reviews?per_page=100&page=1": `[{"state":"CHANGES_REQUESTED","user":{"login":"codex"}},{"state":"APPROVED","user":{"login":"codex"}}]`}},
+		{name: "changes requested cleared by dismissal", set: fake{base + "/pulls/5/reviews?per_page=100&page=1": `[{"state":"CHANGES_REQUESTED","user":{"login":"codex"}},{"state":"DISMISSED","user":{"login":"codex"}}]`}},
+		{name: "active changes requested on page two", set: fake{
+			base + "/pulls/5/reviews?per_page=100&page=1": "[" + strings.Repeat(`{"state":"COMMENTED","user":{"login":"other"}},`, 99) + `{"state":"COMMENTED","user":{"login":"other"}}]`,
+			base + "/pulls/5/reviews?per_page=100&page=2": `[{"state":"CHANGES_REQUESTED","user":{"login":"codex"}}]`,
+		}, want: "active CHANGES_REQUESTED review from codex"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := ready5()

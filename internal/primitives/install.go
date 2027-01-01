@@ -177,7 +177,7 @@ func hookCheckCommand(dir string) string {
 // HookCommand runs from Git's checkout root even for a registry in a subdirectory.
 func HookCommand(dir string) string {
 	check := hookCheckCommand(dir)
-	raw, err := exec.Command("git", "-C", dir, "rev-parse", "--show-prefix").Output()
+	raw, err := gitSymCmd(dir, "rev-parse", "--show-prefix").Output()
 	prefix := strings.TrimSuffix(strings.TrimRight(string(raw), "\r\n"), "/")
 	if err != nil || prefix == "" {
 		return check
@@ -189,44 +189,67 @@ func HookCommand(dir string) string {
 	return "(cd " + strings.TrimSpace(string(quoted)) + " && " + check + ")"
 }
 
+type localHookConflictError struct{ name string }
+
+func (e localHookConflictError) Error() string {
+	return "keeping the existing .git/hooks/" + e.name
+}
+
 // InstallHook installs the project tool's local Git hook without replacing other hooks.
 func InstallHook(dir string) error {
+	_, err := InstallHookWithTarget(dir)
+	return err
+}
+
+// InstallHookWithTarget installs tracked .githooks/ when present and safe or
+// falls back to .git/hooks/pre-commit, returning the installed target label.
+func InstallHookWithTarget(dir string) (string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer root.Close()
 	if err := checkInstallPrereq(root); err != nil {
-		return err
+		return "", err
 	}
-	// Prefer tracked .githooks/ when safe, but fall back to installing
-	// .git/hooks/pre-commit when an unrelated local hook (e.g. git-lfs pre-push)
-	// blocks switching core.hooksPath. Competing core.hooksPath and custom
-	// pre-commit hooks are still rejected by checkHooksDir and checkInstalledHook.
-	if handled, err := installTrackedHooks(root, dir); handled && err == nil {
-		return nil
+	// Prefer tracked .githooks/ when it runs GoFastr's check and switching is
+	// safe, falling back to .git/hooks/pre-commit when an unrelated local hook
+	// (e.g. git-lfs pre-push) blocks switching core.hooksPath. Competing
+	// core.hooksPath, non-executable tracked hooks, and custom pre-commit hooks
+	// are still rejected.
+	if handled, err := installTrackedHooks(root, dir); handled {
+		if err == nil {
+			return ".githooks (core.hooksPath)", nil
+		}
+		var conflict localHookConflictError
+		if !errors.As(err, &conflict) {
+			return "", err
+		}
 	}
 	if err := checkHooksDir(root, dir); err != nil {
-		return err
+		return "", err
 	}
 	check, err := hookCheckCommandFromRoot(root)
 	if err != nil {
-		return err
+		return "", err
 	}
 	script := "#!/bin/sh\nexec " + check + "\n"
 	const name = ".git/hooks/pre-commit"
 	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
 	if errors.Is(err, fs.ErrExist) {
-		return checkInstalledHook(root, name, script)
+		if err := checkInstalledHook(root, name, script); err != nil {
+			return "", err
+		}
+		return name, nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	_, err = f.WriteString(script)
 	if err = errors.Join(err, f.Close()); err != nil {
-		return errors.Join(err, root.Remove(name))
+		return "", errors.Join(err, root.Remove(name))
 	}
-	return nil
+	return name, nil
 }
 
 // EnableTrackedHooks points core.hooksPath at .githooks when dir owns its .git
@@ -242,16 +265,20 @@ func EnableTrackedHooks(dir string) (bool, error) {
 }
 
 // installTrackedHooks points core.hooksPath at .githooks when the checkout owns
-// its .git directory, ships .githooks/pre-commit, and has no local hook or
-// competing core.hooksPath.
+// its .git directory, ships an executable GoFastr .githooks/pre-commit, and has
+// no local hook or competing core.hooksPath.
 func installTrackedHooks(root *os.Root, dir string) (bool, error) {
-	if info, err := root.Lstat(".githooks/pre-commit"); err != nil || !info.Mode().IsRegular() {
+	info, err := root.Lstat(".githooks/pre-commit")
+	if err != nil || !info.Mode().IsRegular() || !isTrackedGoFastrHook(root) {
 		return false, nil
 	}
-	if info, err := root.Lstat(".git"); err != nil || !info.IsDir() || exec.Command("git", "-C", dir, "rev-parse", "--resolve-git-dir", ".git").Run() != nil {
+	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+		return true, fmt.Errorf(".githooks/pre-commit is not executable (run `chmod +x .githooks/pre-commit`)")
+	}
+	if info, err := root.Lstat(".git"); err != nil || !info.IsDir() || gitSymCmd(dir, "rev-parse", "--resolve-git-dir", ".git").Run() != nil {
 		return false, nil
 	}
-	out, err := exec.Command("git", "-C", dir, "config", "--get", "core.hooksPath").Output()
+	out, err := gitSymCmd(dir, "config", "--get", "core.hooksPath").Output()
 	if err == nil {
 		if strings.TrimSpace(string(out)) == ".githooks" {
 			return true, nil
@@ -263,12 +290,33 @@ func installTrackedHooks(root *os.Root, dir string) (bool, error) {
 		return true, err
 	}
 	if existing != "" {
-		return true, fmt.Errorf("keeping the existing .git/hooks/%s", existing)
+		return true, localHookConflictError{name: existing}
 	}
-	if err := exec.Command("git", "-C", dir, "config", "core.hooksPath", ".githooks").Run(); err != nil {
+	if err := gitSymCmd(dir, "config", "core.hooksPath", ".githooks").Run(); err != nil {
 		return true, fmt.Errorf("configure core.hooksPath: %w", err)
 	}
 	return true, nil
+}
+
+func isTrackedGoFastrHook(root *os.Root) bool {
+	data, err := root.ReadFile(".githooks/pre-commit")
+	if err != nil {
+		return false
+	}
+	check, err := hookCheckCommandFromRoot(root)
+	if err != nil {
+		return false
+	}
+	for _, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.Contains(line, check) || strings.Contains(line, "gofastr primitives check --staged") {
+			return true
+		}
+	}
+	return false
 }
 
 func existingLocalGitHook(root *os.Root) (string, error) {
@@ -341,10 +389,10 @@ func checkProjectTool(root *os.Root) error {
 
 func checkHooksDir(root *os.Root, dir string) error {
 	info, err := root.Lstat(".git")
-	if err != nil || !info.IsDir() || exec.Command("git", "-C", dir, "rev-parse", "--resolve-git-dir", ".git").Run() != nil {
+	if err != nil || !info.IsDir() || gitSymCmd(dir, "rev-parse", "--resolve-git-dir", ".git").Run() != nil {
 		return fmt.Errorf("install the hook from the main checkout with its own .git directory")
 	}
-	err = exec.Command("git", "-C", dir, "config", "--get", "core.hooksPath").Run()
+	err = gitSymCmd(dir, "config", "--get", "core.hooksPath").Run()
 	if err == nil {
 		return fmt.Errorf("keeping the configured core.hooksPath")
 	}

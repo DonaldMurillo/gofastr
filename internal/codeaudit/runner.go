@@ -70,6 +70,9 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 	if err != nil {
 		return nil, err
 	}
+	if pass.Scoped() {
+		dropScopedProjectAbsenceRules(rep)
+	}
 	alreadyFlagged := collectFlaggedAccessRoutes(rep)
 	if err := applyRunBaseline(rep, cfg.BaselinePath); err != nil {
 		return nil, err
@@ -101,6 +104,24 @@ func Run(ctx context.Context, cfg RunConfig) (*CodeGraph, error) {
 	graph.HygieneScore, graph.RecipeScore = ComputeScores(graph)
 	graph.DurationMs = time.Since(t0).Milliseconds()
 	return graph, nil
+}
+
+func dropScopedProjectAbsenceRules(rep *contracts.Report) {
+	if rep == nil || len(rep.Diagnostics) == 0 {
+		return
+	}
+	kept := rep.Diagnostics[:0]
+	for _, d := range rep.Diagnostics {
+		switch d.RuleID {
+		case contracts.RuleAuthNotWired,
+			contracts.RuleUnregisteredPermission,
+			contracts.RuleUntestedRoute,
+			contracts.RuleEraseCover:
+			continue
+		}
+		kept = append(kept, d)
+	}
+	rep.Diagnostics = kept
 }
 
 func loadRunContractsConfig(absRoot string, cfg RunConfig) (*contracts.Config, error) {

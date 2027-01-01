@@ -104,29 +104,37 @@ body_mustfix=$(jq -r --arg sha "$head_sha" '
 body_mustfix_count=$(printf '%s\n' "$body_mustfix" | grep -c '^  ! ' || true)
 
 # Detect zero substantive review coverage when bots only posted quota/rate-limit/skip notices.
-skip_re='usage limit|rate limit|review skipped|review limit reached|file limit|skipped review|not enough credits'
+skip_re='usage limits? reached|reached your [^.\n]*usage limits?|rate limits? (reached|exceeded|hit)|(exceeded|hit) (the |your )?rate limit|review limit reached|review skipped|review was skipped|skipped review|exceeds? (the |your )?file limit|file limit (reached|exceeded)|not enough credits'
 substantive_pr_reviews=$(jq -r --arg skip "$skip_re" '
   map(select(
     .state == "APPROVED" or .state == "CHANGES_REQUESTED" or
-    ((.body // "") | length > 0 and (test($skip; "i") | not))
+    (((.body // "") | length > 0) and (.user.type != "Bot" or ((.body // "") | test($skip; "i") | not)))
   )) | length' <<<"$reviews_json")
 substantive_line_comments=$(jq -r '
   map(select((.body // "") | length > 0)) | length' <<<"$line_comments_json")
 substantive_bot_summaries=$(jq -r --arg skip "$skip_re" '
   map(select(
     .user.type == "Bot" and (
-      ((.body // "") | startswith("<!-- gofastr-agent-review summary -->")) or
+      (((.body // "") | startswith("<!-- gofastr-agent-review summary -->")) and
+       ((.body // "") | test("### Risk:|### Summary|<sub>Review "))) or
       (((.body // "") | test("<!-- codex-pull-request-review-summary -->|<!-- This is an auto-generated comment: summarize by coderabbit")) and
        ((.body // "") | test($skip; "i") | not))
     )
   )) | length' <<<"$issue_comments_json")
 substantive_reviews=$((substantive_pr_reviews + substantive_line_comments + substantive_bot_summaries))
-skipped_bot_notices=$(jq -r --arg skip "$skip_re" '
+skipped_issue_notices=$(jq -r --arg skip "$skip_re" '
   map(select(
     .user.type == "Bot" and
     (((.body // "") | startswith("<!-- gofastr-agent-review summary -->")) | not) and
     ((.body // "") | test($skip; "i"))
   )) | length' <<<"$issue_comments_json")
+skipped_review_notices=$(jq -r --arg skip "$skip_re" '
+  map(select(
+    .user.type == "Bot" and
+    .state != "APPROVED" and .state != "CHANGES_REQUESTED" and
+    ((.body // "") | test($skip; "i"))
+  )) | length' <<<"$reviews_json")
+skipped_bot_notices=$((skipped_issue_notices + skipped_review_notices))
 
 if [ "$GATE" = "1" ]; then
   failed=0

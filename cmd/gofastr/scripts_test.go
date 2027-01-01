@@ -416,6 +416,28 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 			wantFail: true,
 			wantSub:  "usage/size limits",
 		},
+		{
+			name:    "bot COMMENTED review about rate limit topic counts as coverage",
+			env:     []string{`REVIEWS=[{"user":{"login":"reviewer[bot]","type":"Bot"},"state":"COMMENTED","body":"I checked the rate limit middleware and found no issues."}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			wantSub: okGate,
+		},
+		{
+			name:    "human COMMENTED review mentioning rate limit exceeded counts as coverage",
+			env:     []string{`REVIEWS=[{"user":{"login":"alice","type":"User"},"state":"COMMENTED","body":"Verified rate limit exceeded 429 handling."}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			wantSub: okGate,
+		},
+		{
+			name:     "failed agent-review notice without completed summary does not satisfy coverage",
+			env:      []string{`ISSUE_COMMENTS=[` + quotaNotice + `,{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\n> The latest review did not finish: [the run](https://example.com)."}]`},
+			wantFail: true,
+			wantSub:  "usage/size limits",
+		},
+		{
+			name:     "bot review-body skip notice alone triggers zero-coverage block",
+			env:      []string{`REVIEWS=[{"user":{"login":"coderabbitai[bot]","type":"Bot"},"state":"COMMENTED","body":"Review skipped: usage limit reached"}]`},
+			wantFail: true,
+			wantSub:  "usage/size limits",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
