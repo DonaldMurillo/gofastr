@@ -8,6 +8,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
@@ -19,9 +20,11 @@ var fileDropzoneJS string
 var fileDropzoneBehOnce sync.Once
 
 func ensureFileDropzoneBehavior() {
+	headless.EnsureUploadPreviewRegistered()
 	registry.RegisterBuiltinsOnce(&fileDropzoneBehOnce, func() {
 		_ = registry.RegisterBehavior("filedropzone", fileDropzoneJS,
-			registry.Markers("[data-fui-dropzone-preview]"))
+			registry.Markers("[data-fui-dropzone-preview]"),
+			registry.Requires(headless.UploadPreviewBehaviorName))
 	})
 }
 
@@ -38,11 +41,28 @@ type FileDropzoneConfig struct {
 	Multiple bool
 	Required bool
 	Disabled bool
-	// ShowPreview adds a thumbnail strip for picked images.
+	// ShowPreview adds a CSP-safe data-URL thumbnail strip for picked images.
 	ShowPreview bool
+	// PreviewMode selects the preview layout ("strip", "avatar", or "cover").
+	// Setting a non-empty PreviewMode also enables preview rendering.
+	PreviewMode FilePreviewMode
+	// CurrentPreviewURL renders an existing saved preview image and restores it on clear.
+	CurrentPreviewURL string
 	// MaxSizeMB is announced in the help text; the server enforces it.
 	MaxSizeMB int
-	Help      string
+	// Append keeps previously selected files when picking or dropping again (requires Multiple).
+	Append bool
+	// MaxFiles caps the total number of queued files.
+	MaxFiles int
+	// MaxTotalMB caps the combined size of queued files in MB.
+	MaxTotalMB int
+	// Paste accepts files pasted from the clipboard while focus is inside the dropzone.
+	Paste bool
+	// Removable renders per-file remove buttons beside each selected file.
+	Removable bool
+	// Upload enables opt-in demand-loaded XHR progress, direct, presigned, or chunked transfers.
+	Upload *FileUploadTransfer
+	Help   string
 	// Error shows below Help (which stays visible), marks the input
 	// invalid, and leads its aria-describedby: "<id>-error <id>-help".
 	Error string
@@ -68,6 +88,7 @@ func dropzoneInputAttrs(cfg FileDropzoneConfig, id, help string) map[string]stri
 	if cfg.Accept != "" {
 		attrs["accept"] = cfg.Accept
 	}
+	showPreview := cfg.ShowPreview || cfg.PreviewMode != FilePreviewNone
 	for _, flag := range []struct {
 		on  bool
 		key string
@@ -75,7 +96,7 @@ func dropzoneInputAttrs(cfg FileDropzoneConfig, id, help string) map[string]stri
 		{cfg.Multiple, "multiple"},
 		{cfg.Required, "required"},
 		{cfg.Disabled, "disabled"},
-		{cfg.ShowPreview, "data-fui-dropzone-preview"},
+		{showPreview, "data-fui-dropzone-preview"},
 	} {
 		if flag.on {
 			attrs[flag.key] = ""
@@ -106,7 +127,18 @@ func dropzoneRootAttrs(cfg FileDropzoneConfig, id string, ctx context.Context) m
 	if cfg.Class != "" {
 		cls += " " + cfg.Class
 	}
-	rootAttrs := headless.LimitDrop(headless.DropHooks(id, stringsForReadOnly(ctx)), cfg.MaxSizeMB, stringsForReadOnly(ctx))
+	w := stringsForReadOnly(ctx)
+	rootAttrs := headless.LimitDrop(headless.DropHooks(id, w), cfg.MaxSizeMB, w)
+	rootAttrs = headless.QueueDrop(rootAttrs, headless.DropQueueOptions{
+		Append:     cfg.Append,
+		MaxFiles:   cfg.MaxFiles,
+		MaxTotalMB: cfg.MaxTotalMB,
+		Paste:      cfg.Paste,
+		Removable:  cfg.Removable,
+	}, w)
+	if cfg.Upload != nil {
+		rootAttrs = headless.TransferDrop(rootAttrs, *cfg.Upload.toHeadless(), w)
+	}
 	rootAttrs["data-hui-field"] = ""
 	rootAttrs["class"] = cls
 	merged := map[string]string{}
@@ -138,8 +170,37 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 	}
 	prompt := dropzonePrompt(cfg, ctx)
 	help := dropzoneHelp(cfg, ctx)
+	w := stringsForReadOnly(ctx)
 
-	zone := render.Tag("label",
+	zone := dropzoneZone(cfg, id, prompt, help)
+	children := []render.HTML{zone, dropzoneList(cfg)}
+	if cfg.Removable || cfg.Upload != nil {
+		children = append(children, uploadCardTemplate(false, cfg.Removable, cfg.Upload != nil && cfg.Multiple, cfg.Label))
+	}
+	if cfg.Upload != nil {
+		children = append(children, uploadTransferControls(w, cfg.Label)...)
+	}
+	clear, status := headless.DropClearHooks(), headless.DropStatusHooks()
+	clear["class"], status["class"] = "fui-drop__clear", "fui-drop__status"
+	children = append(children, render.Tag("button", clear, render.Text(w.FileClear)), render.Tag("span", status))
+	if prev := dropzonePreview(cfg, id); prev != "" {
+		children = append(children, prev)
+	}
+	if help != "" {
+		children = append(children, render.Tag("p", map[string]string{
+			"id": id + "-help", "class": "fui-drop__help", "data-cui-internal": "",
+		}, render.Text(help)))
+	}
+	if cfg.Error != "" {
+		children = append(children, render.Tag("p", map[string]string{
+			"id": id + "-error", "class": "fui-drop__error", "data-hui-field-error": "filled", "data-cui-internal": "",
+		}, render.Text(cfg.Error)))
+	}
+	return dropzoneStyle.WrapHTML(render.Tag("div", dropzoneRootAttrs(cfg, id, ctx), children...))
+}
+
+func dropzoneZone(cfg FileDropzoneConfig, id, prompt, help string) render.HTML {
+	return render.Tag("label",
 		map[string]string{"for": id, "class": "fui-drop__label-wrap", "data-cui-internal": ""},
 		render.Tag("span", map[string]string{
 			"class":      "fui-drop__zone",
@@ -153,30 +214,38 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 			render.Tag("span", map[string]string{"class": "fui-drop__prompt"}, render.Text(prompt)),
 		),
 	)
+}
 
-	list, status := headless.DropListHooks(), headless.DropStatusHooks()
-	clear := headless.DropClearHooks()
-	list["class"], status["class"], clear["class"] = "fui-drop__list", "fui-drop__status", "fui-drop__clear"
-	children := []render.HTML{zone, render.Tag("ul", list), render.Tag("button", clear, render.Text(stringsForReadOnly(ctx).FileClear)), render.Tag("span", status)}
-	if cfg.ShowPreview {
-		children = append(children, render.Tag("div", map[string]string{
-			"class":                         "fui-drop__previews",
-			"data-fui-dropzone-preview-for": id,
-			"aria-live":                     "polite",
-			"data-cui-internal":             "",
-		}))
+func dropzoneList(cfg FileDropzoneConfig) render.HTML {
+	list := headless.DropListHooks()
+	list["class"] = "fui-drop__list"
+	if !cfg.Removable && cfg.Upload == nil {
+		return render.Tag("ul", list)
 	}
-	if help != "" {
-		children = append(children, render.Tag("p", map[string]string{
-			"id": id + "-help", "class": "fui-drop__help", "data-cui-internal": "",
-		}, render.Text(help)))
+	list["class"] = "fui-drop__list fui-upload__list--cards"
+	return fileUploadStyle.WrapHTML(render.Tag("ul", list))
+}
+
+func dropzonePreview(cfg FileDropzoneConfig, id string) render.HTML {
+	if !cfg.ShowPreview && cfg.PreviewMode == FilePreviewNone {
+		return ""
 	}
-	if cfg.Error != "" {
-		children = append(children, render.Tag("p", map[string]string{
-			"id": id + "-error", "class": "fui-drop__error", "data-hui-field-error": "filled", "data-cui-internal": "",
-		}, render.Text(cfg.Error)))
+	pAttrs := map[string]string{
+		"class":                         "fui-drop__previews",
+		"data-fui-dropzone-preview-for": id,
+		"aria-live":                     "polite",
+		"data-cui-internal":             "",
 	}
-	return dropzoneStyle.WrapHTML(render.Tag("div", dropzoneRootAttrs(cfg, id, ctx), children...))
+	if cfg.PreviewMode != FilePreviewNone {
+		pAttrs["class"] += " fui-drop__previews--" + string(cfg.PreviewMode)
+		pAttrs["data-fui-dropzone-preview-mode"] = string(cfg.PreviewMode)
+	}
+	var initial render.HTML
+	if clean := urlsafe.Clean(cfg.CurrentPreviewURL, urlsafe.ImageSource); clean != "" {
+		pAttrs["data-fui-dropzone-preview-current"] = clean
+		initial = render.Tag("img", map[string]string{"class": "fui-drop__preview", "src": clean, "alt": cfg.Label})
+	}
+	return render.Tag("div", pAttrs, initial)
 }
 
 func dropzonePrompt(cfg FileDropzoneConfig, ctx context.Context) string {

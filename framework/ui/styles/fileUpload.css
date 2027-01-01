@@ -5,10 +5,13 @@
 .fui-upload-field:has(.fui-upload__input:disabled) {
   opacity: var(--opacity-muted, 0.6);
 }
-.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone {
+.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone,
+.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__surface,
+.fui-upload-field:has(.fui-upload__input:disabled) .fui-file-trigger {
   cursor: not-allowed;
 }
-.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone:hover {
+.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__zone:hover,
+.fui-upload-field:has(.fui-upload__input:disabled) .fui-upload__surface:hover {
   border-color: var(--color-border, #E4E4E7);
 }
 .fui-upload {
@@ -41,7 +44,9 @@
 .fui-upload[data-hui-drop-over] .fui-upload__zone {
   background: color-mix(in oklab, var(--color-primary, #18181B) 10%, var(--color-surface, #FFFFFF) 90%);
 }
-.fui-upload-field:has(.fui-upload__input:is(:user-invalid, [aria-invalid="true"])) .fui-upload__zone {
+.fui-upload-field:has(.fui-upload__input:is(:user-invalid, [aria-invalid="true"])) .fui-upload__zone,
+.fui-upload-field:has(.fui-upload__input:is(:user-invalid, [aria-invalid="true"])) .fui-upload__surface,
+.fui-upload-field:has(.fui-upload__input:is(:user-invalid, [aria-invalid="true"])) .fui-upload__trigger {
   border-color: var(--color-danger, #B91C1C);
 }
 .fui-upload__label {
@@ -67,9 +72,12 @@
   white-space: nowrap;
   border: 0;
 }
-/* The zone is the visual control, so it is what the focus ring drawn
-   for the input's focus has to sit on. */
-.fui-upload:has(.fui-upload__input:focus-visible) .fui-upload__zone {
+/* The zone, trigger, or surface is the visual control, so it carries the focus ring. */
+.fui-upload:has(.fui-upload__input:focus-visible) .fui-upload__zone,
+.fui-upload:has(.fui-upload__input:focus-visible) .fui-upload__trigger,
+.fui-upload:has(.fui-upload__input:focus-visible) .fui-upload__surface,
+.fui-file-trigger[data-hui-drop-focus],
+.fui-file-trigger:has(+ input[type="file"]:focus-visible) {
   outline: var(--stroke-focus, 2px) solid var(--color-text-subtle);
   outline-offset: calc(2 * var(--stroke-focus-offset, 2px));
 }
@@ -114,4 +122,274 @@
   margin: 0;
   font-size: var(--text-sm, 0.875rem);
   color: var(--color-danger, #B91C1C);
+}
+
+/* Standalone & compact button trigger */
+.fui-file-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-sm, 4px);
+  min-block-size: var(--spacing-touch-target, 44px);
+  cursor: pointer;
+}
+.fui-file-trigger[aria-disabled="true"] {
+  opacity: var(--opacity-muted, 0.6);
+  cursor: not-allowed;
+}
+.fui-upload-field:has(.fui-upload__input:disabled) .fui-file-trigger[aria-disabled="true"] {
+  opacity: 1;
+}
+.fui-upload__trigger-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-md, 8px);
+}
+
+/* Avatar & Cover preview surfaces */
+.fui-upload__surface-wrap {
+  display: grid;
+  gap: var(--spacing-sm, 4px);
+  justify-items: start;
+}
+.fui-upload--cover .fui-upload__surface-wrap {
+  justify-items: stretch;
+}
+.fui-upload__surface {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: var(--stroke-thick, 2px) dashed var(--color-border, #E4E4E7);
+  background: var(--color-surface-soft, #F4F4F5);
+  color: var(--color-text-muted, #52525B);
+  cursor: pointer;
+  transition: border-color var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+.fui-upload__surface:has([data-hui-drop-preview-state="ready"]),
+.fui-upload__surface:has([data-hui-drop-preview-state="loading"]) {
+  border-style: solid;
+}
+.fui-upload-field:not(:has(.fui-upload__input:disabled)) .fui-upload__surface:hover,
+.fui-upload[data-hui-drop-over] .fui-upload__surface {
+  border-color: var(--color-primary, #18181B);
+}
+.fui-upload__surface--avatar {
+  inline-size: var(--ui-upload-avatar-size, 96px);
+  block-size: var(--ui-upload-avatar-size, 96px);
+  min-inline-size: var(--spacing-touch-target, 44px);
+  min-block-size: var(--spacing-touch-target, 44px);
+  border-radius: var(--radii-full, 9999px);
+}
+.fui-upload--square .fui-upload__surface--avatar {
+  border-radius: var(--radii-lg, 10px);
+}
+.fui-upload__surface--cover {
+  inline-size: 100%;
+  aspect-ratio: var(--ui-upload-cover-ratio, 16 / 9);
+  min-block-size: calc(var(--spacing-touch-target, 44px) * 3);
+  border-radius: var(--radii-lg, 10px);
+}
+.fui-upload__preview {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm, 4px);
+}
+.fui-upload__preview--avatar img {
+  inline-size: var(--ui-upload-avatar-size, 96px);
+  block-size: var(--ui-upload-avatar-size, 96px);
+  border-radius: var(--radii-full, 9999px);
+  object-fit: cover;
+  display: block;
+}
+.fui-upload__preview--cover img {
+  inline-size: 100%;
+  aspect-ratio: var(--ui-upload-cover-ratio, 16 / 9);
+  border-radius: var(--radii-lg, 10px);
+  object-fit: cover;
+  display: block;
+}
+.fui-upload__surface .fui-upload__preview {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.fui-upload__surface .fui-upload__preview img {
+  inline-size: 100%;
+  block-size: 100%;
+  aspect-ratio: auto;
+  border-radius: 0;
+  object-fit: cover;
+  display: block;
+  transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+.fui-upload__preview img[data-state="loading"],
+.fui-upload__card-thumb img[data-state="loading"] {
+  opacity: var(--opacity-muted, 0.6);
+}
+.fui-upload__placeholder {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: var(--spacing-xs, 2px);
+  padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
+  text-align: center;
+  max-inline-size: 100%;
+}
+.fui-upload__surface--avatar .fui-upload__placeholder .fui-upload__label {
+  font-size: var(--text-xs, 0.75rem);
+  line-height: var(--leading-tight, 1.2);
+  overflow-wrap: anywhere;
+}
+.fui-upload__surface:has([data-hui-drop-preview-state="ready"]) .fui-upload__placeholder,
+.fui-upload__surface:has([data-hui-drop-preview-state="loading"]) .fui-upload__placeholder {
+  opacity: 0;
+  pointer-events: none;
+}
+.fui-upload__overlay {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: var(--spacing-touch-target, 44px);
+  padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
+  background: var(--ui-scrim, rgba(0, 0, 0, 0.72));
+  color: var(--ui-lightbox-caption-fg, #FFFFFF);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: var(--font-weight-semibold);
+  opacity: 0;
+  transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+.fui-upload__surface--avatar .fui-upload__overlay {
+  min-block-size: 0;
+  padding-block: var(--spacing-sm, 4px);
+}
+.fui-upload-field:not(:has(.fui-upload__input:disabled)) .fui-upload__surface:has([data-hui-drop-preview-state="ready"]):hover .fui-upload__overlay,
+.fui-upload:has(.fui-upload__input:focus-visible) .fui-upload__surface:has([data-hui-drop-preview-state="ready"]) .fui-upload__overlay {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .fui-upload-field:not(:has(.fui-upload__input:disabled)) .fui-upload__surface:has([data-hui-drop-preview-state="ready"]) .fui-upload__overlay {
+    opacity: 1;
+  }
+}
+
+/* Rich file cards & queue list */
+.fui-upload__list--cards {
+  display: grid;
+  gap: var(--spacing-sm, 4px);
+  justify-items: stretch;
+}
+.fui-upload__card {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md, 8px);
+  padding: var(--spacing-sm, 4px) var(--spacing-md, 8px);
+  border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  border-radius: var(--radii-md, 8px);
+  background: var(--color-surface, #FFFFFF);
+}
+.fui-upload__card-thumb {
+  flex: 0 0 auto;
+  inline-size: var(--spacing-touch-target, 44px);
+  block-size: var(--spacing-touch-target, 44px);
+  border-radius: var(--radii-sm, 6px);
+  overflow: hidden;
+  background: var(--color-surface-soft, #F4F4F5);
+}
+.fui-upload__card-thumb[hidden] {
+  display: none;
+}
+.fui-upload__card-thumb img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  display: block;
+}
+.fui-upload__card-meta {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  display: grid;
+  gap: var(--spacing-xs, 2px);
+}
+.fui-upload__card-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text, #09090B);
+}
+.fui-upload__card-size,
+.fui-upload__card-status {
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: var(--font-weight-normal, 400);
+  color: var(--color-text-muted, #52525B);
+}
+.fui-upload__progress-slot[hidden],
+.fui-upload__progress-text[hidden],
+.fui-upload__action[hidden] {
+  display: none;
+}
+.fui-upload__card-remove {
+  color: var(--color-text-muted, #52525B);
+  font-size: var(--text-lg, 1.125rem);
+  line-height: 1;
+}
+.fui-upload__card-remove:hover:not(:disabled, [aria-disabled="true"]) {
+  color: var(--color-danger, #B91C1C);
+}
+
+/* Transfer progress & controls */
+.fui-upload__transfer {
+  display: grid;
+  gap: var(--spacing-sm, 4px);
+}
+.fui-upload__progress-text {
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--color-text-muted, #52525B);
+}
+.fui-upload__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm, 4px);
+}
+.fui-upload__controls:not(:has(button:not([hidden]))) {
+  display: none;
+}
+.fui-upload__transfer:not(:has([data-hui-upload-progress]:not([hidden]), span:not([hidden]), button:not([hidden]))) {
+  display: none;
+}
+.fui-upload__values {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fui-upload__zone,
+  .fui-upload__surface,
+  .fui-upload__overlay,
+  .fui-upload__surface .fui-upload__preview img {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .fui-upload[data-hui-drop-over] .fui-upload__zone,
+  .fui-upload[data-hui-drop-over] .fui-upload__surface {
+    border-color: Highlight;
+    background: Canvas;
+  }
+  .fui-upload__overlay {
+    background: Canvas;
+    color: CanvasText;
+    border-block-start: var(--stroke-thin, 1px) solid CanvasText;
+  }
+  .fui-file-trigger[aria-disabled="true"] {
+    color: GrayText;
+    border-color: GrayText;
+  }
 }

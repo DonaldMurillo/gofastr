@@ -14,6 +14,13 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
+var (
+	reasonMIMENotAllowed = i18n.Define("upload.mime_not_allowed", "unsupported MIME type: {{type}} (allowed: {{allowed}})")
+	reasonSizeExceeded   = i18n.Define("upload.size_exceeded", "file size {{size}} exceeds maximum {{max}} bytes")
+	reasonNoExtension    = i18n.Define("upload.no_extension", "file has no extension")
+	reasonExtNotAllowed  = i18n.Define("upload.ext_not_allowed", "file extension .{{ext}} not allowed (allowed: {{allowed}})")
+)
+
 // ValidateMIME sniffs the first 512 bytes of file, rewinds it, and refuses
 // a base media type not in allowed; an empty allowed permits all.
 func ValidateMIME(file io.ReadSeeker, allowed []string) error {

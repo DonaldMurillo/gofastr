@@ -85,6 +85,14 @@ func resolveBuiltinBehavior(name string) bool {
 		ensureTreeBehavior()
 	case UploadBehaviorName:
 		ensureUploadBehavior()
+	case UploadPreviewBehaviorName:
+		ensureUploadPreviewBehavior()
+	case UploadTransferBehaviorName:
+		ensureUploadTransferBehavior()
+	case UploadChunkedBehaviorName:
+		ensureUploadChunkedBehavior()
+	case UploadFormBehaviorName:
+		ensureUploadFormBehavior()
 	case ValidityBehaviorName:
 		ensureValidityBehavior()
 	case WhenBehaviorName:
@@ -121,6 +129,9 @@ func EnsureRailRegistered() { ensureRailBehavior() }
 
 // EnsureValidityRegistered registers the field/choice validity behavior module.
 func EnsureValidityRegistered() { ensureValidityBehavior() }
+
+// EnsureUploadPreviewRegistered registers the shared CSP-safe data-URL upload preview behavior module.
+func EnsureUploadPreviewRegistered() { ensureUploadPreviewBehavior() }
 
 // EnsureRegistered registers all built-in headless runtime behaviors and
 // strings once. It is safe to call concurrently and is invoked automatically
@@ -164,6 +175,10 @@ func registerBuiltins() {
 	ensureTooltipBehavior()
 	ensureTreeBehavior()
 	ensureUploadBehavior()
+	ensureUploadPreviewBehavior()
+	ensureUploadTransferBehavior()
+	ensureUploadChunkedBehavior()
+	ensureUploadFormBehavior()
 	ensureValidityBehavior()
 	ensureWhenBehavior()
 	ensureWizardBehavior()

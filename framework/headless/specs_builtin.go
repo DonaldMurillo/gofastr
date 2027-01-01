@@ -29,6 +29,7 @@ var builtinSpecNames = map[string]bool{
 	"Field":                true,
 	"FieldRow":             true,
 	"Fieldset":             true,
+	"FileTrigger":          true,
 	"FileUpload":           true,
 	"Form":                 true,
 	"Fullscreen":           true,

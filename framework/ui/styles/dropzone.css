@@ -31,8 +31,8 @@
 }
 .fui-drop__input {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inline-size: 1px;
+  block-size: 1px;
   padding: 0;
   margin: -1px;
   overflow: clip;
@@ -101,12 +101,43 @@
   gap: var(--spacing-sm, 4px);
 }
 .fui-drop__preview {
-  width: var(--ui-drop-preview-size, 72px);
-  height: var(--ui-drop-preview-size, 72px);
+  inline-size: var(--ui-drop-preview-size, 72px);
+  block-size: var(--ui-drop-preview-size, 72px);
   border-radius: var(--radii-sm, 6px);
   background: var(--color-surface-soft, #F4F4F5);
   object-fit: cover;
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+.fui-drop__preview[data-state="loading"] {
+  opacity: var(--opacity-muted, 0.6);
+}
+.fui-drop__previews--cover .fui-drop__preview {
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: var(--ui-upload-cover-ratio, 16 / 9);
+  border-radius: var(--radii-lg, 10px);
+}
+.fui-drop__previews--avatar .fui-drop__preview {
+  inline-size: var(--ui-upload-avatar-size, 96px);
+  block-size: var(--ui-upload-avatar-size, 96px);
+  border-radius: var(--radii-full, 9999px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fui-drop__zone,
+  .fui-drop__icon,
+  .fui-drop__preview {
+    transition: none;
+  }
+  .fui-drop[data-hui-drop-over] .fui-drop__icon {
+    transform: none;
+  }
+}
+@media (forced-colors: active) {
+  .fui-drop:not(.is-disabled)[data-hui-drop-over] .fui-drop__zone {
+    border-color: Highlight;
+    background: Canvas;
+  }
 }
 .fui-drop__help {
   margin: 0;
