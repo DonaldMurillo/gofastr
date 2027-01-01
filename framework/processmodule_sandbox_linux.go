@@ -66,11 +66,14 @@ func (b *bwrapBackend) hostRefusal() string {
 	if err := runBwrapAsSandboxUser(cmd, ""); err != nil {
 		return err.Error()
 	}
-	out, err := cmd.CombinedOutput()
+	_, err := cmd.Output()
 	if err == nil {
 		return ""
 	}
-	said, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	var said string
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		said, _, _ = strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
+	}
 	if said == "" {
 		said = err.Error()
 	}

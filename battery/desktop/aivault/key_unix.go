@@ -43,6 +43,7 @@ func (v *Vault) key(create bool) ([]byte, error) {
 		cmd = exec.CommandContext(ctx, secret, "store", "--label=GoFastr local AI", "service", service, "profile", v.id)
 		cmd.Stdin = strings.NewReader(key)
 	}
+	cmd.WaitDelay = 2 * time.Second
 	// Output, not Run, keeps what the tool says on stderr.
 	if _, err = cmd.Output(); err != nil {
 		return nil, cmp.Or(keyringRefusal(err), ErrVault)
