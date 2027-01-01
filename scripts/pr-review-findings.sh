@@ -122,7 +122,7 @@ substantive_pr_reviews=$(jq -r --arg skip "$skip_re" --arg sha "$head_sha" --arg
   )) | length' <<<"$reviews_json")
 substantive_line_comments=$(jq -r --arg sha "$head_sha" --arg author "$pr_author" '
   map(select(
-    ($sha != "" and (.commit_id // "") == $sha) and
+    ($sha != "" and (.original_commit_id // "") == $sha) and
     ($author == "" or (.user.login // "") != $author) and
     ((.body // "") | length > 0)
   )) | length' <<<"$line_comments_json")

@@ -438,7 +438,7 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 		},
 		{
 			name:    "empty-body COMMENTED review with current-head inline comment counts as coverage",
-			env:     []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"state":"COMMENTED","commit_id":"abc1234567","body":""}]`, `LINE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"commit_id":"abc1234567","path":"a.go","line":3,"body":"checked"}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			env:     []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"state":"COMMENTED","commit_id":"abc1234567","body":""}]`, `LINE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"commit_id":"abc1234567","original_commit_id":"abc1234567","path":"a.go","line":3,"body":"checked"}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
 			wantSub: okGate,
 		},
 		{
@@ -481,6 +481,12 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 			wantSub:  "0 substantive reviews cover current head def7890",
 		},
 		{
+			name:     "stale line comment with moved commit_id does not satisfy current head coverage",
+			env:      []string{defHeadPR, `LINE_COMMENTS=[{"user":{"login":"alice","type":"User"},"commit_id":"def7890123","original_commit_id":"abc1234567","path":"a.go","line":3,"body":"old note"}]`},
+			wantFail: true,
+			wantSub:  "0 substantive reviews cover current head def7890",
+		},
+		{
 			name:     "unreviewed head without bot skip notice blocks",
 			env:      []string{reviewHeadPR},
 			wantFail: true,
@@ -488,7 +494,7 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 		},
 		{
 			name:     "PR author self-review does not satisfy coverage",
-			env:      []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"pr-author","type":"User"},"state":"COMMENTED","commit_id":"abc1234567","body":"self check"}]`, `LINE_COMMENTS=[{"user":{"login":"pr-author","type":"User"},"commit_id":"abc1234567","path":"a.go","line":3,"body":"self reply"}]`},
+			env:      []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"pr-author","type":"User"},"state":"COMMENTED","commit_id":"abc1234567","body":"self check"}]`, `LINE_COMMENTS=[{"user":{"login":"pr-author","type":"User"},"commit_id":"abc1234567","original_commit_id":"abc1234567","path":"a.go","line":3,"body":"self reply"}]`},
 			wantFail: true,
 			wantSub:  "0 substantive reviews cover current head abc1234",
 		},
@@ -525,6 +531,12 @@ func TestScaffoldReviewGateEnforcesCurrentHeadCoverage(t *testing.T) {
 			env:      []string{"REPO=owner/repo", reviewHeadPR},
 			wantFail: true,
 			wantSub:  "0 substantive reviews cover current head abc1234",
+		},
+		{
+			name:     "stale line comment with moved commit_id blocks",
+			env:      []string{"REPO=owner/repo", `PR_JSON={"head":{"sha":"def7890123"},"user":{"login":"pr-author"}}`, `LINE_COMMENTS=[{"user":{"login":"alice","type":"User"},"commit_id":"def7890123","original_commit_id":"abc1234567","path":"a.go","line":3,"body":"old note"}]`},
+			wantFail: true,
+			wantSub:  "0 substantive reviews cover current head def7890",
 		},
 		{
 			name:     "PR author self-review blocks",
