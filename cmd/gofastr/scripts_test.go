@@ -290,7 +290,7 @@ func reviewThread(resolved bool, body string) string {
 	return `{"isResolved":` + r + `,"comments":{"nodes":[{"path":"a.go","line":3,"body":` + body + `,"author":{"login":"bot"}}]}}`
 }
 
-func runReviewGate(t *testing.T, page1, page2 string, env ...string) (string, error) {
+func runReviewGateScript(t *testing.T, scriptPath, page1, page2 string, args []string, env ...string) (string, error) {
 	t.Helper()
 	for _, tool := range []string{"bash", "jq"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -301,20 +301,30 @@ func runReviewGate(t *testing.T, page1, page2 string, env ...string) (string, er
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGH), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "pr-review-findings.sh"))
+	script, err := filepath.Abs(scriptPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("bash", script, "7", "--gate")
+	cmd := exec.Command("bash", append([]string{script}, args...)...)
 	cmd.Env = append(append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "PAGE1="+page1, "PAGE2="+page2), env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 
+func runReviewGate(t *testing.T, page1, page2 string, env ...string) (string, error) {
+	t.Helper()
+	return runReviewGateScript(t, filepath.Join("..", "..", "scripts", "pr-review-findings.sh"), page1, page2, []string{"7", "--gate"}, env...)
+}
+
+const (
+	reviewHeadPR       = `PR_JSON={"head":{"sha":"abc1234567"},"user":{"login":"pr-author"}}`
+	reviewHeadApproved = `REVIEWS=[{"user":{"login":"reviewer","type":"User"},"state":"APPROVED","commit_id":"abc1234567","body":"lgtm"}]`
+)
+
 //gofastr:test-reads scripts/pr-review-findings.sh
 func TestReviewGateReadsEveryThreadPage(t *testing.T) {
 	t.Parallel()
-	out, err := runReviewGate(t, threadsPage(true, reviewThread(true, `"fixed"`)), threadsPage(false, reviewThread(false, `"line one\n  ! line two"`)))
+	out, err := runReviewGate(t, threadsPage(true, reviewThread(true, `"fixed"`)), threadsPage(false, reviewThread(false, `"line one\n  ! line two"`)), reviewHeadPR, reviewHeadApproved)
 	if err == nil || !strings.Contains(out, "1 unresolved") || !strings.Contains(out, "GATE: 1 unresolved") {
 		t.Fatalf("gate (%v):\n%s", err, out)
 	}
@@ -323,7 +333,7 @@ func TestReviewGateReadsEveryThreadPage(t *testing.T) {
 //gofastr:test-reads scripts/pr-review-findings.sh
 func TestReviewGatePassesWhenAllResolved(t *testing.T) {
 	t.Parallel()
-	out, err := runReviewGate(t, threadsPage(true, reviewThread(true, `"a"`)), threadsPage(false, reviewThread(true, `"b"`)))
+	out, err := runReviewGate(t, threadsPage(true, reviewThread(true, `"a"`)), threadsPage(false, reviewThread(true, `"b"`)), reviewHeadPR, reviewHeadApproved)
 	if err != nil || !strings.Contains(out, "0 unresolved") || !strings.Contains(out, "GATE: all review threads resolved.") {
 		t.Fatalf("gate (%v):\n%s", err, out)
 	}
@@ -334,13 +344,13 @@ func TestReviewGateFallsBackToREST(t *testing.T) {
 	t.Parallel()
 	open := `[{"comment_ids":[1,2],"line":7,"path":"a.go","resolved":false},{"comment_ids":[3],"line":null,"path":"b.go","resolved":true}]`
 	resolved := `[{"comment_ids":[3],"line":null,"path":"b.go","resolved":true}]`
-	if out, err := runReviewGate(t, "", "", "GQL_FAIL=1", "REST="+open); err == nil || !strings.Contains(out, "GATE: 1 unresolved") || !strings.Contains(out, "a.go:7") {
+	if out, err := runReviewGate(t, "", "", reviewHeadPR, reviewHeadApproved, "GQL_FAIL=1", "REST="+open); err == nil || !strings.Contains(out, "GATE: 1 unresolved") || !strings.Contains(out, "a.go:7") {
 		t.Fatalf("REST open (%v):\n%s", err, out)
 	}
-	if out, err := runReviewGate(t, "", "", "GQL_FAIL=1", "REST="+resolved); err != nil || !strings.Contains(out, "GATE: all review threads resolved.") {
+	if out, err := runReviewGate(t, "", "", reviewHeadPR, reviewHeadApproved, "GQL_FAIL=1", "REST="+resolved); err != nil || !strings.Contains(out, "GATE: all review threads resolved.") {
 		t.Fatalf("REST resolved (%v):\n%s", err, out)
 	}
-	if out, err := runReviewGate(t, "", "", "GQL_FAIL=1", "REST="+resolved, "REST2="+open); err == nil || !strings.Contains(out, "GATE: 1 unresolved") {
+	if out, err := runReviewGate(t, "", "", reviewHeadPR, reviewHeadApproved, "GQL_FAIL=1", "REST="+resolved, "REST2="+open); err == nil || !strings.Contains(out, "GATE: 1 unresolved") {
 		t.Fatalf("REST page 2 (%v):\n%s", err, out)
 	}
 }
@@ -348,7 +358,7 @@ func TestReviewGateFallsBackToREST(t *testing.T) {
 //gofastr:test-reads scripts/pr-review-findings.sh
 func TestReviewGateFailsWhenNoRouteAnswers(t *testing.T) {
 	t.Parallel()
-	if out, err := runReviewGate(t, "", "", "GQL_FAIL=1", "REST_FAIL=1"); err == nil || strings.Contains(out, "GATE: all review threads resolved.") {
+	if out, err := runReviewGate(t, "", "", reviewHeadPR, reviewHeadApproved, "GQL_FAIL=1", "REST_FAIL=1"); err == nil || strings.Contains(out, "GATE: all review threads resolved.") {
 		t.Fatalf("gate passed (%v):\n%s", err, out)
 	}
 }
@@ -360,89 +370,189 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 	const (
 		okGate      = "GATE: all review threads resolved."
 		quotaNotice = `{"user":{"login":"chatgpt-codex-connector[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"You have reached your Codex usage limits"}`
+		defHeadPR   = `PR_JSON={"head":{"sha":"def7890123"},"user":{"login":"pr-author"}}`
 	)
 	cases := []struct {
 		name     string
+		args     []string
 		env      []string
 		wantFail bool
 		wantSub  string
 	}{
 		{
 			name:     "active CHANGES_REQUESTED blocks even after COMMENTED",
-			env:      []string{`REVIEWS=[{"user":{"login":"alice"},"state":"CHANGES_REQUESTED","commit_id":"abc1234567","body":"fix bug"},{"user":{"login":"alice"},"state":"COMMENTED","commit_id":"abc1234567","body":"following up"}]`},
+			env:      []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"alice"},"state":"CHANGES_REQUESTED","commit_id":"abc1234567","body":"fix bug"},{"user":{"login":"alice"},"state":"COMMENTED","commit_id":"abc1234567","body":"following up"}]`},
 			wantFail: true,
 			wantSub:  "active CHANGES_REQUESTED",
 		},
 		{
 			name:    "subsequent APPROVED clears CHANGES_REQUESTED",
-			env:     []string{`REVIEWS=[{"user":{"login":"alice"},"state":"CHANGES_REQUESTED","commit_id":"abc1234567","body":"fix bug"},{"user":{"login":"alice"},"state":"APPROVED","commit_id":"def7890123","body":"lgtm"}]`},
+			env:     []string{defHeadPR, `REVIEWS=[{"user":{"login":"alice"},"state":"CHANGES_REQUESTED","commit_id":"abc1234567","body":"fix bug"},{"user":{"login":"alice"},"state":"APPROVED","commit_id":"def7890123","body":"lgtm"}]`},
 			wantSub: okGate,
 		},
 		{
 			name:     "bot must-fix summary blocks even after human spoof",
-			env:      []string{`PR_JSON={"head":{"sha":"abc1234567"}}`, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"},{"user":{"login":"attacker","type":"User"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\nApproved"}]`},
+			env:      []string{reviewHeadPR, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"},{"user":{"login":"attacker","type":"User"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\nApproved"}]`},
 			wantFail: true,
 			wantSub:  "unaddressed must-fix",
 		},
 		{
+			name:    "stale bot must-fix summary on older commit does not block reviewed current head",
+			env:     []string{defHeadPR, `REVIEWS=[{"user":{"login":"alice"},"state":"APPROVED","commit_id":"def7890123","body":"lgtm"}]`, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"}]`},
+			wantSub: okGate,
+		},
+		{
 			name:    "non-bot spoofed must-fix summary ignored",
-			env:     []string{`PR_JSON={"head":{"sha":"abc1234567"}}`, `ISSUE_COMMENTS=[{"user":{"login":"attacker","type":"User"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- fake"}]`},
+			env:     []string{reviewHeadPR, reviewHeadApproved, `ISSUE_COMMENTS=[{"user":{"login":"attacker","type":"User"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- fake"}]`},
 			wantSub: okGate,
 		},
 		{
 			name:     "bot usage-limit skip with zero substantive reviews blocks",
-			env:      []string{`ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			env:      []string{reviewHeadPR, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
 			wantFail: true,
 			wantSub:  "usage/size limits",
 		},
 		{
-			name:    "bot agent-review summary counts as coverage even when mentioning rate limit",
-			env:     []string{`ISSUE_COMMENTS=[` + quotaNotice + `,{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\n### Risk: low\nAdds per-IP rate limit middleware."}]`},
+			name:    "bot agent-review summary on current head counts as coverage even when mentioning rate limit",
+			env:     []string{reviewHeadPR, `ISSUE_COMMENTS=[` + quotaNotice + `,{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\n### Risk: low\nAdds per-IP rate limit middleware.\n<sub>Review 1, of commit abc1234567: Approved</sub>"}]`},
 			wantSub: okGate,
 		},
 		{
-			name:    "empty-body COMMENTED review with inline comment counts as coverage",
-			env:     []string{`REVIEWS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"state":"COMMENTED","body":""}]`, `LINE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"path":"a.go","line":3,"body":"checked"}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			name:    "empty-body COMMENTED review with current-head inline comment counts as coverage",
+			env:     []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"state":"COMMENTED","commit_id":"abc1234567","body":""}]`, `LINE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"commit_id":"abc1234567","path":"a.go","line":3,"body":"checked"}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
 			wantSub: okGate,
 		},
 		{
-			name:    "human comment mentioning rate limit is not a bot skip notice",
-			env:     []string{`ISSUE_COMMENTS=[{"user":{"login":"alice","type":"User"},"created_at":"2026-01-01T00:00:00Z","body":"Does this rate limit middleware handle bursts?"}]`},
+			name:    "human review on current head mentioning rate limit is not a bot skip notice",
+			env:     []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"alice","type":"User"},"state":"COMMENTED","commit_id":"abc1234567","body":"Checked rate limit handling."}]`, `ISSUE_COMMENTS=[{"user":{"login":"alice","type":"User"},"created_at":"2026-01-01T00:00:00Z","body":"Does this rate limit middleware handle bursts?"}]`},
 			wantSub: okGate,
 		},
 		{
 			name:     "human spoofed summary does not satisfy coverage beside bot skip notice",
-			env:      []string{`ISSUE_COMMENTS=[` + quotaNotice + `,{"user":{"login":"attacker","type":"User"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\nApproved"}]`},
+			env:      []string{reviewHeadPR, `ISSUE_COMMENTS=[` + quotaNotice + `,{"user":{"login":"attacker","type":"User"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\nApproved abc1234567"}]`},
 			wantFail: true,
 			wantSub:  "usage/size limits",
 		},
 		{
-			name:    "bot COMMENTED review about rate limit exceeded HTTP 429 counts as coverage",
-			env:     []string{`REVIEWS=[{"user":{"login":"reviewer[bot]","type":"Bot"},"state":"COMMENTED","body":"Verified a client that exceeded the rate limit receives HTTP 429; the rate limit exceeded response is handled correctly in this review."}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			name:    "bot COMMENTED review on current head about rate limit exceeded HTTP 429 counts as coverage",
+			env:     []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"reviewer[bot]","type":"Bot"},"state":"COMMENTED","commit_id":"abc1234567","body":"Verified a client that exceeded the rate limit receives HTTP 429; the rate limit exceeded response is handled correctly in this review."}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
 			wantSub: okGate,
 		},
 		{
-			name:    "human COMMENTED review mentioning rate limit exceeded counts as coverage",
-			env:     []string{`REVIEWS=[{"user":{"login":"alice","type":"User"},"state":"COMMENTED","body":"Verified rate limit exceeded 429 handling."}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			name:    "human COMMENTED review on current head mentioning rate limit exceeded counts as coverage",
+			env:     []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"alice","type":"User"},"state":"COMMENTED","commit_id":"abc1234567","body":"Verified rate limit exceeded 429 handling."}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
 			wantSub: okGate,
 		},
 		{
 			name:     "failed agent-review notice without completed summary does not satisfy coverage",
-			env:      []string{`ISSUE_COMMENTS=[` + quotaNotice + `,{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\n> The latest review did not finish: [the run](https://example.com)."}]`},
+			env:      []string{reviewHeadPR, `ISSUE_COMMENTS=[` + quotaNotice + `,{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\n> The latest review of abc1234567 did not finish: [the run](https://example.com)."}]`},
 			wantFail: true,
 			wantSub:  "usage/size limits",
 		},
 		{
 			name:     "bot review-body skip notice alone triggers zero-coverage block",
-			env:      []string{`REVIEWS=[{"user":{"login":"coderabbitai[bot]","type":"Bot"},"state":"COMMENTED","body":"Review skipped: usage limit reached"}]`},
+			env:      []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"coderabbitai[bot]","type":"Bot"},"state":"COMMENTED","commit_id":"abc1234567","body":"Review skipped: usage limit reached"}]`},
 			wantFail: true,
 			wantSub:  "usage/size limits",
+		},
+		{
+			name:     "stale review on older commit does not satisfy current head coverage",
+			env:      []string{defHeadPR, `REVIEWS=[{"user":{"login":"alice","type":"User"},"state":"APPROVED","commit_id":"abc1234567","body":"lgtm"}]`},
+			wantFail: true,
+			wantSub:  "0 substantive reviews cover current head def7890",
+		},
+		{
+			name:     "unreviewed head without bot skip notice blocks",
+			env:      []string{reviewHeadPR},
+			wantFail: true,
+			wantSub:  "0 substantive reviews cover current head abc1234",
+		},
+		{
+			name:     "PR author self-review does not satisfy coverage",
+			env:      []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"pr-author","type":"User"},"state":"COMMENTED","commit_id":"abc1234567","body":"self check"}]`, `LINE_COMMENTS=[{"user":{"login":"pr-author","type":"User"},"commit_id":"abc1234567","path":"a.go","line":3,"body":"self reply"}]`},
+			wantFail: true,
+			wantSub:  "0 substantive reviews cover current head abc1234",
+		},
+		{
+			name:     "missing head SHA fails closed even when author is present",
+			env:      []string{`PR_JSON={"user":{"login":"pr-author"}}`},
+			wantFail: true,
+			wantSub:  "could not determine pull request head SHA",
+		},
+		{
+			name:    "allow-unreviewed bypasses zero-coverage check",
+			args:    []string{"7", "--gate", "--allow-unreviewed"},
+			env:     []string{reviewHeadPR},
+			wantSub: okGate,
+		},
+	}
+	script := filepath.Join("..", "..", "scripts", "pr-review-findings.sh")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			args := tc.args
+			if len(args) == 0 {
+				args = []string{"7", "--gate"}
+			}
+			out, err := runReviewGateScript(t, script, resolved, "", args, tc.env...)
+			if (err != nil) != tc.wantFail || !strings.Contains(out, tc.wantSub) {
+				t.Fatalf("err=%v (wantFail=%v), want %q in:\n%s", err, tc.wantFail, tc.wantSub, out)
+			}
+		})
+	}
+}
+
+//gofastr:test-reads cmd/gofastr/internal/initcmd/scaffold/pr-review-findings.sh.tmpl
+func TestScaffoldReviewGateEnforcesCurrentHeadCoverage(t *testing.T) {
+	t.Parallel()
+	resolved := threadsPage(false, reviewThread(true, `"ok"`))
+	tmpl := filepath.Join("..", "..", "cmd", "gofastr", "internal", "initcmd", "scaffold", "pr-review-findings.sh.tmpl")
+	const okScaffold = "GATE: all review threads, review bodies, and coverage checks passed."
+	cases := []struct {
+		name     string
+		args     []string
+		env      []string
+		wantFail bool
+		wantSub  string
+	}{
+		{
+			name:    "reviewed current head passes",
+			env:     []string{"REPO=owner/repo", reviewHeadPR, reviewHeadApproved},
+			wantSub: okScaffold,
+		},
+		{
+			name:     "unreviewed head blocks",
+			env:      []string{"REPO=owner/repo", reviewHeadPR},
+			wantFail: true,
+			wantSub:  "0 substantive reviews cover current head abc1234",
+		},
+		{
+			name:     "PR author self-review blocks",
+			env:      []string{"REPO=owner/repo", reviewHeadPR, `REVIEWS=[{"user":{"login":"pr-author","type":"User"},"state":"COMMENTED","commit_id":"abc1234567","body":"self"}]`},
+			wantFail: true,
+			wantSub:  "0 substantive reviews cover current head abc1234",
+		},
+		{
+			name:     "missing head SHA fails closed",
+			env:      []string{"REPO=owner/repo", `PR_JSON={"user":{"login":"pr-author"}}`},
+			wantFail: true,
+			wantSub:  "could not determine pull request head SHA",
+		},
+		{
+			name:    "allow-unreviewed passes",
+			args:    []string{"7", "--gate", "--allow-unreviewed"},
+			env:     []string{"REPO=owner/repo", reviewHeadPR},
+			wantSub: okScaffold,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			out, err := runReviewGate(t, resolved, "", tc.env...)
+			args := tc.args
+			if len(args) == 0 {
+				args = []string{"7", "--gate"}
+			}
+			out, err := runReviewGateScript(t, tmpl, resolved, "", args, tc.env...)
 			if (err != nil) != tc.wantFail || !strings.Contains(out, tc.wantSub) {
 				t.Fatalf("err=%v (wantFail=%v), want %q in:\n%s", err, tc.wantFail, tc.wantSub, out)
 			}
