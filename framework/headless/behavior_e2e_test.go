@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -147,6 +148,7 @@ func checkInFlightSecondTabInsertion(t *testing.T) {
 	var hits atomic.Int32
 	started := make(chan struct{}, 2)
 	release := make(chan struct{})
+	releaseModule := sync.OnceFunc(func() { close(release) })
 	base := widget.HydrationHandler()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /__gofastr/", func(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +163,7 @@ func checkInFlightSecondTabInsertion(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	t.Cleanup(releaseModule)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
 	mustPoll(t, ctx, bootSettledExpr, "runtime never started")
 	mustEval(t, ctx, `window.__tabClicks = 0;
@@ -174,7 +177,7 @@ func checkInFlightSecondTabInsertion(t *testing.T) {
 		t.Fatal("first tabs insertion never requested headless-tabs.js")
 	}
 	mustEval(t, ctx, fmt.Sprintf(`document.querySelector('main').insertAdjacentHTML('beforeend', %q)`, tabsStrip("second", "A", "B", "C")))
-	close(release)
+	releaseModule()
 	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "tabs module never loaded")
 	for i, name := range []string{"first", "second"} {
 		mustFocus(t, ctx, "#"+name+"-tab-0")
