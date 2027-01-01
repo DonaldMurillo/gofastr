@@ -165,7 +165,8 @@ func TestSilentTaskChangesPersist(t *testing.T) {
 }
 
 func TestTaskRowsBoundedForOneOwner(t *testing.T) {
-	h := newHarness(t, nil)
+	rec := newPushRecorder(t, nil)
+	h := newHarness(t, func(c *Config) { c.Push.AllowPrivate = true })
 	var configTaskID string
 	for i := range 200 {
 		task := h.send("mallory")
@@ -175,7 +176,7 @@ func TestTaskRowsBoundedForOneOwner(t *testing.T) {
 		configTaskID = task.ID
 	}
 	for i := range 100 {
-		if status, e, raw := h.call("mallory", MethodCreateTaskPushNotificationConfig, map[string]any{"taskId": configTaskID, "url": "https://example.com/hook"}); status != 200 || e.Error != nil {
+		if status, e, raw := h.call("mallory", MethodCreateTaskPushNotificationConfig, map[string]any{"taskId": configTaskID, "url": rec.srv.URL + "/hook"}); status != 200 || e.Error != nil {
 			t.Fatalf("push %d: %d %s", i, status, raw)
 		}
 	}

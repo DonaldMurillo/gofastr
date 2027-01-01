@@ -386,7 +386,8 @@ func dollarQuoteEnd(s string, i int) (int, bool) {
 	if j < len(s) && isASCIIDigit(s[j]) {
 		return 0, false
 	}
-	for j < len(s) && isIdentByte(s[j]) {
+	// PostgreSQL also accepts non-ASCII bytes in dollar-quote tags.
+	for j < len(s) && (isIdentByte(s[j]) || s[j] >= 0x80) {
 		j++
 	}
 	if j >= len(s) || s[j] != '$' {

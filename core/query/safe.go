@@ -4,8 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-
 	"strings"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
@@ -65,6 +65,7 @@ func identHash(name string) string {
 
 // ObjectName is the name Postgres gives an object it names itself, name1_name2_label, trimming the longer part until it fits MaxIdentBytes.
 func ObjectName(name1, name2, label string) string {
+	label = clipNamePart(label, MaxIdentBytes-2)
 	avail := MaxIdentBytes - len(label) - 2
 	n1, n2 := len(name1), len(name2)
 	for n1+n2 > avail {
@@ -74,7 +75,18 @@ func ObjectName(name1, name2, label string) string {
 			n2--
 		}
 	}
-	return name1[:n1] + "_" + name2[:n2] + "_" + label
+	return clipNamePart(name1, n1) + "_" + clipNamePart(name2, n2) + "_" + label
+}
+
+// Like PostgreSQL, allocate bytes first, then back up to a character boundary.
+func clipNamePart(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
 }
 
 // FitObjectName is ObjectName for an object this code creates, with a hash of the length-prefixed parts before the label when the name is too long.
