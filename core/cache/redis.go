@@ -65,11 +65,15 @@ func (rc *RedisCache) Get(ctx context.Context, key string, dest any) error {
 }
 
 func isRedisMiss(err error) bool {
-	if errors.Is(err, ErrCacheMiss) {
+	if errors.Is(err, ErrCacheMiss) || strings.EqualFold(err.Error(), "nil") {
 		return true
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "redis: nil") || msg == "nil"
+	for ; err != nil; err = errors.Unwrap(err) {
+		if strings.EqualFold(err.Error(), "redis: nil") {
+			return true
+		}
+	}
+	return false
 }
 
 // Set stores a value in Redis with the given TTL.
