@@ -1053,7 +1053,7 @@ func runReinitWithOptions(dir string, force, withGuardrails, withCI bool) {
 		}
 		cli.Info("  ✓ .claude/skills/gofastr-host/SKILL.md refreshed")
 
-		if !reinitAgentsMD(dir, force) {
+		if !reinitAgentsMD(dir, force, withGuardrails || withCI) {
 			return
 		}
 		refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force)
@@ -1083,7 +1083,7 @@ func runReinitWithOptions(dir string, force, withGuardrails, withCI bool) {
 	}
 }
 
-func reinitAgentsMD(dir string, force bool) bool {
+func reinitAgentsMD(dir string, force, preserveCustom bool) bool {
 	existing, err := agentscmd.ReadProjectFile(dir, "AGENTS.md")
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		cli.Fail("Cannot read AGENTS.md: %v", err)
@@ -1100,6 +1100,9 @@ func reinitAgentsMD(dir string, force bool) bool {
 	case err != nil && force:
 		writeReinitAgentsMD(dir, agentscmd.BuildAgentsMD(dir))
 		cli.Warn("  ⚠ AGENTS.md overwritten (--force): its markers were missing, so your changes were replaced")
+	case err != nil && preserveCustom:
+		cli.Warn("  ⚠ AGENTS.md kept untouched (%v)", err)
+		cli.Info("    Run `gofastr init %s --reinit --force` to overwrite it, or add the auto markers by hand.", dir)
 	case err != nil:
 		cli.Fail("AGENTS.md sync failed: %v", err)
 		cli.Info("  The file may have been edited without preserving the auto-generated markers.")
