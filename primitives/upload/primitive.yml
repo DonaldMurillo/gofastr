@@ -6,7 +6,6 @@ code:
   - core/upload/chunked.go
   - core/upload/presign.go
   - core/upload/validate.go
-  - core/upload/phrases.go
 docs:
   - framework/docs/content/uploads.md
 on_change:

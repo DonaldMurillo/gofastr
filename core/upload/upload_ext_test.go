@@ -468,65 +468,50 @@ func (f *flakySaveStorage) Save(ctx context.Context, key string, r io.Reader) er
 	return f.Storage.Save(ctx, key, r)
 }
 
-func TestChunkedUploaderRoundTripResumeAndSecurity(t *testing.T) {
-	baseStore, stageDir := teststorage.New(t, t.TempDir()), t.TempDir()
-	store := &flakySaveStorage{Storage: baseStore}
-	up := upload.NewChunkedUploader(upload.ChunkedConfig{
-		MaxSize:      64,
-		ChunkSize:    16,
-		MaxChunkSize: 32,
-		MaxSessions:  4,
-		SessionTTL:   time.Hour,
-		TempDir:      stageDir,
-		AllowedExts:  []string{"txt"},
-		AllowedTypes: []string{"text/plain"},
-		Storage:      store,
-	})
-	t.Cleanup(func() { _ = up.Close() })
-
-	// 1. Refuse non-JSON Content-Type (415), trailing JSON (400), malformed IDs on /complete or item routes (404), disallowed ext (400), oversized init (413), disallowed declared MIME (415).
+func chunkedReqStatus(t *testing.T, h http.Handler, req *http.Request, want int, label string) *httptest.ResponseRecorder {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked", strings.NewReader(`{"filename":"a.txt","size":1}`)))
-	if rec.Code != http.StatusUnsupportedMediaType || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
-		t.Fatalf("missing json content-type status=%d nosniff=%q, want 415", rec.Code, rec.Header().Get("X-Content-Type-Options"))
+	h.ServeHTTP(rec, req)
+	if rec.Code != want {
+		t.Fatalf("%s: status=%d, want %d (body=%s)", label, rec.Code, want, rec.Body.String())
 	}
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, newJSONPost("/api/chunked/not-a-valid-id/complete", `{"filename":"a.txt","size":1}`))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("malformed id /complete status=%d, want 404 (must not fall through to init)", rec.Code)
-	}
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/api/chunked/bad-id", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("malformed id HEAD status=%d, want 404", rec.Code)
-	}
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, newJSONPost("/api/chunked", `{"filename":"a.txt","size":1}{"extra":true}`))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("trailing json status=%d, want 400", rec.Code)
-	}
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, newJSONPost("/api/chunked", `{"filename":"evil.exe","size":10}`))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("bad ext status = %d, want 400", rec.Code)
-	}
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, newJSONPost("/api/chunked", `{"filename":"big.txt","size":100}`))
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("oversized init status = %d, want 413", rec.Code)
-	}
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, newJSONPost("/api/chunked", `{"filename":"a.txt","size":10,"contentType":"text/html"}`))
-	if rec.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("bad declared mime status = %d, want 415", rec.Code)
-	}
+	return rec
+}
 
-	// 2. Init a valid 24-byte text upload.
-	payload := []byte("hello chunked world!1234")
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, newJSONPost("/api/chunked", `{"filename":"notes.txt","size":24}`))
-	if rec.Code != http.StatusCreated || !strings.HasSuffix(rec.Header().Get("Location"), "/") && rec.Header().Get("Location") == "" {
-		t.Fatalf("init status = %d loc=%q body=%s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+func chunkedPatchReq(id, offset, body string) *http.Request {
+	req := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+id, strings.NewReader(body))
+	req.Header.Set("Upload-Offset", offset)
+	return req
+}
+
+func assertChunkedInitRejections(t *testing.T, up *upload.ChunkedUploader) {
+	t.Helper()
+	rec := chunkedReqStatus(t, up, httptest.NewRequest(http.MethodPost, "/api/chunked", strings.NewReader(`{"filename":"a.txt","size":1}`)), http.StatusUnsupportedMediaType, "missing json content-type")
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("missing nosniff header: %q", rec.Header().Get("X-Content-Type-Options"))
+	}
+	for _, tc := range []struct {
+		name string
+		req  *http.Request
+		want int
+	}{
+		{"malformed id /complete", newJSONPost("/api/chunked/not-a-valid-id/complete", `{"filename":"a.txt","size":1}`), http.StatusNotFound},
+		{"malformed id HEAD", httptest.NewRequest(http.MethodHead, "/api/chunked/bad-id", nil), http.StatusNotFound},
+		{"trailing json", newJSONPost("/api/chunked", `{"filename":"a.txt","size":1}{"extra":true}`), http.StatusBadRequest},
+		{"bad ext", newJSONPost("/api/chunked", `{"filename":"evil.exe","size":10}`), http.StatusBadRequest},
+		{"oversized init", newJSONPost("/api/chunked", `{"filename":"big.txt","size":100}`), http.StatusRequestEntityTooLarge},
+		{"bad declared mime", newJSONPost("/api/chunked", `{"filename":"a.txt","size":10,"contentType":"text/html"}`), http.StatusUnsupportedMediaType},
+	} {
+		chunkedReqStatus(t, up, tc.req, tc.want, tc.name)
+	}
+}
+
+func assertChunkedRoundTripAndRetry(t *testing.T, up *upload.ChunkedUploader, store *flakySaveStorage, baseStore *upload.LocalStorage) {
+	t.Helper()
+	const payload = "hello chunked world!1234"
+	rec := chunkedReqStatus(t, up, newJSONPost("/api/chunked", `{"filename":"notes.txt","size":24}`), http.StatusCreated, "init")
+	if rec.Header().Get("Location") == "" {
+		t.Fatalf("missing Location header")
 	}
 	var sess upload.ChunkedSession
 	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &sess))
@@ -534,70 +519,35 @@ func TestChunkedUploaderRoundTripResumeAndSecurity(t *testing.T) {
 		t.Fatalf("unexpected init session: %+v", sess)
 	}
 
-	// 3. Send first 12 bytes, reject repeated Upload-Offset (400), reject mismatched offset (409), verify HEAD/GET resume offset.
-	rep := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+sess.UploadID, bytes.NewReader(payload[:12]))
+	rep := chunkedPatchReq(sess.UploadID, "0", payload[:12])
 	rep.Header.Add("Upload-Offset", "0")
-	rep.Header.Add("Upload-Offset", "0")
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, rep)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("repeated Upload-Offset status=%d, want 400", rec.Code)
+	chunkedReqStatus(t, up, rep, http.StatusBadRequest, "repeated Upload-Offset")
+
+	rec = chunkedReqStatus(t, up, chunkedPatchReq(sess.UploadID, "0", payload[:12]), http.StatusOK, "patch 1")
+	if rec.Header().Get("Upload-Offset") != "12" {
+		t.Fatalf("patch 1 offset=%q, want 12", rec.Header().Get("Upload-Offset"))
+	}
+	chunkedReqStatus(t, up, httptest.NewRequest(http.MethodPost, "/api/chunked/"+sess.UploadID+"/complete", nil), http.StatusBadRequest, "premature complete")
+
+	rec = chunkedReqStatus(t, up, chunkedPatchReq(sess.UploadID, "0", payload[12:]), http.StatusConflict, "mismatched offset")
+	if rec.Header().Get("Upload-Offset") != "12" {
+		t.Fatalf("conflict offset=%q, want 12", rec.Header().Get("Upload-Offset"))
+	}
+	rec = chunkedReqStatus(t, up, httptest.NewRequest(http.MethodHead, "/api/chunked/"+sess.UploadID, nil), http.StatusOK, "HEAD resume")
+	if rec.Header().Get("Upload-Offset") != "12" {
+		t.Fatalf("HEAD offset=%q, want 12", rec.Header().Get("Upload-Offset"))
 	}
 
-	p1 := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+sess.UploadID, bytes.NewReader(payload[:12]))
-	p1.Header.Set("Upload-Offset", "0")
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, p1)
-	if rec.Code != http.StatusOK || rec.Header().Get("Upload-Offset") != "12" {
-		t.Fatalf("patch 1 status=%d off=%q body=%s", rec.Code, rec.Header().Get("Upload-Offset"), rec.Body.String())
-	}
-
-	// Premature /complete returns 400 WITHOUT destroying the resumable session.
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked/"+sess.UploadID+"/complete", nil))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("premature complete status=%d, want 400", rec.Code)
-	}
-
-	badOff := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+sess.UploadID, bytes.NewReader(payload[12:]))
-	badOff.Header.Set("Upload-Offset", "0")
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, badOff)
-	if rec.Code != http.StatusConflict || rec.Header().Get("Upload-Offset") != "12" {
-		t.Fatalf("mismatched offset status=%d off=%q, want 409/12", rec.Code, rec.Header().Get("Upload-Offset"))
-	}
-
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/api/chunked/"+sess.UploadID, nil))
-	if rec.Code != http.StatusOK || rec.Header().Get("Upload-Offset") != "12" {
-		t.Fatalf("HEAD status=%d off=%q, want 200/12", rec.Code, rec.Header().Get("Upload-Offset"))
-	}
-
-	// 4. Send remaining 12 bytes, verify transient Storage.Save failure preserves session for retry, then complete succeeds.
-	p2 := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+sess.UploadID, bytes.NewReader(payload[12:]))
-	p2.Header.Set("Upload-Offset", "12")
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, p2)
-	if rec.Code != http.StatusOK || rec.Header().Get("Upload-Offset") != "24" {
-		t.Fatalf("patch 2 status=%d off=%q", rec.Code, rec.Header().Get("Upload-Offset"))
-	}
+	rec = chunkedReqStatus(t, up, chunkedPatchReq(sess.UploadID, "12", payload[12:]), http.StatusOK, "patch 2")
 	var afterPatch upload.ChunkedSession
 	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &afterPatch))
-	if !afterPatch.Complete {
-		t.Fatalf("expected Complete=true once offset==totalSize: %+v", afterPatch)
+	if rec.Header().Get("Upload-Offset") != "24" || !afterPatch.Complete {
+		t.Fatalf("patch 2 offset=%q complete=%v", rec.Header().Get("Upload-Offset"), afterPatch.Complete)
 	}
 
 	store.failNext = true
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked/"+sess.UploadID+"/complete", nil))
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("transient save error status=%d, want 500", rec.Code)
-	}
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked/"+sess.UploadID+"/complete", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("retried complete status=%d body=%s", rec.Code, rec.Body.String())
-	}
+	chunkedReqStatus(t, up, httptest.NewRequest(http.MethodPost, "/api/chunked/"+sess.UploadID+"/complete", nil), http.StatusInternalServerError, "transient save error")
+	rec = chunkedReqStatus(t, up, httptest.NewRequest(http.MethodPost, "/api/chunked/"+sess.UploadID+"/complete", nil), http.StatusOK, "retried complete")
 	var meta upload.Metadata
 	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &meta))
 	if meta.OriginalName != "notes.txt" || meta.Size != 24 || !strings.HasPrefix(meta.MimeType, "text/plain") {
@@ -607,65 +557,31 @@ func TestChunkedUploaderRoundTripResumeAndSecurity(t *testing.T) {
 	mustOK(t, err)
 	got, _ := io.ReadAll(rc)
 	_ = rc.Close()
-	if !bytes.Equal(got, payload) {
+	if string(got) != payload {
 		t.Fatalf("stored bytes = %q, want %q", got, payload)
 	}
-	// Duplicate /complete returns 404.
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked/"+sess.UploadID+"/complete", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("duplicate complete status=%d, want 404", rec.Code)
-	}
+	chunkedReqStatus(t, up, httptest.NewRequest(http.MethodPost, "/api/chunked/"+sess.UploadID+"/complete", nil), http.StatusNotFound, "duplicate complete")
+}
 
-	// 5. size: 0 enforces zero remaining bytes on PATCH (cannot smuggle bytes past declared 0).
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, newJSONPost("/api/chunked", `{"filename":"empty.txt","size":0}`))
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("zero-byte init status=%d body=%s", rec.Code, rec.Body.String())
-	}
+func assertChunkedZeroAndSniffRejections(t *testing.T, up *upload.ChunkedUploader) {
+	t.Helper()
+	rec := chunkedReqStatus(t, up, newJSONPost("/api/chunked", `{"filename":"empty.txt","size":0}`), http.StatusCreated, "zero-byte init")
 	var zeroSess upload.ChunkedSession
 	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &zeroSess))
-	pZero := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+zeroSess.UploadID, strings.NewReader("non-empty"))
-	pZero.Header.Set("Upload-Offset", "0")
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, pZero)
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("patch into size=0 session status=%d, want 413", rec.Code)
-	}
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/chunked/"+zeroSess.UploadID, nil))
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("delete zero session status=%d, want 204", rec.Code)
-	}
+	chunkedReqStatus(t, up, chunkedPatchReq(zeroSess.UploadID, "0", "non-empty"), http.StatusRequestEntityTooLarge, "patch into size=0")
+	chunkedReqStatus(t, up, httptest.NewRequest(http.MethodDelete, "/api/chunked/"+zeroSess.UploadID, nil), http.StatusNoContent, "delete zero session")
 
-	// 6. Sniffing refuses HTML disguised as .txt on complete, and DELETE cleans staging files.
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, newJSONPost("/api/chunked", `{"filename":"fake.txt","size":19}`))
+	rec = chunkedReqStatus(t, up, newJSONPost("/api/chunked", `{"filename":"fake.txt","size":19}`), http.StatusCreated, "sniff init")
 	var badSess upload.ChunkedSession
 	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &badSess))
-	pBad := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+badSess.UploadID, strings.NewReader("<html><script>1</script>"))
-	pBad.Header.Set("Upload-Offset", "0")
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, pBad)
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("over-total patch status=%d, want 413", rec.Code)
-	}
-	pBad2 := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+badSess.UploadID, strings.NewReader("<html><body/></html>"[:19]))
-	pBad2.Header.Set("Upload-Offset", "0")
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, pBad2)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("html patch status=%d", rec.Code)
-	}
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked/"+badSess.UploadID+"/complete", nil))
-	if rec.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("sniffed html complete status=%d, want 415", rec.Code)
-	}
+	chunkedReqStatus(t, up, chunkedPatchReq(badSess.UploadID, "0", "<html><script>1</script>"), http.StatusRequestEntityTooLarge, "over-total patch")
+	chunkedReqStatus(t, up, chunkedPatchReq(badSess.UploadID, "0", "<html><body/></html>"[:19]), http.StatusOK, "html patch")
+	chunkedReqStatus(t, up, httptest.NewRequest(http.MethodPost, "/api/chunked/"+badSess.UploadID+"/complete", nil), http.StatusUnsupportedMediaType, "sniffed html complete")
+}
 
-	// 7. Concurrent PATCH/HEAD race safety and MaxSessions + post-Close refusal.
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, newJSONPost("/api/chunked", `{"filename":"race.txt","size":10}`))
+func assertChunkedConcurrencyAndExpiry(t *testing.T, up *upload.ChunkedUploader, baseStore *upload.LocalStorage, stageDir string) {
+	t.Helper()
+	rec := chunkedReqStatus(t, up, newJSONPost("/api/chunked", `{"filename":"race.txt","size":10}`), http.StatusCreated, "race init")
 	var raceSess upload.ChunkedSession
 	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &raceSess))
 	var wg sync.WaitGroup
@@ -673,38 +589,37 @@ func TestChunkedUploaderRoundTripResumeAndSecurity(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+raceSess.UploadID, strings.NewReader("0123456789"))
-			r.Header.Set("Upload-Offset", "0")
-			up.ServeHTTP(httptest.NewRecorder(), r)
+			up.ServeHTTP(httptest.NewRecorder(), chunkedPatchReq(raceSess.UploadID, "0", "0123456789"))
 		}()
 	}
 	wg.Wait()
-	rec = httptest.NewRecorder()
-	up.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/chunked/"+raceSess.UploadID, nil))
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("delete race session status=%d, want 204", rec.Code)
-	}
+	chunkedReqStatus(t, up, httptest.NewRequest(http.MethodDelete, "/api/chunked/"+raceSess.UploadID, nil), http.StatusNoContent, "delete race session")
 
-	// TTL expiry enforced on access (HEAD returns 404 and removes temp file).
 	shortUp := upload.NewChunkedUploader(upload.ChunkedConfig{
 		MaxSize: 64, SessionTTL: 5 * time.Millisecond, TempDir: stageDir, Storage: baseStore,
 	})
-	rec = httptest.NewRecorder()
-	shortUp.ServeHTTP(rec, newJSONPost("/api/chunked", `{"filename":"ttl.txt","size":5}`))
+	rec = chunkedReqStatus(t, shortUp, newJSONPost("/api/chunked", `{"filename":"ttl.txt","size":5}`), http.StatusCreated, "ttl init")
 	var ttlSess upload.ChunkedSession
 	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &ttlSess))
 	time.Sleep(15 * time.Millisecond)
-	rec = httptest.NewRecorder()
-	shortUp.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/api/chunked/"+ttlSess.UploadID, nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expired session HEAD status=%d, want 404", rec.Code)
-	}
+	chunkedReqStatus(t, shortUp, httptest.NewRequest(http.MethodHead, "/api/chunked/"+ttlSess.UploadID, nil), http.StatusNotFound, "expired session HEAD")
 	_ = shortUp.Close()
-	rec = httptest.NewRecorder()
-	shortUp.ServeHTTP(rec, newJSONPost("/api/chunked", `{"filename":"afterclose.txt","size":5}`))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("post-Close init status=%d, want 503", rec.Code)
-	}
+	chunkedReqStatus(t, shortUp, newJSONPost("/api/chunked", `{"filename":"afterclose.txt","size":5}`), http.StatusServiceUnavailable, "post-Close init")
+}
+
+func TestChunkedUploaderRoundTripResumeAndSecurity(t *testing.T) {
+	baseStore, stageDir := teststorage.New(t, t.TempDir()), t.TempDir()
+	store := &flakySaveStorage{Storage: baseStore}
+	up := upload.NewChunkedUploader(upload.ChunkedConfig{
+		MaxSize: 64, ChunkSize: 16, MaxChunkSize: 32, MaxSessions: 4, SessionTTL: time.Hour,
+		TempDir: stageDir, AllowedExts: []string{"txt"}, AllowedTypes: []string{"text/plain"}, Storage: store,
+	})
+	t.Cleanup(func() { _ = up.Close() })
+
+	assertChunkedInitRejections(t, up)
+	assertChunkedRoundTripAndRetry(t, up, store, baseStore)
+	assertChunkedZeroAndSniffRejections(t, up)
+	assertChunkedConcurrencyAndExpiry(t, up, baseStore, stageDir)
 
 	entries, err := os.ReadDir(stageDir)
 	mustOK(t, err)

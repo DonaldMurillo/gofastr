@@ -235,6 +235,36 @@ func renderRichFileUpload(cfg FileUploadConfig, id string, ctx context.Context, 
 	if help != "" {
 		hintID = id + "-accept"
 	}
+	rootAttrs := uploadRootAttrs(cfg, id, w)
+	inputAttrs := uploadInputAttrs(cfg, id, hintID)
+	surface := uploadSurface(cfg, id, ctx, help, hintID, w, inputAttrs)
+
+	useCards := cfg.Preview == FilePreviewStrip || cfg.Removable || cfg.Upload != nil
+	listAttrs := headless.DropListHooks()
+	listAttrs["class"] = "fui-upload__list"
+	if useCards {
+		listAttrs["class"] += " fui-upload__list--cards"
+	}
+	clearAttrs := headless.DropClearHooks()
+	clearAttrs["class"] = "fui-upload__clear"
+	statusAttrs := headless.DropStatusHooks()
+	statusAttrs["class"] = "fui-upload__status"
+
+	kids := []render.HTML{surface, render.Tag("input", inputAttrs), render.Tag("ul", listAttrs)}
+	if useCards {
+		kids = append(kids, uploadCardTemplate(cfg.Preview == FilePreviewStrip, cfg.Removable || cfg.Preview == FilePreviewStrip, cfg.Upload != nil && cfg.Multiple, cfg.Label))
+	}
+	if prev := uploadStandalonePreview(cfg, id); prev != "" {
+		kids = append(kids, prev)
+	}
+	if cfg.Upload != nil {
+		kids = append(kids, uploadTransferControls(w, cfg.Label)...)
+	}
+	kids = append(kids, render.Tag("button", clearAttrs, render.Text(w.FileClear)), render.Tag("span", statusAttrs))
+	return wrapUploadField(cfg, id, render.Tag("div", rootAttrs, kids...))
+}
+
+func uploadRootAttrs(cfg FileUploadConfig, id string, w *headless.Strings) map[string]string {
 	queue := headless.DropQueueOptions{
 		Append:     cfg.Append,
 		MaxFiles:   cfg.MaxFiles,
@@ -242,27 +272,34 @@ func renderRichFileUpload(cfg FileUploadConfig, id string, ctx context.Context, 
 		Paste:      cfg.Paste,
 		Removable:  cfg.Removable || cfg.Preview == FilePreviewStrip,
 	}
-	rootAttrs := headless.LimitDrop(headless.DropHooks(id, w), cfg.MaxSizeMB, w)
-	rootAttrs = headless.QueueDrop(rootAttrs, queue, w)
+	attrs := headless.LimitDrop(headless.DropHooks(id, w), cfg.MaxSizeMB, w)
+	attrs = headless.QueueDrop(attrs, queue, w)
 	if cfg.Upload != nil {
-		rootAttrs = headless.TransferDrop(rootAttrs, *cfg.Upload.toHeadless(), w)
+		attrs = headless.TransferDrop(attrs, *cfg.Upload.toHeadless(), w)
 	}
-	rootCls := "fui-upload"
-	switch cfg.Variant {
-	case FileUploadButton:
-		rootCls += " fui-upload--button"
-	case FileUploadAvatar:
-		rootCls += " fui-upload--avatar"
-		if cfg.Square {
-			rootCls += " fui-upload--square"
-		}
-	case FileUploadCover:
-		rootCls += " fui-upload--cover"
-	}
-	rootAttrs["class"] = rootCls
-	rootAttrs["data-cui-internal"] = ""
+	attrs["class"] = uploadRootClass(cfg.Variant, cfg.Square)
+	attrs["data-cui-internal"] = ""
+	return attrs
+}
 
-	inputAttrs := map[string]string{
+func uploadRootClass(v FileUploadVariant, square bool) string {
+	switch v {
+	case FileUploadButton:
+		return "fui-upload fui-upload--button"
+	case FileUploadAvatar:
+		if square {
+			return "fui-upload fui-upload--avatar fui-upload--square"
+		}
+		return "fui-upload fui-upload--avatar"
+	case FileUploadCover:
+		return "fui-upload fui-upload--cover"
+	default:
+		return "fui-upload"
+	}
+}
+
+func uploadInputAttrs(cfg FileUploadConfig, id, hintID string) map[string]string {
+	attrs := map[string]string{
 		"type":              "file",
 		"id":                id,
 		"name":              cfg.Name,
@@ -270,151 +307,134 @@ func renderRichFileUpload(cfg FileUploadConfig, id string, ctx context.Context, 
 		"data-cui-internal": "",
 	}
 	if cfg.Accept != "" {
-		inputAttrs["accept"] = cfg.Accept
+		attrs["accept"] = cfg.Accept
 	}
-	if cfg.Multiple {
-		inputAttrs["multiple"] = ""
-	}
-	if cfg.Required {
-		inputAttrs["required"] = ""
-	}
-	if cfg.Disabled {
-		inputAttrs["disabled"] = ""
+	for _, flag := range []struct {
+		on  bool
+		key string
+	}{{cfg.Multiple, "multiple"}, {cfg.Required, "required"}, {cfg.Disabled, "disabled"}} {
+		if flag.on {
+			attrs[flag.key] = ""
+		}
 	}
 	var desc []string
 	if cfg.Error != "" {
-		inputAttrs["aria-invalid"] = "true"
+		attrs["aria-invalid"] = "true"
 		desc = append(desc, id+"-error")
 	}
 	if hintID != "" {
 		desc = append(desc, hintID)
 	}
 	if len(desc) > 0 {
-		inputAttrs["aria-describedby"] = strings.Join(desc, " ")
+		attrs["aria-describedby"] = strings.Join(desc, " ")
 	}
+	return attrs
+}
 
-	var surface render.HTML
+func uploadSurface(cfg FileUploadConfig, id string, ctx context.Context, help, hintID string, w *headless.Strings, inputAttrs map[string]string) render.HTML {
 	switch cfg.Variant {
 	case FileUploadButton:
-		btnLabel := cfg.ButtonLabel
-		if btnLabel == "" {
-			btnLabel = cfg.Label
-		}
-		iconName := cfg.Icon
-		if iconName == "" {
-			iconName = "upload"
-		}
-		trig := buttonStyle.WrapHTML(headless.FileTrigger(headless.FileTriggerProps{
-			For: id, Label: btnLabel,
-		}, headless.Classes{
-			headless.PartRoot: joinNonEmpty(buttonClassTokens(ButtonSecondary, ""), "fui-file-trigger", "fui-upload__trigger"),
-		}, Icon(iconName, IconConfig{Size: "16"}), render.Tag("span", nil, render.Text(btnLabel))))
-		rowKids := []render.HTML{trig}
-		if help != "" {
-			rowKids = append(rowKids, render.Tag("span", map[string]string{"class": "fui-upload__hint", "id": hintID}, render.Text(help)))
-		}
-		row := render.Tag("div", map[string]string{"class": "fui-upload__trigger-row"}, rowKids...)
-		if cfg.ButtonLabel != "" && cfg.ButtonLabel != cfg.Label {
-			labelID := id + "-label"
-			inputAttrs["aria-labelledby"] = labelID
-			surface = render.Tag("div", map[string]string{"class": "fui-upload__surface-wrap"},
-				render.Tag("span", map[string]string{"class": "fui-upload__label", "id": labelID}, render.Text(cfg.Label)),
-				row,
-			)
-		} else {
-			surface = row
-		}
+		return uploadButtonSurface(cfg, id, help, hintID, inputAttrs)
 	case FileUploadAvatar, FileUploadCover:
-		mode := "avatar"
-		if cfg.Variant == FileUploadCover {
-			mode = "cover"
-		}
-		overlayLabel := cfg.ButtonLabel
-		if overlayLabel == "" {
-			overlayLabel = w.FileChange
-		}
-		prevAttrs := headless.DropPreviewHooks(id, mode, cfg.CurrentPreviewURL)
-		prevAttrs["class"] = "fui-upload__preview fui-upload__preview--" + mode
-		var initial render.HTML
-		if clean := urlsafe.Clean(cfg.CurrentPreviewURL, urlsafe.ImageSource); clean != "" {
-			initial = render.Tag("img", map[string]string{"src": clean, "alt": ""})
-		}
-		placeholder := render.Tag("span", map[string]string{"class": "fui-upload__placeholder"},
-			render.Tag("span", map[string]string{"aria-hidden": "true"}, Icon("upload", IconConfig{Size: "24"})),
-			render.Tag("span", map[string]string{"class": "fui-upload__label"}, render.Text(cfg.Label)),
-		)
-		overlay := render.Tag("span", map[string]string{"class": "fui-upload__overlay"}, render.Text(overlayLabel))
-		labelAttrs := map[string]string{
-			"for":               id,
-			"class":             "fui-upload__surface fui-upload__surface--" + mode,
-			"data-cui-internal": "",
-		}
-		surfaceKids := []render.HTML{
-			render.Tag("label", labelAttrs,
-				render.Tag("span", prevAttrs, initial),
-				placeholder,
-				overlay,
-			),
-		}
-		if help != "" {
-			surfaceKids = append(surfaceKids, render.Tag("span", map[string]string{"class": "fui-upload__hint", "id": hintID}, render.Text(help)))
-		}
-		surface = render.Tag("div", map[string]string{"class": "fui-upload__surface-wrap"}, surfaceKids...)
+		return uploadMediaSurface(cfg, id, help, hintID, w)
 	default:
-		prompt := i18nui.FileUploadDrop.Text(ctx)
-		if !cfg.Multiple {
-			prompt = i18nui.FileUploadDropSingle.Text(ctx)
-		}
-		zoneKids := []render.HTML{
-			render.Tag("span", map[string]string{"class": "fui-upload__label"}, render.Text(cfg.Label)),
-			render.Tag("span", map[string]string{"class": "fui-upload__cta"}, render.Text(prompt)),
-		}
-		if help != "" {
-			zoneKids = append(zoneKids, render.Tag("span", map[string]string{"class": "fui-upload__hint", "id": hintID}, render.Text(help)))
-		}
-		surface = render.Tag("label", map[string]string{"for": id, "class": "fui-upload__zone", "data-cui-internal": ""}, zoneKids...)
+		return uploadZoneSurface(cfg, id, ctx, help, hintID)
 	}
+}
 
-	listAttrs := headless.DropListHooks()
-	listCls := "fui-upload__list"
-	if cfg.Preview == FilePreviewStrip || cfg.Removable || cfg.Upload != nil {
-		listCls += " fui-upload__list--cards"
+func uploadButtonSurface(cfg FileUploadConfig, id, help, hintID string, inputAttrs map[string]string) render.HTML {
+	btnLabel := cfg.ButtonLabel
+	if btnLabel == "" {
+		btnLabel = cfg.Label
 	}
-	listAttrs["class"] = listCls
-
-	clearAttrs := headless.DropClearHooks()
-	clearAttrs["class"] = "fui-upload__clear"
-
-	statusAttrs := headless.DropStatusHooks()
-	statusAttrs["class"] = "fui-upload__status"
-
-	kids := []render.HTML{
-		surface,
-		render.Tag("input", inputAttrs),
-		render.Tag("ul", listAttrs),
+	iconName := cfg.Icon
+	if iconName == "" {
+		iconName = "upload"
 	}
-	if cfg.Preview == FilePreviewStrip || cfg.Removable || cfg.Upload != nil {
-		kids = append(kids, uploadCardTemplate(cfg.Preview == FilePreviewStrip, cfg.Removable || cfg.Preview == FilePreviewStrip, cfg.Upload != nil && cfg.Multiple, cfg.Label))
+	trig := buttonStyle.WrapHTML(headless.FileTrigger(headless.FileTriggerProps{
+		For: id, Label: btnLabel,
+	}, headless.Classes{
+		headless.PartRoot: joinNonEmpty(buttonClassTokens(ButtonSecondary, ""), "fui-file-trigger", "fui-upload__trigger"),
+	}, Icon(iconName, IconConfig{Size: "16"}), render.Tag("span", nil, render.Text(btnLabel))))
+	rowKids := []render.HTML{trig}
+	if help != "" {
+		rowKids = append(rowKids, render.Tag("span", map[string]string{"class": "fui-upload__hint", "id": hintID}, render.Text(help)))
 	}
-	if cfg.Preview != FilePreviewNone && cfg.Preview != FilePreviewStrip && cfg.Variant != FileUploadAvatar && cfg.Variant != FileUploadCover {
-		prevAttrs := headless.DropPreviewHooks(id, string(cfg.Preview), cfg.CurrentPreviewURL)
-		prevAttrs["class"] = "fui-upload__preview fui-upload__preview--" + string(cfg.Preview)
-		var initial render.HTML
-		if clean := urlsafe.Clean(cfg.CurrentPreviewURL, urlsafe.ImageSource); clean != "" {
-			initial = render.Tag("img", map[string]string{"src": clean, "alt": cfg.Label})
-		}
-		kids = append(kids, render.Tag("div", prevAttrs, initial))
+	row := render.Tag("div", map[string]string{"class": "fui-upload__trigger-row"}, rowKids...)
+	if cfg.ButtonLabel == "" || cfg.ButtonLabel == cfg.Label {
+		return row
 	}
-	if cfg.Upload != nil {
-		kids = append(kids, uploadTransferControls(w, cfg.Label)...)
-	}
-	kids = append(kids,
-		render.Tag("button", clearAttrs, render.Text(w.FileClear)),
-		render.Tag("span", statusAttrs),
+	labelID := id + "-label"
+	inputAttrs["aria-labelledby"] = labelID
+	return render.Tag("div", map[string]string{"class": "fui-upload__surface-wrap"},
+		render.Tag("span", map[string]string{"class": "fui-upload__label", "id": labelID}, render.Text(cfg.Label)),
+		row,
 	)
+}
 
-	root := render.Tag("div", rootAttrs, kids...)
-	return wrapUploadField(cfg, id, root)
+func uploadMediaSurface(cfg FileUploadConfig, id, help, hintID string, w *headless.Strings) render.HTML {
+	mode := "avatar"
+	if cfg.Variant == FileUploadCover {
+		mode = "cover"
+	}
+	overlayLabel := cfg.ButtonLabel
+	if overlayLabel == "" {
+		overlayLabel = w.FileChange
+	}
+	prevAttrs := headless.DropPreviewHooks(id, mode, cfg.CurrentPreviewURL)
+	prevAttrs["class"] = "fui-upload__preview fui-upload__preview--" + mode
+	var initial render.HTML
+	if clean := urlsafe.Clean(cfg.CurrentPreviewURL, urlsafe.ImageSource); clean != "" {
+		initial = render.Tag("img", map[string]string{"src": clean, "alt": ""})
+	}
+	placeholder := render.Tag("span", map[string]string{"class": "fui-upload__placeholder"},
+		render.Tag("span", map[string]string{"aria-hidden": "true"}, Icon("upload", IconConfig{Size: "24"})),
+		render.Tag("span", map[string]string{"class": "fui-upload__label"}, render.Text(cfg.Label)),
+	)
+	labelAttrs := map[string]string{
+		"for":               id,
+		"class":             "fui-upload__surface fui-upload__surface--" + mode,
+		"data-cui-internal": "",
+	}
+	surfaceKids := []render.HTML{
+		render.Tag("label", labelAttrs,
+			render.Tag("span", prevAttrs, initial),
+			placeholder,
+			render.Tag("span", map[string]string{"class": "fui-upload__overlay"}, render.Text(overlayLabel)),
+		),
+	}
+	if help != "" {
+		surfaceKids = append(surfaceKids, render.Tag("span", map[string]string{"class": "fui-upload__hint", "id": hintID}, render.Text(help)))
+	}
+	return render.Tag("div", map[string]string{"class": "fui-upload__surface-wrap"}, surfaceKids...)
+}
+
+func uploadZoneSurface(cfg FileUploadConfig, id string, ctx context.Context, help, hintID string) render.HTML {
+	prompt := i18nui.FileUploadDrop.Text(ctx)
+	if !cfg.Multiple {
+		prompt = i18nui.FileUploadDropSingle.Text(ctx)
+	}
+	zoneKids := []render.HTML{
+		render.Tag("span", map[string]string{"class": "fui-upload__label"}, render.Text(cfg.Label)),
+		render.Tag("span", map[string]string{"class": "fui-upload__cta"}, render.Text(prompt)),
+	}
+	if help != "" {
+		zoneKids = append(zoneKids, render.Tag("span", map[string]string{"class": "fui-upload__hint", "id": hintID}, render.Text(help)))
+	}
+	return render.Tag("label", map[string]string{"for": id, "class": "fui-upload__zone", "data-cui-internal": ""}, zoneKids...)
+}
+
+func uploadStandalonePreview(cfg FileUploadConfig, id string) render.HTML {
+	if cfg.Preview == FilePreviewNone || cfg.Preview == FilePreviewStrip || cfg.Variant == FileUploadAvatar || cfg.Variant == FileUploadCover {
+		return ""
+	}
+	prevAttrs := headless.DropPreviewHooks(id, string(cfg.Preview), cfg.CurrentPreviewURL)
+	prevAttrs["class"] = "fui-upload__preview fui-upload__preview--" + string(cfg.Preview)
+	var initial render.HTML
+	if clean := urlsafe.Clean(cfg.CurrentPreviewURL, urlsafe.ImageSource); clean != "" {
+		initial = render.Tag("img", map[string]string{"src": clean, "alt": cfg.Label})
+	}
+	return render.Tag("div", prevAttrs, initial)
 }
 
 func uploadCardTemplate(withThumb, withRemove, withProgress bool, label string) render.HTML {
@@ -430,16 +450,11 @@ func uploadCardTemplate(withThumb, withRemove, withProgress bool, label string) 
 	sz["class"] = "fui-upload__card-size"
 	metaKids := []render.HTML{render.Tag("span", n), render.Tag("span", sz)}
 	if withProgress {
-		pr := headless.DropItemProgressHooks()
-		pr["class"] = "fui-upload__card-progress"
-		if label != "" {
-			pr["aria-label"] = label
-		}
 		st := headless.DropItemStatusHooks()
 		st["class"] = "fui-upload__card-status"
-		metaKids = append(metaKids, render.Tag("progress", pr), render.Tag("span", st))
+		metaKids = append(metaKids, progressWithBarAttrs(label, headless.DropItemProgressHooks()), render.Tag("span", st))
 	}
-	rowKids = append(rowKids, render.Tag("span", map[string]string{"class": "fui-upload__card-meta"}, metaKids...))
+	rowKids = append(rowKids, render.Tag("div", map[string]string{"class": "fui-upload__card-meta"}, metaKids...))
 	if withRemove {
 		rm := headless.DropItemRemoveHooks()
 		rm["class"] = "fui-upload__card-remove"
@@ -451,11 +466,6 @@ func uploadCardTemplate(withThumb, withRemove, withProgress bool, label string) 
 }
 
 func uploadTransferControls(w *headless.Strings, label string) []render.HTML {
-	prog := headless.DropProgressHooks()
-	prog["class"] = "fui-upload__progress"
-	if label != "" {
-		prog["aria-label"] = label
-	}
 	progTxt := headless.DropProgressTextHooks()
 	progTxt["class"] = "fui-upload__progress-text"
 	start := headless.DropStartHooks()
@@ -476,7 +486,7 @@ func uploadTransferControls(w *headless.Strings, label string) []render.HTML {
 	))
 	return []render.HTML{
 		render.Tag("div", map[string]string{"class": "fui-upload__transfer", "data-cui-internal": ""},
-			render.Tag("progress", prog),
+			progressWithBarAttrs(label, headless.DropProgressHooks()),
 			render.Tag("span", progTxt),
 			controls,
 		),

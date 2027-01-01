@@ -14,6 +14,23 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
+// The refusals this package writes, under their catalog keys.
+var (
+	reasonMIMENotAllowed   = i18n.Define("upload.mime_not_allowed", "unsupported MIME type: {{type}} (allowed: {{allowed}})")
+	reasonSizeExceeded     = i18n.Define("upload.size_exceeded", "file size {{size}} exceeds maximum {{max}} bytes")
+	reasonNoExtension      = i18n.Define("upload.no_extension", "file has no extension")
+	reasonExtNotAllowed    = i18n.Define("upload.ext_not_allowed", "file extension .{{ext}} not allowed (allowed: {{allowed}})")
+	reasonFileTooLarge     = i18n.Define("upload.too_large", "file too large")
+	reasonInvalidKey       = i18n.Define("upload.invalid_key", "invalid key")
+	reasonMissingFile      = i18n.Define("upload.missing_file", "missing file field")
+	reasonSniffFailed      = i18n.Define("upload.sniff_failed", "failed to sniff content")
+	reasonSessionNotFound  = i18n.Define("upload.session_not_found", "upload session not found")
+	reasonOffsetMismatch   = i18n.Define("upload.offset_mismatch", "upload offset mismatch")
+	reasonIncompleteUpload = i18n.Define("upload.incomplete", "upload is incomplete")
+	reasonTooManySessions  = i18n.Define("upload.too_many_sessions", "too many active upload sessions")
+	reasonInvalidRequest   = i18n.Define("upload.invalid_request", "invalid upload request")
+)
+
 // PresignRequest describes the validated file metadata passed to PresignConfig.Presign.
 type PresignRequest struct {
 	Filename    string
@@ -122,23 +139,86 @@ func decodeUploadJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		if bodylimit.TooLarge(err) {
-			writeJSONErr(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
-			return false
-		}
-		writeJSONErr(w, r, http.StatusBadRequest, i18n.ReasonInvalidJSONBody)
+		writeDecodeJSONErr(w, r, err)
 		return false
 	}
 	var trailing json.RawMessage
 	if err := dec.Decode(&trailing); err != io.EOF {
-		if bodylimit.TooLarge(err) {
-			writeJSONErr(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
-			return false
-		}
-		writeJSONErr(w, r, http.StatusBadRequest, i18n.ReasonInvalidJSONBody)
+		writeDecodeJSONErr(w, r, err)
 		return false
 	}
 	return true
+}
+
+func writeDecodeJSONErr(w http.ResponseWriter, r *http.Request, err error) {
+	if bodylimit.TooLarge(err) {
+		writeJSONErr(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
+		return
+	}
+	writeJSONErr(w, r, http.StatusBadRequest, i18n.ReasonInvalidJSONBody)
+}
+
+func validatePresignPayload(w http.ResponseWriter, r *http.Request, cfg PresignConfig, maxSize int64, p presignPayload) (string, bool) {
+	if strings.TrimSpace(p.Filename) == "" || p.Size < 0 {
+		writeJSONErr(w, r, http.StatusBadRequest, reasonInvalidRequest)
+		return "", false
+	}
+	if err := ValidateExt(p.Filename, cfg.AllowedExts); err != nil {
+		writeJSONErrFor(w, r, http.StatusBadRequest, err)
+		return "", false
+	}
+	if err := ValidateSize(p.Size, maxSize); err != nil {
+		writeJSONErrFor(w, r, http.StatusRequestEntityTooLarge, err)
+		return "", false
+	}
+	mt := scrubMediaType(p.ContentType)
+	if len(cfg.AllowedTypes) > 0 && !MIMEAllowed(mt, cfg.AllowedTypes) {
+		writeJSONErrFor(w, r, http.StatusUnsupportedMediaType, i18n.NewError(reasonMIMENotAllowed, map[string]any{
+			"type":    mt,
+			"allowed": strings.Join(cfg.AllowedTypes, ", "),
+		}))
+		return "", false
+	}
+	return mt, true
+}
+
+func servePresignRequest(w http.ResponseWriter, r *http.Request, cfg PresignConfig, maxSize int64, prefix string, prefixErr error) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeJSONErr(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
+		return
+	}
+	if cfg.Presign == nil || prefixErr != nil {
+		writeJSONErr(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return
+	}
+	var payload presignPayload
+	if !decodeUploadJSON(w, r, &payload) {
+		return
+	}
+	mt, ok := validatePresignPayload(w, r, cfg, maxSize, payload)
+	if !ok {
+		return
+	}
+	safeName := SanitizeFilename(payload.Filename)
+	key := uniqueSanitizedFilename(safeName)
+	if prefix != "" {
+		key = prefix + "/" + key
+	}
+	res, err := cfg.Presign(r.Context(), PresignRequest{
+		Filename: safeName, Original: payload.Filename, Size: payload.Size, ContentType: mt, Key: key,
+	})
+	if err != nil || strings.TrimSpace(res.URL) == "" {
+		writeJSONErr(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return
+	}
+	if res.Key == "" {
+		res.Key = key
+	}
+	if res.Method == "" {
+		res.Method = http.MethodPut
+	}
+	writeUploadJSON(w, r, http.StatusOK, res)
 }
 
 // PresignHandler validates file metadata from a JSON POST ({filename, size, contentType}),
@@ -150,62 +230,6 @@ func PresignHandler(cfg PresignConfig) http.HandlerFunc {
 	}
 	prefix, prefixErr := validateKeyPrefix(cfg.KeyPrefix)
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			writeJSONErr(w, r, http.StatusMethodNotAllowed, i18n.StatusPhrase(http.StatusMethodNotAllowed))
-			return
-		}
-		if cfg.Presign == nil || prefixErr != nil {
-			writeJSONErr(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-		var payload presignPayload
-		if !decodeUploadJSON(w, r, &payload) {
-			return
-		}
-		if strings.TrimSpace(payload.Filename) == "" || payload.Size < 0 {
-			writeJSONErr(w, r, http.StatusBadRequest, reasonInvalidRequest)
-			return
-		}
-		if err := ValidateExt(payload.Filename, cfg.AllowedExts); err != nil {
-			writeJSONErrFor(w, r, http.StatusBadRequest, err)
-			return
-		}
-		if err := ValidateSize(payload.Size, maxSize); err != nil {
-			writeJSONErrFor(w, r, http.StatusRequestEntityTooLarge, err)
-			return
-		}
-		mt := scrubMediaType(payload.ContentType)
-		if len(cfg.AllowedTypes) > 0 && !MIMEAllowed(mt, cfg.AllowedTypes) {
-			writeJSONErrFor(w, r, http.StatusUnsupportedMediaType, i18n.NewError(reasonMIMENotAllowed, map[string]any{
-				"type":    mt,
-				"allowed": strings.Join(cfg.AllowedTypes, ", "),
-			}))
-			return
-		}
-
-		safeName := SanitizeFilename(payload.Filename)
-		key := uniqueSanitizedFilename(safeName)
-		if prefix != "" {
-			key = prefix + "/" + key
-		}
-		res, err := cfg.Presign(r.Context(), PresignRequest{
-			Filename:    safeName,
-			Original:    payload.Filename,
-			Size:        payload.Size,
-			ContentType: mt,
-			Key:         key,
-		})
-		if err != nil || strings.TrimSpace(res.URL) == "" {
-			writeJSONErr(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-		if res.Key == "" {
-			res.Key = key
-		}
-		if res.Method == "" {
-			res.Method = http.MethodPut
-		}
-		writeUploadJSON(w, r, http.StatusOK, res)
+		servePresignRequest(w, r, cfg, maxSize, prefix, prefixErr)
 	}
 }

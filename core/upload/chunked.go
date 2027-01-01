@@ -280,28 +280,23 @@ type chunkedInitRequest struct {
 	ContentType string `json:"contentType"`
 }
 
-func (u *ChunkedUploader) handleInit(w http.ResponseWriter, r *http.Request) {
-	var req chunkedInitRequest
-	if !decodeUploadJSON(w, r, &req) {
-		return
-	}
-	var totalSize int64
-	hasTotalSize := req.Size != nil
+func (u *ChunkedUploader) validateInitRequest(w http.ResponseWriter, r *http.Request, req chunkedInitRequest) (totalSize int64, hasTotalSize bool, ok bool) {
+	hasTotalSize = req.Size != nil
 	if hasTotalSize {
 		totalSize = *req.Size
 		if totalSize < 0 {
 			writeJSONErr(w, r, http.StatusBadRequest, reasonInvalidRequest)
-			return
+			return 0, false, false
 		}
 	}
 	if err := ValidateExt(req.Filename, u.cfg.AllowedExts); err != nil {
 		writeJSONErrFor(w, r, http.StatusBadRequest, err)
-		return
+		return 0, false, false
 	}
 	if hasTotalSize {
 		if err := ValidateSize(totalSize, u.cfg.MaxSize); err != nil {
 			writeJSONErrFor(w, r, http.StatusRequestEntityTooLarge, err)
-			return
+			return 0, false, false
 		}
 	}
 	if len(u.cfg.AllowedTypes) > 0 && strings.TrimSpace(req.ContentType) != "" {
@@ -311,31 +306,48 @@ func (u *ChunkedUploader) handleInit(w http.ResponseWriter, r *http.Request) {
 				"type":    mt,
 				"allowed": strings.Join(u.cfg.AllowedTypes, ", "),
 			}))
-			return
+			return 0, false, false
 		}
 	}
+	return totalSize, hasTotalSize, true
+}
 
-	now := time.Now().UTC()
+func (u *ChunkedUploader) reserveSessionSlot(w http.ResponseWriter, r *http.Request, now time.Time) bool {
 	u.mu.Lock()
 	if u.closed {
 		u.mu.Unlock()
 		writeJSONErr(w, r, http.StatusServiceUnavailable, i18n.StatusPhrase(http.StatusServiceUnavailable))
-		return
+		return false
 	}
 	expired := u.collectExpiredLocked(now)
-	if len(u.sessions)+u.reserved >= u.cfg.MaxSessions {
-		u.mu.Unlock()
-		for _, s := range expired {
-			u.abortSession(s)
-		}
-		writeJSONErr(w, r, http.StatusTooManyRequests, reasonTooManySessions)
-		return
+	full := len(u.sessions)+u.reserved >= u.cfg.MaxSessions
+	if !full {
+		u.reserved++
 	}
-	u.reserved++
 	u.mu.Unlock()
 
 	for _, s := range expired {
 		u.abortSession(s)
+	}
+	if full {
+		writeJSONErr(w, r, http.StatusTooManyRequests, reasonTooManySessions)
+		return false
+	}
+	return true
+}
+
+func (u *ChunkedUploader) handleInit(w http.ResponseWriter, r *http.Request) {
+	var req chunkedInitRequest
+	if !decodeUploadJSON(w, r, &req) {
+		return
+	}
+	totalSize, hasTotalSize, ok := u.validateInitRequest(w, r, req)
+	if !ok {
+		return
+	}
+	now := time.Now().UTC()
+	if !u.reserveSessionSlot(w, r, now) {
+		return
 	}
 
 	f, err := os.CreateTemp(u.cfg.TempDir, "gofastr-chunk-*")
@@ -446,15 +458,81 @@ func (d *diskErrWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (u *ChunkedUploader) handlePatch(w http.ResponseWriter, r *http.Request, id string) {
+func parseUploadOffset(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	offVals := r.Header.Values("Upload-Offset")
 	if len(offVals) != 1 {
 		writeJSONErr(w, r, http.StatusBadRequest, reasonOffsetMismatch)
-		return
+		return 0, false
 	}
 	clientOff, err := strconv.ParseInt(strings.TrimSpace(offVals[0]), 10, 64)
 	if err != nil || clientOff < 0 {
 		writeJSONErr(w, r, http.StatusBadRequest, reasonOffsetMismatch)
+		return 0, false
+	}
+	return clientOff, true
+}
+
+func (u *ChunkedUploader) chunkWriteCap(sess *chunkedState) int64 {
+	remaining := sess.maxSize - sess.offset
+	if sess.hasTotalSize && sess.totalSize-sess.offset < remaining {
+		remaining = sess.totalSize - sess.offset
+	}
+	chunkCap := min(u.cfg.MaxChunkSize, remaining)
+	return max(chunkCap, 0)
+}
+
+func (u *ChunkedUploader) bindAbortBody(w http.ResponseWriter, r *http.Request, sess *chunkedState, body io.ReadCloser) (func(), bool) {
+	rc := http.NewResponseController(w)
+	u.mu.Lock()
+	if sess.aborted {
+		u.mu.Unlock()
+		writeJSONErr(w, r, http.StatusNotFound, reasonSessionNotFound)
+		return nil, false
+	}
+	sess.abortBody = func() {
+		if err := rc.SetReadDeadline(time.Now()); err != nil {
+			_ = body.Close()
+		}
+	}
+	u.mu.Unlock()
+	return func() {
+		u.mu.Lock()
+		sess.abortBody = nil
+		u.mu.Unlock()
+	}, true
+}
+
+func (u *ChunkedUploader) writeChunkLocked(w http.ResponseWriter, r *http.Request, id string, sess *chunkedState, body io.Reader) (int64, bool) {
+	if _, err := sess.file.Seek(sess.offset, io.SeekStart); err != nil {
+		writeJSONErr(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return 0, false
+	}
+	dw := &diskErrWriter{w: sess.file}
+	written, err := io.Copy(dw, body)
+	if err == nil {
+		return written, true
+	}
+	// Roll back partial writes from a failed or oversized chunk so the confirmed offset stays exact.
+	if tErr := sess.file.Truncate(sess.offset); tErr != nil {
+		u.removeAndCleanup(id, sess)
+		writeJSONErr(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return 0, false
+	}
+	if dw.err != nil {
+		writeJSONErr(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return 0, false
+	}
+	if bodylimit.TooLarge(err) {
+		writeJSONErr(w, r, http.StatusRequestEntityTooLarge, reasonFileTooLarge)
+		return 0, false
+	}
+	writeJSONErr(w, r, http.StatusBadRequest, reasonInvalidRequest)
+	return 0, false
+}
+
+func (u *ChunkedUploader) handlePatch(w http.ResponseWriter, r *http.Request, id string) {
+	clientOff, ok := parseUploadOffset(w, r)
+	if !ok {
 		return
 	}
 	sess := u.lookup(id)
@@ -465,8 +543,7 @@ func (u *ChunkedUploader) handlePatch(w http.ResponseWriter, r *http.Request, id
 
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	now := time.Now().UTC()
-	if !u.checkAliveLocked(id, sess, now) {
+	if !u.checkAliveLocked(id, sess, time.Now().UTC()) {
 		writeJSONErr(w, r, http.StatusNotFound, reasonSessionNotFound)
 		return
 	}
@@ -476,61 +553,16 @@ func (u *ChunkedUploader) handlePatch(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 
-	remaining := sess.maxSize - sess.offset
-	if sess.hasTotalSize && sess.totalSize-sess.offset < remaining {
-		remaining = sess.totalSize - sess.offset
-	}
-	chunkCap := u.cfg.MaxChunkSize
-	if remaining < chunkCap {
-		chunkCap = remaining
-	}
-	if chunkCap < 0 {
-		chunkCap = 0
-	}
-
-	body := http.MaxBytesReader(w, r.Body, chunkCap)
+	body := http.MaxBytesReader(w, r.Body, u.chunkWriteCap(sess))
 	r.Body = body
-	rc := http.NewResponseController(w)
-	u.mu.Lock()
-	if sess.aborted {
-		u.mu.Unlock()
-		writeJSONErr(w, r, http.StatusNotFound, reasonSessionNotFound)
+	unbind, ok := u.bindAbortBody(w, r, sess, body)
+	if !ok {
 		return
 	}
-	sess.abortBody = func() {
-		if err := rc.SetReadDeadline(time.Now()); err != nil {
-			_ = body.Close()
-		}
-	}
-	u.mu.Unlock()
-	defer func() {
-		u.mu.Lock()
-		sess.abortBody = nil
-		u.mu.Unlock()
-	}()
+	defer unbind()
 
-	if _, err := sess.file.Seek(sess.offset, io.SeekStart); err != nil {
-		writeJSONErr(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-		return
-	}
-	dw := &diskErrWriter{w: sess.file}
-	written, err := io.Copy(dw, body)
-	if err != nil {
-		// Roll back partial writes from a failed or oversized chunk so the confirmed offset stays exact.
-		if tErr := sess.file.Truncate(sess.offset); tErr != nil {
-			u.removeAndCleanup(id, sess)
-			writeJSONErr(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-		if dw.err != nil {
-			writeJSONErr(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
-			return
-		}
-		if bodylimit.TooLarge(err) {
-			writeJSONErr(w, r, http.StatusRequestEntityTooLarge, reasonFileTooLarge)
-			return
-		}
-		writeJSONErr(w, r, http.StatusBadRequest, reasonInvalidRequest)
+	written, ok := u.writeChunkLocked(w, r, id, sess, body)
+	if !ok {
 		return
 	}
 	sess.offset += written

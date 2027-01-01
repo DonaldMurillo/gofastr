@@ -47,4 +47,21 @@ func Progress(cfg ProgressConfig) render.HTML {
 	return progressStyle.WrapHTML(out)
 }
 
+// progressWithBarAttrs composes the ui.Progress stylesheet and structure while
+// placing trusted internal hooks (such as upload progress markers) directly on
+// the native <progress> element.
+func progressWithBarAttrs(label string, barAttrs html.Attrs) render.HTML {
+	attrs := make(html.Attrs, len(barAttrs)+2)
+	for k, v := range barAttrs {
+		attrs[k] = v
+	}
+	attrs["class"] = "fui-progress__bar"
+	if label != "" {
+		attrs["aria-label"] = label
+	}
+	return progressStyle.WrapHTML(render.Tag("div", html.Attrs{"class": "fui-progress", "data-cui-internal": ""},
+		render.Tag("progress", attrs),
+	))
+}
+
 var progressStyle = registerStaticCSS("ui-progress", "progress.css")

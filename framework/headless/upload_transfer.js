@@ -160,7 +160,7 @@
     const f = e.target;
     if (e.defaultPrevented || !isF(f) || f.hasAttribute('data-cui-rpc')) return;
     const frs = [...qa(f, '[data-hui-upload-mode="form"]')];
-    if (!frs.length || q(f, '[data-hui-drop-error]')) return;
+    if (!frs.length) return;
     const u = frs[0].dataset.huiUploadUrl || e.submitter?.getAttribute('formaction') || f.getAttribute('action') || location.href;
     if (!sameO(u)) return;
     e.preventDefault(); boot(frs[0], frs, (id) => NS._uploadAsync.runForm(f, frs, e.submitter || null, id, h));
@@ -170,7 +170,7 @@
     for (const r of qa(sc?.querySelectorAll ? sc : doc, '[data-hui-upload-mode]')) {
       const inp = inpOf(r), has = !!inp?.files?.length;
       if (!r.hasAttribute('data-hui-upload-state')) sync(r, 'idle', has);
-      if (has && r.hasAttribute('data-hui-upload-auto') && r.dataset.huiUploadMode !== 'form' && !q(r.closest('[data-hui-field]') || r, '[data-hui-drop-error]')) {
+      if (has && r.hasAttribute('data-hui-upload-auto') && r.dataset.huiUploadMode !== 'form' && !q(r.closest('[data-hui-field]') || r, '[data-hui-drop-error=""]')) {
         if (!stOf(r).active && r.getAttribute('data-hui-upload-state') === 'idle') go(r, inp, 0, false);
       }
     }

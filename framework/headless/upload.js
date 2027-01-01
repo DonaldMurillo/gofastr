@@ -33,13 +33,13 @@
     i.removeAttribute('aria-invalid');
     err.remove();
   }
-  function showErr(box, i, msg) {
+  function showErr(box, i, msg, soft) {
     const p = doc.createElement('p');
     p.setAttribute('data-hui-field-error', 'live');
-    p.setAttribute('data-hui-drop-error', '');
+    p.setAttribute('data-hui-drop-error', soft ? 'soft' : '');
     p.setAttribute('role', 'alert');
     p.textContent = msg; p.id = i.id + '-error';
-    i.setAttribute('aria-invalid', 'true');
+    if (!soft) i.setAttribute('aria-invalid', 'true');
     i.setAttribute('aria-describedby', (p.id + ' ' + (i.getAttribute('aria-describedby') || '')).trim());
     box.append(p);
   }
@@ -99,7 +99,7 @@
     if (rej) {
       if (app && prev.length && !explicit) { setFiles(i, prev); keptPrev = true; }
       else { i.value = ''; kept.set(i, []); }
-      showErr(box, i, msg);
+      showErr(box, i, msg, keptPrev);
     } else {
       if (app && prev.length) setFiles(i, cand);
       kept.set(i, [...(i.files || [])]);
@@ -150,16 +150,16 @@
     }
   }));
   on(doc, 'submit', (e) => {
-    let box, tgt;
-    for (const no of qa(doc, '[data-hui-drop-error]')) {
+    let box, clr;
+    for (const no of qa(doc, '[data-hui-drop-error=""]')) {
       const inp = doc.getElementById(no.id.slice(0, -6));
       if (inp?.form !== e.target) continue;
       box = no.closest('[data-hui-field],[data-hui-drop]');
-      tgt = (box && q(box, '[data-hui-drop-clear]:not([hidden])')) || inp;
-      if (tgt) break;
+      clr = box && q(box, '[data-hui-drop-clear]:not([hidden])');
+      if (clr) break;
     }
-    if (!tgt) return;
-    e.preventDefault(); e.stopImmediatePropagation(); tgt.focus(); box?.scrollIntoView({ block: 'nearest' });
+    if (!clr) return;
+    e.preventDefault(); e.stopImmediatePropagation(); clr.focus(); box?.scrollIntoView({ block: 'nearest' });
   }, true);
   on(doc, 'click', (e) => {
     const rm = e.target?.closest?.('[data-hui-drop-item-remove]');

@@ -172,7 +172,35 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 	help := dropzoneHelp(cfg, ctx)
 	w := stringsForReadOnly(ctx)
 
-	zone := render.Tag("label",
+	zone := dropzoneZone(cfg, id, prompt, help)
+	children := []render.HTML{zone, dropzoneList(cfg)}
+	if cfg.Removable || cfg.Upload != nil {
+		children = append(children, uploadCardTemplate(false, cfg.Removable, cfg.Upload != nil && cfg.Multiple, cfg.Label))
+	}
+	if cfg.Upload != nil {
+		children = append(children, uploadTransferControls(w, cfg.Label)...)
+	}
+	clear, status := headless.DropClearHooks(), headless.DropStatusHooks()
+	clear["class"], status["class"] = "fui-drop__clear", "fui-drop__status"
+	children = append(children, render.Tag("button", clear, render.Text(w.FileClear)), render.Tag("span", status))
+	if prev := dropzonePreview(cfg, id); prev != "" {
+		children = append(children, prev)
+	}
+	if help != "" {
+		children = append(children, render.Tag("p", map[string]string{
+			"id": id + "-help", "class": "fui-drop__help", "data-cui-internal": "",
+		}, render.Text(help)))
+	}
+	if cfg.Error != "" {
+		children = append(children, render.Tag("p", map[string]string{
+			"id": id + "-error", "class": "fui-drop__error", "data-hui-field-error": "filled", "data-cui-internal": "",
+		}, render.Text(cfg.Error)))
+	}
+	return dropzoneStyle.WrapHTML(render.Tag("div", dropzoneRootAttrs(cfg, id, ctx), children...))
+}
+
+func dropzoneZone(cfg FileDropzoneConfig, id, prompt, help string) render.HTML {
+	return render.Tag("label",
 		map[string]string{"for": id, "class": "fui-drop__label-wrap", "data-cui-internal": ""},
 		render.Tag("span", map[string]string{
 			"class":      "fui-drop__zone",
@@ -186,54 +214,38 @@ func FileDropzone(cfg FileDropzoneConfig) render.HTML {
 			render.Tag("span", map[string]string{"class": "fui-drop__prompt"}, render.Text(prompt)),
 		),
 	)
+}
 
-	list, status := headless.DropListHooks(), headless.DropStatusHooks()
-	clear := headless.DropClearHooks()
-	list["class"], status["class"], clear["class"] = "fui-drop__list", "fui-drop__status", "fui-drop__clear"
-	if cfg.Removable || cfg.Upload != nil {
-		list["class"] = "fui-drop__list fui-upload__list--cards"
+func dropzoneList(cfg FileDropzoneConfig) render.HTML {
+	list := headless.DropListHooks()
+	list["class"] = "fui-drop__list"
+	if !cfg.Removable && cfg.Upload == nil {
+		return render.Tag("ul", list)
 	}
-	listEl := render.Tag("ul", list)
-	if cfg.Removable || cfg.Upload != nil {
-		listEl = fileUploadStyle.WrapHTML(listEl)
+	list["class"] = "fui-drop__list fui-upload__list--cards"
+	return fileUploadStyle.WrapHTML(render.Tag("ul", list))
+}
+
+func dropzonePreview(cfg FileDropzoneConfig, id string) render.HTML {
+	if !cfg.ShowPreview && cfg.PreviewMode == FilePreviewNone {
+		return ""
 	}
-	children := []render.HTML{zone, listEl}
-	if cfg.Removable || cfg.Upload != nil {
-		children = append(children, uploadCardTemplate(false, cfg.Removable, cfg.Upload != nil, cfg.Label))
+	pAttrs := map[string]string{
+		"class":                         "fui-drop__previews",
+		"data-fui-dropzone-preview-for": id,
+		"aria-live":                     "polite",
+		"data-cui-internal":             "",
 	}
-	if cfg.Upload != nil {
-		children = append(children, uploadTransferControls(w, cfg.Label)...)
+	if cfg.PreviewMode != FilePreviewNone {
+		pAttrs["class"] += " fui-drop__previews--" + string(cfg.PreviewMode)
+		pAttrs["data-fui-dropzone-preview-mode"] = string(cfg.PreviewMode)
 	}
-	children = append(children, render.Tag("button", clear, render.Text(w.FileClear)), render.Tag("span", status))
-	if cfg.ShowPreview || cfg.PreviewMode != FilePreviewNone {
-		pAttrs := map[string]string{
-			"class":                         "fui-drop__previews",
-			"data-fui-dropzone-preview-for": id,
-			"aria-live":                     "polite",
-			"data-cui-internal":             "",
-		}
-		if cfg.PreviewMode != FilePreviewNone {
-			pAttrs["class"] += " fui-drop__previews--" + string(cfg.PreviewMode)
-			pAttrs["data-fui-dropzone-preview-mode"] = string(cfg.PreviewMode)
-		}
-		var initial render.HTML
-		if clean := urlsafe.Clean(cfg.CurrentPreviewURL, urlsafe.ImageSource); clean != "" {
-			pAttrs["data-fui-dropzone-preview-current"] = clean
-			initial = render.Tag("img", map[string]string{"class": "fui-drop__preview", "src": clean, "alt": cfg.Label})
-		}
-		children = append(children, render.Tag("div", pAttrs, initial))
+	var initial render.HTML
+	if clean := urlsafe.Clean(cfg.CurrentPreviewURL, urlsafe.ImageSource); clean != "" {
+		pAttrs["data-fui-dropzone-preview-current"] = clean
+		initial = render.Tag("img", map[string]string{"class": "fui-drop__preview", "src": clean, "alt": cfg.Label})
 	}
-	if help != "" {
-		children = append(children, render.Tag("p", map[string]string{
-			"id": id + "-help", "class": "fui-drop__help", "data-cui-internal": "",
-		}, render.Text(help)))
-	}
-	if cfg.Error != "" {
-		children = append(children, render.Tag("p", map[string]string{
-			"id": id + "-error", "class": "fui-drop__error", "data-hui-field-error": "filled", "data-cui-internal": "",
-		}, render.Text(cfg.Error)))
-	}
-	return dropzoneStyle.WrapHTML(render.Tag("div", dropzoneRootAttrs(cfg, id, ctx), children...))
+	return render.Tag("div", pAttrs, initial)
 }
 
 func dropzonePrompt(cfg FileDropzoneConfig, ctx context.Context) string {
