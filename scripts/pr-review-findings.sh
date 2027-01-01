@@ -104,7 +104,7 @@ body_mustfix=$(jq -r --arg sha "$head_sha" '
 body_mustfix_count=$(printf '%s\n' "$body_mustfix" | grep -c '^  ! ' || true)
 
 # Detect zero substantive review coverage when bots only posted quota/rate-limit/skip notices.
-skip_re="usage limits? reached|reached your [^.\\n]*usage limits?|review limit reached|## review (skipped|limit reached)|review (was )?skipped|skipped review|(you have |you've )?(exceeded|hit|reached) (the |your )?(review |api |coderabbit |codex |bugbot )?rate limit|rate limits? (reached|exceeded)[^.\\n]*(try again|wait|reset|review|skipped)|exceeds? (the |your )?file limit|not enough credits"
+skip_re="usage limits? reached|reached your [^.\\n]*usage limits?|review limit reached|review (was )?skipped|skipped review|(you have |you've )(exceeded|hit|reached) (the |your )?(review |api )?rate limit|exceeds? (the |your )?file limit|not enough credits"
 substantive_pr_reviews=$(jq -r --arg skip "$skip_re" '
   map(select(
     .state == "APPROVED" or .state == "CHANGES_REQUESTED" or
