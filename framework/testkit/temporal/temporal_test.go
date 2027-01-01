@@ -335,17 +335,21 @@ func TestWeightedOverflowAndTraceCleanup(t *testing.T) {
 		t.Fatalf("Pick on MaxInt+1 weights failed: got=%q ok=%v", got, ok)
 	}
 
-	dir := t.TempDir()
-	err := temporal.SaveTrace(dir, temporal.Trace[int, string]{Seed: 1})
+	parent := t.TempDir()
+	targetDir := filepath.Join(parent, "dest")
+	if err := os.Mkdir(targetDir, 0o755); err != nil {
+		t.Fatalf("Mkdir: %v", err)
+	}
+	err := temporal.SaveTrace(targetDir, temporal.Trace[int, string]{Seed: 1})
 	if err == nil {
 		t.Fatal("expected SaveTrace to fail when destination is a directory")
 	}
-	entries, readErr := os.ReadDir(dir)
+	entries, readErr := os.ReadDir(parent)
 	if readErr != nil {
 		t.Fatalf("ReadDir: %v", readErr)
 	}
-	if len(entries) != 0 {
-		t.Fatalf("expected no leaked temp files after rename failure, found %d", len(entries))
+	if len(entries) != 1 || entries[0].Name() != "dest" {
+		t.Fatalf("expected no leaked temp files in parent dir after rename failure, found %d entries", len(entries))
 	}
 }
 
@@ -539,5 +543,54 @@ func TestAdversarialCoreRegressions(t *testing.T) {
 	}
 	if viols := mon.Finish(9999, base.Add(10*time.Second)); len(viols) > 0 {
 		t.Fatalf("unexpected finish violation: %v", viols)
+	}
+}
+
+func TestAdversarialRound2CoreRegressions(t *testing.T) {
+	base := time.Unix(1_700_000_000, 0)
+	// 1. Composite G F G p and Not(Not(Eventually)) stay O(N) over 5k steps.
+	pos := temporal.Now("pos", func(v int) bool { return v >= 0 })
+	never := temporal.Now("never", func(v int) bool { return v < 0 })
+	mon := temporal.NewMonitor(
+		temporal.Property[int]{Name: "gfg", Formula: temporal.Always(temporal.Eventually(temporal.Always(pos)))},
+		temporal.Property[int]{Name: "notnot", Formula: temporal.Always(temporal.Not(temporal.Not(temporal.Eventually(never))))},
+	)
+	for i := range 5000 {
+		mon.Step(i, base.Add(time.Duration(i)*time.Millisecond), i)
+	}
+
+	// 2. 0-step Monitor.Finish makes Implies(Now(true), Eventually(true)) hold vacuously.
+	emptyMon := temporal.NewMonitor(temporal.Property[int]{
+		Name: "vacuous-implies",
+		Formula: temporal.Implies(
+			temporal.Now("req", func(int) bool { return true }),
+			temporal.Eventually(temporal.Now("resp", func(int) bool { return true })),
+		),
+	})
+	if viols := emptyMon.Finish(0, base); len(viols) > 0 {
+		t.Fatalf("expected 0-step Implies(Now, Eventually) to hold vacuously, got %v", viols)
+	}
+
+	// 3. Already-canceled ctx never runs Init or passes as all_definite.
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	spy := &failCaptureTB{TB: t}
+	res := temporal.Check(spy, canceled, temporal.Config[counterState, string]{
+		Driver: &counterDriver{},
+		Properties: []temporal.Property[counterState]{
+			{Name: "init-zero", Formula: temporal.Now("zero", func(s counterState) bool { return s.Value == 0 })},
+		},
+		Actions: func(counterState) temporal.Tree[string] { return temporal.Leaf("inc") },
+		Seed:    1,
+	})
+	if !spy.failed || res.StopReason != "canceled" || res.Steps != 0 {
+		t.Fatalf("expected pre-canceled Check to fail with 0 steps, got failed=%v stop=%q steps=%d", spy.failed, res.StopReason, res.Steps)
+	}
+	shrunk, err := temporal.Shrink(canceled, temporal.ShrinkConfig[counterState, string]{
+		NewDriver:  func() temporal.Driver[counterState, string] { return &counterDriver{} },
+		Properties: []temporal.Property[counterState]{{Name: "p", Formula: temporal.True[counterState]()}},
+	}, []string{"inc"})
+	if !errors.Is(err, context.Canceled) || shrunk.Attempts != 0 {
+		t.Fatalf("expected pre-canceled Shrink to return Canceled with 0 attempts, got err=%v attempts=%d", err, shrunk.Attempts)
 	}
 }

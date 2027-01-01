@@ -456,3 +456,147 @@ func TestBrowserFormEdgeCasesAndDoubleRangeMedia(t *testing.T) {
 		t.Fatalf("unexpected form submission values: plan=%v email_opt_in=%v", gotRadio.Load(), gotCheckbox.Load())
 	}
 }
+
+func TestBrowserAdversarialRound2Regressions(t *testing.T) {
+	vpTree := browser.Viewports()(browser.State{ViewportWidth: 1024, ViewportHeight: 768, MediaWidths: []int{767, 768}})
+	var widths []int
+	vpTree.Filter(func(a browser.Action) bool {
+		widths = append(widths, a.Width)
+		return true
+	})
+	if !slices.Equal(widths, []int{766, 767, 768, 769}) {
+		t.Fatalf("expected deduplicated viewport widths [766 767 768 769], got %v", widths)
+	}
+
+	mon := temporal.NewMonitor(browser.NoHardNavigation("/", "/"))
+	now := time.Now()
+	viols := mon.Step(0, now, browser.State{Path: "/", URL: "http://example.test/", TimeOrigin: 100})
+	viols = append(viols, mon.Step(1, now.Add(time.Second), browser.State{
+		Path: "/", URL: "http://example.test/", TimeOrigin: 200,
+		LastAction: &browser.Action{Kind: browser.ActionClick, IsFormSubmit: true},
+	})...)
+	viols = append(viols, mon.Finish(1, now.Add(2*time.Second))...)
+	if len(viols) != 0 {
+		t.Fatalf("expected IsFormSubmit click to be exempt from NoHardNavigation, got %v", viols)
+	}
+
+	var submitted atomic.Value
+	mux := http.NewServeMux()
+	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			_ = r.ParseForm()
+			submitted.Store(r.FormValue("title") + "|" + r.FormValue("at") + "|" + r.FormValue("mo") + "|" + r.FormValue("wk") + "|" + r.FormValue("hue"))
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><title>R2</title></head><body><main>
+			<form method="POST" action="/">
+				<fieldset id="title"><input name="title" required></fieldset>
+				<input name="at" type="time" required>
+				<input name="mo" type="month" required>
+				<input name="wk" type="week" required>
+				<input name="hue" type="color" required>
+				<input name="vol" type="range" required>
+				<input name="phone" type="tel" required>
+				<input name="upload" type="file">
+				<button type="submit">NativeSubmit</button>
+			</form>
+			<form method="POST" action="/" data-cui-spa>
+				<input name="q">
+				<button type="submit">SpaSubmit</button>
+			</form>
+			<form method="POST" action="https://evil.example/steal"><button type="submit">OffOriginBtn</button></form>
+			<form method="POST" action="/logout"><button type="submit">LogoutBtn</button></form>
+			<form method="POST" action="/" target="_blank"><button type="submit">BlankBtn</button></form>
+			<fieldset disabled><button type="button">DisabledGroupBtn</button></fieldset>
+			<button id="keybox" onkeydown="window.__lastKey = event.key + ':' + event.code">KeyTarget</button>
+			<button id="prim" onclick="throw 'raw-string-boom'">ThrowPrim</button>
+		</main></body></html>`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	drv := browser.NewTestDriver(t, browser.Config{
+		Origin:      srv.URL + "/",
+		SettleDelay: 15 * time.Millisecond,
+		Extractors:  map[string]string{"lastKey": `window.__lastKey || ''`},
+	})
+	st, err := drv.Init(context.Background())
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	assertRound2Targets(t, st)
+
+	var formActs []browser.Action
+	browser.SubmitForms()(st).Filter(func(a browser.Action) bool {
+		formActs = append(formActs, a)
+		return true
+	})
+	if len(formActs) == 0 {
+		t.Fatal("expected SubmitForms actions")
+	}
+	if _, err := drv.Apply(context.Background(), formActs[0]); err != nil {
+		t.Fatalf("Apply SubmitForms: %v", err)
+	}
+	gotSub, _ := submitted.Load().(string)
+	if gotSub == "" || gotSub == "||||" {
+		t.Fatalf("expected fieldset-shadowed title + HTML5 fields submitted, got %q", gotSub)
+	}
+	assertRound2KeyAndThrow(t, drv, st)
+}
+
+func assertRound2KeyAndThrow(t *testing.T, drv *browser.Driver, st browser.State) {
+	t.Helper()
+	var keyBtn, primBtn browser.Target
+	for _, tgt := range st.ClickTargets {
+		if tgt.Label == "KeyTarget" {
+			keyBtn = tgt
+		}
+		if tgt.Label == "ThrowPrim" {
+			primBtn = tgt
+		}
+	}
+	if _, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionClick, X: keyBtn.X, Y: keyBtn.Y}); err != nil {
+		t.Fatalf("click KeyTarget: %v", err)
+	}
+	stKey, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionKey, Key: " "})
+	if err != nil {
+		t.Fatalf("ActionKey Space: %v", err)
+	}
+	if stKey.Custom["lastKey"] != " :Space" {
+		t.Fatalf("expected Space key event ' :Space', got %v", stKey.Custom["lastKey"])
+	}
+	stPrim, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionClick, X: primBtn.X, Y: primBtn.Y})
+	if err != nil {
+		t.Fatalf("click ThrowPrim: %v", err)
+	}
+	if len(stPrim.UncaughtExceptions) == 0 || stPrim.UncaughtExceptions[0] != `"raw-string-boom"` {
+		t.Fatalf("expected primitive throw captured, got %v", stPrim.UncaughtExceptions)
+	}
+}
+
+func assertRound2Targets(t *testing.T, st browser.State) {
+	t.Helper()
+	var sawNative, sawSpa bool
+	for _, tgt := range st.ClickTargets {
+		switch tgt.Label {
+		case "OffOriginBtn", "LogoutBtn", "BlankBtn", "DisabledGroupBtn", "upload":
+			t.Fatalf("forbidden click target should be excluded: %+v", tgt)
+		case "NativeSubmit":
+			sawNative = true
+			if !tgt.IsFormSubmit {
+				t.Fatalf("expected NativeSubmit to have IsFormSubmit=true: %+v", tgt)
+			}
+		case "SpaSubmit":
+			sawSpa = true
+			if tgt.IsFormSubmit {
+				t.Fatalf("expected SpaSubmit (data-cui-spa) to have IsFormSubmit=false: %+v", tgt)
+			}
+		}
+	}
+	if !sawNative || !sawSpa {
+		t.Fatalf("expected both NativeSubmit and SpaSubmit in ClickTargets, got %+v", st.ClickTargets)
+	}
+}

@@ -63,9 +63,9 @@ When a property fails, `temporal.Check` fails the test with the seed, step index
 Add SPA shell navigation checks with:
 
 - `browser.NoHardNavigation("/pricing", "/about", ...)` for an explicit list of routes in one shell.
-- `browser.NoHardNavigationPrefix("/app")` for every distinct route pair sharing a prefix (such as `/app` or `/admin`).
+- `browser.NoHardNavigationPrefix("/app")` for every transition within routes sharing a prefix (such as `/app` or `/admin`).
 
-Both check `performance.timeOrigin` across non-exempt actions (including delayed clicks that finish during a later `WaitOnce` and same-path query-string reloads), while exempting explicit `Back`, `Forward`, `Reload`, `SubmitForm`, and driver off-origin recovery.
+Both check `performance.timeOrigin` across non-exempt actions (including delayed clicks that finish during a later `WaitOnce` and same-path query-string reloads), while exempting explicit `Back`, `Forward`, `Reload`, form submissions, and driver off-origin recovery.
 
 ## Autonomous action generators
 
@@ -113,7 +113,7 @@ Formulas evaluate incrementally step-by-step on every state observation and reso
 - `Eventually(f)` — `f` must hold on the current state or some future state before the trace ends.
 - `Next(f)` — weak next: `f` must hold on the immediately following state (holds vacuously if the trace ends with no successor).
 - `Until(a, b)` — `a` holds on every state until `b` holds, and `b` must eventually hold.
-- `Within(f, d)` — attaches a duration bound to `Eventually`, `Always`, or `Until` (including explicit zero bounds `Within(f, 0)`).
+- `Within(f, d)` — attaches a non-negative inclusive duration bound (`<= d`) to `Eventually`, `Always`, or `Until` (including explicit zero bounds `Within(f, 0)`). Panics if passed any other formula kind or a negative duration.
 - `Observe(fn)` — captures the current state `prev` to construct a context-dependent subformula (such as comparing `prev` to `Next`'s state, or cross-checking rendered UI against a live SQL query).
 - `And`, `Or`, `Implies`, `Not`, `True`, `False` — standard boolean connectives with flattening and deduplication so long `Always` runs stay bounded in memory.
 

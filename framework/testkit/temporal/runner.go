@@ -98,6 +98,9 @@ func Run[S, A any](ctx context.Context, cfg Config[S, A]) (Result[S, A], error) 
 	rng := rand.New(rand.NewSource(seed))
 	mon := NewMonitor(cfg.Properties...)
 	res := Result[S, A]{Seed: seed, Trace: Trace[S, A]{Seed: seed}}
+	if ctx.Err() != nil {
+		return finalizeRun(&res, mon, nowFn(), "canceled"), nil
+	}
 
 	st, err := cfg.Driver.Init(ctx)
 	if err != nil {
@@ -249,6 +252,9 @@ func ReplayWithClock[S, A any](
 	}
 	mon := NewMonitor(props...)
 	res := Result[S, A]{}
+	if ctx.Err() != nil {
+		return finalizeRun(&res, mon, now(), "canceled"), nil
+	}
 	st, err := drv.Init(ctx)
 	if err != nil {
 		return res, fmt.Errorf("temporal: replay init: %w", err)

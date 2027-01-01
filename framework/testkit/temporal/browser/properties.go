@@ -124,6 +124,9 @@ func isHardNavExempt(act *Action) bool {
 	if act == nil {
 		return false
 	}
+	if act.IsFormSubmit {
+		return true
+	}
 	switch act.Kind {
 	case ActionBack, ActionForward, ActionReload, ActionSubmitForm:
 		return true
@@ -155,9 +158,10 @@ func noHardNavigationMatcher(name string, inShell func(string) bool) temporal.Pr
 }
 
 // NoHardNavigation upholds runtime/no-hard-navigation by asserting that
-// navigating between any two distinct paths listed in sameShellPaths (other
-// than explicit Back, Forward, Reload, or SubmitForm actions) never reloads the
-// document (performance.timeOrigin remains unchanged).
+// navigating within sameShellPaths (including same-path query-string updates,
+// other than explicit Back, Forward, Reload, form submissions, or driver
+// off-origin recovery) never reloads the document (performance.timeOrigin
+// remains unchanged).
 func NoHardNavigation(sameShellPaths ...string) temporal.Property[State] {
 	inShell := make(map[string]bool, len(sameShellPaths))
 	for _, p := range sameShellPaths {
@@ -166,9 +170,9 @@ func NoHardNavigation(sameShellPaths ...string) temporal.Property[State] {
 	return noHardNavigationMatcher("no-hard-navigation", func(p string) bool { return inShell[p] })
 }
 
-// NoHardNavigationPrefix upholds runtime/no-hard-navigation for every pair of
-// distinct routes under prefix (for example "/", "/app", or "/admin"): SPA
-// transitions between two routes in that shell must not reload the document.
+// NoHardNavigationPrefix upholds runtime/no-hard-navigation for every transition
+// within routes under prefix (for example "/", "/app", or "/admin"): SPA
+// transitions in that shell must not reload the document.
 func NoHardNavigationPrefix(prefix string) temporal.Property[State] {
 	norm := strings.TrimRight(prefix, "/")
 	return noHardNavigationMatcher("no-hard-navigation:"+prefix, func(p string) bool {

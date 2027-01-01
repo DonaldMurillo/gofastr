@@ -64,6 +64,9 @@ func (t Tree[A]) IsEmpty() bool {
 
 // Pick selects one action from t proportionally to branch weights.
 func (t Tree[A]) Pick(rng *rand.Rand) (A, bool) {
+	if rng == nil {
+		panic("temporal: Tree.Pick requires a non-nil *rand.Rand")
+	}
 	if t.isLeaf {
 		return t.leaf, true
 	}
@@ -146,6 +149,9 @@ func randUint64n(rng *rand.Rand, n uint64) uint64 {
 
 // Filter returns a tree keeping only leaves that satisfy pred, preserving weights.
 func (t Tree[A]) Filter(pred func(A) bool) Tree[A] {
+	if pred == nil {
+		return t
+	}
 	if t.isLeaf {
 		if pred(t.leaf) {
 			return t
@@ -167,6 +173,9 @@ func (t Tree[A]) Filter(pred func(A) bool) Tree[A] {
 
 // Map transforms each leaf in t using fn, preserving weights.
 func MapTree[A, B any](t Tree[A], fn func(A) B) Tree[B] {
+	if fn == nil {
+		return Empty[B]()
+	}
 	if t.isLeaf {
 		return Leaf(fn(t.leaf))
 	}
@@ -191,9 +200,10 @@ type WeightedEntry[S, A any] struct {
 
 // Weighted combines multiple action generators with relative weights.
 func Weighted[S, A any](entries ...WeightedEntry[S, A]) Generator[S, A] {
+	cloned := slices.Clone(entries)
 	return func(st S) Tree[A] {
-		bs := make([]Branch[A], 0, len(entries))
-		for _, e := range entries {
+		bs := make([]Branch[A], 0, len(cloned))
+		for _, e := range cloned {
 			if e.Weight <= 0 || e.Generator == nil {
 				continue
 			}

@@ -20,28 +20,30 @@ const (
 // Action is one concrete browser interaction that can be executed, recorded,
 // replayed, and shrunk.
 type Action struct {
-	Kind       ActionKind        `json:"kind"`
-	Label      string            `json:"label,omitempty"`
-	Tag        string            `json:"tag,omitempty"`
-	Href       string            `json:"href,omitempty"`
-	X          float64           `json:"x,omitempty"`
-	Y          float64           `json:"y,omitempty"`
-	DeltaY     float64           `json:"delta_y,omitempty"`
-	Text       string            `json:"text,omitempty"`
-	Key        string            `json:"key,omitempty"`
-	Width      int               `json:"width,omitempty"`
-	Height     int               `json:"height,omitempty"`
-	FormIndex  int               `json:"form_index,omitempty"`
-	FormValues map[string]string `json:"form_values,omitempty"`
+	Kind         ActionKind        `json:"kind"`
+	Label        string            `json:"label,omitempty"`
+	Tag          string            `json:"tag,omitempty"`
+	Href         string            `json:"href,omitempty"`
+	X            float64           `json:"x,omitempty"`
+	Y            float64           `json:"y,omitempty"`
+	DeltaY       float64           `json:"delta_y,omitempty"`
+	Text         string            `json:"text,omitempty"`
+	Key          string            `json:"key,omitempty"`
+	Width        int               `json:"width,omitempty"`
+	Height       int               `json:"height,omitempty"`
+	FormIndex    int               `json:"form_index,omitempty"`
+	FormValues   map[string]string `json:"form_values,omitempty"`
+	IsFormSubmit bool              `json:"is_form_submit,omitempty"`
 }
 
 // Target describes a visible, hit-tested DOM element discovered on the page.
 type Target struct {
-	Tag   string  `json:"tag"`
-	Label string  `json:"label,omitempty"`
-	Href  string  `json:"href,omitempty"`
-	X     float64 `json:"x"`
-	Y     float64 `json:"y"`
+	Tag          string  `json:"tag"`
+	Label        string  `json:"label,omitempty"`
+	Href         string  `json:"href,omitempty"`
+	X            float64 `json:"x"`
+	Y            float64 `json:"y"`
+	IsFormSubmit bool    `json:"is_form_submit,omitempty"`
 }
 
 // FormField describes an editable control inside a discovered HTML form.

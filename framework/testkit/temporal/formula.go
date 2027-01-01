@@ -74,8 +74,11 @@ func Observe[S any](fn func(S) Formula[S]) Formula[S] {
 	return Formula[S]{id: nextFormulaID.Add(1), kind: kindObserve, observe: fn}
 }
 
-// Not negates f.
+// Not negates f, collapsing double negation.
 func Not[S any](f Formula[S]) Formula[S] {
+	if f.kind == kindNot && len(f.children) == 1 {
+		return f.children[0]
+	}
 	return Formula[S]{id: nextFormulaID.Add(1), kind: kindNot, children: []Formula[S]{f}}
 }
 
@@ -111,7 +114,7 @@ func canDeduplicate[S any](f Formula[S]) (dedupKey, bool) {
 	if f.id == 0 {
 		return dedupKey{}, false
 	}
-	if f.kind != kindAlways && f.kind != kindEventually && f.kind != kindUntil && f.kind != kindNow {
+	if f.kind != kindAlways && f.kind != kindEventually && f.kind != kindUntil && f.kind != kindNow && f.kind != kindPendingNext {
 		return dedupKey{}, false
 	}
 	key := dedupKey{kind: f.kind, id: f.id, hasWithin: f.hasWithin, within: f.within}
@@ -123,7 +126,56 @@ func canDeduplicate[S any](f Formula[S]) (dedupKey, bool) {
 	return key, true
 }
 
-func flattenInto[S any](kind, identity, absorb formulaKind, f Formula[S], flat *[]Formula[S], seen map[dedupKey]bool) *Formula[S] {
+func compositeSig[S any](f Formula[S], b *strings.Builder) bool {
+	if key, ok := canDeduplicate(f); ok {
+		fmt.Fprintf(b, "%d:%d:%d:%d:%t:%d:%t:%d:%d",
+			key.kind, key.id, key.childKind, key.childID,
+			key.hasWithin, key.within, key.started, key.originSec, key.originNsec)
+		return true
+	}
+	if f.kind != kindAnd && f.kind != kindOr && f.kind != kindNot {
+		return false
+	}
+	fmt.Fprintf(b, "%d(", f.kind)
+	for i, c := range f.children {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if !compositeSig(c, b) {
+			return false
+		}
+	}
+	b.WriteByte(')')
+	return true
+}
+
+func markSeen[S any](f Formula[S], seen map[dedupKey]bool, seenComp *map[string]bool) bool {
+	if key, ok := canDeduplicate(f); ok {
+		if seen[key] {
+			return true
+		}
+		seen[key] = true
+		return false
+	}
+	if f.kind != kindAnd && f.kind != kindOr && f.kind != kindNot {
+		return false
+	}
+	var b strings.Builder
+	if !compositeSig(f, &b) {
+		return false
+	}
+	sig := b.String()
+	if *seenComp == nil {
+		*seenComp = make(map[string]bool)
+	}
+	if (*seenComp)[sig] {
+		return true
+	}
+	(*seenComp)[sig] = true
+	return false
+}
+
+func flattenInto[S any](kind, identity, absorb formulaKind, f Formula[S], flat *[]Formula[S], seen map[dedupKey]bool, seenComp *map[string]bool) *Formula[S] {
 	if f.kind == absorb {
 		return &f
 	}
@@ -132,17 +184,14 @@ func flattenInto[S any](kind, identity, absorb formulaKind, f Formula[S], flat *
 	}
 	if f.kind == kind {
 		for _, c := range f.children {
-			if hit := flattenInto(kind, identity, absorb, c, flat, seen); hit != nil {
+			if hit := flattenInto(kind, identity, absorb, c, flat, seen, seenComp); hit != nil {
 				return hit
 			}
 		}
 		return nil
 	}
-	if key, ok := canDeduplicate(f); ok {
-		if seen[key] {
-			return nil
-		}
-		seen[key] = true
+	if markSeen(f, seen, seenComp) {
+		return nil
 	}
 	*flat = append(*flat, f)
 	return nil
@@ -151,8 +200,9 @@ func flattenInto[S any](kind, identity, absorb formulaKind, f Formula[S], flat *
 func flattenChildren[S any](kind formulaKind, fs []Formula[S], identity, absorb formulaKind) ([]Formula[S], *Formula[S]) {
 	flat := make([]Formula[S], 0, len(fs))
 	seen := make(map[dedupKey]bool, len(fs))
+	var seenComp map[string]bool
 	for _, f := range fs {
-		if hit := flattenInto(kind, identity, absorb, f, &flat, seen); hit != nil {
+		if hit := flattenInto(kind, identity, absorb, f, &flat, seen, &seenComp); hit != nil {
 			return nil, hit
 		}
 	}
@@ -220,12 +270,16 @@ func Until[S any](a, b Formula[S]) Formula[S] {
 	return Formula[S]{id: nextFormulaID.Add(1), kind: kindUntil, children: []Formula[S]{a, b}}
 }
 
-// Within attaches a time bound to [Eventually], [Always], or [Until].
-// On [Eventually] and [Until], the goal must be met before d elapses.
-// On [Always], the formula is satisfied once it holds for duration d.
+// Within attaches a non-negative inclusive time bound (<= d) to [Eventually],
+// [Always], or [Until]. On [Eventually] and [Until], the goal must start within
+// d of the formula's origin. On [Always], the formula is satisfied once
+// elapsed time passes d without violation. Panics for other formula kinds or d < 0.
 func Within[S any](f Formula[S], d time.Duration) Formula[S] {
 	if f.kind != kindEventually && f.kind != kindAlways && f.kind != kindUntil {
 		panic("temporal: Within only applies to Eventually, Always, or Until formulas")
+	}
+	if d < 0 {
+		panic("temporal: Within duration must be non-negative")
 	}
 	f.hasWithin = true
 	f.within = d
@@ -263,7 +317,7 @@ func stepFormula[S any](f Formula[S], st S, at time.Time) evalResult[S] {
 	case kindOr:
 		return stepOr(f.children, st, at)
 	case kindNext:
-		return evalResult[S]{verdict: verdictPending, next: Formula[S]{kind: kindPendingNext, children: f.children}}
+		return evalResult[S]{verdict: verdictPending, next: Formula[S]{id: f.id, kind: kindPendingNext, children: f.children}}
 	case kindPendingNext:
 		return stepFormula(f.children[0], st, at)
 	case kindAlways:
@@ -410,6 +464,8 @@ func finishFormula[S any](f Formula[S]) evalResult[S] {
 		return evalResult[S]{verdict: verdictTrue}
 	case kindFalse:
 		return evalResult[S]{verdict: verdictFalse, reason: nonEmpty(f.label, "false")}
+	case kindNow, kindObserve:
+		return evalResult[S]{verdict: verdictFalse, reason: nonEmpty(f.label, "predicate never evaluated before trace ended")}
 	case kindEventually:
 		return evalResult[S]{verdict: verdictFalse, reason: "eventually condition never became true before trace ended"}
 	case kindUntil:

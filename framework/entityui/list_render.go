@@ -213,7 +213,7 @@ func (b *ListBuilder) header(ctx context.Context, s *listState, total int, known
 		}
 	}
 	actions := slices.Clone(b.actions)
-	if b.bulk && bulkOn(m) && len(b.where) == 0 && s.savedID == "" && !s.deletedView {
+	if b.bulk && bulkOn(m) && len(b.where) == 0 && s.savedID == "" && !s.deletedView && !s.filterBad {
 		actions = append(actions, exportLink(ctx, s))
 	}
 	if !s.deletedView && b.mayCreate() && s.createPath != "" && canCreate(ctx, m) {

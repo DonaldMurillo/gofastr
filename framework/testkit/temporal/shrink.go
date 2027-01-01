@@ -41,6 +41,9 @@ func Shrink[S, A any](ctx context.Context, cfg ShrinkConfig[S, A], actions []A) 
 	best := slices.Clone(actions)
 	res := ShrinkResult[A]{OriginalLen: len(actions), ShrunkLen: len(actions), Actions: best}
 	attempts := 0
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 
 	attempts++
 	ok, err := reproducesViolation(ctx, cfg, best)

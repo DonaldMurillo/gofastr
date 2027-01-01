@@ -31,6 +31,7 @@ const (
 	defaultHeight       = 768
 	defaultSettleDelay  = 35 * time.Millisecond
 	defaultStartTimeout = 90 * time.Second
+	maxBufferedEvents   = 256
 )
 
 // Config configures a headless Chrome [Driver].
@@ -45,6 +46,11 @@ type Config struct {
 	Context        context.Context
 }
 
+type attachFlight struct {
+	done chan struct{}
+	err  error
+}
+
 // Driver drives a headless Chrome page via chromedp and implements
 // temporal.Driver[State, Action].
 type Driver struct {
@@ -53,15 +59,22 @@ type Driver struct {
 	ctx            context.Context
 	ownCancel      func()
 	listenCancel   context.CancelFunc
-	attachMu       sync.Mutex
 
-	mu         sync.Mutex
-	exceptions []string
-	consoleErr []string
-	httpErrs   []HTTPError
-	curWidth   int
-	curHeight  int
-	listened   bool
+	attachMu       sync.Mutex
+	targetReady    bool
+	attachInFlight *attachFlight
+
+	listenMu sync.Mutex
+
+	mu            sync.Mutex
+	closed        bool
+	loadingFrames map[cdp.FrameID]bool
+	exceptions    []string
+	consoleErr    []string
+	httpErrs      []HTTPError
+	curWidth      int
+	curHeight     int
+	listened      bool
 }
 
 // NewTestDriver creates a [Driver] backed by the test binary's shared Chrome
@@ -112,6 +125,7 @@ func NewDriver(cfg Config) (*Driver, error) {
 		cfg:            cfg,
 		allowedOrigins: allowed,
 		ctx:            cfg.Context,
+		loadingFrames:  make(map[cdp.FrameID]bool),
 		curWidth:       w,
 		curHeight:      h,
 	}
@@ -152,6 +166,7 @@ func (d *Driver) startOwnedChrome(w, h int) error {
 // this Driver.
 func (d *Driver) Close() error {
 	d.mu.Lock()
+	d.closed = true
 	cancelListen := d.listenCancel
 	d.listenCancel = nil
 	d.listened = false
@@ -184,6 +199,7 @@ func (d *Driver) Init(ctx context.Context) (State, error) {
 	w, h := d.curWidth, d.curHeight
 	d.mu.Unlock()
 	if err := chromedp.Do(runCtx,
+		chromedptest.Send(page.Enable, page.EnableParams{}),
 		chromedptest.Send(cdruntime.Enable, cdp.Empty{}),
 		chromedptest.Send(network.Enable, network.EnableParams{}),
 		chromedptest.Send(performance.Enable, performance.EnableParams{}),
@@ -246,6 +262,7 @@ func (d *Driver) recoverOffOrigin(runCtx context.Context, prior State, action *A
 	if err := d.waitSettled(runCtx); err != nil {
 		return State{}, err
 	}
+	_ = chromedp.Do(runCtx, chromedptest.Send(page.ResetNavigationHistory, cdp.Empty{}))
 	recovered, err := d.captureState(runCtx, action)
 	if err != nil {
 		return State{}, err
@@ -260,6 +277,8 @@ func (d *Driver) recoverOffOrigin(runCtx context.Context, prior State, action *A
 	return recovered, nil
 }
 
+const settleReadyExpr = `document.readyState === 'complete' && !!document.documentElement && !document.documentElement.hasAttribute('aria-busy') && !document.querySelector('form[aria-busy="true"]')`
+
 func (d *Driver) waitSettled(ctx context.Context) error {
 	if d.cfg.SettleDelay > 0 {
 		if err := chromedp.Do(ctx, chromedp.Sleep(d.cfg.SettleDelay)); err != nil {
@@ -270,25 +289,53 @@ func (d *Driver) waitSettled(ctx context.Context) error {
 	pollCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	for {
-		remaining := time.Until(deadline)
-		if remaining < time.Millisecond {
-			return errors.New("browser: wait readyState complete: timed out")
+		done, err := d.waitSettledStep(ctx, pollCtx, deadline)
+		if err != nil {
+			return err
 		}
-		err := chromedp.Do(pollCtx, chromedp.Poll[chromedp.Void](
-			`document.readyState === 'complete'`,
-			chromedp.WithPollingInterval(15*time.Millisecond),
-			chromedp.WithPollingTimeout(remaining),
-		))
-		if err == nil {
+		if done {
 			return nil
 		}
-		if ctx.Err() != nil || !isTransientNavContextErr(err) {
-			return fmt.Errorf("browser: wait readyState complete: %w", err)
-		}
-		if sleepErr := chromedp.Do(pollCtx, chromedp.Sleep(25*time.Millisecond)); sleepErr != nil {
-			return fmt.Errorf("browser: wait readyState complete: %w", sleepErr)
-		}
 	}
+}
+
+func (d *Driver) waitSettledStep(ctx, pollCtx context.Context, deadline time.Time) (bool, error) {
+	remaining := time.Until(deadline)
+	if remaining < time.Millisecond {
+		return false, errors.New("browser: wait readyState complete: timed out")
+	}
+	if d.hasLoadingFrames() {
+		if err := chromedp.Do(pollCtx, chromedp.Sleep(15*time.Millisecond)); err != nil {
+			return false, fmt.Errorf("browser: wait readyState complete: %w", err)
+		}
+		return false, nil
+	}
+	err := d.pollPageSettled(pollCtx, remaining)
+	if err == nil && !d.hasLoadingFrames() {
+		return true, nil
+	}
+	if err != nil && (ctx.Err() != nil || !isTransientNavContextErr(err)) {
+		return false, fmt.Errorf("browser: wait readyState complete: %w", err)
+	}
+	if sleepErr := chromedp.Do(pollCtx, chromedp.Sleep(25*time.Millisecond)); sleepErr != nil {
+		return false, fmt.Errorf("browser: wait readyState complete: %w", sleepErr)
+	}
+	return false, nil
+}
+
+func (d *Driver) pollPageSettled(pollCtx context.Context, remaining time.Duration) error {
+	return chromedp.Do(pollCtx, chromedp.Poll[chromedp.Void](
+		settleReadyExpr,
+		chromedp.WithPollingInterval(15*time.Millisecond),
+		chromedp.WithPollingTimeout(remaining),
+	))
+}
+
+func (d *Driver) hasLoadingFrames() bool {
+	d.mu.Lock()
+	loading := len(d.loadingFrames) > 0
+	d.mu.Unlock()
+	return loading
 }
 
 func isTransientNavContextErr(err error) bool {
@@ -311,16 +358,22 @@ func (d *Driver) execCtx(ctx context.Context) (context.Context, func()) {
 }
 
 func (d *Driver) attachListeners(callerCtx context.Context) error {
-	d.attachMu.Lock()
-	defer d.attachMu.Unlock()
-	d.mu.Lock()
-	already := d.listened
-	d.mu.Unlock()
-	if already {
-		return nil
+	if err := d.checkAttachNeeded(); err != nil {
+		return err
 	}
 	if err := d.ensureTargetReady(callerCtx); err != nil {
 		return err
+	}
+	d.listenMu.Lock()
+	defer d.listenMu.Unlock()
+	d.mu.Lock()
+	closed, already := d.closed, d.listened
+	d.mu.Unlock()
+	if closed {
+		return errors.New("browser: driver closed")
+	}
+	if already {
+		return nil
 	}
 	listenCtx, cancel := context.WithCancel(d.ctx)
 	if err := chromedp.Listen(listenCtx, d.handleEvent); err != nil {
@@ -328,38 +381,82 @@ func (d *Driver) attachListeners(callerCtx context.Context) error {
 		return fmt.Errorf("browser: listen target: %w", err)
 	}
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		cancel()
+		return errors.New("browser: driver closed")
+	}
 	d.listened = true
 	d.listenCancel = cancel
 	d.mu.Unlock()
 	return nil
 }
 
+func (d *Driver) checkAttachNeeded() error {
+	d.mu.Lock()
+	closed := d.closed
+	d.mu.Unlock()
+	if closed {
+		return errors.New("browser: driver closed")
+	}
+	return nil
+}
+
 // ensureTargetReady attaches d.ctx's target on d.ctx itself (never a temporary
 // child context whose cancellation would tear down a caller-owned browser)
-// while respecting callerCtx cancellation.
+// using singleflight synchronization while respecting callerCtx cancellation.
 func (d *Driver) ensureTargetReady(callerCtx context.Context) error {
+	if callerCtx != nil && callerCtx.Err() != nil {
+		return callerCtx.Err()
+	}
+	flight := d.startOrJoinAttach()
+	if flight == nil {
+		return nil
+	}
 	if callerCtx == nil || callerCtx.Done() == nil {
-		if err := chromedp.Do(d.ctx); err != nil {
-			return fmt.Errorf("browser: attach target: %w", err)
-		}
-		return nil
+		<-flight.done
+		return wrapAttachErr(flight.err)
 	}
-	if err := callerCtx.Err(); err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	go func() {
-		done <- chromedp.Do(d.ctx)
-	}()
 	select {
-	case err := <-done:
-		if err != nil {
-			return fmt.Errorf("browser: attach target: %w", err)
-		}
-		return nil
+	case <-flight.done:
+		return wrapAttachErr(flight.err)
 	case <-callerCtx.Done():
 		return callerCtx.Err()
 	}
+}
+
+func (d *Driver) startOrJoinAttach() *attachFlight {
+	d.attachMu.Lock()
+	defer d.attachMu.Unlock()
+	if d.targetReady {
+		return nil
+	}
+	if d.attachInFlight != nil {
+		return d.attachInFlight
+	}
+	f := &attachFlight{done: make(chan struct{})}
+	d.attachInFlight = f
+	go func() {
+		err := chromedp.Do(d.ctx)
+		d.attachMu.Lock()
+		f.err = err
+		if err == nil {
+			d.targetReady = true
+		}
+		if d.attachInFlight == f {
+			d.attachInFlight = nil
+		}
+		d.attachMu.Unlock()
+		close(f.done)
+	}()
+	return f
+}
+
+func wrapAttachErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("browser: attach target: %w", err)
 }
 
 func (d *Driver) handleEvent(ev any) {
@@ -370,6 +467,18 @@ func (d *Driver) handleEvent(ev any) {
 		d.recordConsole(e)
 	case *network.EventResponseReceived:
 		d.recordHTTP(e)
+	case *page.EventFrameStartedLoading:
+		d.mu.Lock()
+		d.loadingFrames[e.FrameID] = true
+		d.mu.Unlock()
+	case *page.EventFrameStoppedLoading:
+		d.mu.Lock()
+		delete(d.loadingFrames, e.FrameID)
+		d.mu.Unlock()
+	case *page.EventFrameDetached:
+		d.mu.Lock()
+		delete(d.loadingFrames, e.FrameID)
+		d.mu.Unlock()
 	}
 }
 
@@ -377,12 +486,18 @@ func (d *Driver) recordException(e *cdruntime.EventExceptionThrown) {
 	msg := "uncaught exception"
 	if e.ExceptionDetails != nil {
 		msg = e.ExceptionDetails.Text
-		if e.ExceptionDetails.Exception != nil && e.ExceptionDetails.Exception.Description != "" {
-			msg = e.ExceptionDetails.Exception.Description
+		if ex := e.ExceptionDetails.Exception; ex != nil {
+			if ex.Description != "" {
+				msg = ex.Description
+			} else if len(ex.Value) > 0 {
+				msg = string(ex.Value)
+			}
 		}
 	}
 	d.mu.Lock()
-	d.exceptions = append(d.exceptions, msg)
+	if len(d.exceptions) < maxBufferedEvents {
+		d.exceptions = append(d.exceptions, msg)
+	}
 	d.mu.Unlock()
 }
 
@@ -392,6 +507,9 @@ func (d *Driver) recordConsole(e *cdruntime.EventConsoleAPICalled) {
 	}
 	parts := make([]string, 0, len(e.Args))
 	for _, a := range e.Args {
+		if a == nil {
+			continue
+		}
 		if a.Description != "" {
 			parts = append(parts, a.Description)
 		} else if len(a.Value) > 0 {
@@ -399,7 +517,9 @@ func (d *Driver) recordConsole(e *cdruntime.EventConsoleAPICalled) {
 		}
 	}
 	d.mu.Lock()
-	d.consoleErr = append(d.consoleErr, strings.Join(parts, " "))
+	if len(d.consoleErr) < maxBufferedEvents {
+		d.consoleErr = append(d.consoleErr, strings.Join(parts, " "))
+	}
 	d.mu.Unlock()
 }
 
@@ -411,7 +531,9 @@ func (d *Driver) recordHTTP(e *network.EventResponseReceived) {
 		return
 	}
 	d.mu.Lock()
-	d.httpErrs = append(d.httpErrs, HTTPError{URL: e.Response.URL, Status: int(e.Response.Status)})
+	if len(d.httpErrs) < maxBufferedEvents {
+		d.httpErrs = append(d.httpErrs, HTTPError{URL: e.Response.URL, Status: int(e.Response.Status)})
+	}
 	d.mu.Unlock()
 }
 
@@ -420,6 +542,7 @@ func (d *Driver) resetBuffers() {
 	d.exceptions = nil
 	d.consoleErr = nil
 	d.httpErrs = nil
+	clear(d.loadingFrames)
 	d.mu.Unlock()
 }
 
@@ -434,21 +557,45 @@ func (d *Driver) drainBuffers() (exc []string, cons []string, errs []HTTPError) 
 
 func (d *Driver) setCookies(ctx context.Context) error {
 	for _, c := range d.cfg.Cookies {
-		secure, httpOnly := c.Secure, c.HttpOnly
-		p := network.SetCookieParams{
-			Name:     c.Name,
-			Value:    c.Value,
-			URL:      d.cfg.Origin,
-			Path:     c.Path,
-			Domain:   c.Domain,
-			Secure:   &secure,
-			HTTPOnly: &httpOnly,
+		if c == nil {
+			continue
 		}
+		p := cookieParamsFromHTTP(d.cfg.Origin, c)
 		if err := chromedp.Do(ctx, chromedptest.Send(network.SetCookie, p)); err != nil {
 			return fmt.Errorf("browser: set cookie %q: %w", c.Name, err)
 		}
 	}
 	return nil
+}
+
+func cookieParamsFromHTTP(origin string, c *http.Cookie) network.SetCookieParams {
+	secure, httpOnly := c.Secure, c.HttpOnly
+	p := network.SetCookieParams{
+		Name:     c.Name,
+		Value:    c.Value,
+		Path:     c.Path,
+		Domain:   c.Domain,
+		Secure:   &secure,
+		HTTPOnly: &httpOnly,
+	}
+	if c.Domain == "" {
+		p.URL = origin
+	}
+	switch c.SameSite {
+	case http.SameSiteStrictMode:
+		p.SameSite = network.CookieSameSiteStrict
+	case http.SameSiteLaxMode:
+		p.SameSite = network.CookieSameSiteLax
+	case http.SameSiteNoneMode:
+		p.SameSite = network.CookieSameSiteNone
+	}
+	if !c.Expires.IsZero() {
+		p.Expires = cdp.TimeSinceEpoch(float64(c.Expires.UnixNano()) / float64(time.Second))
+	} else if c.MaxAge > 0 {
+		exp := time.Now().Add(time.Duration(c.MaxAge) * time.Second)
+		p.Expires = cdp.TimeSinceEpoch(float64(exp.UnixNano()) / float64(time.Second))
+	}
+	return p
 }
 
 func (d *Driver) performAction(ctx context.Context, a Action) error {
@@ -472,7 +619,7 @@ func (d *Driver) performAction(ctx context.Context, a Action) error {
 	case ActionForward:
 		return d.navigateHistory(ctx, 1)
 	case ActionReload:
-		return chromedp.Do(ctx, chromedptest.Send(page.Reload, page.ReloadParams{}))
+		return chromedp.Do(ctx, chromedp.Reload())
 	case ActionWait:
 		return chromedp.Do(ctx, chromedp.Sleep(50*time.Millisecond))
 	case ActionSubmitForm:
@@ -494,18 +641,21 @@ func (d *Driver) dispatchSubmitForm(ctx context.Context, formIdx int, values map
 		const forms = Array.from(document.querySelectorAll('form'));
 		const form = forms[%d];
 		if (!form) return false;
+		const skipTypes = new Set(['hidden', 'submit', 'button', 'reset', 'file', 'image']);
+		const formControls = Array.from(form.elements || []);
 		const vals = %s || {};
 		for (const [name, val] of Object.entries(vals)) {
-			const el = form.elements.namedItem(name);
-			if (!el) continue;
-			const nodes = el instanceof RadioNodeList ? Array.from(el) : [el];
-			const active = nodes.filter(n => n && !n.disabled && (n.type || '').toLowerCase() !== 'hidden');
+			const active = formControls.filter(n => n &&
+				['INPUT', 'TEXTAREA', 'SELECT'].includes(n.tagName) &&
+				n.getAttribute && n.getAttribute('name') === name &&
+				!n.matches(':disabled') &&
+				!skipTypes.has((n.type || '').toLowerCase()));
 			if (active.length === 0) continue;
 			const first = active[0];
 			if (first.tagName === 'SELECT') {
 				const opts = Array.from(first.options);
-				const explicit = val !== '' ? opts.find(o => !o.disabled && o.value === val) : null;
-				const fallback = explicit || opts.find(o => !o.disabled && o.value !== '');
+				const explicit = val !== '' ? opts.find(o => !o.matches(':disabled') && o.value === val) : null;
+				const fallback = explicit || opts.find(o => !o.matches(':disabled') && o.value !== '');
 				if (fallback) first.value = fallback.value;
 			} else if ((first.type || '').toLowerCase() === 'radio') {
 				const chosen = (val !== '' ? active.find(n => n.value === val) : null) || active[0];
@@ -522,10 +672,20 @@ func (d *Driver) dispatchSubmitForm(ctx context.Context, formIdx int, values map
 			first.dispatchEvent(new Event('input', { bubbles: true }));
 			first.dispatchEvent(new Event('change', { bubbles: true }));
 		}
-		const btn = form.querySelector('button[type="submit"]:not([disabled]), input[type="submit"]:not([disabled]), button:not([type]):not([disabled])');
+		for (const el of formControls) {
+			if (!el || !el.hasAttribute || !el.hasAttribute('data-hui-combobox-value') || el.value) continue;
+			const picker = el.closest('[data-hui-combobox-pick]');
+			if (!picker) continue;
+			const opt = picker.querySelector('[role="option"][data-value]:not([aria-disabled="true"])');
+			if (!opt) continue;
+			el.value = opt.getAttribute('data-value') || '';
+			const textInput = picker.querySelector('[data-hui-combobox-input]');
+			if (textInput) textInput.value = opt.getAttribute('data-label') || (opt.textContent || '').trim();
+		}
+		const submits = formControls.filter(el => (el.tagName === 'BUTTON' || el.tagName === 'INPUT') && (el.type || '').toLowerCase() === 'submit');
+		const btn = submits.find(el => !el.matches(':disabled'));
 		if (btn) { btn.click(); return true; }
-		const disabledSubmit = form.querySelector('button[type="submit"][disabled], input[type="submit"][disabled], button:not([type])[disabled]');
-		if (disabledSubmit) return false;
+		if (submits.length > 0) return false;
 		if (typeof form.requestSubmit === 'function') { form.requestSubmit(); return true; }
 		return false;
 	})()`, formIdx, string(payload))
@@ -568,17 +728,32 @@ func (d *Driver) dispatchKey(ctx context.Context, key string) error {
 	if key == "Enter" {
 		return chromedp.Do(ctx, chromedptest.PressEnter())
 	}
-	code := keyCodeFor(key)
+	domKey, domCode, text, vk := normalizeKey(key)
 	down := input.DispatchKeyEventParams{
-		Type: input.DispatchKeyEventTypeKeyDown, Key: key, Code: key, WindowsVirtualKeyCode: code,
+		Type:                  input.DispatchKeyEventTypeKeyDown,
+		Key:                   domKey,
+		Code:                  domCode,
+		Text:                  text,
+		UnmodifiedText:        text,
+		WindowsVirtualKeyCode: vk,
 	}
 	up := input.DispatchKeyEventParams{
-		Type: input.DispatchKeyEventTypeKeyUp, Key: key, Code: key, WindowsVirtualKeyCode: code,
+		Type:                  input.DispatchKeyEventTypeKeyUp,
+		Key:                   domKey,
+		Code:                  domCode,
+		WindowsVirtualKeyCode: vk,
 	}
 	return chromedp.Do(ctx,
 		chromedptest.Send(input.DispatchKeyEvent, down),
 		chromedptest.Send(input.DispatchKeyEvent, up),
 	)
+}
+
+func normalizeKey(key string) (domKey, domCode, text string, vk int64) {
+	if key == " " || key == "Space" {
+		return " ", "Space", " ", 32
+	}
+	return key, key, "", keyCodeFor(key)
 }
 
 func keyCodeFor(key string) int64 {
@@ -589,27 +764,41 @@ func keyCodeFor(key string) int64 {
 		return 9
 	case "Backspace":
 		return 8
-	case "ArrowDown":
-		return 40
+	case "ArrowLeft":
+		return 37
 	case "ArrowUp":
 		return 38
+	case "ArrowRight":
+		return 39
+	case "ArrowDown":
+		return 40
+	case "Delete":
+		return 46
+	case "Home":
+		return 36
+	case "End":
+		return 35
 	default:
 		return 0
 	}
 }
 
 func (d *Driver) setViewport(ctx context.Context, w, h int) error {
+	d.mu.Lock()
 	if w <= 0 {
 		w = d.curWidth
 	}
 	if h <= 0 {
 		h = d.curHeight
 	}
+	d.mu.Unlock()
 	err := chromedp.Do(ctx, chromedptest.Send(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{
 		Width: int64(w), Height: int64(h), DeviceScaleFactor: 1,
 	}))
 	if err == nil {
+		d.mu.Lock()
 		d.curWidth, d.curHeight = w, h
+		d.mu.Unlock()
 	}
 	return err
 }
@@ -626,6 +815,9 @@ func (d *Driver) navigateHistory(ctx context.Context, delta int) error {
 	}
 	target := int(hist.CurrentIndex) + delta
 	if target < 0 || target >= len(hist.Entries) {
+		return nil
+	}
+	if !d.isAllowedURL(hist.Entries[target].URL) {
 		return nil
 	}
 	return chromedp.Do(ctx, chromedptest.Send(page.NavigateToHistoryEntry, page.NavigateToHistoryEntryParams{
@@ -836,22 +1028,43 @@ const snapshotJSTemplate = `(() => {
   }
 
   const clickTargets = [];
-  const clickEls = doc.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), summary, [role="button"]:not([aria-disabled="true"]), [role="link"], [data-cui-open], [data-cui-action]');
+  const clickEls = doc.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]):not([type="file"]), textarea:not([disabled]), select:not([disabled]), summary, [role="button"]:not([aria-disabled="true"]), [role="link"], [data-cui-open], [data-cui-action]');
   for (const el of clickEls) {
     if (clickTargets.length >= 60) break;
-    if (el.tagName === 'A') {
+    if (el.matches(':disabled')) continue;
+    const tag = (el.tagName || '').toLowerCase();
+    const elType = (el.type || '').toLowerCase();
+    let href = '';
+    let isFormSubmit = false;
+    if (tag === 'a') {
       const target = (el.getAttribute('target') || '').toLowerCase();
       if (target === '_blank' || el.hasAttribute('download')) continue;
       const rawHref = (el.getAttribute('href') || '').trim();
-      if (!rawHref || rawHref.startsWith('mailto:') || rawHref.startsWith('tel:') || rawHref.startsWith('javascript:')) continue;
+      const lowerHref = rawHref.toLowerCase();
+      if (!rawHref || lowerHref.startsWith('mailto:') || lowerHref.startsWith('tel:') || lowerHref.startsWith('javascript:')) continue;
+      const resolvedHref = typeof el.href === 'string' ? el.href : (el.href && el.href.baseVal) || '';
+      if (resolvedHref) {
+        try { href = new URL(resolvedHref, win.location.href).href; } catch (_) { continue; }
+      }
+    } else if (el.form && ((tag === 'button' && elType === 'submit') || (tag === 'input' && (elType === 'submit' || elType === 'image')))) {
+      const effTarget = (el.getAttribute('formtarget') || el.form.getAttribute('target') || '').toLowerCase();
+      if (effTarget === '_blank') continue;
+      const rawAction = (el.getAttribute('formaction') || el.form.getAttribute('action') || '').trim();
+      if (rawAction.toLowerCase().includes('/logout')) continue;
+      if (rawAction) {
+        try { href = new URL(rawAction, win.location.href).href; } catch (_) { continue; }
+      }
+      isFormSubmit = !el.form.hasAttribute('data-cui-rpc') && !el.form.hasAttribute('data-cui-spa');
     }
     const pt = hitVisible(el);
     if (!pt) continue;
-    const label = ((el.getAttribute('aria-label') || el.textContent || el.getAttribute('name') || el.getAttribute('placeholder') || '').replace(/\s+/g, ' ').trim()).slice(0, 64);
+    const inputBtnVal = (tag === 'input' && (elType === 'submit' || elType === 'button')) ? (el.value || '') : '';
+    const label = ((el.getAttribute('aria-label') || el.textContent || inputBtnVal || el.getAttribute('name') || el.getAttribute('placeholder') || '').replace(/\s+/g, ' ').trim()).slice(0, 64);
     clickTargets.push({
-      tag: el.tagName.toLowerCase(),
+      tag,
       label,
-      href: el.tagName === 'A' ? el.href : '',
+      href,
+      is_form_submit: isFormSubmit,
       x: pt.x,
       y: pt.y
     });
@@ -871,13 +1084,12 @@ const snapshotJSTemplate = `(() => {
   }
 
   const mediaSet = new Set();
-  const rootFontPx = docEl ? (parseFloat(win.getComputedStyle(docEl).fontSize) || 16) : 16;
   const reWidthRight = /(?:(?:min|max)-width\s*:\s*|width\s*(?:<=|>=|<|>)\s*)(\d+(?:\.\d+)?)(px|rem|em)/gi;
   const reWidthLeft = /(\d+(?:\.\d+)?)(px|rem|em)\s*(?:<=|>=|<|>)\s*(?=width\b)/gi;
   function addWidth(val, unit) {
     const num = parseFloat(val);
     if (!Number.isFinite(num)) return;
-    const px = Math.round(unit.toLowerCase() === 'px' ? num : num * rootFontPx);
+    const px = Math.round(unit.toLowerCase() === 'px' ? num : num * 16);
     if (px >= 360 && px <= 1440) mediaSet.add(px);
   }
   function scanMediaText(text) {
@@ -912,32 +1124,36 @@ const snapshotJSTemplate = `(() => {
   }
 
   const formTargets = [];
+  const skipFieldTypes = new Set(['hidden', 'submit', 'button', 'reset', 'file', 'image']);
   const allForms = Array.from(doc.querySelectorAll('form'));
   for (let i = 0; i < allForms.length && formTargets.length < 10; i++) {
     const form = allForms[i];
     const r = form.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) continue;
-    if ((form.getAttribute('target') || '').toLowerCase() === '_blank') continue;
-    const rawAction = (form.getAttribute('action') || '').trim();
+    const formControls = Array.from(form.elements || []);
+    const submitBtn = formControls.find(el => (el.tagName === 'BUTTON' || el.tagName === 'INPUT') && (el.type || '').toLowerCase() === 'submit' && !el.matches(':disabled'));
+    if (!submitBtn) continue;
+    const effTarget = (submitBtn.getAttribute('formtarget') || form.getAttribute('target') || '').toLowerCase();
+    if (effTarget === '_blank') continue;
+    const rawAction = (submitBtn.getAttribute('formaction') || form.getAttribute('action') || '').trim();
     if (rawAction.toLowerCase().includes('/logout')) continue;
     let action = rawAction;
     if (rawAction) {
       try { action = new URL(rawAction, win.location.href).href; } catch (_) { continue; }
     }
-    const submitBtn = form.querySelector('button[type="submit"]:not([disabled]), input[type="submit"]:not([disabled]), button:not([type]):not([disabled])');
-    if (!submitBtn) continue;
     const fields = [];
     const seen = new Set();
-    for (const el of Array.from(form.elements || [])) {
+    for (const el of formControls) {
+      if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) continue;
       const name = (el.getAttribute && el.getAttribute('name')) || '';
-      if (!name || name === '_csrf' || seen.has(name) || el.disabled) continue;
+      if (!name || name === '_csrf' || seen.has(name) || el.matches(':disabled')) continue;
       const t = (el.type || el.tagName || '').toLowerCase();
-      if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'reset' || t === 'file') continue;
+      if (skipFieldTypes.has(t)) continue;
       seen.add(name);
       fields.push({ name, type: t, required: !!el.required });
     }
     if (fields.length === 0) continue;
-    const label = ((submitBtn.getAttribute('aria-label') || submitBtn.textContent || rawAction || 'form').replace(/\s+/g, ' ').trim()).slice(0, 64);
+    const label = ((submitBtn.getAttribute('aria-label') || submitBtn.textContent || submitBtn.value || rawAction || 'form').replace(/\s+/g, ' ').trim()).slice(0, 64);
     formTargets.push({ index: i, action, method: (form.getAttribute('method') || 'get').toLowerCase(), label, fields });
   }
 

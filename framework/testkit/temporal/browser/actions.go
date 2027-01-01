@@ -23,12 +23,13 @@ func Clicks() temporal.Generator[State, Action] {
 		acts := make([]Action, 0, len(st.ClickTargets))
 		for _, t := range st.ClickTargets {
 			acts = append(acts, Action{
-				Kind:  ActionClick,
-				Tag:   t.Tag,
-				Label: t.Label,
-				Href:  t.Href,
-				X:     t.X,
-				Y:     t.Y,
+				Kind:         ActionClick,
+				Tag:          t.Tag,
+				Label:        t.Label,
+				Href:         t.Href,
+				X:            t.X,
+				Y:            t.Y,
+				IsFormSubmit: t.IsFormSubmit,
 			})
 		}
 		return temporal.Leaves(acts...)
@@ -96,10 +97,12 @@ func Viewports() temporal.Generator[State, Action] {
 		if len(st.MediaWidths) == 0 {
 			return temporal.Empty[Action]()
 		}
+		seen := make(map[int]bool, len(st.MediaWidths)*3)
 		acts := make([]Action, 0, len(st.MediaWidths)*3)
 		for _, bp := range st.MediaWidths {
 			for _, w := range []int{bp - 1, bp, bp + 1} {
-				if w >= 360 && w <= 1440 && w != st.ViewportWidth {
+				if w >= 360 && w <= 1440 && w != st.ViewportWidth && !seen[w] {
+					seen[w] = true
 					acts = append(acts, Action{Kind: ActionViewport, Width: w, Height: st.ViewportHeight})
 				}
 			}
@@ -150,42 +153,10 @@ func DefaultActions() temporal.Generator[State, Action] {
 
 func formValueForField(f FormField, seq int64, hostile bool) string {
 	if hostile {
-		switch f.Type {
-		case "email":
-			return fmt.Sprintf("xss+%d@example.com", seq)
-		case "date":
-			return "2027-02-28"
-		case "datetime-local":
-			return "2027-02-28T23:59"
-		case "number":
-			return "0"
-		case "url":
-			return "https://example.com/edge?q=1"
-		case "checkbox":
-			return "false"
-		case "radio":
-			return ""
-		default:
-			return fmt.Sprintf("O'Connor <b>%d</b>", seq)
-		}
+		return hostileFormValue(f, seq)
 	}
-	switch f.Type {
-	case "checkbox":
-		return "true"
-	case "radio":
-		return ""
-	case "email":
-		return fmt.Sprintf("temporal-%d@example.com", seq)
-	case "date":
-		return "2027-01-15"
-	case "datetime-local":
-		return "2027-01-15T10:30"
-	case "number":
-		return "1250"
-	case "url":
-		return "https://example.com/hook"
-	case "password":
-		return "TemporalPass!123"
+	if v, ok := typedFormValue(f.Type, seq); ok {
+		return v
 	}
 	name := strings.ToLower(f.Name)
 	switch {
@@ -197,6 +168,81 @@ func formValueForField(f FormField, seq int64, hostile bool) string {
 		return "https://example.com/hook"
 	default:
 		return fmt.Sprintf("Temporal Item %d", seq)
+	}
+}
+
+func hostileFormValue(f FormField, seq int64) string {
+	switch f.Type {
+	case "email":
+		return fmt.Sprintf("xss+%d@example.com", seq)
+	case "date":
+		return "2027-02-28"
+	case "datetime-local":
+		return "2027-02-28T23:59"
+	case "time":
+		return "23:59"
+	case "month":
+		return "2027-02"
+	case "week":
+		return "2027-W08"
+	case "color":
+		return "#000000"
+	case "range", "number":
+		return "0"
+	case "tel":
+		return "555-0100"
+	case "url":
+		return "https://example.com/edge?q=1"
+	case "checkbox":
+		return "false"
+	case "radio":
+		return ""
+	}
+	name := strings.ToLower(f.Name)
+	switch {
+	case strings.Contains(name, "email"):
+		return fmt.Sprintf("xss+%d@example.com", seq)
+	case strings.Contains(name, "amount") || strings.Contains(name, "price") || strings.Contains(name, "cents"):
+		return "0"
+	case strings.Contains(name, "url"):
+		return "https://example.com/edge?q=1"
+	default:
+		return fmt.Sprintf("O'Connor <b>%d</b>", seq)
+	}
+}
+
+func typedFormValue(fieldType string, seq int64) (string, bool) {
+	switch fieldType {
+	case "checkbox":
+		return "true", true
+	case "radio":
+		return "", true
+	case "email":
+		return fmt.Sprintf("temporal-%d@example.com", seq), true
+	case "date":
+		return "2027-01-15", true
+	case "datetime-local":
+		return "2027-01-15T10:30", true
+	case "time":
+		return "09:30", true
+	case "month":
+		return "2027-01", true
+	case "week":
+		return "2027-W03", true
+	case "color":
+		return "#2563eb", true
+	case "range":
+		return "50", true
+	case "tel":
+		return "555-0100", true
+	case "number":
+		return "1250", true
+	case "url":
+		return "https://example.com/hook", true
+	case "password":
+		return "TemporalPass!123", true
+	default:
+		return "", false
 	}
 }
 
