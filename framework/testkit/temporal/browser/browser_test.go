@@ -795,6 +795,7 @@ func TestBrowserActionsCookiesAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Init: %v", err)
 	}
+	assertOffOriginRecovery(t, drv, st)
 	actions := []browser.Action{
 		{Kind: browser.ActionHover, X: 20, Y: 20},
 		{Kind: browser.ActionType, Text: "hi"},
@@ -808,14 +809,6 @@ func TestBrowserActionsCookiesAndRecovery(t *testing.T) {
 			t.Fatalf("Apply %+v: %v", act, err)
 		}
 	}
-	for _, tgt := range st.ClickTargets {
-		if tgt.Label == "JumpOff" {
-			rec, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionClick, X: tgt.X, Y: tgt.Y})
-			if err != nil || !rec.RecoveredOffOrigin {
-				t.Fatalf("expected off-origin recovery, err=%v recovered=%v", err, rec.RecoveredOffOrigin)
-			}
-		}
-	}
 	owned, err := browser.NewDriver(browser.Config{Origin: srv.URL + "/", SettleDelay: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("NewDriver (self-owned): %v", err)
@@ -824,4 +817,19 @@ func TestBrowserActionsCookiesAndRecovery(t *testing.T) {
 	if _, err := owned.Init(context.Background()); err != nil {
 		t.Fatalf("owned Init: %v", err)
 	}
+}
+
+func assertOffOriginRecovery(t *testing.T, drv *browser.Driver, st browser.State) {
+	t.Helper()
+	for _, tgt := range st.ClickTargets {
+		if tgt.Label != "JumpOff" {
+			continue
+		}
+		rec, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionClick, X: tgt.X, Y: tgt.Y})
+		if err != nil || !rec.RecoveredOffOrigin {
+			t.Fatalf("expected off-origin recovery, err=%v recovered=%v", err, rec.RecoveredOffOrigin)
+		}
+		return
+	}
+	t.Fatalf("expected JumpOff button in ClickTargets, got %+v", st.ClickTargets)
 }
