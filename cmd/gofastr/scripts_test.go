@@ -417,8 +417,8 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 			wantSub:  "usage/size limits",
 		},
 		{
-			name:    "bot COMMENTED review about rate limit topic counts as coverage",
-			env:     []string{`REVIEWS=[{"user":{"login":"reviewer[bot]","type":"Bot"},"state":"COMMENTED","body":"I checked the rate limit middleware and found no issues."}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
+			name:    "bot COMMENTED review about rate limit exceeded HTTP 429 counts as coverage",
+			env:     []string{`REVIEWS=[{"user":{"login":"reviewer[bot]","type":"Bot"},"state":"COMMENTED","body":"Verified rate limit exceeded returns HTTP 429."}]`, `ISSUE_COMMENTS=[` + quotaNotice + `]`},
 			wantSub: okGate,
 		},
 		{

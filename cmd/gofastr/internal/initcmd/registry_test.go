@@ -912,9 +912,16 @@ func TestPrePushHookSkipsRemovedPackages(t *testing.T) {
 	runProjectCommand(t, root, true, "git", "add", ".")
 
 	binDir := filepath.Dir(clitest.BuildGofastrBinary(t))
-	// First commit (unborn HEAD) still runs contract verification via pre-commit hook.
+	// First commit (unborn HEAD) runs full contract verification: bad file fails, clean file passes.
+	clitest.WriteFileAll(t, filepath.Join(root, "keeppkg/leak.go"), "package keeppkg\nconst leak = \"/Users/dom/secret\"\n")
+	runProjectCommand(t, root, true, "git", "add", "keeppkg/leak.go")
+	if out, err := runHookScript(root, ".githooks/pre-commit", binDir, "", nil); err == nil || !strings.Contains(out, "GOFASTR2206") {
+		t.Fatalf("pre-commit hook did not verify staged files before first commit: err=%v\n%s", err, out)
+	}
+	noErr(t, os.Remove(filepath.Join(root, "keeppkg/leak.go")))
+	runProjectCommand(t, root, true, "git", "rm", "-q", "-f", "keeppkg/leak.go")
 	if out, err := runHookScript(root, ".githooks/pre-commit", binDir, "", nil); err != nil {
-		t.Fatalf("pre-commit hook failed on first commit: %v\n%s", err, out)
+		t.Fatalf("pre-commit hook failed on clean first commit: %v\n%s", err, out)
 	}
 	runProjectCommand(t, root, true, "git", "commit", "-q", "-m", "initial")
 	baseSHA := strings.TrimSpace(runProjectCommand(t, root, true, "git", "rev-parse", "HEAD"))
