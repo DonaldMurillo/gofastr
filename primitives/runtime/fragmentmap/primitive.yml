@@ -1,5 +1,5 @@
 primitive: runtime.fragmentmap
-summary: The declared runtime fragment set (kernel, signals, nav, widgets-boot, compute, boot-embed and the static variants) with their class and dependencies, and the tables that give every data-cui-* attribute in the runtime sources one owning fragment or demand module.
+summary: The declared runtime fragment set (document, root, kernel, loader, hydrate, signals, nav, toast, widgets-boot, compute, boot, boot-hydration, boot-root, boot-embed and rpc-stub) with their class and dependencies, and the tables that give every data-cui-* attribute in the runtime sources one owning fragment or demand module.
 code:
   - core-ui/runtime/fragments.go
 docs:

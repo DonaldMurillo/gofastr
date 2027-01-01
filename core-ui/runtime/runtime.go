@@ -74,7 +74,7 @@ const iifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: full = k
 
 const iifeFooter = "\n})();\n"
 
-var fullFragmentOrder = []string{"document", "kernel", "loader", "signals", "nav", "toast", "widgets-delegators", "widgets-boot", "boot"}
+var fullFragmentOrder = []string{"document", "kernel", "loader", "signals", "nav", "toast", "widgets-delegators", "widgets-boot", "hydrate", "boot"}
 
 func readFragment(name string) (string, error) {
 	if name == "nav" {
@@ -104,13 +104,13 @@ func composeFull() (string, error) {
 	return composeFragments(iifeHeader, fullFragmentOrder)
 }
 
-var hydrationFragmentOrder = []string{"document", "kernel", "loader", "signals", "toast", "boot-hydration", "boot"}
+var hydrationFragmentOrder = []string{"document", "kernel", "loader", "signals", "toast", "boot-hydration", "hydrate", "boot"}
 
 func composeHydration() (string, error) {
 	return composeFragments("((loadPage) => {\n  'use strict';\n", hydrationFragmentOrder)
 }
 
-var rootFragmentOrder = []string{"root", "kernel", "loader", "signals", "boot-root"}
+var rootFragmentOrder = []string{"root", "kernel", "loader", "signals", "hydrate", "boot-root"}
 
 func composeRoot() (string, error) {
 	return composeFragments("(() => {\n  'use strict';\n", rootFragmentOrder)
@@ -173,7 +173,7 @@ const staticIifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: st
 	"(() => {\n" +
 	"  'use strict';\n"
 
-var staticFragmentOrder = []string{"document", "kernel", "rpc-stub", "loader", "signals", "nav", "toast", "widgets-delegators", "widgets-boot-static", "boot"}
+var staticFragmentOrder = []string{"document", "kernel", "rpc-stub", "loader", "signals", "nav", "toast", "widgets-delegators", "widgets-boot-static", "hydrate", "boot"}
 
 func composeStatic() (string, error) {
 	return composeFragments(staticIifeHeader, staticFragmentOrder)
@@ -214,7 +214,7 @@ const embedIifeHeader = "// GoFastr Core-UI Runtime v0.4, ES2020+ (composed: emb
 	"(() => {\n" +
 	"  'use strict';\n"
 
-var embedFragmentOrder = []string{"document", "kernel", "loader", "signals", "toast", "widgets-delegators", "widgets-boot", "boot", "boot-embed"}
+var embedFragmentOrder = []string{"document", "kernel", "loader", "signals", "toast", "widgets-delegators", "widgets-boot", "hydrate", "boot", "boot-embed"}
 
 func composeEmbed() (string, error) {
 	return composeFragments(embedIifeHeader, embedFragmentOrder)

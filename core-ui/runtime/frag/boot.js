@@ -60,13 +60,12 @@
     }
   };
 
-  // Shared demand-module element scanner and detach-observer set.
+  // Shared demand-module element scanner.
   const _each = (root, sel, fn) => {
     const s = root?.querySelectorAll ? root : document;
     if (s.matches?.(sel)) fn(s);
     s.querySelectorAll(sel).forEach(fn);
   };
-  const _detach = new Set();
 
   // Prototype-safe DOM/form helpers (immune to named-control clobbering) + RPC delegation bridge.
   const _isF = (n) => typeof HTMLFormElement === 'function' ? n instanceof HTMLFormElement : n?.tagName === 'FORM';
@@ -215,6 +214,8 @@
     { name: 'poll', selector: '[data-cui-poll]' },
     { name: 'transition', selector: '[data-cui-vt-kinds],[data-cui-vt]' },
   ];
+  _markers = _moduleMarkers.concat(_registered)
+    .filter((m) => m.name !== 'rpc' || !document.__fuiStaticDispatch);
 
   // Metadata-driven interaction retention/replay across cold demand-module loads.
   const _interactionReplay = new WeakSet();
@@ -260,14 +261,6 @@
       });
     }
   }
-  addEventListener('gofastr:navigate', (e) => {
-    _G._navigated = true;
-    _G._navRoot = e.detail?.root;
-    for (const fn of _detach) fn();
-    _scanForModules(document);
-    _injectSignalAria();
-    _runScanners(document);
-  });
 
   // Seed _pendingLinks from SSR bundles before observing mutations so sheets never load twice.
   const _bootstrapComponentCSS = () => {
@@ -300,42 +293,32 @@
       if (name && action) _G.trigger(name, action, collectParams(el));
     }
   };
-  addEventListener('gofastr:navigate', _runMountActions);
+  addEventListener('gofastr:navigate', (e) => {
+    _G._navigated = true;
+    _G._navRoot = e.detail?.root;
+    for (const fn of _detach) fn();
+    _scanForModules(document);
+    _injectSignalAria();
+    _runScanners(document);
+    _runMountActions();
+  });
 
   const _initialPass = () => {
     _bootstrapComponentCSS();
-    if (window.MutationObserver) {
-      const setupHydration = (el) => {
-        const id = el.getAttribute('data-component') ?? el.getAttribute('data-widget');
-        if (!id) return;
-        el.addEventListener('focus', () => hydrate(id), { once: true });
-        el.addEventListener('mouseenter', () => hydrate(id), { once: true });
-      };
+    const setupHydration = (el) => {
+      const id = el.getAttribute('data-component') ?? el.getAttribute('data-widget');
+      if (!id) return;
+      el.addEventListener('focus', () => hydrate(id), { once: true });
+      el.addEventListener('mouseenter', () => hydrate(id), { once: true });
+    };
+    _startHydration((node) => {
+      setupHydration(node);
+      for (const child of node.querySelectorAll('[data-component], [data-widget]')) setupHydration(child);
+      _G.scanAndLoadCSS(node);
+      _G.loadComponentCSS(node.dataset.cuiComp);
+      _G.loadComponentCSS(node.dataset.cuiScope);
+    }, (t) => (_G._moduleScanners?.sse || _scanForModules)(t), ['data-cui-push', 'data-hui-system-offline']);
 
-      const observeNode = (node) => {
-        if (node.nodeType !== 1) return;
-        setupHydration(node);
-        for (const child of node.querySelectorAll('[data-component], [data-widget]')) setupHydration(child);
-        _scanForModules(node);
-        _G.scanAndLoadCSS(node);
-        _G.loadComponentCSS(node.dataset.cuiComp);
-        _G.loadComponentCSS(node.dataset.cuiScope);
-        _runScanners(node);
-      };
-
-      new MutationObserver((mutations) => {
-        let rm;
-        for (const m of mutations) {
-          if (m.attributeName) (_G._moduleScanners?.sse || _scanForModules)(m.target);
-          else if (!m.addedNodes.length && m.target.hasAttribute?.('data-cui-signal')) _runScanners(m.target);
-          if (m.removedNodes.length) rm = 1;
-          for (const node of m.addedNodes) observeNode(node);
-        }
-        if (rm) for (const fn of _detach) fn();
-      }).observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-cui-push', 'data-hui-system-offline'] });
-    }
-
-    _scanForModules(document);
     const routes = Array.isArray(window.__gofastr_routes) ? window.__gofastr_routes : [];
     if (routes.some((r) => r.intercept)) loadModule('intercept');
     if (routes.some((r) => r.preload)) loadModule('preload');

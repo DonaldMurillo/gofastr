@@ -472,3 +472,86 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 		t.Errorf("_rpcClick swallows a module-load failure:\n%s", click)
 	}
 }
+
+// TestHydrationEngineBoundary pins the progressive hydration engine boundary
+// (#1360, #1400): every composition includes hydrate.js unchanged, only
+// hydrate.js constructs a MutationObserver, hydrate.js names no host feature,
+// boot-root.js does not monkey-patch _G.loadModule, and every fragment in
+// every composition order appears after all of its declared dependencies.
+func TestHydrationEngineBoundary(t *testing.T) {
+	orders := map[string][]string{
+		"full":      fullFragmentOrder,
+		"hydration": hydrationFragmentOrder,
+		"root":      rootFragmentOrder,
+		"static":    staticFragmentOrder,
+		"embed":     embedFragmentOrder,
+	}
+	for name, order := range orders {
+		if !slices.Contains(order, "hydrate") {
+			t.Errorf("composition %q omits shared hydrate fragment", name)
+		}
+		seen := make(map[string]bool, len(order))
+		for _, frag := range order {
+			def, ok := fragments[frag]
+			if !ok {
+				t.Errorf("composition %q references undeclared fragment %q", name, frag)
+				continue
+			}
+			for _, dep := range def.deps {
+				if !seen[dep] {
+					t.Errorf("composition %q places %q before its dependency %q", name, frag, dep)
+				}
+			}
+			seen[frag] = true
+		}
+	}
+
+	entries, err := fs.ReadDir(fragFS, "frag")
+	if err != nil {
+		t.Fatalf("read frag dir: %v", err)
+	}
+	var observers []string
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".js") {
+			continue
+		}
+		raw, err := fs.ReadFile(fragFS, "frag/"+e.Name())
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		if strings.Contains(string(raw), "new MutationObserver") {
+			observers = append(observers, e.Name())
+		}
+	}
+	if !slices.Equal(observers, []string{"hydrate.js"}) {
+		t.Errorf("new MutationObserver found in %v, want only [hydrate.js]", observers)
+	}
+
+	hydrateSrc, err := readFragment("hydrate")
+	if err != nil {
+		t.Fatalf("read hydrate fragment: %v", err)
+	}
+	for _, hostToken := range []string{
+		"loadPage",
+		"data-cui-rpc",
+		"__fuiStaticDispatch",
+		"data-component",
+		"data-widget",
+		"data-action",
+		"scanAndLoadCSS",
+		"loadComponentCSS",
+		"toast",
+	} {
+		if strings.Contains(hydrateSrc, hostToken) {
+			t.Errorf("frag/hydrate.js references host runtime token %q", hostToken)
+		}
+	}
+
+	bootRootSrc, err := readFragment("boot-root")
+	if err != nil {
+		t.Fatalf("read boot-root fragment: %v", err)
+	}
+	if strings.Contains(bootRootSrc, "_G.loadModule") {
+		t.Error("frag/boot-root.js reassigns _G.loadModule; scope enforcement belongs in frag/loader.js")
+	}
+}
