@@ -90,6 +90,9 @@ hosted inference, unattended use or browser-only deployment is supported.
 
 macOS uses Keychain via /usr/bin/security and Linux uses an unlocked
 Secret Service via /usr/bin/secret-tool. Both protect an AES-GCM key.
+On Linux, install secret-tool with the libsecret-tools package (libsecret
+on Fedora and Arch). When it is missing, or no keyring answers, New and
+Read fail with an error that says which.
 Windows uses user DPAPI. No plaintext fallback exists. These protections
 do not cover arbitrary code running as the same OS user. Never sync the
 sealed profile or include it in backups, diagnostics or exports.

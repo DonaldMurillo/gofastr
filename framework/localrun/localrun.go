@@ -219,7 +219,17 @@ func writeFile(root *os.Root, name, body string) error {
 // List returns the records of live runs, newest first, removing those of
 // runs that are gone. A missing directory is an empty list.
 func List() ([]Record, error) {
-	root, err := openDir(false)
+	dir, err := Dir()
+	if err != nil {
+		return nil, err
+	}
+	return ListIn(dir)
+}
+
+// ListIn is List for the registry in dir, for a caller that started a run
+// with its own EnvDir.
+func ListIn(dir string) ([]Record, error) {
+	root, err := openDirAt(dir, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -357,14 +367,6 @@ func readStart(root *os.Root, name string) uint64 {
 }
 
 var openRoot = os.OpenRoot
-
-func openDir(create bool) (*os.Root, error) {
-	dir, err := Dir()
-	if err != nil {
-		return nil, err
-	}
-	return openDirAt(dir, create)
-}
 
 func openDirAt(dir string, create bool) (*os.Root, error) {
 	if create {

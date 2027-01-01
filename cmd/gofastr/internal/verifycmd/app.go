@@ -227,10 +227,9 @@ func startPreview(root, pkg string) (string, func(), error) {
 	}
 	// Look up the bound port by the child PID. Never scan for open ports
 	// or race another server between picking a free port and binding it.
-	registry, err := localrun.Dir()
-	if err != nil {
-		return "", nil, err
-	}
+	// The registry is the preview's own, so it never shows among the
+	// user's running apps.
+	registry := filepath.Join(dir, "runs")
 	child.Env = append(child.Env, localrun.EnvDir+"="+registry)
 	child.Env = append(child.Env, previewOSEnv(dir)...)
 	stderr := capturePreviewStderr(child)
@@ -243,7 +242,7 @@ func startPreview(root, pkg string) (string, func(), error) {
 		exitErr = child.Wait()
 		close(done)
 	}()
-	base, err := waitPreview(ctx, dir, child.Process.Pid, done, func() error { return previewExit(exitErr, stderr) })
+	base, err := waitPreview(ctx, dir, registry, child.Process.Pid, done, func() error { return previewExit(exitErr, stderr) })
 	if err != nil {
 		return "", nil, err
 	}
@@ -286,10 +285,10 @@ func copyPreviewAssets(dir, root string) error {
 	return nil
 }
 
-func waitPreview(ctx context.Context, dir string, pid int, done <-chan struct{}, exited func() error) (string, error) {
+func waitPreview(ctx context.Context, dir, registry string, pid int, done <-chan struct{}, exited func() error) (string, error) {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
-		runs, err := localrun.List()
+		runs, err := localrun.ListIn(registry)
 		if err != nil {
 			return "", err
 		}

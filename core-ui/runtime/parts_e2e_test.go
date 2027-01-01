@@ -1202,7 +1202,7 @@ func startPollServer(t *testing.T, pageHTML string, extra map[string]http.Handle
 }
 
 // pollManifest serves the widget manifest for a polling widget: always mounted bottom-right with no backdrop or.
-func pollManifest(name string, pollMs int) http.HandlerFunc {
+func pollManifest(name string, pollMs int64) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		enc := json.NewEncoder(w)

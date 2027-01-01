@@ -1,6 +1,6 @@
 # Background services (`battery/service`)
 
-`battery/service` turns a GoFastr app into a local background daemon with a browser UI, managed by the OS service manager (`launchd` on macOS, `systemd --user` on Linux, Task Scheduler on Windows) — no root required.
+`battery/service` turns a GoFastr app into a local background daemon with a browser UI, managed by the OS service manager (`launchd` on macOS, `systemd --user` on Linux, Task Scheduler on Windows) — no root required. On Linux, run `service install` in a login of the user who will run it (SSH or the desktop): after `su` or `sudo` there is no systemd user session to install into.
 
 ## Quickstart
 

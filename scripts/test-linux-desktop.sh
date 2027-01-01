@@ -48,6 +48,12 @@ export CGO_ENABLED=0 GOFASTR_LINUX_COMPOSITOR=1 GOFASTR_LINUX_NATIVE=1 GOFASTR_L
 # developer's desktop locale (LANGUAGE takes precedence over LANG in gettext).
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 LANGUAGE=en
 export GOFASTR_LINUX_TEST_OUTPUT="$output"
+# A private session bus still shares XDG_RUNTIME_DIR, where its accessibility
+# bus deletes the live desktop's at-spi socket. Give the run its own directory,
+# and do not cross into a mount when removing it.
+runtime_dir=$(mktemp -d "${TMPDIR:-/tmp}/gofastr-rt.XXXXXX")
+trap 'find "$runtime_dir" -xdev -depth -delete 2>/dev/null || true' EXIT
+export XDG_RUNTIME_DIR="$runtime_dir" GVFS_DISABLE_FUSE=1
 
 # One go test invocation per suite: a native crash then names its suite, and
 # TestNativeGTKLifetimes alone proves several shell lifetimes share a process.

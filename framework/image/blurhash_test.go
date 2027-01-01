@@ -1614,7 +1614,7 @@ func TestSweepImageVariantQualityReachesJPEG(t *testing.T) {
 func TestSweepImageProcessToRefusesWholeSetUpFront(t *testing.T) {
 	src := FromImage(solidRGBA(8, 8, color.RGBA{1, 2, 3, 255}), FormatPNG)
 	for name, vs := range map[string][]Variant{
-		"later target too large": {{Width: 4, Format: FormatPNG, Suffix: "a"}, {Width: 1 << 40, Format: FormatPNG, Suffix: "b"}},
+		"later target too large": {{Width: 4, Format: FormatPNG, Suffix: "a"}, {Width: math.MaxInt / 2, Format: FormatPNG, Suffix: "b"}},
 		"later name collides":    {{Width: 4, Format: FormatPNG, Suffix: "a"}, {Width: 6, Format: FormatPNG, Suffix: "a"}},
 	} {
 		calls := 0
@@ -1732,7 +1732,7 @@ func TestResizeTargetPastMaxPixels(t *testing.T) {
 	}
 	for name, fn := range map[string]func(){
 		"over cap": func() { small.Resize(11, 10) }, "aspect overflow": func() { src.Resize(math.MaxInt, 0) },
-		"fit outside huge": func() { src.Resize(math.MaxInt/4, 1, WithFit(FitOutside)) }, "area past 64 bits": func() { src.Resize(1<<33, 1<<33) },
+		"fit outside huge": func() { src.Resize(math.MaxInt/4, 1, WithFit(FitOutside)) }, "area past 64 bits": func() { src.Resize(math.MaxInt/2, math.MaxInt/2) },
 		"fit side past int": func() { wide.Resize(1, math.MaxInt, WithFit(FitOutside)) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1753,7 +1753,7 @@ func TestSweepImageFitOutsideOverflowIsTooLarge(t *testing.T) {
 }
 
 func TestDerivedSidePastIntRange(t *testing.T) {
-	tall, wide := FromImage(boundsOnly{stdimage.Rect(0, 0, 1, 1<<62)}, FormatPNG), FromImage(boundsOnly{stdimage.Rect(0, 0, 1<<62, 1)}, FormatPNG)
+	tall, wide := FromImage(boundsOnly{stdimage.Rect(0, 0, 1, math.MaxInt/2+1)}, FormatPNG), FromImage(boundsOnly{stdimage.Rect(0, 0, math.MaxInt/2+1, 1)}, FormatPNG)
 	for name, err := range map[string]error{"height past int": tall.checkResize(3, 0), "height past 64 bits": tall.checkResize(4, 0), "width past 64 bits": wide.checkResize(0, 4)} {
 		if !errors.Is(err, ErrTargetTooLarge) {
 			t.Errorf("%s: %v", name, err)

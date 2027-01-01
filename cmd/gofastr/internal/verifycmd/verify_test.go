@@ -1431,10 +1431,11 @@ func TestPreviewEnvCarriesWindowsNames(t *testing.T) {
 
 func TestPreviewExitShowsStderrTail(t *testing.T) {
 	t.Setenv("GOWORK", "off")
-	t.Setenv(localrun.EnvDir, t.TempDir())
+	users := t.TempDir()
+	t.Setenv(localrun.EnvDir, users)
 	dir := clitest.WriteModule(t, map[string]string{"main.go": `package main
 import ("fmt";"os";"strings")
-func main(){ fmt.Fprint(os.Stderr, "first line\n", strings.Repeat("x", 8192), "\nboot refused: no manifest\n"); os.Exit(3) }`})
+func main(){ fmt.Fprint(os.Stderr, "first line\n", strings.Repeat("x", 8192), "\nregistry ", os.Getenv("GOFASTR_RUNS_DIR"), "\nboot refused: no manifest\n"); os.Exit(3) }`})
 	_, _, err := startPreview(dir, ".")
 	if err == nil {
 		t.Fatal("preview that exits at boot started")
@@ -1442,6 +1443,9 @@ func main(){ fmt.Fprint(os.Stderr, "first line\n", strings.Repeat("x", 8192), "\
 	msg := err.Error()
 	if !strings.Contains(msg, "exit status 3") || !strings.Contains(msg, "boot refused: no manifest") || strings.Contains(msg, "first line") || len(msg) > previewStderrTail+200 {
 		t.Fatalf("preview exit error = %.300q (%d bytes)", msg, len(msg))
+	}
+	if !strings.Contains(msg, "registry "+os.TempDir()) || strings.Contains(msg, users) {
+		t.Fatalf("the preview registers among the user's running apps: %.300q", msg)
 	}
 }
 

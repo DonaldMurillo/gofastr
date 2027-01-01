@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=c7ea81730a360c81
+//gofastr:generated generator=app kind=scaffold version=dev sum=d2cd61f3656f90d7
 
 package entities
 
@@ -16,7 +16,7 @@ type OrderItems struct {
 	OrderId     string    `json:"orderId,omitempty"`
 	ProductId   string    `json:"productId,omitempty"`
 	ProductName *string   `json:"productName,omitempty"`
-	Quantity    int       `json:"quantity,omitempty"`
+	Quantity    int       `json:"quantity"`
 	UnitPrice   string    `json:"unitPrice,omitempty"`
 	TotalPrice  string    `json:"totalPrice,omitempty"`
 	Order       *Orders   `json:"order,omitempty"`

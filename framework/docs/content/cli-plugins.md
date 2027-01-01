@@ -32,8 +32,9 @@ Registration probes the binary with `--gofastr-plugin-manifest`, checks the
 protocol version (`1`) and GoFastr CLI version bounds, refuses any name that
 collides with a built-in command or alias, and atomically writes an owner-only
 (`0600`) record to `plugins.yml` under an exclusive file lock. `LoadUserConfig`
-and `UpdateUserConfig` refuse symlinks and group/world-writable registry files
-or directories.
+and `UpdateUserConfig` refuse symlinks and registry files or directories that
+other people can write to. On Linux, group-writable is accepted when the group
+is your own and has nobody else in it.
 
 Manage installed plugins with:
 

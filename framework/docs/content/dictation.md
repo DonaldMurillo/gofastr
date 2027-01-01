@@ -113,7 +113,7 @@ Because dictation targets single-threaded WASM (COEP is off and WebGPU is not re
 
 - **Windows (WebView2):** inherits Chromium's media permission prompt; ensure microphone privacy access is allowed for desktop apps in Windows Settings.
 - **macOS (WKWebView):** requires `NSMicrophoneUsageDescription` in the app bundle's `Info.plist` and a `WKUIDelegate` media-capture permission handler (`webView:requestMediaCapturePermissionForOrigin:...`).
-- **Linux (WebKitGTK):** requires connecting the `permission-request` signal on `WebKitWebView` to allow `WebKitUserMediaPermissionRequest` for microphone capture. WebKitGTK often lacks WebGPU, so the WASM backend is the baseline.
+- **Linux (WebKitGTK):** the desktop shell lets the app's own pages use the microphone without a question. WebKitGTK often lacks WebGPU, so the WASM backend is the baseline.
 
 ## Common mistakes
 

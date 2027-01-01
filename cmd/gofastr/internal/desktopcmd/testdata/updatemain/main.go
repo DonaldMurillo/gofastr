@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
@@ -35,6 +36,8 @@ type report struct {
 	Available   bool   `json:"available"`
 	FeedVersion string `json:"feed_version"`
 	Window      bool   `json:"window"`
+	// Page is whether the native window fetched its page.
+	Page bool `json:"page"`
 	// Shell is the shell's Go type, so a test can tell GTK from desktoptest.
 	Shell string `json:"shell"`
 	// SessionLeader is whether this process leads its own session.
@@ -65,7 +68,11 @@ func runHelper() string {
 
 type screen struct{}
 
+// pageAsked is whether the WebView has asked for the page.
+var pageAsked atomic.Bool
+
 func (screen) Render() render.HTML {
+	pageAsked.Store(true)
 	return html.Heading(html.HeadingConfig{Level: 1}, render.Text("update e2e"))
 }
 
@@ -100,6 +107,10 @@ func main() {
 			break
 		}
 	}
+	for deadline := time.Now().Add(15 * time.Second); r.Window && os.Getenv("UPDATEMAIN_NATIVE") == "1" && !pageAsked.Load() && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	r.Page = pageAsked.Load()
 	if pid, err := strconv.Atoi(r.Predecessor); err == nil && pid > 0 {
 		r.PredecessorAlive = procalive.Alive(pid)
 	}

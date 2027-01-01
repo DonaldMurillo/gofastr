@@ -706,7 +706,7 @@ func renderEntityModel(decl framework.EntityDeclaration) string {
 		if !readFieldTakesValue(decl, field) {
 			typ = "*" + typ
 		}
-		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n", appspec.ToCamelCase(field.Name), typ, appspec.WireKey(field.Name)))
+		sb.WriteString(fmt.Sprintf("\t%s %s `json:%q`\n", appspec.ToCamelCase(field.Name), typ, readFieldTag(typ, field)))
 	}
 	for _, rel := range decl.Relations {
 		targetStruct := appspec.ToCamelCase(rel.Entity)
@@ -771,6 +771,18 @@ func autoGenerateConstName(value string) (string, error) {
 	default:
 		return "", fmt.Errorf("unknown auto_generate %q", value)
 	}
+}
+
+// readFieldTag is the JSON tag of a field read back from the API. A plain
+// number or bool keeps its zero: omitempty would drop a position of 0 or a
+// false that the record really holds.
+func readFieldTag(typ string, field framework.FieldDeclaration) string {
+	key := appspec.WireKey(field.Name)
+	switch typ {
+	case "int", "float64", "bool":
+		return key
+	}
+	return key + ",omitempty"
 }
 
 func goTypeForField(value string) string {

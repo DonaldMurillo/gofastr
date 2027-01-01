@@ -281,6 +281,9 @@ func TestMenuNavigateDispatchEmitsExactEval(t *testing.T) {
 	if evals := win.evals(); len(evals) != 1 || evals[0] != `if (location.origin === "http://127.0.0.1:8123") { window.__gofastr.navigate("/x") }` {
 		t.Fatalf("evals = %v", evals)
 	}
+	if win.focusCount() != 1 {
+		t.Fatal("a Navigate row did not show the window its page opens in")
+	}
 }
 
 func TestMenuHandlerRunsAsyncAndErrorsAreLoggedWithID(t *testing.T) {

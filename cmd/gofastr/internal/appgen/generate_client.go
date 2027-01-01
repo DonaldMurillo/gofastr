@@ -699,10 +699,10 @@ func writeClientRecordStruct(sb *strings.Builder, decl framework.EntityDeclarati
 		if !readFieldTakesValue(decl, field) {
 			typ = "*" + typ
 		}
-		sb.WriteString(fmt.Sprintf("\t%s %s `json:\"%s,omitempty\"`\n",
+		sb.WriteString(fmt.Sprintf("\t%s %s `json:%q`\n",
 			appspec.ToCamelCase(field.Name),
 			typ,
-			appspec.WireKey(field.Name)))
+			readFieldTag(typ, field)))
 	}
 	relField, relDecode := renderClientRelationDecode(decl, decls, struct_)
 	sb.WriteString(relField)

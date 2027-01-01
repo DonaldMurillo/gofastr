@@ -3,6 +3,7 @@
 package aivault
 
 import (
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -10,12 +11,15 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 func (v *Vault) key(create bool) ([]byte, error) {
@@ -25,11 +29,8 @@ func (v *Vault) key(create bool) ([]byte, error) {
 	if err == nil {
 		return b, nil
 	}
-	if !create {
-		return nil, ErrVault
-	}
-	if _, err = os.Lstat(v.path); !errors.Is(err, fs.ErrNotExist) {
-		return nil, ErrVault
+	if _, statErr := os.Lstat(v.path); !create || !errors.Is(statErr, fs.ErrNotExist) {
+		return nil, cmp.Or(keyringRefusal(err), ErrVault)
 	}
 	var generated [32]byte
 	rand.Read(generated[:])
@@ -42,8 +43,10 @@ func (v *Vault) key(create bool) ([]byte, error) {
 		cmd = exec.CommandContext(ctx, secret, "store", "--label=GoFastr local AI", "service", service, "profile", v.id)
 		cmd.Stdin = strings.NewReader(key)
 	}
-	if cmd.Run() != nil {
-		return nil, ErrVault
+	cmd.WaitDelay = 2 * time.Second
+	// Output, not Run, keeps what the tool says on stderr.
+	if _, err = cmd.Output(); err != nil {
+		return nil, cmp.Or(keyringRefusal(err), ErrVault)
 	}
 	b, err = v.lookup(ctx)
 	if err != nil || subtle.ConstantTimeCompare(generated[:], b) != 1 {
@@ -55,7 +58,7 @@ func (v *Vault) key(create bool) ([]byte, error) {
 func (v *Vault) protect(data []byte, encrypt bool) ([]byte, error) {
 	key, err := v.key(encrypt)
 	if err != nil {
-		return nil, ErrVault
+		return nil, err
 	}
 	return crypt(key, data, []byte(v.id), encrypt)
 }
@@ -76,6 +79,27 @@ func crypt(key, data, scope []byte, encrypt bool) ([]byte, error) {
 		return nil, ErrVault
 	}
 	return raw, nil
+}
+
+func keyringRefusal(err error) error {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %s is missing; install libsecret-tools (Debian, Ubuntu) or libsecret (Fedora, Arch)", ErrVault, secret)
+	}
+	var exit *exec.ExitError
+	killed := errors.As(err, &exit) && !exit.Exited()
+	if killed || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: the keyring did not answer; unlock it and try again", ErrVault)
+	}
+	if exit == nil {
+		return nil
+	}
+	if said := strings.TrimSpace(textsafe.ScrubControlBytes(string(exit.Stderr))); said != "" {
+		return fmt.Errorf("%w: no keyring such as GNOME Keyring or KWallet answers on the session bus, or it stayed locked (%s)", ErrVault, said)
+	}
+	return nil
 }
 
 const service = "dev.gofastr.ai"

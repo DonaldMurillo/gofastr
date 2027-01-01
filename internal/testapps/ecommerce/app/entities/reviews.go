@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=f0f905439e4f1486
+//gofastr:generated generator=app kind=scaffold version=dev sum=c95c9841d55ecef4
 
 package entities
 
@@ -14,7 +14,7 @@ type Reviews struct {
 	ID         string    `json:"id"`
 	ProductId  string    `json:"productId,omitempty"`
 	AuthorName string    `json:"authorName,omitempty"`
-	Rating     int       `json:"rating,omitempty"`
+	Rating     int       `json:"rating"`
 	Title      *string   `json:"title,omitempty"`
 	Body       *string   `json:"body,omitempty"`
 	Verified   *bool     `json:"verified,omitempty"`

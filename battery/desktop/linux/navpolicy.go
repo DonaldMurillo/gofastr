@@ -1,5 +1,7 @@
 package linux
 
+import "github.com/DonaldMurillo/gofastr/battery/desktop"
+
 // WebKitGTK's decide-policy decision types (WebKitPolicyDecisionType).
 const (
 	policyNavigationAction = 0 // WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION
@@ -33,4 +35,15 @@ func refuseNavigation(kind uintptr, mainResource bool, uri string, allow func(st
 		return mainResource && !allow(uri)
 	}
 	return false
+}
+
+func grantCapture(device bool, page string, appOrigin func(string) bool) bool {
+	return device && appOrigin != nil && appOrigin(page)
+}
+
+func frameError(placed bool, f desktop.Frame) error {
+	if placed || (f.X == 0 && f.Y == 0) {
+		return nil
+	}
+	return &desktop.Error{Code: desktop.CodeUnsupported, Message: "Wayland does not let an app place its window; only the size was applied"}
 }

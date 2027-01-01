@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -197,7 +198,7 @@ func TestABlockReadsADefaultAsItReadsAStoredValue(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 		set.Render(context.Background(), d, contentui.Options{})
-		if seen.Int("count") != 3 || int64(seen.Int("id")) != 1<<60+1 || seen.String("size") != "large" || !seen.Bool("open") {
+		if seen.Int("count") != 3 || strconv.IntSize == 64 && int64(seen.Int("id")) != 1<<60+1 || seen.String("size") != "large" || !seen.Bool("open") {
 			t.Errorf("%s: %#v", name, seen.Props)
 		}
 		if props = append(props, seen.Props); !reflect.DeepEqual(props[0], seen.Props) {

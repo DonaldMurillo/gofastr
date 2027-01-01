@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -689,6 +690,9 @@ func TestPagination_MaxListLimitEnforced(t *testing.T) {
 
 func TestPagination_OffsetOverflow(t *testing.T) {
 	t.Parallel()
+	if strconv.IntSize < 64 {
+		t.Skip("TestListRefusesOverflowingPage covers the list; this product needs a 64-bit int")
+	}
 	page, perPage := dpParsePage("/items?page=2147483647&limit=100", 0)
 	if offset := (page - 1) * perPage; offset < 0 {
 		t.Errorf("SECURITY: [pagination] offset overflow: page=%d perPage=%d offset=%d", page, perPage, offset)

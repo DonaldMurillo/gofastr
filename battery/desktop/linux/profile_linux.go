@@ -21,6 +21,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
+	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
 type browserProfile struct {
@@ -167,36 +168,48 @@ func openBrowserProfile(appID, dataDir string) (*browserProfile, error) {
 
 // No symlink is accepted, even in an ancestor. Existing directories are never
 // chmodded. The private leaf contains native files that may have broader modes;
-// they must still be owned, regular, and not group/world-writable. This is a
+// they must still be owned, regular, and writable by this user alone. This is a
 // startup preflight, not protection from a hostile same-UID rename race.
 func privateProfileDirectory(path string) error {
 	parts := strings.Split(strings.TrimPrefix(path, string(os.PathSeparator)), string(os.PathSeparator))
 	current := string(os.PathSeparator)
 	for _, part := range parts {
 		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
-		if os.IsNotExist(err) {
-			if err = os.Mkdir(current, 0o700); err != nil && !os.IsExist(err) {
-				return err
-			}
-			info, err = os.Lstat(current)
-		}
+		info, err := lstatOrMakePrivate(current)
 		if err != nil {
 			return err
 		}
-		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("desktop/linux: unsafe profile directory %s", current)
+		if err := checkProfileDirectory(current, info, current == path); err != nil {
+			return err
 		}
-		if st.Uid != uint32(os.Geteuid()) && st.Uid != 0 {
-			return fmt.Errorf("desktop/linux: profile ancestor has another owner: %s", current)
-		}
-		if info.Mode().Perm()&0o022 != 0 && !(info.Mode()&os.ModeSticky != 0 && st.Uid == 0) {
-			return fmt.Errorf("desktop/linux: writable profile ancestor: %s", current)
-		}
-		if current == path && (st.Uid != uint32(os.Geteuid()) || info.Mode().Perm() != 0o700) {
-			return fmt.Errorf("desktop/linux: profile directory must be owned by this user with mode0700: %s", current)
-		}
+	}
+	return nil
+}
+
+func lstatOrMakePrivate(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if !os.IsNotExist(err) {
+		return info, err
+	}
+	if err := os.Mkdir(path, 0o700); err != nil && !os.IsExist(err) {
+		return nil, err
+	}
+	return os.Lstat(path)
+}
+
+func checkProfileDirectory(path string, info os.FileInfo, leaf bool) error {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("desktop/linux: unsafe profile directory %s", path)
+	}
+	if st.Uid != uint32(os.Geteuid()) && st.Uid != 0 {
+		return fmt.Errorf("desktop/linux: profile ancestor has another owner: %s", path)
+	}
+	if !fileperm.OnlyOwnerWrites(path, info) && !(info.Mode()&os.ModeSticky != 0 && st.Uid == 0) {
+		return fmt.Errorf("desktop/linux: writable profile ancestor: %s has mode %04o; run chmod go-w on it", path, info.Mode().Perm())
+	}
+	if leaf && (st.Uid != uint32(os.Geteuid()) || info.Mode().Perm() != 0o700) {
+		return fmt.Errorf("desktop/linux: profile directory must be owned by this user with mode0700: %s", path)
 	}
 	return nil
 }
@@ -227,13 +240,7 @@ func openPrivateProfileFile(path string) (*os.File, error) {
 // outside the profile the browser would write through. Cookie, origin and
 // lock files keep a single name.
 func inspectProfileTree(dir string) error {
-	type inode struct{ dev, ino uint64 }
-	type linked struct {
-		rel         string
-		nlink, seen uint64
-	}
-	var order []inode
-	links := map[inode]*linked{}
+	links := profileLinks{files: map[profileInode]*profileLink{}}
 	count := 0
 	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -251,32 +258,60 @@ func inspectProfileTree(dir string) error {
 		if err != nil {
 			return err
 		}
-		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || st.Uid != uint32(os.Geteuid()) || !(info.IsDir() || info.Mode().IsRegular()) || info.Mode().Perm()&0o022 != 0 {
-			return fmt.Errorf("desktop/linux: unsafe file in browser profile: %s", rel)
-		}
-		//gofastr:allow(routing/prefix-without-segment-boundary) cookie filename family, not a route/tree: SQLite sidecars and any backup suffix must all remain owner-only
-		if (strings.HasPrefix(rel, "cookies.sqlite") || rel == "origin.json" || rel == "profile.lock") && (!info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || st.Nlink != 1) {
-			return fmt.Errorf("desktop/linux: browser profile metadata/cookie file is not private: %s", rel)
+		st, err := checkProfileEntry(path, rel, info)
+		if err != nil {
+			return err
 		}
 		if info.Mode().IsRegular() && st.Nlink != 1 {
-			key := inode{dev: uint64(st.Dev), ino: st.Ino}
-			l := links[key]
-			if l == nil {
-				l = &linked{rel: rel, nlink: uint64(st.Nlink)}
-				links[key] = l
-				order = append(order, key)
-			}
-			l.seen++
+			links.add(rel, st)
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	for _, key := range order {
-		if l := links[key]; l.seen != l.nlink {
-			return fmt.Errorf("desktop/linux: browser profile file is linked outside the browser profile: %s", l.rel)
+	return links.check()
+}
+
+func checkProfileEntry(path, rel string, info os.FileInfo) (*syscall.Stat_t, error) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != uint32(os.Geteuid()) || !(info.IsDir() || info.Mode().IsRegular()) || !fileperm.OnlyOwnerWrites(path, info) {
+		return nil, fmt.Errorf("desktop/linux: unsafe file in browser profile: %s", rel)
+	}
+	//gofastr:allow(routing/prefix-without-segment-boundary) cookie filename family, not a route/tree: SQLite sidecars and any backup suffix must all remain owner-only
+	if (strings.HasPrefix(rel, "cookies.sqlite") || rel == "origin.json" || rel == "profile.lock") && (!info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || st.Nlink != 1) {
+		return nil, fmt.Errorf("desktop/linux: browser profile metadata/cookie file is not private: %s", rel)
+	}
+	return st, nil
+}
+
+type profileInode struct{ dev, ino uint64 }
+
+type profileLink struct {
+	rel         string
+	nlink, seen uint64
+}
+
+type profileLinks struct {
+	order []*profileLink
+	files map[profileInode]*profileLink
+}
+
+func (l *profileLinks) add(rel string, st *syscall.Stat_t) {
+	key := profileInode{dev: uint64(st.Dev), ino: st.Ino}
+	link := l.files[key]
+	if link == nil {
+		link = &profileLink{rel: rel, nlink: uint64(st.Nlink)}
+		l.files[key] = link
+		l.order = append(l.order, link)
+	}
+	link.seen++
+}
+
+func (l *profileLinks) check() error {
+	for _, link := range l.order {
+		if link.seen != link.nlink {
+			return fmt.Errorf("desktop/linux: browser profile file is linked outside the browser profile: %s", link.rel)
 		}
 	}
 	return nil

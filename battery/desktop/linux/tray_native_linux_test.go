@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,15 +33,20 @@ type trayTestWatcher struct {
 	broker        *trayBroker
 	registered    atomic.Bool
 	retain        atomic.Bool
+	gnome         atomic.Bool  // list items the way GNOME's AppIndicator extension does
+	reads         atomic.Int32 // property queries answered
 }
 
 func (w *trayTestWatcher) property(_, name string) uintptr {
+	w.reads.Add(1)
 	if name == "IsStatusNotifierHostRegistered" {
 		return trayBool(w.host.Load())
 	}
 	if name == "RegisteredStatusNotifierItems" {
 		if service, ok := w.service.Load().(string); ok && w.registered.Load() {
-			if w.iface == "org.kde.StatusNotifierWatcher" {
+			if w.gnome.Load() {
+				service += "@" + trayPath
+			} else if w.iface == "org.kde.StatusNotifierWatcher" {
 				service += trayPath
 			}
 			return trayArray("s", trayString(service))
@@ -101,17 +107,25 @@ func trayTestWait(t *testing.T, description string, condition func() bool) {
 	}
 }
 
+// privateRuntimeEnv is the environment for a test-owned bus. Services the bus
+// starts would otherwise write sockets and mounts into the live session's
+// XDG_RUNTIME_DIR.
+func privateRuntimeEnv(t *testing.T) []string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return append(os.Environ(), "XDG_RUNTIME_DIR="+dir, "GVFS_DISABLE_FUSE=1")
+}
+
 func startTrayTestBus(t *testing.T) *exec.Cmd {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	t.Cleanup(cancel)
 	command := exec.CommandContext(ctx, "dbus-daemon", "--session", "--nofork", "--print-address=1", "--nopidfile")
 	fixtureHome := t.TempDir()
-	runtimeDir := filepath.Join(fixtureHome, "run")
-	if err := os.Mkdir(runtimeDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	command.Env = append(os.Environ(), "HOME="+fixtureHome, "XDG_RUNTIME_DIR="+runtimeDir, "XDG_DATA_HOME="+filepath.Join(fixtureHome, "data"), "XDG_CONFIG_HOME="+filepath.Join(fixtureHome, "config"))
+	command.Env = append(privateRuntimeEnv(t), "HOME="+fixtureHome, "XDG_DATA_HOME="+filepath.Join(fixtureHome, "data"), "XDG_CONFIG_HOME="+filepath.Join(fixtureHome, "config"))
 	var daemonError bytes.Buffer
 	command.Stderr = &daemonError
 	stdout, err := command.StdoutPipe()
@@ -129,6 +143,143 @@ func startTrayTestBus(t *testing.T) *exec.Cmd {
 	}
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", strings.TrimSpace(address))
 	return command
+}
+
+// trayTestPeer calls the item the way a panel does, over the bus.
+type trayTestPeer struct {
+	t      *testing.T
+	broker *trayBroker
+	item   string
+}
+
+func (p trayTestPeer) call(path, iface, method string, args uintptr, reply string) uintptr {
+	p.t.Helper()
+	value, err := p.broker.call(p.item, path, iface, method, args, reply)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return value
+}
+
+func (p trayTestPeer) property(iface, name string, use func(value uintptr)) {
+	p.t.Helper()
+	reply := p.call(trayPath, "org.freedesktop.DBus.Properties", "Get", trayTuple(trayString(iface), trayString(name)), "(v)")
+	defer trayUnref(reply)
+	outer := trayChild(reply, 0)
+	defer trayUnref(outer)
+	value := trayCall("g_variant_get_variant", outer)
+	defer trayUnref(value)
+	use(value)
+}
+
+func (p trayTestPeer) checkRecoveryRows() {
+	p.t.Helper()
+	reply := p.call(trayMenuPath, trayMenuInterface, "GetLayout", trayTuple(trayInt(0), trayInt(-1), trayArray("s")), "(u(ia{sv}av))")
+	defer trayUnref(reply)
+	layout := trayChild(reply, 1)
+	defer trayUnref(layout)
+	children := trayChild(layout, 2)
+	defer trayUnref(children)
+	if got := trayCall("g_variant_n_children", children); got != 2 {
+		p.t.Fatalf("recovery rows=%d", got)
+	}
+}
+
+func (p trayTestPeer) checkWindowIDTypes() {
+	p.t.Helper()
+	for iface, typ := range map[string]string{"org.kde.StatusNotifierItem": "i", "org.freedesktop.StatusNotifierItem": "u"} {
+		p.property(iface, "WindowId", func(value uintptr) {
+			want := trayType(typ)
+			defer trayCall("g_variant_type_free", want)
+			if trayCall("g_variant_is_of_type", value, want) == 0 {
+				p.t.Fatal("WindowId ABI type mismatch for " + iface)
+			}
+		})
+	}
+}
+
+func (p trayTestPeer) checkGroupProperties(all int) {
+	p.t.Helper()
+	for _, query := range []struct {
+		ids  []uintptr
+		want int
+	}{{nil, all}, {[]uintptr{trayInt(1)}, 1}, {[]uintptr{trayInt(999)}, 0}} {
+		reply := p.call(trayMenuPath, trayMenuInterface, "GetGroupProperties", trayTuple(trayArray("i", query.ids...), trayArray("s", trayString("label"))), "(a(ia{sv}))")
+		rows := trayChild(reply, 0)
+		got := int(trayCall("g_variant_n_children", rows))
+		trayUnref(rows)
+		trayUnref(reply)
+		if got != query.want {
+			p.t.Fatalf("group count=%d want%d", got, query.want)
+		}
+	}
+}
+
+func (p trayTestPeer) checkTitle(want string) {
+	p.t.Helper()
+	p.property(trayInterfaces[0], "Title", func(value uintptr) {
+		if title, _ := trayReadString(value, trayTextLimit); title != want {
+			p.t.Fatalf("title = %q, want %q", title, want)
+		}
+	})
+}
+
+func trayClick(id int32) uintptr {
+	return trayTuple(trayInt(id), trayString("clicked"), trayCall("g_variant_new_variant", trayInt(0)), trayCall("g_variant_new_uint32", 0))
+}
+
+// checkClicks clicks Show and Quit, wants each delivered once in either order,
+// and wants a click on the menu's root refused.
+func (p trayTestPeer) checkClicks(actions <-chan trayAction) {
+	p.t.Helper()
+	for _, id := range []int32{1, 2} {
+		trayUnref(p.call(trayMenuPath, trayMenuInterface, "Event", trayClick(id), "()"))
+	}
+	var roles []string
+	for range 2 {
+		select {
+		case action := <-actions:
+			roles = append(roles, string(action.plan.Role))
+		case <-time.After(time.Second):
+			p.t.Fatal("missing action")
+		}
+	}
+	want := []string{string(desktop.RoleShow), string(desktop.RoleQuit)}
+	slices.Sort(roles)
+	slices.Sort(want)
+	if !slices.Equal(roles, want) {
+		p.t.Fatalf("recovery actions = %v, want %v", roles, want)
+	}
+	reply, err := p.broker.call(p.item, trayMenuPath, trayMenuInterface, "Event", trayClick(0), "()")
+	trayUnref(reply)
+	if err == nil {
+		p.t.Fatal("root click accepted")
+	}
+}
+
+func wantReveal(t *testing.T, lost <-chan struct{}, missing string) {
+	t.Helper()
+	select {
+	case <-lost:
+	case <-time.After(time.Second):
+		t.Fatal(missing)
+	}
+}
+
+// checkGNOMEItemName lists the item under GNOME's spelling. It is the same
+// item, so the broker keeps it, and an idle tray leaves the bus alone between
+// probes.
+func checkGNOMEItemName(t *testing.T, b *trayBroker, host *trayTestWatcher) {
+	t.Helper()
+	host.gnome.Store(true)
+	registrations, reads := host.registrations.Load(), host.reads.Load()
+	time.Sleep(2*trayProbeEvery + trayProbeGap)
+	if !b.available.Load() || host.registrations.Load() != registrations {
+		t.Fatalf("GNOME item name not recognised: available=%v registrations=%d, want %d", b.available.Load(), host.registrations.Load(), registrations)
+	}
+	if got := host.reads.Load() - reads; got < 2 || got > 8 {
+		t.Fatalf("%d property reads while idle, want two per %s", got, trayProbeEvery)
+	}
 }
 
 // This test creates its OWN disposable bus. It never exports a watcher onto
@@ -160,120 +311,29 @@ func TestNativeTray(t *testing.T) {
 	}
 	host.host.Store(true)
 	trayTestWait(t, "live host", b.available.Load)
+	peer := trayTestPeer{t, watcher, b.uniqueName}
 	// Real native property closure dispatch (five GValues), not a Go-only map.
-	reply, err := watcher.call(b.uniqueName, trayPath, "org.freedesktop.DBus.Properties", "GetAll", trayTuple(trayString(trayInterfaces[0])), "(a{sv})")
-	if err != nil {
-		t.Fatal(err)
-	}
-	trayUnref(reply)
-	reply, err = watcher.call(b.uniqueName, trayMenuPath, trayMenuInterface, "GetLayout", trayTuple(trayInt(0), trayInt(-1), trayArray("s")), "(u(ia{sv}av))")
-	if err != nil {
-		t.Fatal(err)
-	}
-	layout := trayChild(reply, 1)
-	children := trayChild(layout, 2)
-	if got := trayCall("g_variant_n_children", children); got != 2 {
-		t.Fatalf("recovery rows=%d", got)
-	}
-	trayUnref(children)
-	trayUnref(layout)
-	trayUnref(reply)
-	for _, iface := range trayInterfaces {
-		reply, err = watcher.call(b.uniqueName, trayPath, "org.freedesktop.DBus.Properties", "Get", trayTuple(trayString(iface), trayString("WindowId")), "(v)")
-		if err != nil {
-			t.Fatal(err)
-		}
-		outer := trayChild(reply, 0)
-		value := trayCall("g_variant_get_variant", outer)
-		typ := "i"
-		if iface == "org.freedesktop.StatusNotifierItem" {
-			typ = "u"
-		}
-		want := trayType(typ)
-		matches := trayCall("g_variant_is_of_type", value, want) != 0
-		trayCall("g_variant_type_free", want)
-		trayUnref(value)
-		trayUnref(outer)
-		trayUnref(reply)
-		if !matches {
-			t.Fatal("WindowId ABI type mismatch for " + iface)
-		}
-	}
-	for _, query := range []struct {
-		ids  []uintptr
-		want int
-	}{{nil, len(model.nodes)}, {[]uintptr{trayInt(1)}, 1}, {[]uintptr{trayInt(999)}, 0}} {
-		reply, err = watcher.call(b.uniqueName, trayMenuPath, trayMenuInterface, "GetGroupProperties", trayTuple(trayArray("i", query.ids...), trayArray("s", trayString("label"))), "(a(ia{sv}))")
-		if err != nil {
-			t.Fatal(err)
-		}
-		rows := trayChild(reply, 0)
-		got := int(trayCall("g_variant_n_children", rows))
-		trayUnref(rows)
-		trayUnref(reply)
-		if got != query.want {
-			t.Fatalf("group count=%d want%d", got, query.want)
-		}
-	}
+	trayUnref(peer.call(trayPath, "org.freedesktop.DBus.Properties", "GetAll", trayTuple(trayString(trayInterfaces[0])), "(a{sv})"))
+	peer.checkRecoveryRows()
+	peer.checkWindowIDTypes()
+	peer.checkGroupProperties(len(model.nodes))
 	if err := b.setTitle("changed_title"); err != nil {
 		t.Fatal(err)
 	}
-	reply, err = watcher.call(b.uniqueName, trayPath, "org.freedesktop.DBus.Properties", "Get", trayTuple(trayString(trayInterfaces[0]), trayString("Title")), "(v)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	v := trayChild(reply, 0)
-	titleValue := trayCall("g_variant_get_variant", v)
-	title, _ := trayReadString(titleValue, trayTextLimit)
-	trayUnref(titleValue)
-	trayUnref(v)
-	trayUnref(reply)
-	if title != "changed_title" {
-		t.Fatal("title not updated")
-	}
-	for _, id := range []int32{1, 2} {
-		reply, err = watcher.call(b.uniqueName, trayMenuPath, trayMenuInterface, "Event", trayTuple(trayInt(id), trayString("clicked"), trayCall("g_variant_new_variant", trayInt(0)), trayCall("g_variant_new_uint32", 0)), "()")
-		if err != nil {
-			t.Fatal(err)
-		}
-		trayUnref(reply)
-	}
-	seenActions := make(map[string]bool)
-	for range 2 {
-		select {
-		case action := <-actions:
-			if seenActions[action.plan.Role] || (action.plan.Role != desktop.RoleShow && action.plan.Role != desktop.RoleQuit) {
-				t.Fatalf("unexpected or duplicate recovery action=%s", action.plan.Role)
-			}
-			seenActions[action.plan.Role] = true
-		case <-time.After(time.Second):
-			t.Fatal("missing action")
-		}
-	}
-	reply, err = watcher.call(b.uniqueName, trayMenuPath, trayMenuInterface, "Event", trayTuple(trayInt(0), trayString("clicked"), trayCall("g_variant_new_variant", trayInt(0)), trayCall("g_variant_new_uint32", 0)), "()")
-	trayUnref(reply)
-	if err == nil {
-		t.Fatal("root click accepted")
-	}
+	peer.checkTitle("changed_title")
+	peer.checkClicks(actions)
 	host.host.Store(false)
 	trayTestWait(t, "host loss", func() bool { return !b.available.Load() })
-	select {
-	case <-lost:
-	case <-time.After(time.Second):
-		t.Fatal("host loss did not request reveal")
-	}
+	wantReveal(t, lost, "host loss did not request reveal")
 	host.host.Store(true)
 	trayTestWait(t, "host return", b.available.Load)
 	host.retain.Store(false)
 	host.registered.Store(false)
 	trayTestWait(t, "item removed with host still live", func() bool { return !b.available.Load() })
-	select {
-	case <-lost:
-	case <-time.After(time.Second):
-		t.Fatal("same-host registration loss did not request reveal")
-	}
+	wantReveal(t, lost, "same-host registration loss did not request reveal")
 	host.retain.Store(true)
 	trayTestWait(t, "item re-registration", b.available.Load)
+	checkGNOMEItemName(t, b, host)
 	watcher.close()
 	trayTestWait(t, "watcher loss", func() bool { return !b.available.Load() })
 	_, replacement := startTrayTestWatcherInterface(t, true, "org.freedesktop.StatusNotifierWatcher")

@@ -242,30 +242,16 @@ func (s *linuxShell) runToolkit(ctx context.Context, cfg desktop.WindowConfig, r
 	if call(gtk.Sym.GtkInitCheck, 0, 0) == 0 {
 		return errors.New("desktop/linux: GTK cannot open a display; run in an X11 or Wayland desktop session")
 	}
+	keepRunningWithoutBus()
 	webContext, err := s.createWebContext(ctx)
 	if err != nil {
 		return err
 	}
+	sandboxWebContext(webContext)
 	s.webContext = webContext
 	defer call(gtk.Sym.GObjectUnref, s.webContext)
 	s.running.Store(true)
-	defer func() {
-		s.closeCapabilities()
-		s.mu.RLock()
-		windows := make([]*linuxWindow, 0, len(s.windows))
-		for _, w := range s.windows {
-			windows = append(windows, w)
-		}
-		s.mu.RUnlock()
-		for _, w := range windows {
-			if !w.closed.Load() {
-				call(gtk.Sym.GtkWidgetDestroy, w.handle)
-			}
-		}
-		s.running.Store(false)
-		cancelShellJobs(s)
-		drainToolkitEvents()
-	}()
+	defer s.endToolkit()
 	w, err := s.createWindow(desktop.MainWindowID, desktop.WindowSpec{Title: cfg.Title, Width: cfg.Width, Height: cfg.Height, Style: cfg.Style, Frame: cfg.Frame})
 	if err != nil {
 		return err
@@ -292,6 +278,24 @@ func (s *linuxShell) runToolkit(ctx context.Context, cfg desktop.WindowConfig, r
 		s.inLoop = false
 	}
 	return nil
+}
+
+func (s *linuxShell) endToolkit() {
+	s.closeCapabilities()
+	s.mu.RLock()
+	windows := make([]*linuxWindow, 0, len(s.windows))
+	for _, w := range s.windows {
+		windows = append(windows, w)
+	}
+	s.mu.RUnlock()
+	for _, w := range windows {
+		if !w.closed.Load() {
+			call(gtk.Sym.GtkWidgetDestroy, w.handle)
+		}
+	}
+	s.running.Store(false)
+	cancelShellJobs(s)
+	drainToolkitEvents()
 }
 
 // drainToolkitEvents dispatches what is already pending on the default main
@@ -452,21 +456,7 @@ func (s *linuxShell) createWindow(id string, spec desktop.WindowSpec) (*linuxWin
 	withString(title, func(p uintptr) { call(gtk.Sym.GtkWindowSetTitle, handle, p) })
 	call(gtk.Sym.GtkWindowSetDefaultSize, handle, uintptr(width), uintptr(height))
 	call(gtk.Sym.GtkWindowSetPosition, handle, 1 /* CENTER */)
-	if spec.Style.Resizable != nil {
-		call(gtk.Sym.GtkWindowSetResizable, handle, boolean(*spec.Style.Resizable))
-	}
-	if spec.Style.Chrome == desktop.ChromeNone {
-		call(gtk.Sym.GtkWindowSetDecorated, handle, 0)
-	}
-	if spec.Style.Float || spec.Style.Panel {
-		call(gtk.Sym.GtkWindowSetKeepAbove, handle, 1)
-	}
-	if spec.Style.Panel {
-		call(gtk.Sym.GtkWindowSetAcceptFocus, handle, 0)
-	}
-	if spec.Style.AllSpaces {
-		call(gtk.Sym.GtkWindowStick, handle)
-	}
+	applyWindowStyle(handle, spec.Style)
 	frame := spec.Frame
 	if frame != nil {
 		frame = placement.Restore(frame, screenWorkAreas(handle), width, height)
@@ -491,11 +481,30 @@ func (s *linuxShell) createWindow(id string, spec desktop.WindowSpec) (*linuxWin
 	connect(handle, "focus-in-event", focusCallback, 0)
 	connect(handle, "focus-out-event", focusCallback, 1)
 	connect(webview, "decide-policy", decidePolicyCallback, 0)
+	connect(webview, "permission-request", permissionCallback, 0)
 	w.installDragHandler()
 	w.applyEffectBeforeShow(spec.Style)
 	call(gtk.Sym.GtkWidgetShowAll, handle)
 	w.applyEffectAfterShow()
 	return w, nil
+}
+
+func applyWindowStyle(handle uintptr, style desktop.WindowStyle) {
+	if style.Resizable != nil {
+		call(gtk.Sym.GtkWindowSetResizable, handle, boolean(*style.Resizable))
+	}
+	if style.Chrome == desktop.ChromeNone {
+		call(gtk.Sym.GtkWindowSetDecorated, handle, 0)
+	}
+	if style.Float || style.Panel {
+		call(gtk.Sym.GtkWindowSetKeepAbove, handle, 1)
+	}
+	if style.Panel {
+		call(gtk.Sym.GtkWindowSetAcceptFocus, handle, 0)
+	}
+	if style.AllSpaces {
+		call(gtk.Sym.GtkWindowStick, handle)
+	}
 }
 
 func connect(object uintptr, name string, callback, data uintptr) {
@@ -610,6 +619,7 @@ func (w *linuxWindow) Frame() (desktop.Frame, error) {
 	}
 	return f, nil
 }
+
 func (w *linuxWindow) frameMain() desktop.Frame {
 	p := new([4]int32)
 	var pin runtime.Pinner
@@ -617,13 +627,23 @@ func (w *linuxWindow) frameMain() desktop.Frame {
 	defer pin.Unpin()
 	call(gtk.Sym.GtkWindowGetPosition, w.handle, uintptr(unsafe.Pointer(&p[0])), uintptr(unsafe.Pointer(&p[1])))
 	call(gtk.Sym.GtkWindowGetSize, w.handle, uintptr(unsafe.Pointer(&p[2])), uintptr(unsafe.Pointer(&p[3])))
+	if !onX11() {
+		p[0], p[1] = 0, 0
+	}
 	return desktop.Frame{X: int(p[0]), Y: int(p[1]), Width: int(p[2]), Height: int(p[3])}
 }
 func (w *linuxWindow) SetFrame(f desktop.Frame) error {
 	if f.Width <= 0 || f.Height <= 0 || f.Width > 32767 || f.Height > 32767 {
 		return fmt.Errorf("desktop/linux: invalid window frame")
 	}
-	return w.withMain(func() { w.setFrameMain(f) })
+	placed := true
+	if err := w.withMain(func() {
+		w.setFrameMain(f)
+		placed = onX11()
+	}); err != nil {
+		return err
+	}
+	return frameError(placed, f)
 }
 func (w *linuxWindow) setFrameMain(f desktop.Frame) {
 	if f.Width > 0 && f.Height > 0 {

@@ -173,6 +173,19 @@ type Symbols struct {
 	WebkitResponsePolicyDecisionIsMainFrameMainResource uintptr // webkit_response_policy_decision_is_main_frame_main_resource
 	WebkitURIResponseGetURI                             uintptr // webkit_uri_response_get_uri
 
+	// WebKitGTK permission requests and the web process sandbox.
+	WebkitWebViewGetURI                       uintptr // webkit_web_view_get_uri
+	WebkitPermissionRequestAllow              uintptr // webkit_permission_request_allow
+	WebkitPermissionRequestDeny               uintptr // webkit_permission_request_deny
+	WebkitUserMediaPermissionRequestGetType   uintptr // webkit_user_media_permission_request_get_type
+	WebkitUserMediaPermissionIsForAudioDevice uintptr // webkit_user_media_permission_is_for_audio_device
+	WebkitUserMediaPermissionIsForVideoDevice uintptr // webkit_user_media_permission_is_for_video_device
+	WebkitWebContextSetSandboxEnabled         uintptr // webkit_web_context_set_sandbox_enabled
+
+	// GIO's shared session bus connection.
+	GBusGetSync                   uintptr // g_bus_get_sync
+	GDBusConnectionSetExitOnClose uintptr // g_dbus_connection_set_exit_on_close
+
 	// JavaScriptCore (the JSCValue side of an evaluate result).
 	JscValueIsString uintptr // jsc_value_is_string
 	JscValueToString uintptr // jsc_value_to_string
@@ -349,6 +362,17 @@ func table() []symbol {
 		{&Sym.WebkitResponsePolicyDecisionGetResponse, libWebKit, "webkit_response_policy_decision_get_response"},
 		{&Sym.WebkitResponsePolicyDecisionIsMainFrameMainResource, libWebKit, "webkit_response_policy_decision_is_main_frame_main_resource"},
 		{&Sym.WebkitURIResponseGetURI, libWebKit, "webkit_uri_response_get_uri"},
+
+		{&Sym.WebkitWebViewGetURI, libWebKit, "webkit_web_view_get_uri"},
+		{&Sym.WebkitPermissionRequestAllow, libWebKit, "webkit_permission_request_allow"},
+		{&Sym.WebkitPermissionRequestDeny, libWebKit, "webkit_permission_request_deny"},
+		{&Sym.WebkitUserMediaPermissionRequestGetType, libWebKit, "webkit_user_media_permission_request_get_type"},
+		{&Sym.WebkitUserMediaPermissionIsForAudioDevice, libWebKit, "webkit_user_media_permission_is_for_audio_device"},
+		{&Sym.WebkitUserMediaPermissionIsForVideoDevice, libWebKit, "webkit_user_media_permission_is_for_video_device"},
+		{&Sym.WebkitWebContextSetSandboxEnabled, libWebKit, "webkit_web_context_set_sandbox_enabled"},
+
+		{&Sym.GBusGetSync, libGIO, "g_bus_get_sync"},
+		{&Sym.GDBusConnectionSetExitOnClose, libGIO, "g_dbus_connection_set_exit_on_close"},
 
 		{&Sym.JscValueIsString, libJSC, "jsc_value_is_string"},
 		{&Sym.JscValueToString, libJSC, "jsc_value_to_string"},

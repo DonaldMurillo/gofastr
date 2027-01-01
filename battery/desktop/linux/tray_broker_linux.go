@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
+	"github.com/DonaldMurillo/gofastr/battery/desktop/internal/ffi"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
@@ -30,8 +31,10 @@ type trayBroker struct {
 	mu                    sync.Mutex
 	title                 string
 	cancel                uintptr // protected by mu, alive until watcher exited
+	context               uintptr // protected by mu, zero once the broker thread let go of it
 	connection            uintptr // immutable after ready, owned by broker thread
 	registrations         []uint32
+	subscriptions         []uint32
 	uniqueName            string
 	available             atomic.Bool
 	stopping              atomic.Bool
@@ -39,6 +42,7 @@ type trayBroker struct {
 	initialProbe          chan struct{}
 	ready                 chan error
 	updates, recovery     chan struct{}
+	changed               chan struct{} // a watcher signal asks for an early probe
 	show, quit            chan struct{}
 	actions               chan trayAction
 	onAction              func(trayAction)
@@ -48,7 +52,7 @@ type trayBroker struct {
 }
 
 func newTrayBroker(model *trayModel, onAction func(trayAction), onLost func() bool) *trayBroker {
-	return &trayBroker{model: model, title: model.title, stop: make(chan struct{}), done: make(chan struct{}), watchDone: make(chan struct{}), initialProbe: make(chan struct{}), ready: make(chan error, 1), updates: make(chan struct{}, 1), recovery: make(chan struct{}, 1), show: make(chan struct{}, 1), quit: make(chan struct{}, 1), actions: make(chan trayAction, 16), onAction: onAction, onLost: onLost}
+	return &trayBroker{model: model, title: model.title, stop: make(chan struct{}), done: make(chan struct{}), watchDone: make(chan struct{}), initialProbe: make(chan struct{}), ready: make(chan error, 1), updates: make(chan struct{}, 1), recovery: make(chan struct{}, 1), changed: make(chan struct{}, 1), show: make(chan struct{}, 1), quit: make(chan struct{}, 1), actions: make(chan trayAction, 16), onAction: onAction, onLost: onLost}
 }
 
 func (b *trayBroker) start() error {
@@ -220,6 +224,7 @@ func (b *trayBroker) setTitle(title string) error {
 	case b.updates <- struct{}{}:
 	default:
 	}
+	b.wake()
 	if !b.available.Load() {
 		return &desktop.Error{Code: desktop.CodeUnsupported, Message: "no registered Linux status notifier host is available; the window remains visible"}
 	}
@@ -235,8 +240,17 @@ func (b *trayBroker) close() {
 			trayCall("g_cancellable_cancel", b.cancel)
 		}
 		b.mu.Unlock()
+		b.wake()
 		<-b.done
 	})
+}
+
+func (b *trayBroker) wake() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.context != 0 {
+		trayCall("g_main_context_wakeup", b.context)
+	}
 }
 
 func (b *trayBroker) run() {
@@ -246,56 +260,73 @@ func (b *trayBroker) run() {
 	ctx := trayCall("g_main_context_new")
 	trayCall("g_main_context_push_thread_default", ctx)
 	defer trayCall("g_main_context_unref", ctx)
+	b.mu.Lock()
+	b.context = ctx
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.context = 0
+		b.mu.Unlock()
+	}()
 	defer trayCall("g_main_context_pop_thread_default", ctx)
 	if err := b.connect(); err != nil {
 		b.ready <- err
 		return
 	}
 	defer b.cleanup(ctx)
-	for _, iface := range trayInterfaces {
-		reg, err := registerTrayEndpoint(b.connection, trayPath, trayItemXML(iface), iface, b)
-		if err != nil {
-			b.ready <- err
-			return
-		}
-		b.registrations = append(b.registrations, reg)
-	}
-	reg, err := registerTrayEndpoint(b.connection, trayMenuPath, trayMenuXML, trayMenuInterface, b)
-	if err != nil {
+	if err := b.register(); err != nil {
 		b.ready <- err
 		return
 	}
-	b.registrations = append(b.registrations, reg)
+	b.subscribe()
 	go b.watch()
 	b.ready <- nil
-	for {
-		if b.stopping.Load() {
-			break
-		}
-		if trayCall("g_dbus_connection_is_closed", b.connection) != 0 {
-			b.setAvailable(false)
-			break
-		}
-		// Bound one dispatch turn so a peer cannot prevent shutdown or updates.
-		for i := 0; i < 64 && trayCall("g_main_context_pending", ctx) != 0; i++ {
-			trayCall("g_main_context_iteration", ctx, 0)
-		}
-		select {
-		case <-b.updates:
-			for _, iface := range trayInterfaces {
-				b.emit(iface, "NewTitle")
-				b.emit(iface, "NewToolTip")
-			}
-		default:
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	b.serve(ctx)
 	b.mu.Lock()
 	if b.cancel != 0 {
 		trayCall("g_cancellable_cancel", b.cancel)
 	}
 	b.mu.Unlock()
 	<-b.watchDone
+}
+
+func (b *trayBroker) register() error {
+	endpoints := []struct{ path, xml, iface string }{}
+	for _, iface := range trayInterfaces {
+		endpoints = append(endpoints, struct{ path, xml, iface string }{trayPath, trayItemXML(iface), iface})
+	}
+	endpoints = append(endpoints, struct{ path, xml, iface string }{trayMenuPath, trayMenuXML, trayMenuInterface})
+	for _, e := range endpoints {
+		reg, err := registerTrayEndpoint(b.connection, e.path, e.xml, e.iface, b)
+		if err != nil {
+			return err
+		}
+		b.registrations = append(b.registrations, reg)
+	}
+	return nil
+}
+
+// serve answers the bus until the broker stops or the bus goes away.
+func (b *trayBroker) serve(ctx uintptr) {
+	for !b.stopping.Load() {
+		if trayCall("g_dbus_connection_is_closed", b.connection) != 0 {
+			b.setAvailable(false)
+			return
+		}
+		trayCall("g_main_context_iteration", ctx, 1)
+		select {
+		case <-b.updates:
+			b.emitTitle()
+		default:
+		}
+	}
+}
+
+func (b *trayBroker) emitTitle() {
+	for _, iface := range trayInterfaces {
+		b.emit(iface, "NewTitle")
+		b.emit(iface, "NewToolTip")
+	}
 }
 
 func (b *trayBroker) connect() error {
@@ -320,13 +351,29 @@ func (b *trayBroker) connect() error {
 	return nil
 }
 
+func (b *trayBroker) flush() {
+	cancel := trayCall("g_cancellable_new")
+	defer trayCall("g_object_unref", cancel)
+	finished := make(chan struct{})
+	timer := time.AfterFunc(time.Second, func() { trayCall("g_cancellable_cancel", cancel); close(finished) })
+	trayCall("g_dbus_connection_flush_sync", b.connection, cancel, 0)
+	if !timer.Stop() {
+		<-finished
+	}
+}
+
 func (b *trayBroker) cleanup(ctx uintptr) {
 	b.setAvailable(false)
+	trayWatchers.Delete(b.connection)
+	for _, id := range b.subscriptions {
+		trayCall("g_dbus_connection_signal_unsubscribe", b.connection, uintptr(id))
+	}
 	for _, id := range b.registrations {
 		trayCall("g_dbus_connection_unregister_object", b.connection, uintptr(id))
 	}
 	if b.connection != 0 {
 		if trayCall("g_dbus_connection_is_closed", b.connection) == 0 {
+			b.flush()
 			trayCall("g_dbus_connection_close", b.connection, 0, 0, 0)
 		}
 		trayCall("g_object_unref", b.connection)
@@ -342,86 +389,143 @@ func (b *trayBroker) cleanup(ctx uintptr) {
 	}
 }
 
+const (
+	trayProbeGap   = 300 * time.Millisecond // least time between two probes
+	trayProbeEvery = 2 * time.Second        // a host may leave without a signal
+)
+
+var trayWatcherNames = []string{"org.kde.StatusNotifierWatcher", "org.freedesktop.StatusNotifierWatcher"}
+
+var trayWatchers sync.Map // GDBusConnection pointer -> *trayBroker
+
+var trayChangedCallback = ffi.NewCallbackAnyThread(func(a *ffi.Args) uintptr {
+	if v, ok := trayWatchers.Load(a.Int[0]); ok {
+		select {
+		case v.(*trayBroker).changed <- struct{}{}:
+		default:
+		}
+	}
+	return 0
+})
+
+func (b *trayBroker) subscribe() {
+	trayWatchers.Store(b.connection, b)
+	add := func(sender, iface, member, path, arg0 string) {
+		var keep [][]byte
+		var args [5]uintptr
+		for i, s := range []string{sender, iface, member, path, arg0} {
+			if s != "" {
+				bytes, p := activationCString(s)
+				keep, args[i] = append(keep, bytes), p
+			}
+		}
+		id := trayCall("g_dbus_connection_signal_subscribe", b.connection, args[0], args[1], args[2], args[3], args[4], 0, trayChangedCallback, 0, 0)
+		runtime.KeepAlive(keep)
+		b.subscriptions = append(b.subscriptions, uint32(id))
+	}
+	for _, watcher := range trayWatcherNames {
+		add("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus", watcher)
+		add("", watcher, "", "/StatusNotifierWatcher", "")
+	}
+}
+
 // Outgoing synchronous queries live on a separate goroutine. The broker's
 // context keeps serving property queries while the watcher registers this item.
 // No shared GIO connection or automatic bus activation is used.
 func (b *trayBroker) watch() {
 	defer close(b.watchDone)
-	initial := true
-	initialAttempts := 0
-	defer func() {
-		if initial {
-			close(b.initialProbe)
-		}
-	}()
-	registeredOwner := ""
-	for {
+	settled := sync.OnceFunc(func() { close(b.initialProbe) })
+	defer settled()
+	initial, registered := true, ""
+	for attempt := 1; ; attempt++ {
 		if b.stopping.Load() || trayCall("g_dbus_connection_is_closed", b.connection) != 0 {
 			b.setAvailable(false)
 			return
 		}
-		found := false
-		for _, watcher := range []string{"org.kde.StatusNotifierWatcher", "org.freedesktop.StatusNotifierWatcher"} {
-			owner := b.owner(watcher)
-			if owner == "" {
-				continue
-			}
-			found = true
-			identity := watcher + owner
-			if registeredOwner != identity {
-				b.setAvailable(false)
-				// Both variants accept a bus service name with the standard object
-				// path. Do not acquire another name or depend on KDE's path extension.
-				reply, err := b.call(owner, "/StatusNotifierWatcher", watcher, "RegisterStatusNotifierItem", trayTuple(trayString(b.uniqueName)), "()")
-				trayUnref(reply)
-				if err != nil {
-					registeredOwner = ""
-					break
-				}
-				registeredOwner = identity
-			}
-			reply, err := b.call(owner, "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties", "Get", trayTuple(trayString(watcher), trayString("IsStatusNotifierHostRegistered")), "(v)")
-			live := false
-			if err == nil {
-				outer := trayChild(reply, 0)
-				value := trayCall("g_variant_get_variant", outer)
-				typ := trayType("b")
-				if trayCall("g_variant_is_of_type", value, typ) != 0 {
-					live = trayCall("g_variant_get_boolean", value) != 0
-				}
-				trayCall("g_variant_type_free", typ)
-				trayUnref(value)
-				trayUnref(outer)
-				trayUnref(reply)
-			}
-			// Bind the proof to this exact watcher generation. A stale reply may
-			// never resurrect recovery after the well-known owner was replaced.
-			member := b.registeredItem(owner, watcher)
-			if !member {
-				// A watcher may forget this item without losing its owner/host.
-				// Retain the reveal request even if re-registration soon succeeds.
-				registeredOwner = ""
-			}
-			b.setAvailable(live && member && b.owner(watcher) == owner)
-			break
-		}
-		if !found {
-			registeredOwner = ""
-			b.setAvailable(false)
-		}
-		initialAttempts++
+		var found bool
+		found, registered = b.probe(registered)
 		// Registration may populate the list asynchronously. Give it a short
 		// bounded settling window, but never infer recoverability from an ACK.
-		if initial && (!found || b.available.Load() || initialAttempts >= 4) {
-			close(b.initialProbe)
+		if !found || b.available.Load() || attempt >= 4 {
 			initial = false
+			settled()
 		}
-		select {
-		case <-b.stop:
+		if !b.waitToProbe(initial) {
 			return
-		case <-time.After(300 * time.Millisecond):
 		}
 	}
+}
+
+// probe asks the first watcher on the bus about this item. registered names
+// the watcher generation that holds it, or is empty.
+func (b *trayBroker) probe(registered string) (found bool, now string) {
+	for _, watcher := range trayWatcherNames {
+		if owner := b.owner(watcher); owner != "" {
+			return true, b.probeWatcher(watcher, owner, registered)
+		}
+	}
+	b.setAvailable(false)
+	return false, ""
+}
+
+func (b *trayBroker) probeWatcher(watcher, owner, registered string) string {
+	identity := watcher + owner
+	if registered != identity {
+		b.setAvailable(false)
+		// Both variants accept a bus service name with the standard object
+		// path. Do not acquire another name or depend on KDE's path extension.
+		reply, err := b.call(owner, "/StatusNotifierWatcher", watcher, "RegisterStatusNotifierItem", trayTuple(trayString(b.uniqueName)), "()")
+		trayUnref(reply)
+		if err != nil {
+			return ""
+		}
+	}
+	live := b.hostLive(owner, watcher)
+	member := b.registeredItem(owner, watcher)
+	// Bind the proof to this exact watcher generation. A stale reply may
+	// never resurrect recovery after the well-known owner was replaced.
+	b.setAvailable(live && member && b.owner(watcher) == owner)
+	if !member {
+		// A watcher may forget this item without losing its owner/host.
+		// Retain the reveal request even if re-registration soon succeeds.
+		return ""
+	}
+	return identity
+}
+
+func (b *trayBroker) hostLive(owner, watcher string) bool {
+	reply, err := b.call(owner, "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties", "Get", trayTuple(trayString(watcher), trayString("IsStatusNotifierHostRegistered")), "(v)")
+	if err != nil {
+		return false
+	}
+	defer trayUnref(reply)
+	outer := trayChild(reply, 0)
+	defer trayUnref(outer)
+	value := trayCall("g_variant_get_variant", outer)
+	defer trayUnref(value)
+	typ := trayType("b")
+	defer trayCall("g_variant_type_free", typ)
+	return trayCall("g_variant_is_of_type", value, typ) != 0 && trayCall("g_variant_get_boolean", value) != 0
+}
+
+func (b *trayBroker) waitToProbe(soon bool) bool {
+	select {
+	case <-b.stop:
+		return false
+	case <-time.After(trayProbeGap):
+	}
+	if soon {
+		return true
+	}
+	timer := time.NewTimer(trayProbeEvery - trayProbeGap)
+	defer timer.Stop()
+	select {
+	case <-b.stop:
+		return false
+	case <-b.changed:
+	case <-timer.C:
+	}
+	return true
 }
 
 func (b *trayBroker) registeredItem(owner, watcher string) bool {
@@ -442,10 +546,6 @@ func (b *trayBroker) registeredItem(owner, watcher string) bool {
 	if trayCall("g_variant_is_of_type", items, typ) == 0 || trayCall("g_variant_n_children", items) > 1024 {
 		return false
 	}
-	want := b.uniqueName
-	if watcher == "org.kde.StatusNotifierWatcher" {
-		want += trayPath
-	}
 	for index := 0; index < int(trayCall("g_variant_n_children", items)); index++ {
 		item := trayChild(items, index)
 		name, ok := trayReadString(item, 512)
@@ -453,11 +553,18 @@ func (b *trayBroker) registeredItem(owner, watcher string) bool {
 		if !ok {
 			return false
 		}
-		if name == want {
+		if trayItemIs(watcher, name, b.uniqueName) {
 			return true
 		}
 	}
 	return false
+}
+
+func trayItemIs(watcher, entry, uniqueName string) bool {
+	if watcher != "org.kde.StatusNotifierWatcher" {
+		return entry == uniqueName
+	}
+	return entry == uniqueName+trayPath || entry == uniqueName+"@"+trayPath
 }
 
 func (b *trayBroker) owner(name string) string {
