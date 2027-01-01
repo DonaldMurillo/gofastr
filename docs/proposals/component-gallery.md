@@ -1,6 +1,6 @@
 # Components: find a control, try it, copy the Go
 
-Shipped in v0.101.0 (PR #1116) · Follow-up to [the website rework](gofastr-website.md).
+Shipped in v0.101.0 (PR #1116) · Follow-up to the website rework in the same PR.
 
 ## Baseline before the rework
 
