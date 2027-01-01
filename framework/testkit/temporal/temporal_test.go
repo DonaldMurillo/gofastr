@@ -1,0 +1,315 @@
+package temporal_test
+
+import (
+	"context"
+	"math/rand"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal"
+)
+
+type counterState struct {
+	Value  int
+	Locked bool
+	Last   string
+}
+
+type counterDriver struct {
+	bugThreshold int
+	st           counterState
+}
+
+func (d *counterDriver) Init(context.Context) (counterState, error) {
+	d.st = counterState{}
+	return d.st, nil
+}
+
+func (d *counterDriver) Apply(_ context.Context, act string) (counterState, error) {
+	d.st.Last = act
+	switch act {
+	case "inc":
+		if !d.st.Locked {
+			d.st.Value++
+		}
+	case "dec":
+		if !d.st.Locked && d.st.Value > 0 {
+			d.st.Value--
+		}
+	case "lock":
+		d.st.Locked = true
+	case "unlock":
+		d.st.Locked = false
+	case "spike":
+		if d.bugThreshold > 0 && d.st.Value >= d.bugThreshold {
+			d.st.Value = -1
+		}
+	}
+	return d.st, nil
+}
+
+func (d *counterDriver) Close() error { return nil }
+
+func evalTrace(props []temporal.Property[int], states []int, stepDur time.Duration) []temporal.Violation {
+	mon := temporal.NewMonitor(props...)
+	base := time.Unix(1_700_000_000, 0)
+	var viols []temporal.Violation
+	for i, s := range states {
+		viols = append(viols, mon.Step(i, base.Add(time.Duration(i)*stepDur), s)...)
+	}
+	viols = append(viols, mon.Finish(max(0, len(states)-1), base.Add(time.Duration(len(states))*stepDur))...)
+	return viols
+}
+
+func TestFormulaOperatorsAndEquivalences(t *testing.T) {
+	pos := temporal.Now("positive", func(v int) bool { return v > 0 })
+	zero := temporal.Now("zero", func(v int) bool { return v == 0 })
+	big := temporal.Now("big", func(v int) bool { return v >= 5 })
+
+	cases := []struct {
+		name     string
+		formula  temporal.Formula[int]
+		trace    []int
+		stepDur  time.Duration
+		wantFail bool
+	}{
+		{"always_holds", temporal.Always(pos), []int{1, 2, 3}, time.Second, false},
+		{"always_fails", temporal.Always(pos), []int{1, 0, 3}, time.Second, true},
+		{"eventually_holds", temporal.Eventually(big), []int{1, 2, 5}, time.Second, false},
+		{"eventually_fails_at_end", temporal.Eventually(big), []int{1, 2, 3}, time.Second, true},
+		{"within_eventually_ok", temporal.Within(temporal.Eventually(big), 2*time.Second), []int{1, 2, 5}, time.Second, false},
+		{"within_eventually_late", temporal.Within(temporal.Eventually(big), time.Second), []int{1, 2, 5}, time.Second, true},
+		{"within_always_ok", temporal.Within(temporal.Always(pos), time.Second), []int{1, 2, 0}, time.Second, false},
+		{"within_always_boundary_fail", temporal.Within(temporal.Always(pos), time.Second), []int{1, 0, 2}, time.Second, true},
+		{"until_holds", temporal.Until(pos, zero), []int{1, 2, 0, -1}, time.Second, false},
+		{"until_lhs_breaks", temporal.Until(pos, big), []int{1, -1, 5}, time.Second, true},
+		{"until_never_reaches_goal", temporal.Until(pos, big), []int{1, 2, 3}, time.Second, true},
+		{"implies_triggers_next_ok", temporal.Always(temporal.Implies(zero, temporal.Next(pos))), []int{0, 1, 0, 2}, time.Second, false},
+		{"implies_triggers_next_fail", temporal.Always(temporal.Implies(zero, temporal.Next(pos))), []int{0, 0, 1}, time.Second, true},
+		{"weak_next_at_trace_end", temporal.Always(temporal.Implies(zero, temporal.Next(pos))), []int{1, 0}, time.Second, false},
+		{"observe_monotonic_ok", temporal.Always(temporal.Observe(func(prev int) temporal.Formula[int] {
+			return temporal.Next(temporal.Now("monotonic", func(cur int) bool { return cur >= prev }))
+		})), []int{1, 1, 2, 5}, time.Second, false},
+		{"observe_monotonic_fail", temporal.Always(temporal.Observe(func(prev int) temporal.Formula[int] {
+			return temporal.Next(temporal.Now("monotonic", func(cur int) bool { return cur >= prev }))
+		})), []int{1, 3, 2}, time.Second, true},
+		{"duality_always_not_holds", temporal.Not(temporal.Eventually(zero)), []int{1, 2, 3}, time.Second, false},
+		{"duality_always_not_fails", temporal.Not(temporal.Eventually(zero)), []int{1, 0, 3}, time.Second, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			viols := evalTrace([]temporal.Property[int]{{Name: tc.name, Formula: tc.formula}}, tc.trace, tc.stepDur)
+			if got := len(viols) > 0; got != tc.wantFail {
+				t.Fatalf("got violations=%v (wantFail=%v)", viols, tc.wantFail)
+			}
+		})
+	}
+}
+
+func TestWeightedActionTrees(t *testing.T) {
+	rng := rand.New(rand.NewSource(42))
+	gen := temporal.Weighted(
+		temporal.WeightedEntry[int, string]{Weight: 9, Generator: func(int) temporal.Tree[string] { return temporal.Leaf("heavy") }},
+		temporal.WeightedEntry[int, string]{Weight: 1, Generator: func(int) temporal.Tree[string] { return temporal.Leaf("light") }},
+		temporal.WeightedEntry[int, string]{Weight: 50, Generator: temporal.When(func(v int) bool { return v > 10 }, func(int) temporal.Tree[string] {
+			return temporal.Leaf("disabled")
+		})},
+	)
+	filtered := temporal.FilterGenerator(gen, func(a string) bool { return a != "disabled" })
+
+	counts := map[string]int{}
+	for range 1000 {
+		act, ok := filtered(0).Pick(rng)
+		if !ok {
+			t.Fatal("expected action pick")
+		}
+		counts[act]++
+	}
+	if counts["disabled"] != 0 {
+		t.Fatalf("disabled branch picked %d times", counts["disabled"])
+	}
+	if counts["heavy"] < 800 || counts["light"] < 50 {
+		t.Fatalf("unexpected weight distribution: %v", counts)
+	}
+
+	mapped := temporal.MapTree(temporal.Leaves("a", "b"), strings.ToUpper)
+	got, ok := mapped.Pick(rng)
+	if !ok || (got != "A" && got != "B") {
+		t.Fatalf("unexpected mapped pick: %q ok=%v", got, ok)
+	}
+}
+
+func counterProps() (temporal.Property[counterState], temporal.Property[counterState]) {
+	nonNeg := temporal.Property[counterState]{
+		Name:    "non-negative",
+		Formula: temporal.AlwaysPred("value >= 0", func(s counterState) bool { return s.Value >= 0 }),
+	}
+	lockedImmutable := temporal.Property[counterState]{
+		Name: "locked-immutable",
+		Formula: temporal.Always(temporal.Observe(func(prev counterState) temporal.Formula[counterState] {
+			if !prev.Locked {
+				return temporal.True[counterState]()
+			}
+			return temporal.Next(temporal.Now("locked value unchanged", func(cur counterState) bool {
+				return cur.Last == "unlock" || cur.Value == prev.Value
+			}))
+		})),
+	}
+	return nonNeg, lockedImmutable
+}
+
+func assertCounterTraceRoundTrip(t *testing.T, tr temporal.Trace[counterState, string], want int) {
+	t.Helper()
+	tracePath := filepath.Join(t.TempDir(), "trace.json")
+	if err := temporal.SaveTrace(tracePath, tr); err != nil {
+		t.Fatalf("SaveTrace: %v", err)
+	}
+	loaded, err := temporal.LoadTrace[counterState, string](tracePath)
+	if err != nil {
+		t.Fatalf("LoadTrace: %v", err)
+	}
+	if len(loaded.Actions()) != want {
+		t.Fatalf("loaded actions=%d want %d", len(loaded.Actions()), want)
+	}
+}
+
+func assertCounterBugShrinks(t *testing.T, nonNeg temporal.Property[counterState], gen temporal.Generator[counterState, string]) {
+	t.Helper()
+	failRes, err := temporal.Run(context.Background(), temporal.Config[counterState, string]{
+		Driver:          &counterDriver{bugThreshold: 2},
+		Properties:      []temporal.Property[counterState]{nonNeg},
+		Actions:         gen,
+		Seed:            99,
+		MaxSteps:        200,
+		ExitOnViolation: true,
+	})
+	if err != nil || len(failRes.Violations) == 0 || failRes.Violations[0].Property != "non-negative" {
+		t.Fatalf("expected non-negative violation, err=%v viols=%v", err, failRes.Violations)
+	}
+	repRes, err := temporal.Replay(context.Background(), &counterDriver{bugThreshold: 2}, []temporal.Property[counterState]{nonNeg}, failRes.Trace.Actions())
+	if err != nil || len(repRes.Violations) == 0 {
+		t.Fatalf("Replay did not reproduce: err=%v viols=%v", err, repRes.Violations)
+	}
+	noisy := append(
+		[]string{"lock", "inc", "unlock", "dec", "inc", "dec", "inc", "lock", "unlock", "inc", "dec", "inc", "spike", "inc", "lock"},
+		failRes.Trace.Actions()...,
+	)
+	shrunk, err := temporal.Shrink(context.Background(), temporal.ShrinkConfig[counterState, string]{
+		NewDriver:      func() temporal.Driver[counterState, string] { return &counterDriver{bugThreshold: 2} },
+		Properties:     []temporal.Property[counterState]{nonNeg},
+		TargetProperty: "non-negative",
+	}, noisy)
+	if err != nil || !shrunk.Reproduced || strings.Join(shrunk.Actions, ",") != "inc,inc,spike" {
+		t.Fatalf("unexpected shrink result: err=%v res=%+v", err, shrunk)
+	}
+}
+
+func TestRunReplaySaveAndShrink(t *testing.T) {
+	nonNeg, lockedImmutable := counterProps()
+	gen := func(counterState) temporal.Tree[string] {
+		return temporal.Leaves("inc", "dec", "lock", "unlock", "spike")
+	}
+
+	res := temporal.Check(t, context.Background(), temporal.Config[counterState, string]{
+		Driver:     &counterDriver{bugThreshold: 0},
+		Properties: []temporal.Property[counterState]{nonNeg, lockedImmutable},
+		Actions:    gen,
+		Seed:       7,
+		MaxSteps:   100,
+	})
+	if res.Steps != 101 || len(res.Violations) != 0 {
+		t.Fatalf("unexpected clean result: steps=%d viols=%v", res.Steps, res.Violations)
+	}
+	assertCounterTraceRoundTrip(t, res.Trace, 100)
+	assertCounterBugShrinks(t, nonNeg, gen)
+}
+
+func TestStressTenThousandStepsBoundedFormula(t *testing.T) {
+	const steps = 10_000
+	hit := temporal.Now("hit-every-500", func(v int) bool { return v%500 == 0 && v > 0 })
+	alwaysEventually := temporal.Property[int]{
+		Name:    "always-eventually-hit",
+		Formula: temporal.Always(temporal.Eventually(hit)),
+	}
+	bounded := temporal.Property[int]{
+		Name: "within-500ms",
+		Formula: temporal.Always(temporal.Implies(
+			temporal.Now("start", func(v int) bool { return v%500 == 1 }),
+			temporal.Within(temporal.Eventually(hit), 500*time.Millisecond),
+		)),
+	}
+	mon := temporal.NewMonitor(alwaysEventually, bounded)
+	base := time.Unix(1_700_000_000, 0)
+	start := time.Now()
+	for i := 0; i <= steps; i++ {
+		if viols := mon.Step(i, base.Add(time.Duration(i)*time.Millisecond), i); len(viols) > 0 {
+			t.Fatalf("unexpected violation at step %d: %v", i, viols)
+		}
+	}
+	if viols := mon.Finish(steps, base.Add(time.Duration(steps)*time.Millisecond)); len(viols) > 0 {
+		t.Fatalf("unexpected finish violation: %v", viols)
+	}
+	if dur := time.Since(start); dur > 2*time.Second {
+		t.Fatalf("10k-step LTL evaluation took %v (expected O(1) per step)", dur)
+	}
+}
+
+func TestStressLargeTraceShrink(t *testing.T) {
+	nonNeg, _ := counterProps()
+	rng := rand.New(rand.NewSource(12345))
+	noise := []string{"lock", "unlock", "dec", "inc"}
+	trace := make([]string, 0, 250)
+	for range 120 {
+		trace = append(trace, noise[rng.Intn(len(noise))])
+	}
+	trace = append(trace, "unlock", "inc", "inc", "inc", "spike")
+	for range 120 {
+		trace = append(trace, noise[rng.Intn(len(noise))])
+	}
+
+	shrunk, err := temporal.Shrink(context.Background(), temporal.ShrinkConfig[counterState, string]{
+		NewDriver:      func() temporal.Driver[counterState, string] { return &counterDriver{bugThreshold: 3} },
+		Properties:     []temporal.Property[counterState]{nonNeg},
+		TargetProperty: "non-negative",
+		MaxAttempts:    256,
+	}, trace)
+	if err != nil {
+		t.Fatalf("Shrink: %v", err)
+	}
+	if !shrunk.Reproduced || strings.Join(shrunk.Actions, ",") != "inc,inc,inc,spike" {
+		t.Fatalf("expected 4-action witness [inc inc inc spike], got len=%d actions=%v attempts=%d",
+			shrunk.ShrunkLen, shrunk.Actions, shrunk.Attempts)
+	}
+}
+
+func FuzzFormulaDuality(f *testing.F) {
+	f.Add([]byte{0, 1, 0, 1, 1})
+	f.Add([]byte{1, 1, 1, 1})
+	f.Add([]byte{0, 0, 0})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) == 0 || len(data) > 64 {
+			return
+		}
+		trace := make([]int, len(data))
+		for i, b := range data {
+			trace[i] = int(b & 3)
+		}
+		p := temporal.Now("bit0", func(v int) bool { return v&1 == 1 })
+		q := temporal.Now("bit1", func(v int) bool { return v&2 == 2 })
+
+		checkEq := func(name string, a, b temporal.Formula[int]) {
+			va := len(evalTrace([]temporal.Property[int]{{Name: "a", Formula: a}}, trace, time.Millisecond)) == 0
+			vb := len(evalTrace([]temporal.Property[int]{{Name: "b", Formula: b}}, trace, time.Millisecond)) == 0
+			if va != vb {
+				t.Fatalf("%s mismatch on trace=%v: lhs=%v rhs=%v", name, trace, va, vb)
+			}
+		}
+		checkEq("G(!p)==!F(p)", temporal.Always(temporal.Not(p)), temporal.Not(temporal.Eventually(p)))
+		checkEq("F(!p)==!G(p)", temporal.Eventually(temporal.Not(p)), temporal.Not(temporal.Always(p)))
+		checkEq("deMorgan", temporal.And(p, q), temporal.Not(temporal.Or(temporal.Not(p), temporal.Not(q))))
+	})
+}
+

@@ -1,0 +1,145 @@
+package browser
+
+import (
+	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal"
+)
+
+var inputSamples = []string{
+	"meridian",
+	"ada@example.com",
+	"42",
+	"O'Connor & Co. <test>",
+	"日本語テスト",
+	"   ",
+}
+
+// Clicks generates click actions for every visible hit-tested target in st.
+func Clicks() temporal.Generator[State, Action] {
+	return func(st State) temporal.Tree[Action] {
+		acts := make([]Action, 0, len(st.ClickTargets))
+		for _, t := range st.ClickTargets {
+			acts = append(acts, Action{
+				Kind:  ActionClick,
+				Tag:   t.Tag,
+				Label: t.Label,
+				Href:  t.Href,
+				X:     t.X,
+				Y:     t.Y,
+			})
+		}
+		return temporal.Leaves(acts...)
+	}
+}
+
+// Hovers generates hover actions for visible hover targets in st.
+func Hovers() temporal.Generator[State, Action] {
+	return func(st State) temporal.Tree[Action] {
+		acts := make([]Action, 0, len(st.HoverTargets))
+		for _, t := range st.HoverTargets {
+			acts = append(acts, Action{
+				Kind:  ActionHover,
+				Tag:   t.Tag,
+				Label: t.Label,
+				X:     t.X,
+				Y:     t.Y,
+			})
+		}
+		return temporal.Leaves(acts...)
+	}
+}
+
+// Inputs generates text insertions and navigation keys when a text input is focused.
+func Inputs() temporal.Generator[State, Action] {
+	return func(st State) temporal.Tree[Action] {
+		if !st.HasFocusedInput {
+			return temporal.Empty[Action]()
+		}
+		acts := make([]Action, 0, len(inputSamples)+3)
+		for _, s := range inputSamples {
+			acts = append(acts, Action{Kind: ActionType, Text: s})
+		}
+		acts = append(acts,
+			Action{Kind: ActionKey, Key: "Escape"},
+			Action{Kind: ActionKey, Key: "Backspace"},
+			Action{Kind: ActionKey, Key: "Tab"},
+		)
+		return temporal.Leaves(acts...)
+	}
+}
+
+// Scroll generates mouse-wheel scrolling down or back up when the page overflows vertically.
+func Scroll() temporal.Generator[State, Action] {
+	return func(st State) temporal.Tree[Action] {
+		if st.ScrollHeight <= st.ViewportHeight+8 {
+			return temporal.Empty[Action]()
+		}
+		cx := float64(st.ViewportWidth) / 2
+		cy := float64(st.ViewportHeight) / 2
+		var acts []Action
+		if st.ScrollY+st.ViewportHeight < st.ScrollHeight-4 {
+			acts = append(acts, Action{Kind: ActionScroll, X: cx, Y: cy, DeltaY: 320})
+		}
+		if st.ScrollY > 4 {
+			acts = append(acts, Action{Kind: ActionScroll, X: cx, Y: cy, DeltaY: -320})
+		}
+		return temporal.Leaves(acts...)
+	}
+}
+
+// Viewports resizes the viewport around stylesheet media-query width breakpoints.
+func Viewports() temporal.Generator[State, Action] {
+	return func(st State) temporal.Tree[Action] {
+		if len(st.MediaWidths) == 0 {
+			return temporal.Empty[Action]()
+		}
+		acts := make([]Action, 0, len(st.MediaWidths)*3)
+		for _, bp := range st.MediaWidths {
+			for _, w := range []int{bp - 1, bp, bp + 1} {
+				if w >= 360 && w <= 1440 && w != st.ViewportWidth {
+					acts = append(acts, Action{Kind: ActionViewport, Width: w, Height: st.ViewportHeight})
+				}
+			}
+		}
+		return temporal.Leaves(acts...)
+	}
+}
+
+// Navigation generates browser Back, Forward, and Reload actions.
+func Navigation() temporal.Generator[State, Action] {
+	return func(st State) temporal.Tree[Action] {
+		var acts []Action
+		if st.BackCount > 0 {
+			acts = append(acts, Action{Kind: ActionBack})
+		}
+		if st.ForwardCount > 0 {
+			acts = append(acts, Action{Kind: ActionForward})
+		}
+		if st.LastAction == nil || st.LastAction.Kind != ActionReload {
+			acts = append(acts, Action{Kind: ActionReload})
+		}
+		return temporal.Leaves(acts...)
+	}
+}
+
+// WaitOnce generates a short wait unless the immediately preceding action was a wait.
+func WaitOnce() temporal.Generator[State, Action] {
+	return func(st State) temporal.Tree[Action] {
+		if st.LastAction != nil && st.LastAction.Kind == ActionWait {
+			return temporal.Empty[Action]()
+		}
+		return temporal.Leaf(Action{Kind: ActionWait})
+	}
+}
+
+// DefaultActions returns the standard weighted exploration generator for web UIs.
+func DefaultActions() temporal.Generator[State, Action] {
+	return temporal.Weighted(
+		temporal.WeightedEntry[State, Action]{Weight: 100, Generator: Clicks()},
+		temporal.WeightedEntry[State, Action]{Weight: 40, Generator: Inputs()},
+		temporal.WeightedEntry[State, Action]{Weight: 30, Generator: Scroll()},
+		temporal.WeightedEntry[State, Action]{Weight: 20, Generator: Hovers()},
+		temporal.WeightedEntry[State, Action]{Weight: 15, Generator: Viewports()},
+		temporal.WeightedEntry[State, Action]{Weight: 10, Generator: Navigation()},
+		temporal.WeightedEntry[State, Action]{Weight: 5, Generator: WaitOnce()},
+	)
+}

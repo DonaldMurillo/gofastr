@@ -1,0 +1,28 @@
+primitive: testkit.temporal.browser
+summary: Opt-in chromedp-backed temporal.Driver for autonomous web UI property exploration, hit-tested DOM action discovery, media-query viewport fuzzing, and GoFastr frontend invariant packs.
+code:
+  - framework/testkit/temporal/browser/
+docs:
+  - framework/docs/content/testkit.md
+invariants:
+  - id: bounded-chrome-start-and-origin-boundary
+    rule: NewTestDriver reuses chromedptest.Context and NewDriver boots any self-owned Chrome through chromedptest.StartWithin while keeping exploration within the configured allowed origins and waiting for document readiness before state capture.
+    enforced_by:
+      - test: internal/chromedptest.TestLibraryChromeStartIsBounded
+      - test: framework/testkit/temporal/browser.TestBrowserDefaultsHoldOnCleanSPA
+      - test: framework/testkit/temporal/browser.TestBrowserContextCancellationClean
+  - id: gofastr-browser-pack-catches-violations
+    rule: The built-in GoFastr browser properties detect uncaught JS exceptions, console errors, same-origin HTTP 4xx/5xx responses, double role=alert/aria-live=assertive elements, horizontal viewport overflow, and hard location reloads between same-shell routes, and failing traces shrink via temporal.Shrink.
+    enforced_by:
+      - test: framework/testkit/temporal/browser.TestBrowserPropertiesDetectViolations
+      - test: framework/testkit/temporal/browser.TestBrowserTraceShrinksMultiStepBug
+      - property: examples/meridian.TestPropertyMeridianTemporal
+decisions:
+  - id: chromedp-driver-in-opt-in-subpackage
+    date: 2027-01-01
+    status: accepted
+    decision: The chromedp browser driver lives in framework/testkit/temporal/browser separate from the pure-stdlib framework/testkit/temporal core so browser dependencies remain opt-in and non-browser Go tests stay lightweight.
+    rejected:
+      - option: Bundle chromedp directly in framework/testkit/temporal.
+        why: Violates architecture/heavy-dependencies-stay-opt-in and would pull chromedp into backend and TUI property test packages.
+    upholds: [bounded-chrome-start-and-origin-boundary]

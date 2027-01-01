@@ -21,6 +21,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/datexport"
 	"github.com/DonaldMurillo/gofastr/core/deploy/deploytest"
 	"github.com/DonaldMurillo/gofastr/framework"
+	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal"
 	"github.com/DonaldMurillo/gofastr/internal/reexectest"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 )
@@ -2612,3 +2613,223 @@ func TestLiveRedisEraseReachesAnInterruptedReplay(t *testing.T) {
 	wantEq(t, mustVal(q.eraseUser(t.Context(), "u1", false))(t), 1)
 	wantEq(t, len(mustVal(c.LRange(t.Context(), q.replayingQueue, 0, -1))(t)), 1)
 }
+
+type memQueueAction struct {
+	Kind string
+	ID   string
+}
+
+type memQueueState struct {
+	Stats         JobStats
+	FailedList    []Job
+	AllList       []Job
+	InflightIDs   []string
+	DeadIDs       []string
+	ExpectedUsers map[string]string
+	LastAction    memQueueAction
+	LastReplayed  bool
+	LastReplayErr error
+}
+
+type memQueueDriver struct {
+	q         *MemoryQueue
+	nextID    int
+	inflight  map[string]Job
+	userByJob map[string]string
+}
+
+func (d *memQueueDriver) Init(ctx context.Context) (memQueueState, error) {
+	d.q = NewMemoryQueue(0)
+	d.nextID = 0
+	d.inflight = map[string]Job{}
+	d.userByJob = map[string]string{}
+	return d.snapshot(ctx, memQueueAction{}, false, nil)
+}
+
+func (d *memQueueDriver) Close() error {
+	if d.q != nil {
+		return d.q.Close()
+	}
+	return nil
+}
+
+func (d *memQueueDriver) Apply(ctx context.Context, a memQueueAction) (memQueueState, error) {
+	var replayed bool
+	var replayErr error
+	switch a.Kind {
+	case "enqueue":
+		d.nextID++
+		id := fmt.Sprintf("job-%d", d.nextID)
+		uid := fmt.Sprintf("user-%d", (d.nextID%3)+1)
+		d.userByJob[id] = uid
+		if err := d.q.Enqueue(ctx, Job{ID: id, Type: "work", MaxAttempts: (d.nextID % 3) + 1, UserID: uid}); err != nil {
+			return memQueueState{}, err
+		}
+	case "dequeue":
+		dctx, cancel := context.WithTimeout(ctx, 2*time.Millisecond)
+		job, err := d.q.Dequeue(dctx, "work")
+		cancel()
+		if err == nil {
+			d.inflight[job.ID] = job
+		}
+	case "ack":
+		if job, ok := d.inflight[a.ID]; ok {
+			delete(d.inflight, a.ID)
+			if err := d.q.Ack(ctx, job); err != nil {
+				return memQueueState{}, err
+			}
+		}
+	case "nack":
+		if job, ok := d.inflight[a.ID]; ok {
+			delete(d.inflight, a.ID)
+			if err := d.q.Nack(ctx, job); err != nil {
+				return memQueueState{}, err
+			}
+		}
+	case "replay-dead", "replay-unknown", "replay-inflight":
+		replayed, replayErr = d.q.ReplayJob(ctx, a.ID)
+	}
+	return d.snapshot(ctx, a, replayed, replayErr)
+}
+
+func (d *memQueueDriver) snapshot(ctx context.Context, last memQueueAction, replayed bool, replayErr error) (memQueueState, error) {
+	stats, err := d.q.Stats(ctx)
+	if err != nil {
+		return memQueueState{}, err
+	}
+	failed, err := d.q.ListJobs(ctx, "failed", 500, 0)
+	if err != nil {
+		return memQueueState{}, err
+	}
+	all, err := d.q.ListJobs(ctx, "all", 500, 0)
+	if err != nil {
+		return memQueueState{}, err
+	}
+	inflightIDs := make([]string, 0, len(d.inflight))
+	for id := range d.inflight {
+		inflightIDs = append(inflightIDs, id)
+	}
+	slices.Sort(inflightIDs)
+	deadIDs := make([]string, 0, len(failed))
+	for _, j := range failed {
+		deadIDs = append(deadIDs, j.ID)
+	}
+	users := make(map[string]string, len(d.userByJob))
+	for k, v := range d.userByJob {
+		users[k] = v
+	}
+	return memQueueState{
+		Stats:         stats,
+		FailedList:    failed,
+		AllList:       all,
+		InflightIDs:   inflightIDs,
+		DeadIDs:       deadIDs,
+		ExpectedUsers: users,
+		LastAction:    last,
+		LastReplayed:  replayed,
+		LastReplayErr: replayErr,
+	}, nil
+}
+
+func memQueueActions() temporal.Generator[memQueueState, memQueueAction] {
+	return temporal.Weighted(
+		temporal.WeightedEntry[memQueueState, memQueueAction]{Weight: 30, Generator: func(memQueueState) temporal.Tree[memQueueAction] {
+			return temporal.Leaf(memQueueAction{Kind: "enqueue"})
+		}},
+		temporal.WeightedEntry[memQueueState, memQueueAction]{Weight: 35, Generator: func(memQueueState) temporal.Tree[memQueueAction] {
+			return temporal.Leaf(memQueueAction{Kind: "dequeue"})
+		}},
+		temporal.WeightedEntry[memQueueState, memQueueAction]{Weight: 15, Generator: func(s memQueueState) temporal.Tree[memQueueAction] {
+			return memQueueIDActions("ack", s.InflightIDs)
+		}},
+		temporal.WeightedEntry[memQueueState, memQueueAction]{Weight: 30, Generator: func(s memQueueState) temporal.Tree[memQueueAction] {
+			return memQueueIDActions("nack", s.InflightIDs)
+		}},
+		temporal.WeightedEntry[memQueueState, memQueueAction]{Weight: 15, Generator: func(s memQueueState) temporal.Tree[memQueueAction] {
+			return memQueueIDActions("replay-dead", s.DeadIDs)
+		}},
+		temporal.WeightedEntry[memQueueState, memQueueAction]{Weight: 5, Generator: func(s memQueueState) temporal.Tree[memQueueAction] {
+			return memQueueIDActions("replay-inflight", s.InflightIDs)
+		}},
+		temporal.WeightedEntry[memQueueState, memQueueAction]{Weight: 5, Generator: func(memQueueState) temporal.Tree[memQueueAction] {
+			return temporal.Leaf(memQueueAction{Kind: "replay-unknown", ID: "missing-job"})
+		}},
+	)
+}
+
+func memQueueIDActions(kind string, ids []string) temporal.Tree[memQueueAction] {
+	acts := make([]memQueueAction, 0, len(ids))
+	for _, id := range ids {
+		acts = append(acts, memQueueAction{Kind: kind, ID: id})
+	}
+	return temporal.Leaves(acts...)
+}
+
+func memQueueStatsMatchList(s memQueueState) bool {
+	total := 0
+	for k, v := range s.Stats {
+		if k != "failed" {
+			return false
+		}
+		total += v
+	}
+	return s.Stats["failed"] == len(s.FailedList) && total == len(s.AllList)
+}
+
+func memQueuePreservesUserID(s memQueueState) bool {
+	for _, j := range s.FailedList {
+		if j.UserID != s.ExpectedUsers[j.ID] {
+			return false
+		}
+	}
+	return true
+}
+
+func memQueueDeadExhausted(s memQueueState) bool {
+	for _, j := range s.FailedList {
+		if j.MaxAttempts > 0 && j.Attempts < j.MaxAttempts {
+			return false
+		}
+	}
+	return true
+}
+
+func memQueueReplayTruthful(s memQueueState) bool {
+	if s.LastReplayErr != nil {
+		return false
+	}
+	switch s.LastAction.Kind {
+	case "replay-dead":
+		return s.LastReplayed && !slices.Contains(s.DeadIDs, s.LastAction.ID)
+	case "replay-unknown", "replay-inflight":
+		return !s.LastReplayed
+	default:
+		return true
+	}
+}
+
+func memQueueProperties() []temporal.Property[memQueueState] {
+	return []temporal.Property[memQueueState]{
+		{Name: "stats-matches-list-jobs", Formula: temporal.AlwaysPred("Stats keys match ListJobs counts", memQueueStatsMatchList)},
+		{Name: "list-jobs-preserves-user-id", Formula: temporal.AlwaysPred("every dead job carries its enqueued UserID", memQueuePreservesUserID)},
+		{Name: "dead-jobs-exhausted-attempts", Formula: temporal.AlwaysPred("dead jobs reached MaxAttempts", memQueueDeadExhausted)},
+		{Name: "replay-reports-truthfully", Formula: temporal.AlwaysPred("ReplayJob returns true iff replaying a dead job", memQueueReplayTruthful)},
+	}
+}
+
+func TestPropertyMemoryQueueTemporal(t *testing.T) {
+	drv := &memQueueDriver{}
+	t.Cleanup(func() { _ = drv.Close() })
+	res := temporal.Check(t, context.Background(), temporal.Config[memQueueState, memQueueAction]{
+		Driver:          drv,
+		Properties:      memQueueProperties(),
+		Actions:         memQueueActions(),
+		Seed:            404,
+		MaxSteps:        400,
+		ExitOnViolation: true,
+	})
+	if res.Steps != 401 {
+		t.Fatalf("expected 401 steps, got %d", res.Steps)
+	}
+}
+

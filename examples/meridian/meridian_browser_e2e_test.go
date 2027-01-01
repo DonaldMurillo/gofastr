@@ -22,6 +22,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal"
+	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal/browser"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
@@ -554,3 +556,87 @@ func screenshotHasVariation(data []byte) error {
 	}
 	return fmt.Errorf("single-color screenshot")
 }
+
+func meridianTemporalSteps() int {
+	if raw := os.Getenv("GOFASTR_TEMPORAL_STEPS"); raw != "" {
+		if n, err := fmt.Sscanf(raw, "%d", new(int)); n == 1 && err == nil {
+			var v int
+			_, _ = fmt.Sscanf(raw, "%d", &v)
+			if v > 0 {
+				return v
+			}
+		}
+	}
+	return 60
+}
+
+func summarizeTemporalTrace(tr temporal.Trace[browser.State, browser.Action]) (paths, maxListeners, maxDOM int) {
+	seen := map[string]bool{}
+	for _, s := range tr.Steps {
+		if s.State.Path != "" {
+			seen[s.State.Path] = true
+		}
+		maxListeners = max(maxListeners, s.State.JSEventListeners)
+		maxDOM = max(maxDOM, s.State.DOMNodes)
+	}
+	return len(seen), maxListeners, maxDOM
+}
+
+func TestPropertyMeridianTemporal(t *testing.T) {
+	skipShort(t)
+	steps := meridianTemporalSteps()
+	base := e2eBootAppIn(t, func(dir string) {
+		if err := os.CopyFS(filepath.Join(dir, "static"), os.DirFS("static")); err != nil {
+			t.Fatalf("copy static: %v", err)
+		}
+	})
+
+	t.Run("public", func(t *testing.T) {
+		drv := browser.NewTestDriver(t, browser.Config{
+			Origin:      base + "/",
+			SettleDelay: 35 * time.Millisecond,
+		})
+		props := append(
+			browser.GoFastrDefaults(),
+			browser.NoHardNavigation("/", "/pricing", "/about", "/privacy", "/terms"),
+		)
+		res := temporal.Check(t, context.Background(), temporal.Config[browser.State, browser.Action]{
+			Driver:          drv,
+			Properties:      props,
+			Actions:         browser.DefaultActions(),
+			Seed:            17,
+			MaxSteps:        steps,
+			ExitOnViolation: true,
+		})
+		paths, maxL, maxDOM := summarizeTemporalTrace(res.Trace)
+		t.Logf("public temporal run: steps=%d paths=%d maxListeners=%d maxDOM=%d stop=%s", res.Steps, paths, maxL, maxDOM, res.StopReason)
+	})
+
+	t.Run("authenticated", func(t *testing.T) {
+		ctx := chromedptest.Context(t, chromedptest.WindowSize(1024, 768), chromedptest.Timeout(180*time.Second))
+		e2eLogin(t, ctx, base)
+		drv := browser.NewTestDriver(t, browser.Config{
+			Origin:      base + "/app",
+			Context:     ctx,
+			SettleDelay: 40 * time.Millisecond,
+		})
+		actions := temporal.FilterGenerator(browser.DefaultActions(), func(a browser.Action) bool {
+			if a.Kind != browser.ActionClick {
+				return true
+			}
+			lbl := strings.ToLower(a.Label)
+			return !strings.Contains(lbl, "sign out") && !strings.Contains(strings.ToLower(a.Href), "/auth/logout")
+		})
+		res := temporal.Check(t, context.Background(), temporal.Config[browser.State, browser.Action]{
+			Driver:          drv,
+			Properties:      browser.GoFastrDefaults(),
+			Actions:         actions,
+			Seed:            23,
+			MaxSteps:        steps,
+			ExitOnViolation: true,
+		})
+		paths, maxL, maxDOM := summarizeTemporalTrace(res.Trace)
+		t.Logf("authenticated temporal run: steps=%d paths=%d maxListeners=%d maxDOM=%d stop=%s", res.Steps, paths, maxL, maxDOM, res.StopReason)
+	})
+}
+

@@ -1,0 +1,524 @@
+package temporal
+
+import (
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+var nextFormulaID atomic.Uint64
+
+type formulaKind uint8
+
+const (
+	kindTrue formulaKind = iota
+	kindFalse
+	kindNow
+	kindNot
+	kindAnd
+	kindOr
+	kindNext
+	kindAlways
+	kindEventually
+	kindUntil
+	kindObserve
+)
+
+// Formula describes a temporal property evaluated step-by-step over a finite
+// sequence of states of type S.
+type Formula[S any] struct {
+	id       uint64
+	kind     formulaKind
+	label    string
+	pred     func(S) bool
+	observe  func(S) Formula[S]
+	children []Formula[S]
+	within   time.Duration
+	started  bool
+	origin   time.Time
+}
+
+// Property pairs a human-readable name with a temporal [Formula].
+type Property[S any] struct {
+	Name    string
+	Formula Formula[S]
+}
+
+// Violation reports a property failure along with the step and reason.
+type Violation struct {
+	Property string        `json:"property"`
+	Step     int           `json:"step"`
+	Elapsed  time.Duration `json:"elapsed"`
+	Reason   string        `json:"reason"`
+}
+
+// True returns a formula that holds immediately.
+func True[S any]() Formula[S] { return Formula[S]{kind: kindTrue} }
+
+// False returns a formula that fails immediately with reason.
+func False[S any](reason string) Formula[S] {
+	return Formula[S]{kind: kindFalse, label: reason}
+}
+
+// Now lifts a state predicate into a formula evaluated on the current state.
+func Now[S any](label string, pred func(S) bool) Formula[S] {
+	return Formula[S]{id: nextFormulaID.Add(1), kind: kindNow, label: label, pred: pred}
+}
+
+// Observe captures the current state to construct a subformula evaluated from
+// the current state onward, enabling contextful transitions with [Next] or [Eventually].
+func Observe[S any](fn func(S) Formula[S]) Formula[S] {
+	return Formula[S]{id: nextFormulaID.Add(1), kind: kindObserve, observe: fn}
+}
+
+// Not negates f.
+func Not[S any](f Formula[S]) Formula[S] {
+	return Formula[S]{id: nextFormulaID.Add(1), kind: kindNot, children: []Formula[S]{f}}
+}
+
+type dedupKey struct {
+	kind   formulaKind
+	id     uint64
+	origin int64
+}
+
+func canDeduplicate[S any](f Formula[S]) (dedupKey, bool) {
+	if f.id == 0 {
+		return dedupKey{}, false
+	}
+	if f.kind != kindAlways && f.kind != kindEventually && f.kind != kindUntil && f.kind != kindNow {
+		return dedupKey{}, false
+	}
+	var origin int64
+	if f.within > 0 && f.started {
+		origin = f.origin.UnixNano()
+	}
+	return dedupKey{kind: f.kind, id: f.id, origin: origin}, true
+}
+
+func flattenInto[S any](kind, identity, absorb formulaKind, f Formula[S], flat *[]Formula[S], seen map[dedupKey]bool) *Formula[S] {
+	if f.kind == absorb {
+		return &f
+	}
+	if f.kind == identity {
+		return nil
+	}
+	if f.kind == kind {
+		for _, c := range f.children {
+			if hit := flattenInto(kind, identity, absorb, c, flat, seen); hit != nil {
+				return hit
+			}
+		}
+		return nil
+	}
+	if key, ok := canDeduplicate(f); ok {
+		if seen[key] {
+			return nil
+		}
+		seen[key] = true
+	}
+	*flat = append(*flat, f)
+	return nil
+}
+
+func flattenChildren[S any](kind formulaKind, fs []Formula[S], identity, absorb formulaKind) ([]Formula[S], *Formula[S]) {
+	flat := make([]Formula[S], 0, len(fs))
+	seen := make(map[dedupKey]bool, len(fs))
+	for _, f := range fs {
+		if hit := flattenInto(kind, identity, absorb, f, &flat, seen); hit != nil {
+			return nil, hit
+		}
+	}
+	return flat, nil
+}
+
+// And holds when every formula in fs holds.
+func And[S any](fs ...Formula[S]) Formula[S] {
+	flat, absorbed := flattenChildren(kindAnd, fs, kindTrue, kindFalse)
+	if absorbed != nil {
+		return *absorbed
+	}
+	if len(flat) == 0 {
+		return True[S]()
+	}
+	if len(flat) == 1 {
+		return flat[0]
+	}
+	return Formula[S]{kind: kindAnd, children: flat}
+}
+
+// Or holds when at least one formula in fs holds.
+func Or[S any](fs ...Formula[S]) Formula[S] {
+	flat, absorbed := flattenChildren(kindOr, fs, kindFalse, kindTrue)
+	if absorbed != nil {
+		return *absorbed
+	}
+	if len(flat) == 0 {
+		return False[S]("empty Or")
+	}
+	if len(flat) == 1 {
+		return flat[0]
+	}
+	return Formula[S]{kind: kindOr, children: flat}
+}
+
+// Implies holds when a is false or b holds.
+func Implies[S any](a, b Formula[S]) Formula[S] {
+	return Or(Not(a), b)
+}
+
+// Next requires f to hold on the immediately following state. At the end of a
+// finite trace with no following state, Next holds vacuously (weak next).
+func Next[S any](f Formula[S]) Formula[S] {
+	return Formula[S]{id: nextFormulaID.Add(1), kind: kindNext, children: []Formula[S]{f}}
+}
+
+// Always requires f to hold on the current state and every subsequent state.
+func Always[S any](f Formula[S]) Formula[S] {
+	return Formula[S]{id: nextFormulaID.Add(1), kind: kindAlways, children: []Formula[S]{f}}
+}
+
+// AlwaysPred is shorthand for Always(Now(label, pred)).
+func AlwaysPred[S any](label string, pred func(S) bool) Formula[S] {
+	return Always(Now(label, pred))
+}
+
+// Eventually requires f to hold on the current state or some future state.
+func Eventually[S any](f Formula[S]) Formula[S] {
+	return Formula[S]{id: nextFormulaID.Add(1), kind: kindEventually, children: []Formula[S]{f}}
+}
+
+// Until requires a to hold on every state until b holds (b must eventually hold).
+func Until[S any](a, b Formula[S]) Formula[S] {
+	return Formula[S]{id: nextFormulaID.Add(1), kind: kindUntil, children: []Formula[S]{a, b}}
+}
+
+// Within attaches a time bound to [Eventually], [Always], or [Until].
+// On [Eventually] and [Until], the goal must be met before d elapses.
+// On [Always], the formula is satisfied once it holds for duration d.
+func Within[S any](f Formula[S], d time.Duration) Formula[S] {
+	f.within = d
+	return f
+}
+
+type verdict uint8
+
+const (
+	verdictPending verdict = iota
+	verdictTrue
+	verdictFalse
+)
+
+type evalResult[S any] struct {
+	verdict verdict
+	next    Formula[S]
+	reason  string
+}
+
+func stepFormula[S any](f Formula[S], st S, at time.Time) evalResult[S] {
+	switch f.kind {
+	case kindTrue:
+		return evalResult[S]{verdict: verdictTrue}
+	case kindFalse:
+		return evalResult[S]{verdict: verdictFalse, reason: nonEmpty(f.label, "false")}
+	case kindNow:
+		return stepNow(f, st)
+	case kindObserve:
+		return stepObserve(f, st, at)
+	case kindNot:
+		return stepNot(f.children[0], st, at)
+	case kindAnd:
+		return stepAnd(f.children, st, at)
+	case kindOr:
+		return stepOr(f.children, st, at)
+	case kindNext:
+		return evalResult[S]{verdict: verdictPending, next: f.children[0]}
+	case kindAlways:
+		return stepAlways(f, st, at)
+	case kindEventually:
+		return stepEventually(f, st, at)
+	case kindUntil:
+		return stepUntil(f, st, at)
+	default:
+		return evalResult[S]{verdict: verdictFalse, reason: "unknown formula kind"}
+	}
+}
+
+func stepNow[S any](f Formula[S], st S) evalResult[S] {
+	if f.pred != nil && f.pred(st) {
+		return evalResult[S]{verdict: verdictTrue}
+	}
+	return evalResult[S]{verdict: verdictFalse, reason: nonEmpty(f.label, "predicate returned false")}
+}
+
+func stepObserve[S any](f Formula[S], st S, at time.Time) evalResult[S] {
+	if f.observe == nil {
+		return evalResult[S]{verdict: verdictTrue}
+	}
+	return stepFormula(f.observe(st), st, at)
+}
+
+func stepNot[S any](child Formula[S], st S, at time.Time) evalResult[S] {
+	r := stepFormula(child, st, at)
+	switch r.verdict {
+	case verdictTrue:
+		return evalResult[S]{verdict: verdictFalse, reason: "negated formula held"}
+	case verdictFalse:
+		return evalResult[S]{verdict: verdictTrue}
+	default:
+		return evalResult[S]{verdict: verdictPending, next: Not(r.next)}
+	}
+}
+
+func stepAnd[S any](children []Formula[S], st S, at time.Time) evalResult[S] {
+	var rem []Formula[S]
+	for _, c := range children {
+		r := stepFormula(c, st, at)
+		if r.verdict == verdictFalse {
+			return r
+		}
+		if r.verdict == verdictPending {
+			rem = append(rem, r.next)
+		}
+	}
+	if len(rem) == 0 {
+		return evalResult[S]{verdict: verdictTrue}
+	}
+	return evalResult[S]{verdict: verdictPending, next: And(rem...)}
+}
+
+func stepOr[S any](children []Formula[S], st S, at time.Time) evalResult[S] {
+	var rem []Formula[S]
+	var reasons []string
+	for _, c := range children {
+		r := stepFormula(c, st, at)
+		if r.verdict == verdictTrue {
+			return r
+		}
+		if r.verdict == verdictPending {
+			rem = append(rem, r.next)
+		} else if r.reason != "" {
+			reasons = append(reasons, r.reason)
+		}
+	}
+	if len(rem) == 0 {
+		return evalResult[S]{verdict: verdictFalse, reason: strings.Join(reasons, "; ")}
+	}
+	return evalResult[S]{verdict: verdictPending, next: Or(rem...)}
+}
+
+func stepAlways[S any](f Formula[S], st S, at time.Time) evalResult[S] {
+	f = markOrigin(f, at)
+	if f.within > 0 && at.Sub(f.origin) > f.within {
+		return evalResult[S]{verdict: verdictTrue}
+	}
+	r := stepFormula(f.children[0], st, at)
+	if r.verdict == verdictFalse {
+		return r
+	}
+	if f.within > 0 && at.Sub(f.origin) >= f.within {
+		if r.verdict == verdictPending {
+			return r
+		}
+		return evalResult[S]{verdict: verdictTrue}
+	}
+	if r.verdict == verdictPending {
+		return evalResult[S]{verdict: verdictPending, next: And(r.next, f)}
+	}
+	return evalResult[S]{verdict: verdictPending, next: f}
+}
+
+func stepEventually[S any](f Formula[S], st S, at time.Time) evalResult[S] {
+	f = markOrigin(f, at)
+	if f.within > 0 && at.Sub(f.origin) > f.within {
+		return evalResult[S]{verdict: verdictFalse, reason: fmt.Sprintf("not satisfied within %s", f.within)}
+	}
+	r := stepFormula(f.children[0], st, at)
+	if r.verdict == verdictTrue {
+		return r
+	}
+	if r.verdict == verdictPending {
+		return evalResult[S]{verdict: verdictPending, next: Or(r.next, f)}
+	}
+	return evalResult[S]{verdict: verdictPending, next: f}
+}
+
+func stepUntil[S any](f Formula[S], st S, at time.Time) evalResult[S] {
+	f = markOrigin(f, at)
+	if f.within > 0 && at.Sub(f.origin) > f.within {
+		return evalResult[S]{verdict: verdictFalse, reason: fmt.Sprintf("until goal not reached within %s", f.within)}
+	}
+	rb := stepFormula(f.children[1], st, at)
+	if rb.verdict == verdictTrue {
+		return rb
+	}
+	ra := stepFormula(f.children[0], st, at)
+	if ra.verdict == verdictFalse {
+		return ra
+	}
+	nextUntil := f
+	if ra.verdict == verdictPending {
+		nextUntil = And(ra.next, f)
+	}
+	if rb.verdict == verdictPending {
+		return evalResult[S]{verdict: verdictPending, next: Or(rb.next, nextUntil)}
+	}
+	return evalResult[S]{verdict: verdictPending, next: nextUntil}
+}
+
+func markOrigin[S any](f Formula[S], at time.Time) Formula[S] {
+	if !f.started {
+		f.started = true
+		f.origin = at
+	}
+	return f
+}
+
+func finishFormula[S any](f Formula[S]) evalResult[S] {
+	switch f.kind {
+	case kindTrue, kindNext, kindAlways:
+		return evalResult[S]{verdict: verdictTrue}
+	case kindFalse:
+		return evalResult[S]{verdict: verdictFalse, reason: nonEmpty(f.label, "false")}
+	case kindEventually:
+		return evalResult[S]{verdict: verdictFalse, reason: "eventually condition never became true before trace ended"}
+	case kindUntil:
+		return evalResult[S]{verdict: verdictFalse, reason: "until goal never became true before trace ended"}
+	case kindNot:
+		return finishNot(f.children[0])
+	case kindAnd:
+		return finishAnd(f.children)
+	case kindOr:
+		return finishOr(f.children)
+	default:
+		return evalResult[S]{verdict: verdictTrue}
+	}
+}
+
+func finishNot[S any](child Formula[S]) evalResult[S] {
+	r := finishFormula(child)
+	if r.verdict == verdictTrue {
+		return evalResult[S]{verdict: verdictFalse, reason: "negated formula held to end of trace"}
+	}
+	return evalResult[S]{verdict: verdictTrue}
+}
+
+func finishAnd[S any](children []Formula[S]) evalResult[S] {
+	for _, c := range children {
+		if r := finishFormula(c); r.verdict == verdictFalse {
+			return r
+		}
+	}
+	return evalResult[S]{verdict: verdictTrue}
+}
+
+func finishOr[S any](children []Formula[S]) evalResult[S] {
+	var reasons []string
+	for _, c := range children {
+		r := finishFormula(c)
+		if r.verdict == verdictTrue {
+			return r
+		}
+		if r.reason != "" {
+			reasons = append(reasons, r.reason)
+		}
+	}
+	return evalResult[S]{verdict: verdictFalse, reason: strings.Join(reasons, "; ")}
+}
+
+func nonEmpty(s, fallback string) string {
+	if s != "" {
+		return s
+	}
+	return fallback
+}
+
+type propState[S any] struct {
+	name    string
+	formula Formula[S]
+	done    bool
+}
+
+// Monitor tracks a set of [Property] instances across a trace.
+type Monitor[S any] struct {
+	props   []propState[S]
+	started bool
+	startAt time.Time
+}
+
+// NewMonitor initializes a [Monitor] for props.
+func NewMonitor[S any](props ...Property[S]) *Monitor[S] {
+	ps := make([]propState[S], len(props))
+	for i, p := range props {
+		ps[i] = propState[S]{name: p.Name, formula: p.Formula}
+	}
+	return &Monitor[S]{props: ps}
+}
+
+// Step evaluates every pending property against state st at timestamp at and
+// returns any violations triggered on this step.
+func (m *Monitor[S]) Step(stepIdx int, at time.Time, st S) []Violation {
+	if !m.started {
+		m.started = true
+		m.startAt = at
+	}
+	elapsed := at.Sub(m.startAt)
+	var out []Violation
+	for i := range m.props {
+		if m.props[i].done {
+			continue
+		}
+		r := stepFormula(m.props[i].formula, st, at)
+		switch r.verdict {
+		case verdictTrue:
+			m.props[i].done = true
+		case verdictFalse:
+			m.props[i].done = true
+			out = append(out, Violation{
+				Property: m.props[i].name,
+				Step:     stepIdx,
+				Elapsed:  elapsed,
+				Reason:   r.reason,
+			})
+		default:
+			m.props[i].formula = r.next
+		}
+	}
+	return out
+}
+
+// Finish closes the finite trace and reports any unresolved temporal
+// obligations (such as [Eventually] or [Until]) that were never satisfied.
+func (m *Monitor[S]) Finish(stepIdx int, at time.Time) []Violation {
+	var elapsed time.Duration
+	if m.started {
+		elapsed = at.Sub(m.startAt)
+	}
+	var out []Violation
+	for i := range m.props {
+		if m.props[i].done {
+			continue
+		}
+		m.props[i].done = true
+		if r := finishFormula(m.props[i].formula); r.verdict == verdictFalse {
+			out = append(out, Violation{
+				Property: m.props[i].name,
+				Step:     stepIdx,
+				Elapsed:  elapsed,
+				Reason:   r.reason,
+			})
+		}
+	}
+	return out
+}
+
+// AllDefinite reports whether every monitored property has already resolved.
+func (m *Monitor[S]) AllDefinite() bool {
+	for _, p := range m.props {
+		if !p.done {
+			return false
+		}
+	}
+	return true
+}
