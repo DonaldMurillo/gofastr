@@ -817,6 +817,7 @@ func TestComponentGalleryCoversUI(t *testing.T) {
 		"MarkdownHTML":         "Markdown for prose that is already HTML, documented on the markdown page",
 		"RepeaterAddButton":    "custom add-button helper for FormRepeater, shown and documented on the formrepeater page",
 		"RepeaterRemoveButton": "custom remove-button helper for FormRepeater, shown and documented on the formrepeater page",
+		"FileTrigger":          "standalone native label trigger for FileUpload, shown and documented on the fileupload page",
 	}
 	for _, name := range strings.Fields("Button Card Cluster Collapsible Container DataTable Grid Hero Markdown Stack StatCard StatStrip StatusBadge ToggleAction") {
 		notShowcased[name+"Node"] = "streaming render.Node counterpart of " + name

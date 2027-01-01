@@ -70,13 +70,19 @@ func (fb *formBuilder) uploadInput(ctx context.Context, f schema.Field, label, h
 		val = ""
 	}
 	accept := ""
+	cfg := ui.FileUploadConfig{
+		Name: fb.m.inputName(f.Name), ID: id, Label: label,
+		Required: required && val == "", MaxSizeMB: uploadMaxMB, Help: help, Ctx: ctx,
+	}
 	if f.Type == schema.Image {
 		accept = strings.Join(file.ImageTypes, ",")
+		cfg.Accept = accept
+		cfg.Preview = ui.FilePreviewStrip
+		if href := fb.b.ui.fileHref(val); href != "" {
+			cfg.CurrentPreviewURL = href
+		}
 	}
-	input := ui.FileUpload(ui.FileUploadConfig{
-		Name: fb.m.inputName(f.Name), ID: id, Label: label, Accept: accept,
-		Required: required && val == "", MaxSizeMB: uploadMaxMB, Help: help, Ctx: ctx,
-	})
+	input := ui.FileUpload(cfg)
 	if cur := fb.b.ui.fileValue(f, label, val, ui.ThumbnailLG); cur != "" {
 		return ui.Stack(ui.StackConfig{Gap: ui.GapSM}, cur, input)
 	}

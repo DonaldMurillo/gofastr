@@ -65,6 +65,34 @@ type Strings struct {
 	FileWrongType string
 	// FileClear is the button that takes the chosen files back. A verb.
 	FileClear string
+	// FileTooMany refuses a pick over the file count limit; the runtime fills {{max}}.
+	FileTooMany string
+	// FileTotalTooBig refuses picks whose aggregate size exceeds the limit; the runtime fills {{size}} and {{max}}.
+	FileTotalTooBig string
+	// FileRemoveOne names the button that removes one queued file; the runtime fills {{name}}.
+	FileRemoveOne string
+	// FileUploading announces upload progress; the runtime fills {{percent}}.
+	FileUploading string
+	// FileUploadDone announces a completed upload.
+	FileUploadDone string
+	// FileUploadPaused announces a paused upload; the runtime fills {{percent}}.
+	FileUploadPaused string
+	// FileUploadCanceled announces a canceled upload.
+	FileUploadCanceled string
+	// FileUploadFailed announces a failed upload.
+	FileUploadFailed string
+	// FileCancel labels the button that aborts an in-flight upload.
+	FileCancel string
+	// FilePause labels the button that pauses a resumable chunked upload.
+	FilePause string
+	// FileResume labels the button that resumes a paused chunked upload.
+	FileResume string
+	// FileRetry labels the button that retries a failed upload.
+	FileRetry string
+	// FileStartUpload labels the button that starts a queued async upload.
+	FileStartUpload string
+	// FileChange labels the hover/tap overlay to replace an existing avatar or cover preview.
+	FileChange string
 
 	// LightboxViewerLabel is the open viewer's accessible name. A short noun phrase.
 	LightboxViewerLabel string
@@ -318,15 +346,29 @@ var defaultStrings = Strings{
 	Previous: "Previous",
 	Next:     "Next",
 
-	ToneInfo:      "Information",
-	ToneSuccess:   "Success",
-	ToneWarning:   "Warning",
-	ToneDanger:    "Error",
-	FileSelected:  "{{name}} selected.",
-	FilesSelected: "{{n}} files selected: {{names}}.",
-	FileWrongType: "{{name}} is not an accepted file type. Choose {{accept}}.",
-	FileTooBig:    "{{name}} is {{size}} MB, which is too large. Choose a smaller file.",
-	FileClear:     "Remove",
+	ToneInfo:           "Information",
+	ToneSuccess:        "Success",
+	ToneWarning:        "Warning",
+	ToneDanger:         "Error",
+	FileSelected:       "{{name}} selected.",
+	FilesSelected:      "{{n}} files selected: {{names}}.",
+	FileWrongType:      "{{name}} is not an accepted file type. Choose {{accept}}.",
+	FileTooBig:         "{{name}} is {{size}} MB, which is too large. Choose a smaller file.",
+	FileClear:          "Remove",
+	FileTooMany:        "Choose at most {{max}} files.",
+	FileTotalTooBig:    "Selected files total {{size}} MB, over the {{max}} MB limit.",
+	FileRemoveOne:      "Remove {{name}}",
+	FileUploading:      "Uploading {{percent}}%",
+	FileUploadDone:     "Upload complete.",
+	FileUploadPaused:   "Upload paused at {{percent}}%.",
+	FileUploadCanceled: "Upload canceled.",
+	FileUploadFailed:   "Upload failed.",
+	FileCancel:         "Cancel",
+	FilePause:          "Pause",
+	FileResume:         "Resume",
+	FileRetry:          "Retry",
+	FileStartUpload:    "Upload",
+	FileChange:         "Change",
 
 	LightboxViewerLabel: "Image viewer",
 	LightboxPrevious:    "Previous image",

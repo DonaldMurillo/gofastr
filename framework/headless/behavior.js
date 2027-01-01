@@ -118,12 +118,12 @@
   }
 
   function showFiles(root) {
-    const input = doc.getElementById(root.dataset.huiDropInput), list = q(root, '[data-hui-drop-list]'), status = q(root, '[data-hui-drop-status]');
-    if (!input || !list) return;
-    list.textContent = '';
+    const input = doc.getElementById(root.dataset.huiDropInput), list = !root._list && q(root, '[data-hui-drop-list]'), status = q(root, '[data-hui-drop-status]');
+    if (!input) return;
+    if (list) list.textContent = '';
     const files = input.files, names = [];
     for (const f of files) {
-      list.appendChild(doc.createElement('li')).textContent = f.name;
+      if (list) list.appendChild(doc.createElement('li')).textContent = f.name;
       names.push(f.name);
     }
     if (!status) return;

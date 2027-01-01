@@ -3,6 +3,7 @@ package upload_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -444,5 +445,174 @@ func mustOK(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestChunkedUploaderRoundTripResumeAndSecurity(t *testing.T) {
+	store, stageDir := teststorage.New(t, t.TempDir()), t.TempDir()
+	up := upload.NewChunkedUploader(upload.ChunkedConfig{
+		MaxSize:      64,
+		ChunkSize:    16,
+		MaxChunkSize: 32,
+		TempDir:      stageDir,
+		AllowedExts:  []string{"txt"},
+		AllowedTypes: []string{"text/plain"},
+		Storage:      store,
+	})
+	t.Cleanup(func() { _ = up.Close() })
+
+	// 1. Refuse disallowed ext & oversized init.
+	rec := httptest.NewRecorder()
+	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked", strings.NewReader(`{"filename":"evil.exe","size":10}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad ext status = %d, want 400", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked", strings.NewReader(`{"filename":"big.txt","size":100}`)))
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized init status = %d, want 413", rec.Code)
+	}
+
+	// 2. Init a valid 24-byte text upload.
+	payload := []byte("hello chunked world!1234")
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked", strings.NewReader(`{"filename":"notes.txt","size":24}`)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("init status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var sess upload.ChunkedSession
+	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &sess))
+	if sess.UploadID == "" || sess.Offset != 0 || sess.ChunkSize != 16 {
+		t.Fatalf("unexpected init session: %+v", sess)
+	}
+
+	// 3. Send first 12 bytes, reject mismatched offset (409), verify HEAD resume offset.
+	p1 := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+sess.UploadID, bytes.NewReader(payload[:12]))
+	p1.Header.Set("Upload-Offset", "0")
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, p1)
+	if rec.Code != http.StatusOK || rec.Header().Get("Upload-Offset") != "12" {
+		t.Fatalf("patch 1 status=%d off=%q body=%s", rec.Code, rec.Header().Get("Upload-Offset"), rec.Body.String())
+	}
+
+	badOff := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+sess.UploadID, bytes.NewReader(payload[12:]))
+	badOff.Header.Set("Upload-Offset", "0")
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, badOff)
+	if rec.Code != http.StatusConflict || rec.Header().Get("Upload-Offset") != "12" {
+		t.Fatalf("mismatched offset status=%d off=%q, want 409/12", rec.Code, rec.Header().Get("Upload-Offset"))
+	}
+
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/api/chunked/"+sess.UploadID, nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Upload-Offset") != "12" {
+		t.Fatalf("HEAD status=%d off=%q, want 200/12", rec.Code, rec.Header().Get("Upload-Offset"))
+	}
+
+	// 4. Send remaining 12 bytes and complete.
+	p2 := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+sess.UploadID, bytes.NewReader(payload[12:]))
+	p2.Header.Set("Upload-Offset", "12")
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, p2)
+	if rec.Code != http.StatusOK || rec.Header().Get("Upload-Offset") != "24" {
+		t.Fatalf("patch 2 status=%d off=%q", rec.Code, rec.Header().Get("Upload-Offset"))
+	}
+
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked/"+sess.UploadID+"/complete", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("complete status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var meta upload.Metadata
+	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &meta))
+	if meta.OriginalName != "notes.txt" || meta.Size != 24 || !strings.HasPrefix(meta.MimeType, "text/plain") {
+		t.Fatalf("unexpected meta: %+v", meta)
+	}
+	rc, err := store.Get(context.Background(), meta.Key)
+	mustOK(t, err)
+	got, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("stored bytes = %q, want %q", got, payload)
+	}
+
+	// 5. Sniffing refuses HTML disguised as .txt on complete, and DELETE cleans staging files.
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked", strings.NewReader(`{"filename":"fake.txt","size":19}`)))
+	var badSess upload.ChunkedSession
+	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &badSess))
+	pBad := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+badSess.UploadID, strings.NewReader("<html><script>1</script>"))
+	pBad.Header.Set("Upload-Offset", "0")
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, pBad)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("over-total patch status=%d, want 413", rec.Code)
+	}
+	pBad2 := httptest.NewRequest(http.MethodPatch, "/api/chunked/"+badSess.UploadID, strings.NewReader("<html><body/></html>"[:19]))
+	pBad2.Header.Set("Upload-Offset", "0")
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, pBad2)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("html patch status=%d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked/"+badSess.UploadID+"/complete", nil))
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("sniffed html complete status=%d, want 415", rec.Code)
+	}
+
+	// 6. Abort removes staging file.
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/chunked", strings.NewReader(`{"filename":"cancel.txt","size":5}`)))
+	var delSess upload.ChunkedSession
+	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &delSess))
+	rec = httptest.NewRecorder()
+	up.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/chunked/"+delSess.UploadID, nil))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete status=%d, want 204", rec.Code)
+	}
+	entries, err := os.ReadDir(stageDir)
+	mustOK(t, err)
+	if len(entries) != 0 {
+		t.Fatalf("staging dir leaked %d temp file(s)", len(entries))
+	}
+}
+
+func TestPresignHandlerValidatesAndMintsUniqueKey(t *testing.T) {
+	h := upload.PresignHandler(upload.PresignConfig{
+		MaxSize:      1024,
+		AllowedExts:  []string{"png", "jpg"},
+		AllowedTypes: []string{"image/png", "image/jpeg"},
+		KeyPrefix:    "uploads/avatars",
+		Presign: func(_ context.Context, req upload.PresignRequest) (upload.PresignResult, error) {
+			return upload.PresignResult{
+				URL:     "https://s3.example.test/" + req.Key,
+				Headers: map[string]string{"Content-Type": req.ContentType},
+			}, nil
+		},
+	})
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodPost, "/presign", strings.NewReader(`{"filename":"me.png","size":512,"contentType":"IMAGE/PNG; charset=binary"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid presign status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var res upload.PresignResult
+	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &res))
+	if res.Method != http.MethodPut || !strings.HasPrefix(res.Key, "uploads/avatars/me_") || !strings.HasSuffix(res.Key, ".png") || !strings.HasPrefix(res.URL, "https://s3.example.test/") {
+		t.Fatalf("unexpected presign result: %+v", res)
+	}
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"filename":"me.svg","size":10,"contentType":"image/svg+xml"}`, http.StatusBadRequest},
+		{`{"filename":"me.png","size":2048,"contentType":"image/png"}`, http.StatusRequestEntityTooLarge},
+		{`{"filename":"me.png","size":10,"contentType":"text/html"}`, http.StatusUnsupportedMediaType},
+	} {
+		rec = httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodPost, "/presign", strings.NewReader(tc.body)))
+		if rec.Code != tc.want {
+			t.Errorf("body=%s status=%d, want %d", tc.body, rec.Code, tc.want)
+		}
 	}
 }

@@ -11,7 +11,7 @@
 // ConfirmAction, ConsentBanner, ConsentSettings, Container, ContainerNode, ContentRow, Control, CopyButton,
 // Counter, DataTable, DataTableNode, DataTableRows, DateField, DatePicker, DatePickerMonth,
 // DateTimeField, DetailList, DiffViewer, Divider, DrawerBar, Dropdown,
-// EmptyState, EntryList, FactBox, FileDropzone, FileUpload, FilterChipBar,
+// EmptyState, EntryList, FactBox, FileDropzone, FileTrigger, FileUpload, FilterChipBar,
 // FilterRows, FilterToolbar, Form, FormField, FormFrame, FormRepeater,
 // FormSection, Fullscreen, Gallery, Gauge, GlobalSearch, Grid, GridNode, Heatmap, Hero,
 // HeroNode, HeroSplit, InlineEdit, InputGroup, JSONViewer, LanguageMenu,

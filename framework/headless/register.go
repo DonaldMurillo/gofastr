@@ -85,6 +85,12 @@ func resolveBuiltinBehavior(name string) bool {
 		ensureTreeBehavior()
 	case UploadBehaviorName:
 		ensureUploadBehavior()
+	case UploadPreviewBehaviorName:
+		ensureUploadPreviewBehavior()
+	case UploadTransferBehaviorName:
+		ensureUploadTransferBehavior()
+	case UploadChunkedBehaviorName:
+		ensureUploadChunkedBehavior()
 	case ValidityBehaviorName:
 		ensureValidityBehavior()
 	case WhenBehaviorName:
@@ -164,6 +170,9 @@ func registerBuiltins() {
 	ensureTooltipBehavior()
 	ensureTreeBehavior()
 	ensureUploadBehavior()
+	ensureUploadPreviewBehavior()
+	ensureUploadTransferBehavior()
+	ensureUploadChunkedBehavior()
 	ensureValidityBehavior()
 	ensureWhenBehavior()
 	ensureWizardBehavior()

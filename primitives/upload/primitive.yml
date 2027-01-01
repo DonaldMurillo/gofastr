@@ -3,6 +3,8 @@ summary: The multipart upload handler and the filename, extension, size and MIME
 code:
   - core/upload/doc.go
   - core/upload/upload.go
+  - core/upload/chunked.go
+  - core/upload/presign.go
   - core/upload/validate.go
   - core/upload/phrases.go
 docs:

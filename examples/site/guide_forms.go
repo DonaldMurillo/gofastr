@@ -90,17 +90,22 @@ var formGuides = map[string]componentGuide{
 		exCtx("icons-and-placement", "Custom placement (behavior-only mode)", "Sets HideAdd and HideRemove with Header, RepeaterAddButton, and RepeaterRemoveButton to place an icon Add button in the header and icon-only Remove buttons inside each row while preserving repeater behavior.", exampleRepeaterCustomPlacement, "exampleRepeaterCustomPlacement"),
 	),
 	"fileupload": cg(
-		"Use FileUpload for a compact drag-and-drop file input that lists selected filenames and announces picks via a status live region. Use FileDropzone when users pick images and benefit from a thumbnail strip.",
-		"Name and Label are required and panic if empty; ID defaults to Name. Wrap FileUpload in ui.Form with Method \"POST\" and Multipart: true when uploading to a server. The drop zone is a <label> for a visually clipped real <input type=\"file\">, so keyboard users Tab to the zone and press Space or Enter to open the OS picker. Each pick or drop replaces the selection. The browser checks MaxSizeMB and Accept. Enforce both on the server and return rejection text in Error (which sets aria-invalid=\"true\" and wires <id>-error into aria-describedby).",
-		"FileUpload FileUploadConfig", "dropzone form formfield validationsummary",
+		"Use FileUpload for flexible file picking over a native <input type=\"file\"> — from a compact dashed drop zone to a button trigger (\"Add CV\"), circular/square avatar frame, full-bleed cover preview, multi-file queue, or live XHR/direct/presigned/chunked upload with progress, pause/resume, cancel, and retry.",
+		"Name and Label are required and panic if empty; ID defaults to Name. Set Variant to FileUploadButton (or compose standalone ui.FileTrigger), FileUploadAvatar (with optional Square and CurrentPreviewURL), or FileUploadCover. Image previews use URL.createObjectURL with automatic URL revocation and img.decode() loading states. Enable Append, MaxFiles, MaxTotalMB, Paste, and Removable for multi-file queues, and opt into Upload (&FileUploadTransfer{Mode: \"form\"|\"direct\"|\"presigned\"|\"chunked\", URL: ...}) to demand-load headless-upload-transfer for byte-level <progress>, Cancel, Pause/Resume, and Retry while keeping native multipart submission as the zero-JS fallback.",
+		"FileUpload FileUploadConfig FileUploadVariant FilePreviewMode FileUploadTransfer FileTrigger FileTriggerConfig", "dropzone form formfield validationsummary",
 		ex("example", "Multiple selection with size hint", "Multiple and MaxSizeMB update the prompt and hint; picked filenames list below and announce in role=status locally without uploading.", exampleFileUploadMultiple, "exampleFileUploadMultiple"),
+		ex("button-trigger", "Compact button trigger (\"Add CV\") and standalone FileTrigger", "Variant: FileUploadButton renders a compact button trigger beside the file list; standalone ui.FileTrigger renders a native <label for=\"...\"> styled as a button so you can place triggers anywhere with zero JS.", exampleFileUploadButtonTrigger, "exampleFileUploadButtonTrigger"),
+		ex("avatar-cover", "Avatar and Cover in-place preview modes", "FileUploadAvatar and FileUploadCover render CurrentPreviewURL on SSR and swap to local URL.createObjectURL previews on pick or drop with a hover/tap replace overlay.", exampleFileUploadAvatarAndCover, "exampleFileUploadAvatarAndCover"),
+		ex("queue", "Multi-file queue (append, per-file remove, paste, limits)", "Append keeps prior picks across selections, Removable adds per-file remove buttons, Paste accepts pasted screenshots, and MaxFiles / MaxTotalMB pre-check before upload.", exampleFileUploadQueue, "exampleFileUploadQueue"),
+		ex("progress", "Live XHR progress, direct, presigned PUT, and resumable chunked uploads", "Demand-loads headless-upload-transfer to stream FormData progress, direct async uploads, presigned PUTs, or resumable chunked uploads with Pause/Resume, Cancel, and Retry.", exampleFileUploadTransfers, "exampleFileUploadTransfers"),
 		ex("states", "Server-rejected and disabled states", "Error marks the picker invalid and describes it with the rejection sentence; Disabled blocks both clicks and drops.", exampleFileUploadStates, "exampleFileUploadStates"),
 	),
 	"dropzone": cg(
-		"Use FileDropzone as a prominent upload surface for images or batches where a thumbnail strip helps confirm chosen files. For compact inline file rows without previews, use FileUpload.",
-		"Name and Label are required; ID defaults to Name. Keyboard users do not need drag-and-drop: Tab focuses the native <input type=\"file\"> inside the label and Space or Enter opens the file dialog. ShowPreview: true demand-loads the filedropzone module to draw local image thumbnails via FileReader; picking again replaces the preview strip (per-thumbnail remove buttons are not built in). Prompt overrides the localized call to action, the browser checks MaxSizeMB and Accept on each replacement pick or drop, and Error renders below Help while keeping Help visible (aria-describedby=\"<id>-error <id>-help\"). FileDropzone reuses headless.DropHooks, DropListHooks, and DropStatusHooks directly.",
+		"Use FileDropzone as a prominent upload surface for images or batches where local object-URL previews, multi-file queue controls, and optional upload progress help confirm chosen files.",
+		"Name and Label are required; ID defaults to Name. Keyboard users do not need drag-and-drop: Tab focuses the native <input type=\"file\"> inside the label and Space or Enter opens the file dialog. ShowPreview: true (or PreviewMode: FilePreviewStrip / FilePreviewCover / FilePreviewAvatar) demand-loads filedropzone to draw local previews via URL.createObjectURL with automatic URL revocation and img.decode() loading state, and restores CurrentPreviewURL when cleared. Append, MaxFiles, MaxTotalMB, Paste, Removable, and Upload share the same headless hooks as FileUpload.",
 		"FileDropzone FileDropzoneConfig", "fileupload form image thumbnail",
-		ex("example", "Custom prompt with keyboard picker and preview strip", "Focus with Tab and press Space or Enter to choose an image without dragging; ShowPreview renders a local thumbnail without uploading and replaces the strip when you pick again.", exampleDropzoneCustomPrompt, "exampleDropzoneCustomPrompt"),
+		ex("example", "Custom prompt with keyboard picker and object-URL preview strip", "Focus with Tab and press Space or Enter to choose an image without dragging; ShowPreview renders a local object-URL thumbnail without uploading and replaces the strip when you pick again.", exampleDropzoneCustomPrompt, "exampleDropzoneCustomPrompt"),
+		ex("cover-queue", "Cover preview with append queue and removable cards", "Combines PreviewMode: FilePreviewCover and CurrentPreviewURL with Append, Removable, and clipboard Paste.", exampleDropzoneCoverAndQueue, "exampleDropzoneCoverAndQueue"),
 		ex("states", "Error and disabled states", "Error highlights the drop surface while preserving Help text; Disabled prevents both file selection and drops.", exampleDropzoneStates, "exampleDropzoneStates"),
 	),
 	"stepwizard": cg(
@@ -1128,6 +1133,153 @@ func exampleFileUploadMultiple() render.HTML {
 	})
 }
 
+func exampleFileUploadButtonTrigger() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
+		ui.FileUpload(ui.FileUploadConfig{
+			Name:        "guide-cv",
+			ID:          "guide-upload-cv",
+			Label:       "Resume or CV",
+			Variant:     ui.FileUploadButton,
+			ButtonLabel: "Add CV",
+			Icon:        "file-plus",
+			Accept:      ".pdf,.doc,.docx",
+			MaxSizeMB:   5,
+			Removable:   true,
+			Help:        "PDF or Word document",
+		}),
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD, Align: ui.AlignCenter},
+			ui.FileTrigger(ui.FileTriggerConfig{
+				For:     "guide-standalone-input",
+				Label:   "Choose cover letter",
+				Variant: ui.ButtonPrimary,
+				Icon:    "upload",
+			}),
+			html.Span(html.TextConfig{Class: "fui-upload__hint"}, render.Text("Standalone native <label for> trigger")),
+			headless.Input(headless.InputProps{ID: "guide-standalone-input", Name: "cover_letter", Type: "file", Extra: html.Attrs{"accept": ".pdf"}}, headless.Classes{headless.PartRoot: "fui-upload__input"}),
+		),
+	)
+}
+
+func exampleFileUploadAvatarAndCover() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapXL},
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapXL, Align: ui.AlignStart},
+			ui.FileUpload(ui.FileUploadConfig{
+				Name:              "guide-avatar",
+				ID:                "guide-upload-avatar",
+				Label:             "Profile photo",
+				Variant:           ui.FileUploadAvatar,
+				ButtonLabel:       "Change photo",
+				Accept:            "image/*",
+				MaxSizeMB:         4,
+				CurrentPreviewURL: demoUploadAvatarImgPath,
+				Help:              "Square PNG or JPEG",
+			}),
+			ui.FileUpload(ui.FileUploadConfig{
+				Name:        "guide-logo",
+				ID:          "guide-upload-logo",
+				Label:       "Workspace icon",
+				Variant:     ui.FileUploadAvatar,
+				Square:      true,
+				ButtonLabel: "Change icon",
+				Accept:      "image/*",
+				MaxSizeMB:   2,
+			}),
+		),
+		ui.FileUpload(ui.FileUploadConfig{
+			Name:              "guide-banner",
+			ID:                "guide-upload-cover",
+			Label:             "Cover image",
+			Variant:           ui.FileUploadCover,
+			ButtonLabel:       "Replace cover",
+			Accept:            "image/*",
+			MaxSizeMB:         6,
+			CurrentPreviewURL: demoUploadCoverImgPath,
+			Help:              "16:9 hero banner",
+		}),
+	)
+}
+
+func exampleFileUploadQueue() render.HTML {
+	return ui.FileUpload(ui.FileUploadConfig{
+		Name:       "guide-gallery",
+		ID:         "guide-upload-queue",
+		Label:      "Project screenshots",
+		Accept:     "image/*,.pdf",
+		Multiple:   true,
+		Append:     true,
+		MaxFiles:   5,
+		MaxTotalMB: 15,
+		MaxSizeMB:  5,
+		Paste:      true,
+		Removable:  true,
+		Preview:    ui.FilePreviewStrip,
+		Help:       "Append multiple picks, paste screenshots, or remove individual cards (max 5 files, 15 MB total)",
+	})
+}
+
+func exampleFileUploadTransfers() render.HTML {
+	return ui.Stack(ui.StackConfig{Gap: ui.GapXL},
+		ui.Form(ui.FormConfig{
+			Action:      demoUploadDirectPath,
+			Method:      "POST",
+			Multipart:   true,
+			SubmitLabel: "Submit with XHR progress",
+			ID:          "guide-form-progress",
+		},
+			ui.FileUpload(ui.FileUploadConfig{
+				Name:      "guide-form-file",
+				ID:        "guide-upload-form-xhr",
+				Label:     "Multipart form with XHR progress",
+				MaxSizeMB: 8,
+				Upload:    &ui.FileUploadTransfer{Mode: "form"},
+				Help:      "Submits via XHR with live <progress>, Cancel, and Retry.",
+			}),
+		),
+		ui.FileUpload(ui.FileUploadConfig{
+			Name:      "guide-direct-file",
+			ID:        "guide-upload-direct",
+			Label:     "Direct async upload (returns storage key)",
+			MaxSizeMB: 8,
+			Removable: true,
+			Upload: &ui.FileUploadTransfer{
+				Mode:       "direct",
+				URL:        demoUploadDirectPath,
+				AutoUpload: true,
+				FieldName:  "file",
+				ValueName:  "uploaded_key",
+			},
+			Help: "Uploads immediately on pick and populates a hidden uploaded_key input.",
+		}),
+		ui.FileUpload(ui.FileUploadConfig{
+			Name:      "guide-presigned-file",
+			ID:        "guide-upload-presigned",
+			Label:     "Presigned PUT upload",
+			MaxSizeMB: 8,
+			Removable: true,
+			Upload: &ui.FileUploadTransfer{
+				Mode:      "presigned",
+				URL:       demoUploadPresignPath,
+				ValueName: "presigned_key",
+			},
+			Help: "Negotiates a presigned PUT URL via JSON POST, then streams bytes directly.",
+		}),
+		ui.FileUpload(ui.FileUploadConfig{
+			Name:      "guide-chunked-file",
+			ID:        "guide-upload-chunked",
+			Label:     "Resumable chunked upload (Pause / Resume)",
+			MaxSizeMB: 10,
+			Removable: true,
+			Upload: &ui.FileUploadTransfer{
+				Mode:        "chunked",
+				URL:         demoUploadChunkedPath,
+				ValueName:   "chunked_key",
+				ChunkSizeKB: 64,
+			},
+			Help: "Uploads 64 KiB chunks with Pause/Resume via HEAD Upload-Offset and Cancel cleanup.",
+		}),
+	)
+}
+
 func exampleFileUploadStates() render.HTML {
 	return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
 		ui.FileUpload(ui.FileUploadConfig{
@@ -1158,6 +1310,24 @@ func exampleDropzoneCustomPrompt() render.HTML {
 		ShowPreview: true,
 		MaxSizeMB:   4,
 		Help:        "16:9 images look best.",
+	})
+}
+
+func exampleDropzoneCoverAndQueue() render.HTML {
+	return ui.FileDropzone(ui.FileDropzoneConfig{
+		Name:              "guide-dz-media",
+		ID:                "guide-dz-cover-queue",
+		Label:             "Hero media with append queue",
+		Accept:            "image/*",
+		Multiple:          true,
+		Append:            true,
+		Paste:             true,
+		Removable:         true,
+		MaxFiles:          4,
+		PreviewMode:       ui.FilePreviewCover,
+		CurrentPreviewURL: demoUploadCoverImgPath,
+		MaxSizeMB:         6,
+		Help:              "Drop, pick, or paste images; clear restores the saved cover.",
 	})
 }
 

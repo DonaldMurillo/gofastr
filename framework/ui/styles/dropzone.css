@@ -107,6 +107,26 @@
   background: var(--color-surface-soft, #F4F4F5);
   object-fit: cover;
   border: var(--stroke-thin, 1px) solid var(--color-border, #E4E4E7);
+  transition: opacity var(--duration-fast, 150ms) var(--easing-ease-in-out, ease);
+}
+.fui-drop__preview[data-state="loading"] {
+  opacity: var(--opacity-muted, 0.5);
+}
+.fui-drop__previews--cover .fui-drop__preview {
+  width: 100%;
+  height: auto;
+  aspect-ratio: var(--ui-upload-cover-ratio, 16 / 9);
+  border-radius: var(--radii-lg, 10px);
+}
+.fui-drop__previews--avatar .fui-drop__preview {
+  width: var(--ui-upload-avatar-size, 96px);
+  height: var(--ui-upload-avatar-size, 96px);
+  border-radius: var(--radii-full, 9999px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fui-drop__preview {
+    transition: none;
+  }
 }
 .fui-drop__help {
   margin: 0;

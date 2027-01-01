@@ -329,6 +329,7 @@ func mountDemoWidgets(r *router.Router) {
 	ui.MountSidebar(widgetMounter{r}, guideSidebarCompactConfig(), "/components/sidebar")
 	ui.MountSidebar(widgetMounter{r}, guideSidebarBrandRailConfig(), "/components/sidebarbrand")
 	gallery.MountDemoFormRoute(r, func(slug string) string { return "/components/" + slug })
+	_ = mountDemoUploadRoutes(r)
 	widget.MountBuilder(r, preset.ToastStack("site-toasts").Mount(widget.TopRight))
 }
 

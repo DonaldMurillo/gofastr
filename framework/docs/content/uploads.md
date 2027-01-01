@@ -73,9 +73,15 @@ Multipart requests upload new bytes and mint a fresh storage key. JSON requests 
 - Valid key syntax alone (`DefaultKeyValidator`: no leading `/`, no `..`, no control bytes) does **not** authorize attaching an arbitrary existing storage key over HTTP. Media provenance does not track per-caller key ownership: JSON `POST`/`PUT`/`PATCH` requests cannot attach arbitrary local storage keys (callers can only keep a key already stored on that record or clear it), and in-process Go writes attaching newly uploaded keys must pass `crud.WithUploadedKeys(ctx, keys...)` so provenance permits them.
 - Replacing a file or clearing the field schedules deletion of the previous object after the database transaction commits.
 
-## Multipart vs. direct-to-S3 presigned uploads
+## Multipart, direct, presigned S3, and resumable chunked uploads
 
-For small-to-medium uploads (avatars, invoices, attachments), multipart through GoFastr keeps validation and DB writes atomic. For large media files or multi-replica video uploads, use `storage.WithPresigner` on `S3Storage` to issue short-lived `PresignedPutURL` / `PresignedGetURL` links (see [Storage](storage.md)).
+For small-to-medium uploads (avatars, invoices, attachments), multipart through GoFastr keeps validation and DB writes atomic. Attach `Upload: &ui.FileUploadTransfer{Mode: "form"}` on `ui.FileUpload` or `ui.FileDropzone` (or `headless.TransferDrop` on custom markup) to opt into the demand-loaded `headless-upload-transfer` XHR transport with byte-level `<progress>`, cancel/abort, and retry while keeping plain multipart submission as the zero-JS fallback.
+
+For larger uploads or decoupled storage flows, `core/upload` provides three server handlers that pair directly with `FileUploadTransfer.Mode`:
+
+- **Direct async (`Mode: "direct"`):** POSTs each file as `multipart/form-data` to `upload.Handler(cfg)` and writes returned storage `key` values into hidden form inputs so the enclosing form submits without re-uploading bytes.
+- **Direct-to-S3 presigned PUT (`Mode: "presigned"`):** POSTs validated file metadata (`{filename, size, contentType}`) to `upload.PresignHandler(upload.PresignConfig{...})` (backed by `storage.S3Storage.PresignedPutURL` via `storage.WithPresigner`), receives `{url, key, method, headers}`, uploads bytes directly to object storage with XHR progress/cancel/retry, and stores `key` in hidden form inputs.
+- **Resumable chunked uploads (`Mode: "chunked"`):** Mount `upload.NewChunkedUploader(upload.ChunkedConfig{...})` (or `upload.ChunkedHandler(cfg)`). The protocol uses `POST <base>` (init session), `HEAD`/`GET <base>/<id>` (confirmed `Upload-Offset` for resume), `PATCH <base>/<id>` (offset-verified chunk append), `POST <base>/<id>/complete` (content-sniffed MIME check via `upload.ValidateMIME`, `Storage.Save`, and staging cleanup), and `DELETE <base>/<id>` (abort and staging cleanup). The browser client supports pause/resume, cancel, and per-chunk retry from the last confirmed server offset.
 
 ## Common mistakes
 

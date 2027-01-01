@@ -3485,3 +3485,57 @@ func TestValidationSummaryLiveRendersHiddenShell(t *testing.T) {
 	css := flatCSS(sheetCSS(&validationSummaryStyle))
 	mustContainS(t, css, ".fui-validation-summary[hidden] { display: none; }")
 }
+
+func TestFileTriggerRendersNativeLabelAndDropsForgedHuiAttrs(t *testing.T) {
+	t.Parallel()
+	mustPanic(t, func() { FileTrigger(FileTriggerConfig{Label: "Add CV"}) })
+	mustPanic(t, func() { FileTrigger(FileTriggerConfig{For: "cv"}) })
+	got := string(FileTrigger(FileTriggerConfig{
+		For: "cv", Label: "Add CV", Icon: "file-plus", Variant: ButtonPrimary,
+		ExtraAttrs: html.Attrs{"data-hui-drop": "forged", "data-testid": "cv-btn"},
+	}))
+	mustContainS(t, got, `<label `, `for="cv"`, `data-hui-drop-trigger=""`, `fui-button--primary`, `fui-file-trigger`, `Add CV`, `data-testid="cv-btn"`)
+	mustNotContainS(t, got, `data-hui-drop="forged"`)
+}
+
+func TestFileUploadVariantsAndComplexOptions(t *testing.T) {
+	t.Parallel()
+	btn := string(FileUpload(FileUploadConfig{
+		Name: "cv", Label: "Resume", Variant: FileUploadButton, ButtonLabel: "Add CV", Icon: "file-plus", Removable: true,
+	}))
+	mustContainS(t, btn, `fui-upload--button`, `data-hui-drop-trigger=""`, `Add CV`, `data-hui-drop-removable=""`, `data-hui-drop-item-template=""`)
+
+	avatar := string(FileUpload(FileUploadConfig{
+		Name: "photo", Label: "Profile photo", Variant: FileUploadAvatar, Square: true,
+		CurrentPreviewURL: "/img/me.png", ButtonLabel: "Change photo",
+	}))
+	mustContainS(t, avatar, `fui-upload--avatar`, `fui-upload--square`, `data-hui-drop-preview-mode="avatar"`,
+		`data-hui-drop-preview-current="/img/me.png"`, `src="/img/me.png"`, `Change photo`)
+
+	// Unsafe CurrentPreviewURL must be stripped.
+	unsafeCover := string(FileUpload(FileUploadConfig{
+		Name: "banner", Label: "Banner", Variant: FileUploadCover,
+		CurrentPreviewURL: "javascript:alert(1)",
+	}))
+	mustContainS(t, unsafeCover, `fui-upload--cover`, `data-hui-drop-preview-mode="cover"`, `data-hui-drop-preview-state="empty"`)
+	mustNotContainS(t, unsafeCover, `javascript:`)
+
+	complex := string(FileUpload(FileUploadConfig{
+		Name: "media", Label: "Media", Multiple: true, Append: true, MaxFiles: 5, MaxTotalMB: 20, Paste: true,
+		Removable: true, Preview: FilePreviewStrip,
+		Upload: &FileUploadTransfer{Mode: "chunked", URL: "/api/chunked", AutoUpload: true, ValueName: "media_keys", ChunkSizeKB: 128},
+	}))
+	mustContainS(t, complex, `data-hui-drop-append=""`, `data-hui-drop-max-files="5"`, `data-hui-drop-max-total="20"`,
+		`data-hui-drop-paste=""`, `data-hui-upload-mode="chunked"`, `data-hui-upload-url="/api/chunked"`,
+		`data-hui-upload-auto=""`, `data-hui-upload-value-name="media_keys"`, `data-hui-upload-chunk-kb="128"`,
+		`data-hui-upload-progress=""`, `data-hui-upload-pause=""`, `data-hui-upload-cancel=""`, `data-hui-upload-retry=""`)
+
+	dz := string(FileDropzone(FileDropzoneConfig{
+		Name: "hero", Label: "Hero", PreviewMode: FilePreviewCover, CurrentPreviewURL: "/img/hero.png",
+		Append: true, Paste: true, Removable: true,
+		Upload: &FileUploadTransfer{Mode: "presigned", URL: "/api/presign", ValueName: "hero_key"},
+	}))
+	mustContainS(t, dz, `data-fui-dropzone-preview=""`, `data-fui-dropzone-preview-mode="cover"`,
+		`data-fui-dropzone-preview-current="/img/hero.png"`, `data-hui-drop-append=""`,
+		`data-hui-upload-mode="presigned"`, `data-hui-upload-url="/api/presign"`)
+}

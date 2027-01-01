@@ -833,6 +833,45 @@ func headlessFileUploadExample() render.HTML {
 	}, classes)
 }
 
+func headlessFileTriggerExample() render.HTML {
+	return render.Tag("div", html.Attrs{"class": "my-trigger-row"},
+		headless.FileTrigger(headless.FileTriggerProps{
+			For:   "candidate-cv",
+			Label: "Add CV",
+		}, headless.Classes{headless.PartRoot: "my-btn"}),
+		headless.Input(headless.InputProps{
+			ID:    "candidate-cv",
+			Name:  "cv",
+			Type:  "file",
+			Extra: html.Attrs{"accept": ".pdf,.docx"},
+		}, headless.Classes{headless.PartRoot: "sr-only"}),
+	)
+}
+
+func headlessFileUploadCustomSurfaceExample() render.HTML {
+	root := headless.LimitDrop(headless.DropHooks("custom-media", nil), 10, nil)
+	root = headless.QueueDrop(root, headless.DropQueueOptions{
+		Append: true, MaxFiles: 4, MaxTotalMB: 20, Paste: true, Removable: true,
+	}, nil)
+	root = headless.TransferDrop(root, headless.DropTransferOptions{
+		Mode: "chunked", URL: demoUploadChunkedPath, ValueName: "media_keys",
+	}, nil)
+	root["class"] = "my-custom-uploader"
+	return render.Tag("div", root,
+		headless.FileTrigger(headless.FileTriggerProps{For: "custom-media", Label: "Choose files"}, headless.Classes{headless.PartRoot: "my-btn"}),
+		headless.Input(headless.InputProps{ID: "custom-media", Name: "media", Type: "file", Extra: html.Attrs{"accept": "image/*,.pdf", "multiple": ""}}, headless.Classes{headless.PartRoot: "sr-only"}),
+		render.Tag("div", headless.DropPreviewHooks("custom-media", "cover", demoUploadCoverImgPath)),
+		render.Tag("ul", headless.DropListHooks()),
+		render.Tag("progress", headless.DropProgressHooks()),
+		render.Tag("button", headless.DropStartHooks(), render.Text("Upload")),
+		render.Tag("button", headless.DropPauseHooks(), render.Text("Pause")),
+		render.Tag("button", headless.DropCancelHooks(), render.Text("Cancel")),
+		render.Tag("button", headless.DropRetryHooks(), render.Text("Retry")),
+		render.Tag("div", headless.DropValuesHooks()),
+		render.Tag("span", headless.DropStatusHooks()),
+	)
+}
+
 func headlessStepWizardExample(planField render.HTML, summary render.HTML) render.HTML {
 	classes := headless.Classes{
 		headless.PartRoot:     "my-wizard",
