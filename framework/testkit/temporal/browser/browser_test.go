@@ -260,10 +260,12 @@ func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			_ = r.ParseForm()
-			if s := r.FormValue("slug"); s != "" && s != "keep-slug" {
-				badSlug.Store(s)
+			if r.PostForm.Has("slug") && r.PostForm.Get("slug") != "keep-slug" {
+				badSlug.Store(r.PostForm.Get("slug") + "<mutated>")
 			}
-			submissions.Add(1)
+			if r.PostForm.Get("due") != "" {
+				submissions.Add(1)
+			}
 			http.Redirect(w, r, "/app", http.StatusSeeOther)
 			return
 		}
@@ -313,6 +315,7 @@ func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
 	}
 	assertLayeredBreakpointsAndHitTest(t, initState)
 	assertFormVisibilityAndReadonly(t, drv, initState)
+	submissions.Store(0)
 
 	props := append(browser.GoFastrDefaults(), browser.NoHardNavigationPrefix("/app/"))
 	temporal.Check(t, context.Background(), temporal.Config[browser.State, browser.Action]{
@@ -343,6 +346,13 @@ func assertFormVisibilityAndReadonly(t *testing.T, drv *browser.Driver, st brows
 	miss, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionSubmitForm, FormIndex: 99})
 	if err != nil || miss.FormDispatched {
 		t.Fatalf("missing form index should succeed with FormDispatched=false, got err=%v dispatched=%v", err, miss.FormDispatched)
+	}
+	blocked, err := drv.Apply(context.Background(), browser.Action{
+		Kind: browser.ActionSubmitForm, FormIndex: st.FormTargets[0].Index,
+		FormValues: map[string]string{"title": "", "email": "not-an-email", "due": ""},
+	})
+	if err != nil || blocked.FormDispatched {
+		t.Fatalf("validation-blocked form should succeed with FormDispatched=false, got err=%v dispatched=%v", err, blocked.FormDispatched)
 	}
 	tamper, err := drv.Apply(context.Background(), browser.Action{
 		Kind: browser.ActionSubmitForm, FormIndex: st.FormTargets[0].Index,
