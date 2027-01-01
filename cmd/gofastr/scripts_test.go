@@ -363,6 +363,31 @@ func TestReviewGateFailsWhenNoRouteAnswers(t *testing.T) {
 	}
 }
 
+type reviewGateCase struct {
+	name     string
+	args     []string
+	env      []string
+	wantFail bool
+	wantSub  string
+}
+
+func runReviewGateCases(t *testing.T, script, resolved string, cases []reviewGateCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			args := tc.args
+			if len(args) == 0 {
+				args = []string{"7", "--gate"}
+			}
+			out, err := runReviewGateScript(t, script, resolved, "", args, tc.env...)
+			if (err != nil) != tc.wantFail || !strings.Contains(out, tc.wantSub) {
+				t.Fatalf("err=%v (wantFail=%v), want %q in:\n%s", err, tc.wantFail, tc.wantSub, out)
+			}
+		})
+	}
+}
+
 //gofastr:test-reads scripts/pr-review-findings.sh
 func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 	t.Parallel()
@@ -372,13 +397,7 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 		quotaNotice = `{"user":{"login":"chatgpt-codex-connector[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"You have reached your Codex usage limits"}`
 		defHeadPR   = `PR_JSON={"head":{"sha":"def7890123"},"user":{"login":"pr-author"}}`
 	)
-	cases := []struct {
-		name     string
-		args     []string
-		env      []string
-		wantFail bool
-		wantSub  string
-	}{
+	cases := []reviewGateCase{
 		{
 			name:     "active CHANGES_REQUESTED blocks even after COMMENTED",
 			env:      []string{reviewHeadPR, `REVIEWS=[{"user":{"login":"alice"},"state":"CHANGES_REQUESTED","commit_id":"abc1234567","body":"fix bug"},{"user":{"login":"alice"},"state":"COMMENTED","commit_id":"abc1234567","body":"following up"}]`},
@@ -486,20 +505,7 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 			wantSub: okGate,
 		},
 	}
-	script := filepath.Join("..", "..", "scripts", "pr-review-findings.sh")
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			args := tc.args
-			if len(args) == 0 {
-				args = []string{"7", "--gate"}
-			}
-			out, err := runReviewGateScript(t, script, resolved, "", args, tc.env...)
-			if (err != nil) != tc.wantFail || !strings.Contains(out, tc.wantSub) {
-				t.Fatalf("err=%v (wantFail=%v), want %q in:\n%s", err, tc.wantFail, tc.wantSub, out)
-			}
-		})
-	}
+	runReviewGateCases(t, filepath.Join("..", "..", "scripts", "pr-review-findings.sh"), resolved, cases)
 }
 
 //gofastr:test-reads cmd/gofastr/internal/initcmd/scaffold/pr-review-findings.sh.tmpl
@@ -508,13 +514,7 @@ func TestScaffoldReviewGateEnforcesCurrentHeadCoverage(t *testing.T) {
 	resolved := threadsPage(false, reviewThread(true, `"ok"`))
 	tmpl := filepath.Join("..", "..", "cmd", "gofastr", "internal", "initcmd", "scaffold", "pr-review-findings.sh.tmpl")
 	const okScaffold = "GATE: all review threads, review bodies, and coverage checks passed."
-	cases := []struct {
-		name     string
-		args     []string
-		env      []string
-		wantFail bool
-		wantSub  string
-	}{
+	cases := []reviewGateCase{
 		{
 			name:    "reviewed current head passes",
 			env:     []string{"REPO=owner/repo", reviewHeadPR, reviewHeadApproved},
@@ -545,19 +545,7 @@ func TestScaffoldReviewGateEnforcesCurrentHeadCoverage(t *testing.T) {
 			wantSub: okScaffold,
 		},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			args := tc.args
-			if len(args) == 0 {
-				args = []string{"7", "--gate"}
-			}
-			out, err := runReviewGateScript(t, tmpl, resolved, "", args, tc.env...)
-			if (err != nil) != tc.wantFail || !strings.Contains(out, tc.wantSub) {
-				t.Fatalf("err=%v (wantFail=%v), want %q in:\n%s", err, tc.wantFail, tc.wantSub, out)
-			}
-		})
-	}
+	runReviewGateCases(t, tmpl, resolved, cases)
 }
 
 const fakeStackGH = `#!/usr/bin/env bash
