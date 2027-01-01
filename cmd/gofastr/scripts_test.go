@@ -501,6 +501,12 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 			wantSub:  "0 substantive reviews cover current head def7890",
 		},
 		{
+			name:     "stale bot summary on older commit does not satisfy current head coverage",
+			env:      []string{defHeadPR, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\n### Risk: low\n<sub>Review 1, of commit abc1234567: Approved</sub>"}]`},
+			wantFail: true,
+			wantSub:  "0 substantive reviews cover current head def7890",
+		},
+		{
 			name:     "unreviewed head without bot skip notice blocks",
 			env:      []string{reviewHeadPR},
 			wantFail: true,
@@ -549,6 +555,12 @@ func TestScaffoldReviewGateEnforcesCurrentHeadCoverage(t *testing.T) {
 		{
 			name:     "stale line comment with moved commit_id blocks",
 			env:      []string{"REPO=owner/repo", `PR_JSON={"head":{"sha":"def7890123"},"user":{"login":"pr-author"}}`, `LINE_COMMENTS=[{"user":{"login":"alice","type":"User"},"commit_id":"def7890123","original_commit_id":"abc1234567","path":"a.go","line":3,"body":"old note"}]`},
+			wantFail: true,
+			wantSub:  "0 substantive reviews cover current head def7890",
+		},
+		{
+			name:     "stale bot summary on older commit blocks",
+			env:      []string{"REPO=owner/repo", `PR_JSON={"head":{"sha":"def7890123"},"user":{"login":"pr-author"}}`, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:01:00Z","body":"<!-- gofastr-agent-review summary -->\n### Risk: low\n<sub>Review 1, of commit abc1234567: Approved</sub>"}]`},
 			wantFail: true,
 			wantSub:  "0 substantive reviews cover current head def7890",
 		},
