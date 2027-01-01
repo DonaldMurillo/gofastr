@@ -1292,7 +1292,7 @@ func TestPropertyUIHostRuntimeTemporal(t *testing.T) {
 
 	drv := browser.NewTestDriver(t, browser.Config{
 		Origin:      srv.URL + "/items",
-		SettleDelay: 25 * time.Millisecond,
+		SettleDelay: 60 * time.Millisecond,
 		Extractors: map[string]string{
 			"itemCount":         `(() => { const el = document.getElementById('item-count'); return el ? parseInt(el.textContent || '-1', 10) : -1; })()`,
 			"injectedBoldCount": `Array.from(document.querySelectorAll('b')).filter(b => /^\d+$/.test((b.textContent || '').trim())).length`,

@@ -2640,6 +2640,9 @@ type memQueueDriver struct {
 }
 
 func (d *memQueueDriver) Init(ctx context.Context) (memQueueState, error) {
+	if d.q != nil {
+		_ = d.q.Close()
+	}
 	d.q = NewMemoryQueue(0)
 	d.nextID = 0
 	d.inflight = map[string]Job{}
@@ -2855,5 +2858,17 @@ func TestPropertyMemoryQueueTemporal(t *testing.T) {
 	})
 	if res.Steps != 401 {
 		t.Fatalf("expected 401 steps, got %d", res.Steps)
+	}
+	deadSeen, replayDead := 0, 0
+	for _, s := range res.Trace.Steps {
+		if len(s.State.DeadIDs) > 0 {
+			deadSeen++
+		}
+		if s.Action != nil && s.Action.Kind == "replay-dead" {
+			replayDead++
+		}
+	}
+	if deadSeen == 0 || replayDead == 0 {
+		t.Fatalf("vacuous queue property run: deadSeen=%d replayDead=%d", deadSeen, replayDead)
 	}
 }

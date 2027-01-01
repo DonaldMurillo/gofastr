@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,11 +95,6 @@ func Run[S, A any](ctx context.Context, cfg Config[S, A]) (Result[S, A], error) 
 	if maxSteps <= 0 && cfg.TimeLimit <= 0 {
 		maxSteps = defaultMaxSteps
 	}
-	start := nowFn()
-	var deadline time.Time
-	if cfg.TimeLimit > 0 {
-		deadline = start.Add(cfg.TimeLimit)
-	}
 	rng := rand.New(rand.NewSource(seed))
 	mon := NewMonitor(cfg.Properties...)
 	res := Result[S, A]{Seed: seed, Trace: Trace[S, A]{Seed: seed}}
@@ -108,12 +104,21 @@ func Run[S, A any](ctx context.Context, cfg Config[S, A]) (Result[S, A], error) 
 		return res, fmt.Errorf("temporal: init: %w", err)
 	}
 	obsAt := nowFn()
+	start := obsAt
+	var deadline time.Time
+	if cfg.TimeLimit > 0 {
+		deadline = start.Add(cfg.TimeLimit)
+	}
 	recordStep(&res, mon, 0, start, obsAt, nil, st, cfg.OnStep)
 	if stop := shouldStop(ctx, mon, &res, cfg.ExitOnViolation, 0, maxSteps, deadline, obsAt); stop != "" {
 		return finalizeRun(&res, mon, obsAt, stop), nil
 	}
 
 	return exploreLoop(ctx, cfg, rng, mon, &res, st, start, obsAt, maxSteps, deadline, nowFn)
+}
+
+func isContextErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func exploreLoop[S, A any](
@@ -135,7 +140,7 @@ func exploreLoop[S, A any](
 		}
 		nextState, err := cfg.Driver.Apply(ctx, act)
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil && isContextErr(err) {
 				return finalizeRun(res, mon, lastAt, "canceled"), nil
 			}
 			return *res, fmt.Errorf("temporal: step %d: %w", stepIdx, err)
@@ -203,11 +208,13 @@ func shouldStop[S, A any](
 }
 
 func finalizeRun[S, A any](res *Result[S, A], mon *Monitor[S], at time.Time, reason string) Result[S, A] {
-	lastIdx := max(0, res.Steps-1)
-	if trailing := mon.Finish(lastIdx, at); len(trailing) > 0 {
-		res.Violations = append(res.Violations, trailing...)
-		if n := len(res.Trace.Steps); n > 0 {
-			res.Trace.Steps[n-1].Violations = append(res.Trace.Steps[n-1].Violations, trailing...)
+	if reason != "canceled" {
+		lastIdx := max(0, res.Steps-1)
+		if trailing := mon.Finish(lastIdx, at); len(trailing) > 0 {
+			res.Violations = append(res.Violations, trailing...)
+			if n := len(res.Trace.Steps); n > 0 {
+				res.Trace.Steps[n-1].Violations = slices.Concat(res.Trace.Steps[n-1].Violations, trailing)
+			}
 		}
 	}
 	res.StopReason = reason
@@ -242,19 +249,25 @@ func ReplayWithClock[S, A any](
 	}
 	mon := NewMonitor(props...)
 	res := Result[S, A]{}
-	start := now()
 	st, err := drv.Init(ctx)
 	if err != nil {
 		return res, fmt.Errorf("temporal: replay init: %w", err)
 	}
 	lastAt := now()
+	start := lastAt
 	recordStep(&res, mon, 0, start, lastAt, nil, st, nil)
+	if ctx.Err() != nil {
+		return finalizeRun(&res, mon, lastAt, "canceled"), nil
+	}
 	for i, act := range actions {
 		if ctx.Err() != nil {
 			return finalizeRun(&res, mon, lastAt, "canceled"), nil
 		}
 		st, err = drv.Apply(ctx, act)
 		if err != nil {
+			if ctx.Err() != nil && isContextErr(err) {
+				return finalizeRun(&res, mon, lastAt, "canceled"), nil
+			}
 			return res, fmt.Errorf("temporal: replay step %d: %w", i+1, err)
 		}
 		actCopy := act

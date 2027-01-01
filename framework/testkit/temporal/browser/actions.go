@@ -163,26 +163,38 @@ func formValueForField(f FormField, seq int64, hostile bool) string {
 			return "https://example.com/edge?q=1"
 		case "checkbox":
 			return "false"
+		case "radio":
+			return ""
 		default:
 			return fmt.Sprintf("O'Connor <b>%d</b>", seq)
 		}
 	}
+	switch f.Type {
+	case "checkbox":
+		return "true"
+	case "radio":
+		return ""
+	case "email":
+		return fmt.Sprintf("temporal-%d@example.com", seq)
+	case "date":
+		return "2027-01-15"
+	case "datetime-local":
+		return "2027-01-15T10:30"
+	case "number":
+		return "1250"
+	case "url":
+		return "https://example.com/hook"
+	case "password":
+		return "TemporalPass!123"
+	}
 	name := strings.ToLower(f.Name)
 	switch {
-	case f.Type == "email" || strings.Contains(name, "email"):
+	case strings.Contains(name, "email"):
 		return fmt.Sprintf("temporal-%d@example.com", seq)
-	case f.Type == "date":
-		return "2027-01-15"
-	case f.Type == "datetime-local":
-		return "2027-01-15T10:30"
-	case f.Type == "number" || strings.Contains(name, "amount") || strings.Contains(name, "price") || strings.Contains(name, "cents"):
+	case strings.Contains(name, "amount") || strings.Contains(name, "price") || strings.Contains(name, "cents"):
 		return "1250"
-	case f.Type == "url" || strings.Contains(name, "url"):
+	case strings.Contains(name, "url"):
 		return "https://example.com/hook"
-	case f.Type == "password":
-		return "TemporalPass!123"
-	case f.Type == "checkbox":
-		return "true"
 	default:
 		return fmt.Sprintf("Temporal Item %d", seq)
 	}
@@ -203,8 +215,8 @@ func SubmitForms() temporal.Generator[State, Action] {
 				hostileVals[fld.Name] = formValueForField(fld, n, true)
 			}
 			acts = append(acts,
-				Action{Kind: ActionSubmitForm, Label: f.Label + " (valid)", FormIndex: f.Index, FormValues: validVals},
-				Action{Kind: ActionSubmitForm, Label: f.Label + " (edge)", FormIndex: f.Index, FormValues: hostileVals},
+				Action{Kind: ActionSubmitForm, Label: f.Label + " (valid)", Href: f.Action, FormIndex: f.Index, FormValues: validVals},
+				Action{Kind: ActionSubmitForm, Label: f.Label + " (edge)", Href: f.Action, FormIndex: f.Index, FormValues: hostileVals},
 			)
 		}
 		return temporal.Leaves(acts...)

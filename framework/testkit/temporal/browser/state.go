@@ -96,5 +96,6 @@ type State struct {
 	FormTargets           []FormTarget   `json:"form_targets,omitempty"`
 	MediaWidths           []int          `json:"media_widths,omitempty"`
 	LastAction            *Action        `json:"last_action,omitempty"`
+	RecoveredOffOrigin    bool           `json:"recovered_off_origin,omitempty"`
 	Custom                map[string]any `json:"custom,omitempty"`
 }

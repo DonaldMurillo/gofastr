@@ -85,10 +85,14 @@ func ddmin[A any](cur []A, stop func() bool, check func([]A) bool) []A {
 	}
 	granularity := 2
 	for len(cur) >= 2 && !stop() {
-		next, reduced := shrinkPass(cur, granularity, stop, check)
+		next, reduced, fromChunk := shrinkPass(cur, granularity, stop, check)
 		if reduced {
 			cur = next
-			granularity = max(2, granularity-1)
+			if fromChunk {
+				granularity = 2
+			} else {
+				granularity = min(len(cur), max(2, granularity-1))
+			}
 			continue
 		}
 		if stop() || granularity >= len(cur) {
@@ -99,35 +103,42 @@ func ddmin[A any](cur []A, stop func() bool, check func([]A) bool) []A {
 	return cur
 }
 
-func shrinkPass[A any](cur []A, n int, stop func() bool, check func([]A) bool) ([]A, bool) {
+func shrinkPass[A any](cur []A, n int, stop func() bool, check func([]A) bool) ([]A, bool, bool) {
 	chunkSize := (len(cur) + n - 1) / n
+	numChunks := (len(cur) + chunkSize - 1) / chunkSize
 	for i := 0; i < len(cur); i += chunkSize {
 		if stop() {
-			return cur, false
+			return cur, false, false
 		}
 		end := min(len(cur), i+chunkSize)
 		complement := make([]A, 0, len(cur)-(end-i))
 		complement = append(complement, cur[:i]...)
 		complement = append(complement, cur[end:]...)
 		if check(complement) {
-			return complement, true
+			return complement, true, false
 		}
+	}
+	if numChunks <= 2 {
+		return cur, false, false
 	}
 	for i := 0; i < len(cur); i += chunkSize {
 		if stop() {
-			return cur, false
+			return cur, false, false
 		}
 		end := min(len(cur), i+chunkSize)
 		chunk := slices.Clone(cur[i:end])
 		if len(chunk) < len(cur) && check(chunk) {
-			return chunk, true
+			return chunk, true, true
 		}
 	}
-	return cur, false
+	return cur, false, false
 }
 
 func reproducesViolation[S, A any](ctx context.Context, cfg ShrinkConfig[S, A], actions []A) (bool, error) {
 	drv := cfg.NewDriver()
+	if drv == nil {
+		return false, errors.New("temporal: ShrinkConfig.NewDriver returned nil")
+	}
 	defer func() { _ = drv.Close() }()
 	var nowFn func() time.Time
 	if cfg.NewClock != nil {

@@ -7,13 +7,13 @@ docs:
   - framework/docs/content/temporal-testing.md
 invariants:
   - id: bounded-chrome-start-and-origin-boundary
-    rule: NewTestDriver reuses chromedptest.Context and NewDriver boots any self-owned Chrome through chromedptest.StartWithin while keeping exploration within the configured allowed origins and waiting for document readiness before state capture.
+    rule: NewTestDriver reuses chromedptest.ContextWithClose and NewDriver boots any self-owned Chrome through chromedptest.StartWithin while keeping exploration within the configured allowed origins and waiting for document readiness before state capture.
     enforced_by:
       - test: internal/chromedptest.TestLibraryChromeStartIsBounded
       - test: framework/testkit/temporal/browser.TestBrowserDefaultsHoldOnCleanSPA
       - test: framework/testkit/temporal/browser.TestBrowserContextCancellationClean
   - id: gofastr-browser-pack-catches-violations
-    rule: The built-in GoFastr browser properties detect uncaught JS exceptions, console errors, same-origin HTTP 4xx/5xx responses, double role=alert/aria-live=assertive elements, horizontal viewport overflow, and hard location reloads between same-shell routes, and failing traces shrink via temporal.Shrink.
+    rule: The built-in GoFastr browser properties detect uncaught JS exceptions, console errors, same-origin HTTP 4xx/5xx responses, elements combining role="alert" with aria-live="assertive", horizontal viewport overflow, and hard location reloads within same-shell routes, and failing traces shrink via temporal.Shrink.
     enforced_by:
       - test: framework/testkit/temporal/browser.TestBrowserPropertiesDetectViolations
       - test: framework/testkit/temporal/browser.TestBrowserTraceShrinksMultiStepBug

@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/big"
 	"math/rand"
+	"slices"
 )
 
 // Generator produces a weighted tree of candidate actions valid in state S.
@@ -45,7 +46,7 @@ func Leaves[A any](actions ...A) Tree[A] {
 // Branches combines subtrees with their relative weights. Subtrees with
 // non-positive weight or no leaves are pruned automatically.
 func Branches[A any](branches ...Branch[A]) Tree[A] {
-	return Tree[A]{branches: branches}
+	return Tree[A]{branches: slices.Clone(branches)}
 }
 
 // IsEmpty reports whether t contains no pickable leaf action.
@@ -208,7 +209,7 @@ func Weighted[S, A any](entries ...WeightedEntry[S, A]) Generator[S, A] {
 // When enables gen only while cond(state) returns true.
 func When[S, A any](cond func(S) bool, gen Generator[S, A]) Generator[S, A] {
 	return func(st S) Tree[A] {
-		if !cond(st) {
+		if cond == nil || gen == nil || !cond(st) {
 			return Empty[A]()
 		}
 		return gen(st)
@@ -218,6 +219,12 @@ func When[S, A any](cond func(S) bool, gen Generator[S, A]) Generator[S, A] {
 // FilterGenerator restricts actions produced by gen to those matching pred.
 func FilterGenerator[S, A any](gen Generator[S, A], pred func(A) bool) Generator[S, A] {
 	return func(st S) Tree[A] {
+		if gen == nil {
+			return Empty[A]()
+		}
+		if pred == nil {
+			return gen(st)
+		}
 		return gen(st).Filter(pred)
 	}
 }

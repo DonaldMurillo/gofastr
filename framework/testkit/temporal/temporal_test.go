@@ -479,11 +479,13 @@ func TestBigWeightProportionalAndClockParity(t *testing.T) {
 type failCaptureTB struct {
 	testing.TB
 	failed bool
+	msg    string
 }
 
 func (f *failCaptureTB) Helper() {}
-func (f *failCaptureTB) Fatalf(string, ...any) {
+func (f *failCaptureTB) Fatalf(format string, args ...any) {
 	f.failed = true
+	f.msg = strings.TrimSpace(format)
 }
 
 func TestCheckFailsOnCanceledRun(t *testing.T) {
@@ -492,13 +494,50 @@ func TestCheckFailsOnCanceledRun(t *testing.T) {
 	temporal.Check(spy, ctx, temporal.Config[int, string]{
 		Driver: cancelAfterInitDriver{cancel: cancel},
 		Properties: []temporal.Property[int]{
-			{Name: "always-zero", Formula: temporal.AlwaysPred("zero", func(v int) bool { return v == 0 })},
+			{Name: "ev", Formula: temporal.Eventually(temporal.Now("one", func(v int) bool { return v == 1 }))},
 		},
 		Actions:  func(int) temporal.Tree[string] { return temporal.Leaf("noop") },
 		Seed:     1,
 		MaxSteps: 5,
 	})
-	if !spy.failed {
-		t.Fatal("expected temporal.Check to fail when run is canceled after Init")
+	if !spy.failed || !strings.Contains(spy.msg, "canceled") {
+		t.Fatalf("expected temporal.Check to report canceled run, got failed=%v msg=%q", spy.failed, spy.msg)
+	}
+}
+
+func TestAdversarialCoreRegressions(t *testing.T) {
+	// 1. Nil driver returned from ShrinkConfig.NewDriver must return an error, not panic.
+	_, err := temporal.Shrink(context.Background(), temporal.ShrinkConfig[int, string]{
+		NewDriver:  func() temporal.Driver[int, string] { return nil },
+		Properties: []temporal.Property[int]{{Name: "p", Formula: temporal.True[int]()}},
+	}, []string{"a"})
+	if err == nil {
+		t.Fatal("expected error when NewDriver returns nil")
+	}
+
+	// 2. Within(Always(p), 0) must stay active across equal timestamps at T0 (duality with !Within(Eventually(!p), 0)).
+	pos := temporal.Now("pos", func(v int) bool { return v > 0 })
+	base := time.Unix(1_700_000_000, 0)
+	monA := temporal.NewMonitor(temporal.Property[int]{Name: "a", Formula: temporal.Within(temporal.Always(pos), 0)})
+	monB := temporal.NewMonitor(temporal.Property[int]{Name: "b", Formula: temporal.Not(temporal.Within(temporal.Eventually(temporal.Not(pos)), 0))})
+	vA := append(monA.Step(0, base, 1), monA.Step(1, base, 0)...)
+	vB := append(monB.Step(0, base, 1), monB.Step(1, base, 0)...)
+	if len(vA) == 0 || len(vB) == 0 {
+		t.Fatalf("expected both Within(Always,0) and its dual to fail on equal-timestamp violation: vA=%v vB=%v", vA, vB)
+	}
+
+	// 3. Always(Not(Eventually(...))) deduplicates in O(N) over 10k steps.
+	never := temporal.Now("never", func(v int) bool { return v == -99 })
+	mon := temporal.NewMonitor(temporal.Property[int]{
+		Name:    "always-not-eventually",
+		Formula: temporal.Always(temporal.Not(temporal.Eventually(never))),
+	})
+	for i := range 10000 {
+		if viols := mon.Step(i, base.Add(time.Duration(i)*time.Millisecond), i); len(viols) > 0 {
+			t.Fatalf("unexpected violation at step %d: %v", i, viols)
+		}
+	}
+	if viols := mon.Finish(9999, base.Add(10*time.Second)); len(viols) > 0 {
+		t.Fatalf("unexpected finish violation: %v", viols)
 	}
 }

@@ -140,14 +140,13 @@ func noHardNavigationMatcher(name string, inShell func(string) bool) temporal.Pr
 				return temporal.True[State]()
 			}
 			return temporal.Next(temporal.Observe(func(cur State) temporal.Formula[State] {
-				if !isHardNavExempt(cur.LastAction) &&
-					cur.Path != prev.Path && inShell(cur.Path) &&
-					cur.TimeOrigin != prev.TimeOrigin {
+				if !cur.RecoveredOffOrigin && !isHardNavExempt(cur.LastAction) &&
+					inShell(cur.Path) && cur.TimeOrigin != prev.TimeOrigin {
 					kind := ActionKind("unknown")
 					if cur.LastAction != nil {
 						kind = cur.LastAction.Kind
 					}
-					return temporal.False[State](fmt.Sprintf("hard reload on %s %s -> %s", kind, prev.Path, cur.Path))
+					return temporal.False[State](fmt.Sprintf("hard reload on %s %s -> %s", kind, prev.URL, cur.URL))
 				}
 				return temporal.True[State]()
 			}))

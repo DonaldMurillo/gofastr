@@ -683,6 +683,9 @@ func TestPropertyMeridianTemporal(t *testing.T) {
 			ExitOnViolation: true,
 		})
 		paths, _, maxL, maxLive := summarizeTemporalTrace(res.Trace)
+		if paths < 2 {
+			t.Fatalf("expected public exploration to visit at least 2 paths, visited %d", paths)
+		}
 		t.Logf("public temporal run: steps=%d paths=%d maxListeners=%d maxLiveDOM=%d stop=%s", res.Steps, paths, maxL, maxLive, res.StopReason)
 	})
 
@@ -696,18 +699,25 @@ func TestPropertyMeridianTemporal(t *testing.T) {
 		drv := browser.NewTestDriver(t, browser.Config{
 			Origin:      base + "/app/customers",
 			Context:     ctx,
-			SettleDelay: 40 * time.Millisecond,
+			SettleDelay: 75 * time.Millisecond,
 			Extractors: map[string]string{
-				"customersCount":    `(() => { const m = (document.body.innerText || '').match(/\b(\d+)\s+customers?\b/i); return m ? parseInt(m[1], 10) : -1; })()`,
+				"customersCount":    `(() => { const scope = document.querySelector('main header, main [data-cui-page-header]') || document.querySelector('main') || document.body; const m = (scope.innerText || '').match(/\b(\d+)\s+customers?\b/i); return m ? parseInt(m[1], 10) : -1; })()`,
 				"injectedBoldCount": `Array.from(document.querySelectorAll('b')).filter(b => /^\d+$/.test((b.textContent || '').trim())).length`,
 			},
 		})
 		actions := temporal.FilterGenerator(browser.DefaultActionsWithForms(), func(a browser.Action) bool {
+			lbl := strings.ToLower(a.Label)
+			href := strings.ToLower(a.Href)
+			if a.Kind == browser.ActionSubmitForm {
+				return !strings.Contains(href, "/auth/password") && !strings.Contains(lbl, "password")
+			}
 			if a.Kind != browser.ActionClick {
 				return true
 			}
-			lbl := strings.ToLower(a.Label)
-			return !strings.Contains(lbl, "sign out") && !strings.Contains(strings.ToLower(a.Href), "/auth/logout")
+			return !strings.Contains(lbl, "sign out") &&
+				!strings.Contains(lbl, "cerrar sesión") &&
+				!strings.Contains(href, "/auth/logout") &&
+				!strings.Contains(href, "/es/")
 		})
 		props := append(browser.GoFastrDefaults(),
 			browser.NoHardNavigationPrefix("/app"),
@@ -722,8 +732,14 @@ func TestPropertyMeridianTemporal(t *testing.T) {
 			MaxSteps:        steps,
 			ExitOnViolation: true,
 		})
-		endCust, _, _ := queryMeridianDBCounts(db)
+		endCust, _, err := queryMeridianDBCounts(db)
+		if err != nil {
+			t.Fatalf("final customer count: %v", err)
+		}
 		paths, forms, maxL, maxLive := summarizeTemporalTrace(res.Trace)
+		if paths < 2 || forms == 0 {
+			t.Fatalf("expected authenticated exploration to visit >=2 paths and submit >=1 form, got paths=%d forms=%d", paths, forms)
+		}
 		t.Logf("authenticated temporal run: steps=%d paths=%d formsSubmitted=%d customers=%d->%d maxListeners=%d maxLiveDOM=%d stop=%s",
 			res.Steps, paths, forms, startCust, endCust, maxL, maxLive, res.StopReason)
 	})

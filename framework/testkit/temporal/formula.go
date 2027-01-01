@@ -80,25 +80,47 @@ func Not[S any](f Formula[S]) Formula[S] {
 }
 
 type dedupKey struct {
-	kind      formulaKind
-	id        uint64
-	hasWithin bool
-	within    time.Duration
-	origin    int64
+	kind       formulaKind
+	id         uint64
+	childKind  formulaKind
+	childID    uint64
+	hasWithin  bool
+	within     time.Duration
+	started    bool
+	originSec  int64
+	originNsec int32
 }
 
 func canDeduplicate[S any](f Formula[S]) (dedupKey, bool) {
+	if f.kind == kindNot && len(f.children) == 1 {
+		ck, ok := canDeduplicate(f.children[0])
+		if !ok || ck.kind == kindNot {
+			return dedupKey{}, false
+		}
+		return dedupKey{
+			kind:       kindNot,
+			childKind:  ck.kind,
+			childID:    ck.id,
+			hasWithin:  ck.hasWithin,
+			within:     ck.within,
+			started:    ck.started,
+			originSec:  ck.originSec,
+			originNsec: ck.originNsec,
+		}, true
+	}
 	if f.id == 0 {
 		return dedupKey{}, false
 	}
 	if f.kind != kindAlways && f.kind != kindEventually && f.kind != kindUntil && f.kind != kindNow {
 		return dedupKey{}, false
 	}
-	var origin int64
+	key := dedupKey{kind: f.kind, id: f.id, hasWithin: f.hasWithin, within: f.within}
 	if f.hasWithin && f.started {
-		origin = f.origin.UnixNano()
+		key.started = true
+		key.originSec = f.origin.Unix()
+		key.originNsec = int32(f.origin.Nanosecond())
 	}
-	return dedupKey{kind: f.kind, id: f.id, hasWithin: f.hasWithin, within: f.within, origin: origin}, true
+	return key, true
 }
 
 func flattenInto[S any](kind, identity, absorb formulaKind, f Formula[S], flat *[]Formula[S], seen map[dedupKey]bool) *Formula[S] {
@@ -202,6 +224,9 @@ func Until[S any](a, b Formula[S]) Formula[S] {
 // On [Eventually] and [Until], the goal must be met before d elapses.
 // On [Always], the formula is satisfied once it holds for duration d.
 func Within[S any](f Formula[S], d time.Duration) Formula[S] {
+	if f.kind != kindEventually && f.kind != kindAlways && f.kind != kindUntil {
+		panic("temporal: Within only applies to Eventually, Always, or Until formulas")
+	}
 	f.hasWithin = true
 	f.within = d
 	return f
@@ -323,12 +348,6 @@ func stepAlways[S any](f Formula[S], st S, at time.Time) evalResult[S] {
 	r := stepFormula(f.children[0], st, at)
 	if r.verdict == verdictFalse {
 		return r
-	}
-	if f.hasWithin && at.Sub(f.origin) >= f.within {
-		if r.verdict == verdictPending {
-			return r
-		}
-		return evalResult[S]{verdict: verdictTrue}
 	}
 	if r.verdict == verdictPending {
 		return evalResult[S]{verdict: verdictPending, next: And(r.next, f)}
