@@ -319,14 +319,8 @@
       _G.loadComponentCSS(node.dataset.cuiScope);
     }, (t) => (_G._moduleScanners?.sse || _scanForModules)(t), ['data-cui-push', 'data-hui-system-offline']);
 
-    const routes = Array.isArray(window.__gofastr_routes) ? window.__gofastr_routes : [];
-    if (routes.some((r) => r.intercept)) loadModule('intercept');
-    if (routes.some((r) => r.preload)) loadModule('preload');
-    if (routes.some((r) => r.deferred?.length)) loadModule('parts');
+    _G._routeModules?.();
     if (window.__gofastr_actions && Object.keys(window.__gofastr_actions).length) loadModule('actionloader');
-    if (typeof loadPage === 'function') {
-      (window.requestIdleCallback || ((fn) => setTimeout(fn, 150)))(() => loadModule('activelink').catch(() => {}));
-    }
     _injectSignalAria();
     _runMountActions();
   };

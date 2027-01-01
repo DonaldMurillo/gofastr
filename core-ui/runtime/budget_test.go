@@ -767,7 +767,10 @@ const (
 	// scoped loadModule allowlist moved into frag/loader.js (#1360, #1400;
 	// owner-approved 2027-01-01 exception to carve-demand-modules-never-raise-core-budget):
 	// measured 20181 at level 6 (+2 clearance = 20183).
-	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017 + 328 + 126 + 89
+	// PR 2 (#1400): _G._routeModules in nav.js (preventing nav-less bundles
+	// from loading router modules) and D === document gate on data-cui-os in
+	// kernel.js: measured 20198 at level 6 (+2 clearance = 20200).
+	coreGoalGZ = 12718 + 60 + 30 + 113 + 79 + 55 + 33 + 65 + 71 + 73 + 79 + 67 + 33 + 26 + 174 + 3 + 8 + 519 + 97 + 49 + 11 + 3 + 421 + 46 + 211 + 13 + 19 + 8 + 28 + 28 + 114 + 40 + 118 + 37 + 16 + 30 + 84 + 100 + 18 + 52 + 10 + 127 + 4 + 20 + 8 + 35 + 7 + 21 + 42 + 22 + 1 + 6 + 8 + 3 + 2 + 84 + 22 + 139 - 8 + 15 + 51 + 3 + 11 - 2 + 62 + 94 + 50 - 16 + 16 + 27 + 160 + 19 + 57 + 7 + 88 + 101 + 50 - 30 + 24 + 605 + 546 + 126 + 79 + 42 + 25 + 111 + 1017 + 328 + 126 + 89 + 17
 	// The window is still the constraint that matters, and the artifact still
 	// fits inside it in every deployment: nothing in the framework compresses
 	// runtime.js, so the bytes a browser receives are compressed by nginx, a
@@ -1586,6 +1589,10 @@ func TestCoreBudgetAtPreLayout(t *testing.T) {
 		// shared progressive hydration engine extracted to frag/hydrate.js and
 		// scoped loadModule allowlist moved into frag/loader.js.
 		"shared progressive hydration engine in frag/hydrate.js and scoped loadModule gate": 89,
+		// Measured 20198 (+2 clearance = 20200; #1360, #1400 PR 2):
+		// _G._routeModules in nav.js (preventing nav-less bundles from loading
+		// router modules) and D === document gate on data-cui-os in kernel.js.
+		"router module loading moved into nav.js (_routeModules) and document-only data-cui-os": 17,
 	}
 	sum := preLayoutCoreGZ + clearanceGZ
 	for _, v := range itemised {
@@ -2478,7 +2485,9 @@ func TestTypicalPagePayloadBudget(t *testing.T) {
 	// button, in widgets.js; measured 24463 (+8 clearance).
 	// +91 (#1360, #1400, owner-approved 2027-01-01 exception): shared
 	// progressive hydration engine extracted to frag/hydrate.js; measured 24554 (+8 clearance).
-	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335 + 126 + 73 + 91
+	// +17 (#1360, #1400 PR 2): _G._routeModules in nav.js and document-only
+	// data-cui-os in kernel.js; measured 24571 (+8 clearance).
+	const typicalBudgetGZ = 20*1024 + 173 + 25 + 26 + 735 + 563 + 85 + 246 + 161 + 80 + 42 + 25 + 110 + 1018 + 168 + 335 + 126 + 73 + 91 + 17
 
 	core, err := RuntimeJS()
 	if err != nil {

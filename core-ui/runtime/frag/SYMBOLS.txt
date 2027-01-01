@@ -47,7 +47,6 @@ boot	4	method
 boot	4	name
 boot	4	node
 boot	4	replay
-boot	4	routes
 boot	4	s
 boot	4	scriptSrc
 boot	4	setupHydration
@@ -398,6 +397,7 @@ nav	6	p
 nav	6	partial
 nav	6	pp
 nav	6	q
+nav	6	r
 nav	6	rawHtml
 nav	6	redirectTo
 nav	6	resp
