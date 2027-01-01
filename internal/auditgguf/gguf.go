@@ -403,7 +403,9 @@ func (f *GGUFFile) kvInt(key string) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	return int(u), true
+	// A value past int keeps failing the size checks instead of wrapping to a
+	// small or negative one.
+	return int(min(u, math.MaxInt)), true
 }
 
 func (f *GGUFFile) kvFloat32(key string) (float32, bool) {

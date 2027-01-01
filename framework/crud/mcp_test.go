@@ -771,7 +771,7 @@ func newMCPLedger(t *testing.T, rows []map[string]any) (*mcp.Server, context.Con
 
 func TestMCPNumericFilterMatchesStoredInt(t *testing.T) {
 	srv, ctx := newMCPLedger(t, []map[string]any{
-		{"id": "big", "user_id": "alice", "amount": 9007199254740993},
+		{"id": "big", "user_id": "alice", "amount": int64(9007199254740993)},
 		{"id": "small", "user_id": "alice", "amount": 7},
 	})
 	call := func(rawArgs string) string {
@@ -792,7 +792,7 @@ func TestMCPNumericFilterMatchesStoredInt(t *testing.T) {
 }
 
 func TestMCPToolResultKeepsBigInt(t *testing.T) {
-	srv, ctx := newMCPLedger(t, []map[string]any{{"id": "big", "user_id": "alice", "amount": 9007199254740993}})
+	srv, ctx := newMCPLedger(t, []map[string]any{{"id": "big", "user_id": "alice", "amount": int64(9007199254740993)}})
 	for _, tc := range [][2]string{{"mcp_ledger_get", `{"id": "big"}`}, {"mcp_ledger_list", `{}`}} {
 		resp := mcpCallRaw(t, srv, ctx, tc[0], tc[1])
 		if resp.Error != nil {

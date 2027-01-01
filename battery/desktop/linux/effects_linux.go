@@ -69,15 +69,19 @@ func chooseEffect(style desktop.WindowStyle, composited, rgba, blur bool) window
 // whole window. KWin lists it in _NET_SUPPORTED when its blur effect is on.
 const kdeBlurAtom = "_KDE_NET_WM_BLUR_BEHIND_REGION"
 
+func onX11() bool {
+	if gtk.Sym.GdkX11DisplayGetType == 0 {
+		return false
+	}
+	display := call(gtk.Sym.GdkDisplayGetDefault)
+	return display != 0 && call(gtk.Sym.GTypeCheckInstanceIsA, display, call(gtk.Sym.GdkX11DisplayGetType))&0xff != 0
+}
+
 // compositorBlur reports whether the window manager will blur behind a
 // window: KWin on X11 with the blur effect enabled. GNOME/Mutter has no blur
 // protocol, and Wayland compositors are not probed, so both report false.
 func compositorBlur(screen uintptr) bool {
-	if gtk.Sym.GdkX11DisplayGetType == 0 || gtk.Sym.GdkX11ScreenSupportsNetWMHint == 0 {
-		return false
-	}
-	display := call(gtk.Sym.GdkDisplayGetDefault)
-	if display == 0 || call(gtk.Sym.GTypeCheckInstanceIsA, display, call(gtk.Sym.GdkX11DisplayGetType))&0xff == 0 {
+	if gtk.Sym.GdkX11ScreenSupportsNetWMHint == 0 || !onX11() {
 		return false
 	}
 	var supported bool

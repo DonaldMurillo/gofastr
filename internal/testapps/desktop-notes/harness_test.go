@@ -232,6 +232,11 @@ func TestTrayIsConfiguredAndHidesOnClose(t *testing.T) {
 	if h.Window("main").Hidden() {
 		t.Fatal("the tray's Show item did not bring the window back")
 	}
+	h.CloseMainWindow()
+	h.ClickTray("New note")
+	if h.Window("main").Hidden() {
+		t.Fatal("the tray's New note opened its page in a hidden window")
+	}
 	// The page can retitle the tray item.
 	h.Call("tray", "setTitle", map[string]any{"title": "Notes (2)"}).AssertOK(t)
 	if got := h.Shell.TrayTitle(); got != "Notes (2)" {

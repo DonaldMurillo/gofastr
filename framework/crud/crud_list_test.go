@@ -1281,7 +1281,7 @@ func TestListEnvelopePageFollowsOffset(t *testing.T) {
 	}
 }
 
-const hugePageWrapPositive = 4611686018427387906
+const hugePageWrapPositive int64 = 4611686018427387906
 
 func TestListRefusesOverflowingPage(t *testing.T) {
 	ch := pageOverflowHandler(t)

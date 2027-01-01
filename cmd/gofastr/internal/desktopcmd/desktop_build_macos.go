@@ -88,7 +88,13 @@ func writeMacBundle(f desktopBuildFlags, name, appDir string, archs []string) (i
 	if err != nil {
 		return "", err
 	}
-	if err := buildMacExecutable(f.pkg, "-s -w"+extra, filepath.Join(macOS, name), archs); err != nil {
+	executable := filepath.Join(macOS, name)
+	if err := buildMacExecutable(f.pkg, "-s -w"+extra, executable, archs); err != nil {
+		return "", fmt.Errorf("Build failed: %w", err)
+	}
+	// The builder's umask must not decide the mode people install.
+	//gofastr:allow(worldreadable) an .app's executable is public, like the bundle around it
+	if err := os.Chmod(executable, 0o755); err != nil {
 		return "", fmt.Errorf("Build failed: %w", err)
 	}
 	iconBytes, iconSource := loadIconSource(f.icon)

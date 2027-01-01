@@ -106,7 +106,7 @@ Outside dev mode, `NewApp` changes two Go runtime settings and `Run` returns unu
 | Setting | Value | Left alone when |
 |---|---|---|
 | GC percent | `50` instead of Go's `100`: a smaller heap for more CPU time spent collecting | `GOGC` is set, or the app called `debug.SetGCPercent` before `NewApp` |
-| Memory limit | On Linux, 80% of the container's cgroup limit when that limit is 64 MiB or more | `GOMEMLIMIT` is set, or the app called `debug.SetMemoryLimit` before `NewApp` |
+| Memory limit | On Linux, 80% of the smallest cgroup limit on the process when that limit is 64 MiB or more: the container's, a systemd unit's `MemoryMax`, or that of a slice above it | `GOMEMLIMIT` is set, or the app called `debug.SetMemoryLimit` before `NewApp` |
 
 Set `GOGC=100` to get Go's own collection rate back, and `GOMEMLIMIT=off` to run without a memory limit. `GOMEMLIMIT` is a target the collector works towards, not a cap, so still give the container its own limit.
 

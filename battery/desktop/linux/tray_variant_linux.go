@@ -26,9 +26,9 @@ func loadTrayGIO() error {
 		// Copy rather than mutate activation's live, frozen map.
 		trayGIO.symbols = maps.Clone(activationGIO.symbols)
 		trayGIO.err = loadSymbols(trayGIO.symbols, map[string][]string{
-			"libglib-2.0.so.0":    {"g_variant_new_int32", "g_variant_new_boolean", "g_variant_new_object_path", "g_variant_new_array", "g_variant_new_dict_entry", "g_variant_new_variant", "g_variant_new_fixed_array", "g_variant_get_variant", "g_variant_get_int32", "g_variant_get_boolean", "g_variant_n_children", "g_variant_get_size", "g_variant_is_of_type"},
+			"libglib-2.0.so.0":    {"g_variant_new_int32", "g_variant_new_boolean", "g_variant_new_object_path", "g_variant_new_array", "g_variant_new_dict_entry", "g_variant_new_variant", "g_variant_new_fixed_array", "g_variant_get_variant", "g_variant_get_int32", "g_variant_get_boolean", "g_variant_n_children", "g_variant_get_size", "g_variant_is_of_type", "g_main_context_wakeup"},
 			"libgobject-2.0.so.0": {"g_value_get_string", "g_value_take_variant"},
-			"libgio-2.0.so.0":     {"g_dbus_connection_get_unique_name", "g_dbus_connection_emit_signal", "g_app_info_launch_default_for_uri"},
+			"libgio-2.0.so.0":     {"g_dbus_connection_get_unique_name", "g_dbus_connection_emit_signal", "g_dbus_connection_flush_sync", "g_dbus_connection_signal_subscribe", "g_dbus_connection_signal_unsubscribe", "g_app_info_launch_default_for_uri"},
 			"libgtk-3.so.0":       {"gtk_widget_hide", "gtk_widget_show"},
 		})
 	})

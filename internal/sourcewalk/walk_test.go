@@ -191,3 +191,14 @@ func TestWalkDanglingLoopingAndExcludedLinks(t *testing.T) {
 		t.Fatalf("Walk files = %v, error = %v; want a.go, link, loop and no error", files, err)
 	}
 }
+
+func TestExcluded(t *testing.T) {
+	for _, name := range []string{"vendor", "node_modules", "dist", "bin", "build", "tmp", ".cache", "_deps"} {
+		if !Excluded(name) {
+			t.Errorf("Excluded(%q) = false, want true", name)
+		}
+	}
+	if Excluded("testdata") {
+		t.Errorf("Excluded(\"testdata\") = true, want false")
+	}
+}

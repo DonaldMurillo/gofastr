@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -148,10 +149,13 @@ func (a *assistant) openPlan(ctx context.Context) (string, error) {
 	if a.planSession == nil {
 		v, err := aivault.Open(appID, a.owner(), "field-guide")
 		if err != nil {
+			slog.WarnContext(ctx, "ChatGPT plan storage", "error", err)
 			return "", denied
 		}
 		session, err := chatgpt.New("Ticket desk", v)
 		if err != nil {
+			// The window says only that storage failed; the log says what to install or unlock.
+			slog.WarnContext(ctx, "ChatGPT plan storage", "error", err)
 			v.Close()
 			return "", denied
 		}

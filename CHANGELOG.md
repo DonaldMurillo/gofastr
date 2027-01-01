@@ -26,8 +26,51 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Camera and microphone in Linux desktop apps.** The app's own pages may
+  use them; other sites and screen capture are refused. Open `camera` or
+  `microphone` in your `Permissions-Policy` first. See
+  [the Linux notes](framework/docs/content/desktop.md#running-on-linux-desktops).
+- **WebKit's page sandbox is on in Linux desktop apps where the system
+  allows it.** On Ubuntu 23.10 and later it needs an AppArmor profile, and
+  the app logs a warning without one. See
+  [how to add it](framework/docs/content/desktop.md#the-page-sandbox).
+- **`localrun.ListIn(dir)`** lists the runs of a registry you name.
+
 ### Fixed
 
+- **`gofastr desktop install` works on a fresh Ubuntu, Debian or Fedora
+  account.** It refused `~/.local/bin` because those systems make folders
+  group-writable. It now accepts that when the group is your own and has
+  nobody else in it, and names the folder when it still refuses.
+- **The Linux tray icon works on GNOME and no longer uses CPU while idle.**
+  It took about 3% of a core, `CloseHidesWindow` did not see GNOME's tray, and
+  an icon over 256 pixels was refused.
+- **A tray row that opens a page now shows the window.** With the window
+  hidden by `CloseHidesWindow`, the page opened where nobody could see it, on
+  every platform. On Linux the tray menu no longer lists Show and Quit twice.
+- **A Linux desktop app survives the end of its session bus,** and
+  `Window.SetFrame` answers `unsupported` on Wayland when it is asked for a
+  position, which Wayland does not let an app choose.
+- **The production memory limit follows systemd.** An app in a unit with
+  `MemoryMax` ignored it and read only a container's limit.
+- **Refused process modules say why.** On a host that keeps user namespaces
+  from the server, the error now names the cause and points to
+  [the AppArmor profile](framework/docs/content/process-modules.md#linux-sandbox)
+  to add.
+- **The ChatGPT plan store says what is missing on Linux:** the `secret-tool`
+  program, or a keyring that answers. `chatgpt.New` now wraps
+  `ai.ErrUnavailable`, so compare with `errors.Is`.
+- **`service install` after `su` or `sudo` says to log in as that user.**
+- **Generated entities and clients keep zeros.** A required number or bool
+  with the value `0` or `false` was left out of the JSON. Run
+  `gofastr generate` to get the change.
+- **Fixes on 32-bit servers.** A bash tool timeout, a CDN's `Retry-After`,
+  seed counts and GGUF header values could overflow, and choosing a port for
+  an isolated run could fail, on a 32-bit build such as 32-bit ARM.
+- **`gofastr verify` no longer lists its preview app among your running
+  apps,** and a macOS bundle's executable is always `0755`.
 - **A refused analyzer command names only the opt-ins you can use** ([#1328](https://github.com/DonaldMurillo/gofastr/issues/1328)).
   When `contracts.complexity.command` or `contracts.duplication.command` comes
   from a discovered settings file, `gofastr build`, `dev` and `defer` told you

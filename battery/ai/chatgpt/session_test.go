@@ -385,7 +385,7 @@ func TestNewRefusesAnUnusableSlot(t *testing.T) {
 		"token with no owner": {"Test", slot(`{"HostID":"h","Client":"assigned","Access":"a","Refresh":"r"}`), ai.ErrUnavailable},
 		"bound record":        {"Test", slot(`{"HostID":"h","Client":"assigned","Subject":"alice","Access":"a","Refresh":"r"}`), nil},
 	} {
-		if s, err := New(c.name, c.host); err != c.want || (s == nil) != (c.want != nil) {
+		if s, err := New(c.name, c.host); !errors.Is(err, c.want) || (c.host != nil && name == "unwritable" || name == "unreadable") && !errors.Is(err, down) || (s == nil) != (c.want != nil) {
 			t.Errorf("%s: New = %v, %v; want %v", name, s, err, c.want)
 		}
 	}
@@ -400,7 +400,7 @@ func TestSessionFailsClosedWhileItsSlotRefusesWrites(t *testing.T) {
 	s.api.Transport = replies{}
 	f.written = errors.New("keychain locked")
 	_, statusErr := s.Status(t.Context())
-	if err := s.Disconnect(t.Context()); err != ai.ErrUnavailable || statusErr != nil {
+	if err := s.Disconnect(t.Context()); !errors.Is(err, ai.ErrUnavailable) || !errors.Is(err, f.written) || statusErr != nil {
 		t.Fatalf("status %v, then disconnect %v", statusErr, err)
 	}
 	_, statusErr = s.Status(t.Context())

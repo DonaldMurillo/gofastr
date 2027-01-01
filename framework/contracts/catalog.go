@@ -529,7 +529,7 @@ func testingRules() []Rule {
 		Summary: "The repository's `Makefile` defines a `test:` target with no prerequisites and no executable command (empty body or comment/echo-only recipe).",
 		Why: "An empty or echo-only `make test` target exits 0 while executing zero tests, giving humans, " +
 			"hooks, and CI pipelines a false green check even when packages do not compile or tests are broken.",
-		Fix: "Make the `test:` recipe run `go test ./...` (or depend on real test targets) so `make test` fails whenever tests fail.",
+		Fix: "Make the `test:` recipe run `go test ./...` (or depend on real test targets) so `make test` fails whenever tests fail. To waive a non-Go file, configure `contracts.rules` or a `contracts.allow` entry with a `file` selector in `gofastr.settings.yml`.",
 		Doc: "contracts",
 		Examples: example("test:\n\t@echo \"ok\"",
 			"test:\n\tgo test -race ./..."),
@@ -1672,7 +1672,7 @@ func validateLineItems(items []LineItem) error { /* ... one implementation ... *
 		Summary: "A project source, config, script, or documentation file contains an unresolved `<<<<<<< `, `=======`, or `>>>>>>> ` conflict marker.",
 		Why: "Conflict markers left behind after a rebase or merge break builds, corrupt configs and templates, " +
 			"and can silently ship broken HTML or YAML to production.",
-		Fix: "Resolve the merge conflict cleanly, remove all conflict markers, and re-run `git diff --check`.",
+		Fix: "Resolve the merge conflict cleanly, remove all conflict markers, and re-run `git diff --check`. To waive an intentional fixture in a non-Go file (such as Markdown or YAML), configure `contracts.rules` or a `contracts.allow` entry with a `file` selector in `gofastr.settings.yml`.",
 		Doc: "contracts",
 		Examples: example("<<<<<<< HEAD\nconst mode = \"a\"\n=======\nconst mode = \"b\"\n>>>>>>> main",
 			"const mode = \"b\""),
@@ -1682,7 +1682,7 @@ func validateLineItems(items []LineItem) error { /* ... one implementation ... *
 		Summary: "An all-caps Markdown file whose name contains `AUDIT`, `FINDINGS`, `NOTES`, `JOURNAL`, `HANDOFF`, `LEDGER`, or `FRAMEWORK-FEEDBACK` lives in the repository.",
 		Why: "Session ledgers, audit dumps, and handoff notes go stale immediately, pollute search results, " +
 			"and confuse future agents into following outdated instructions instead of living code and rules.",
-		Fix: "Delete the scratch Markdown file and move lasting rules into `primitives/` (or commit rationale in Git history and regression tests).",
+		Fix: "Delete the scratch Markdown file and move lasting rules into `primitives/` (or commit rationale in Git history and regression tests). To waive a kept Markdown file, configure `contracts.rules` or a `contracts.allow` entry with a `file` selector in `gofastr.settings.yml`.",
 		Doc: "contracts",
 		Examples: example("// file: AUDIT_FINDINGS.md",
 			"// lasting invariant recorded in primitives/app/primitive.yml"),

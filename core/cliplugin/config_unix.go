@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/DonaldMurillo/gofastr/internal/fileperm"
 )
 
 func checkUserConfigReadSafety(path string) error {
@@ -21,7 +23,7 @@ func checkUserConfigReadSafety(path string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%s: plugin config must be a regular file", path)
 	}
-	if err := checkOwnerFileMode(path, info.Mode()); err != nil {
+	if err := checkOwnerFileMode(path, info); err != nil {
 		return err
 	}
 	if err := checkOwnerUID(path, info); err != nil {
@@ -60,80 +62,82 @@ func checkDirChain(start string, euid uint32, allowImmediateSymlink bool, visite
 	}
 	visited[start] = true
 
-	cur := start
-	for i := 0; ; i++ {
-		linfo, err := os.Lstat(cur)
-		if err != nil {
+	for cur := start; ; {
+		registry := cur == start && !allowImmediateSymlink
+		if err := checkChainSymlink(cur, euid, registry, visited); err != nil {
 			return err
 		}
-		if linfo.Mode()&os.ModeSymlink != 0 {
-			// Refuse any symlink at the immediate registry directory or any
-			// symlink not owned by root or the current user (OS system links
-			// like macOS /var -> private/var are root-owned).
-			if i == 0 && !allowImmediateSymlink {
-				return fmt.Errorf("refusing symlink plugin config directory %s", cur)
-			}
-			if st, ok := linfo.Sys().(*syscall.Stat_t); ok && st.Uid != 0 && st.Uid != euid {
-				return fmt.Errorf("refusing untrusted symlink ancestor %s for plugin config", cur)
-			}
-			// Also verify the symlink target's own ancestor chain so a trusted
-			// symlink pointing under a non-sticky writable directory is refused.
-			if resolved, err := filepath.EvalSymlinks(cur); err == nil && resolved != cur {
-				if err := checkDirChain(resolved, euid, true, visited); err != nil {
-					return err
-				}
-			}
-		}
-
-		info, err := os.Stat(cur)
-		if err != nil {
+		if err := checkChainDir(cur, registry); err != nil {
 			return err
 		}
-		if !info.IsDir() {
-			return fmt.Errorf("%s: plugin config ancestor is not a directory", cur)
-		}
-		perm := info.Mode().Perm()
-		if i == 0 && !allowImmediateSymlink {
-			// The immediate registry directory must never be group/world-writable
-			// (even if sticky) and must belong to the current user or root.
-			if perm&0o022 != 0 {
-				return fmt.Errorf("refusing plugin config in group/world-writable directory %s (mode %04o)", cur, perm)
-			}
-			if err := checkOwnerUID(cur, info); err != nil {
-				return err
-			}
-		} else {
-			// Higher ancestors may be sticky shared roots (e.g. /tmp 01777),
-			// but a non-sticky group/world-writable ancestor lets another user
-			// rename our subtree and substitute a forged registry.
-			if perm&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
-				return fmt.Errorf("refusing plugin config under non-sticky group/world-writable ancestor %s (mode %04o)", cur, perm)
-			}
-			if info.Mode()&os.ModeSticky == 0 {
-				if err := checkOwnerUID(cur, info); err != nil {
-					return err
-				}
-			}
-		}
-
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			break
+			return nil
 		}
 		cur = parent
+	}
+}
+
+// checkChainSymlink refuses any symlink at the immediate registry directory
+// and any symlink not owned by root or the current user (OS system links like
+// macOS /var -> private/var are root-owned).
+func checkChainSymlink(cur string, euid uint32, registry bool, visited map[string]bool) error {
+	info, err := os.Lstat(cur)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	if registry {
+		return fmt.Errorf("refusing symlink plugin config directory %s", cur)
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Uid != 0 && st.Uid != euid {
+		return fmt.Errorf("refusing untrusted symlink ancestor %s for plugin config", cur)
+	}
+	// Also verify the symlink target's own ancestor chain so a trusted
+	// symlink pointing under a non-sticky writable directory is refused.
+	if resolved, err := filepath.EvalSymlinks(cur); err == nil && resolved != cur {
+		return checkDirChain(resolved, euid, true, visited)
 	}
 	return nil
 }
 
+func checkChainDir(cur string, registry bool) error {
+	info, err := os.Stat(cur)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s: plugin config ancestor is not a directory", cur)
+	}
+	writable, sticky := !fileperm.OnlyOwnerWrites(cur, info), info.Mode()&os.ModeSticky != 0
+	// The immediate registry directory must never be group/world-writable
+	// (even if sticky) and must belong to the current user or root.
+	if registry && writable {
+		return fmt.Errorf("refusing plugin config in group/world-writable directory %s (mode %04o)", cur, info.Mode().Perm())
+	}
+	// Higher ancestors may be sticky shared roots (e.g. /tmp 01777), but a
+	// non-sticky group/world-writable ancestor lets another user rename our
+	// subtree and substitute a forged registry.
+	if !registry && sticky {
+		return nil
+	}
+	if writable {
+		return fmt.Errorf("refusing plugin config under non-sticky group/world-writable ancestor %s (mode %04o)", cur, info.Mode().Perm())
+	}
+	return checkOwnerUID(cur, info)
+}
+
 func checkOpenConfigSafety(path string, _ *os.File, info fs.FileInfo) error {
-	if err := checkOwnerFileMode(path, info.Mode()); err != nil {
+	if err := checkOwnerFileMode(path, info); err != nil {
 		return err
 	}
 	return checkOwnerUID(path, info)
 }
 
-func checkOwnerFileMode(path string, mode fs.FileMode) error {
-	if perm := mode.Perm(); perm&0o022 != 0 {
+func checkOwnerFileMode(path string, info fs.FileInfo) error {
+	if perm := info.Mode().Perm(); !fileperm.OnlyOwnerWrites(path, info) {
 		return fmt.Errorf("refusing group/world-writable plugin config %s (mode %04o); run chmod 0600", path, perm)
 	}
 	return nil

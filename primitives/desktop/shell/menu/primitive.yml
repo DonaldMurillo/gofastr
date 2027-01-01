@@ -22,6 +22,11 @@ invariants:
       - test: battery/desktop.TestDeepLinkRefusesEncodedSeparators
       - test: battery/desktop.TestDeepLinkRefusesEncodedDots
       - test: battery/desktop.TestOpenWindowValidatesPath
+  - id: navigate-shows-the-window
+    rule: A Navigate row of the menu bar or the tray focuses the main window before its page opens, so a window hidden by CloseHidesWindow comes back on every platform.
+    enforced_by:
+      - test: battery/desktop.TestMenuNavigateDispatchEmitsExactEval
+      - test: internal/testapps/desktop-notes.TestTrayIsConfiguredAndHidesOnClose
   - id: main-menu-handler-off-the-ui-thread
     rule: A main-menu Handler runs on its own goroutine so dispatchMenu returns at once, a tray Handler runs to completion inside dispatchTrayMenu, and both get a 30 second context and a recover that logs a panic.
     enforced_by:

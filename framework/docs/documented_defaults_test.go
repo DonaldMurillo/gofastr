@@ -60,7 +60,7 @@ func TestDocumentedDefaultsMatchTheCode(t *testing.T) {
 		{"deploy", "`framework.WithReadinessDrain`, default 5s", "framework/health.go", "const productionReadinessDrain = 5 * time.Second", "framework.TestReadinessDrainIs5SecondsInProduction"},
 		{"deploy", "`AppConfig.ShutdownTimeout` (default 15s", "framework/app.go", "const defaultShutdownTimeout = 15 * time.Second", "framework.TestShutdownHas15Seconds"},
 		{"deploy", "`50` instead of Go's `100`", "framework/prodmem.go", "prodDefaultGCPercent = 50", "framework.TestProdMemoryPolicyCollectsAt50Percent"},
-		{"deploy", "80% of the container's cgroup limit", "framework/prodmem.go", "prodCgroupMemFractionNum = 4 prodCgroupMemFractionDen = 5", "framework.TestProdMemoryLimitIs80PercentOfAContainerOf64MiBOrMore"},
+		{"deploy", "80% of the smallest cgroup limit on the process", "framework/prodmem.go", "prodCgroupMemFractionNum = 4 prodCgroupMemFractionDen = 5", "framework.TestProdMemoryLimitIs80PercentOfAContainerOf64MiBOrMore"},
 		{"deploy", "when that limit is 64 MiB or more", "framework/prodmem.go", "minCgroupMemoryLimit = 64 << 20", "framework.TestProdMemoryLimitIs80PercentOfAContainerOf64MiBOrMore"},
 		{"data-export", "`WithExportPageSize`, default 1000", "framework/export_data.go", "cfg := exportConfig{pageSize: 1000}", "framework.TestExportReads1000RowsAPage"},
 		{"data-export", "at startup and once an hour", "framework/erase_retention.go", "const retentionSweepEvery = time.Hour", "framework.TestRetentionIsSweptHourly"},

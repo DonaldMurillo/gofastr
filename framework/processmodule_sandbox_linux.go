@@ -3,12 +3,17 @@
 package framework
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/textsafe"
 )
 
 const (
@@ -45,6 +50,44 @@ func defaultSandboxBackend() SandboxBackend {
 func (b *bwrapBackend) Name() string          { return "bwrap" }
 func (b *bwrapBackend) Available() bool       { return b != nil && b.available }
 func (b *bwrapBackend) MissingReason() string { return b.missing }
+
+// hostRefusal tries the namespaces bwrap needs around a program that does
+// nothing. Without it a host that forbids them shows only as seven probes whose
+// child died.
+func (b *bwrapBackend) hostRefusal() string {
+	if !b.Available() {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, b.bwrapPath, "--unshare-user", "--unshare-pid", "--unshare-net", "--ro-bind", "/", "/", "--", b.prlimitPath, "--version")
+	cmd.WaitDelay = time.Second
+	// A root host starts bwrap as another account, which needs the same leave.
+	if err := runBwrapAsSandboxUser(cmd, ""); err != nil {
+		return err.Error()
+	}
+	_, err := cmd.Output()
+	if err == nil {
+		return ""
+	}
+	var said string
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		said, _, _ = strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
+	}
+	if said == "" {
+		said = err.Error()
+	}
+	restricted, _ := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+	return bwrapRefusal(textsafe.ScrubControlBytes(said), strings.TrimSpace(string(restricted)) == "1")
+}
+
+func bwrapRefusal(said string, appArmor bool) string {
+	why := "this host does not let bwrap start (" + said + ")."
+	if appArmor {
+		why += " AppArmor keeps user namespaces from programs without a profile here (kernel.apparmor_restrict_unprivileged_userns=1): give this program one, as the process-modules docs show."
+	}
+	return why
+}
 
 func (b *bwrapBackend) DeclaredProbes() []ProbeID {
 	return []ProbeID{

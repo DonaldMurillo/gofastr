@@ -5,6 +5,7 @@ package chatgpt
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -54,7 +55,7 @@ func New(name string, h Host) (*Session, error) {
 	s := &Session{name: name, host: h, gate: make(chan struct{}, 1)}
 	raw, err := h.Read()
 	if err != nil {
-		return nil, ai.ErrUnavailable
+		return nil, fmt.Errorf("%w: %w", ai.ErrUnavailable, err)
 	}
 	if raw == nil {
 		if err = s.save(record{HostID: h.HostID()}); err != nil {
@@ -67,9 +68,12 @@ func New(name string, h Host) (*Session, error) {
 }
 func (s *Session) save(r record) error {
 	data, err := json.Marshal(r)
-	if err != nil || s.host.Write(data) != nil {
+	if err == nil {
+		err = s.host.Write(data)
+	}
+	if err != nil {
 		s.blocked = true
-		return ai.ErrUnavailable
+		return fmt.Errorf("%w: %w", ai.ErrUnavailable, err)
 	}
 	s.record = r
 	s.blocked = false

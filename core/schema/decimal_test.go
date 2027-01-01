@@ -305,7 +305,7 @@ func TestPatternEnforcedOnPartialUpdate(t *testing.T) {
 
 func TestIntUintWrapBypassesMaxBound(t *testing.T) {
 	capped := Field{Name: "qty", Type: Int, Max: new(float64(1000))}
-	assertInvalid(t, capped, uint(math.MaxUint64), uint(math.MaxUint64-999), uint(1<<63), uint64(math.MaxUint64))
+	assertInvalid(t, capped, uint(math.MaxUint), uint(math.MaxUint-999), uint(math.MaxInt)+1, uint64(math.MaxUint64))
 	assertValid(t, capped, uint(42))
 }
 

@@ -749,7 +749,7 @@ func checkSeedCountKeyBounds(t *testing.T, ints framework.EntityDeclaration) {
 	big, huge := 4503599627370497.0, 1e19
 	bigMin := ints
 	bigMin.Fields = []F{{Name: "code", Type: "int", Min: &big}, {Name: "title", Type: "string"}}
-	if rows := appspec.AppSpecGenerateSeedRows(bigMin, 1, nil); rows[0]["code"] != 4503599627370497 || seedCountRefused(bigMin, 1) {
+	if rows := appspec.AppSpecGenerateSeedRows(bigMin, 1, nil); strconv.IntSize == 64 && (fmt.Sprint(rows[0]["code"]) != "4503599627370497" || seedCountRefused(bigMin, 1)) {
 		t.Errorf("min %v seeded %v", big, rows[0]["code"])
 	}
 	bigMin.Fields[0].Min = &huge

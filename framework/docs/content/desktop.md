@@ -157,7 +157,7 @@ OnNotificationClick: func(n desktop.Notification) (string, bool) {
 
 Windows does not say which notification was clicked. The app takes the one Windows last put on screen. If that is not clear, for example for an older one in the notification centre, a click only shows the window. A Linux notification service without actions still shows notifications, but a click does nothing.
 
-> **Not tested yet:** clicking a notification on a real Windows computer. macOS is tested with a packaged app, and Linux on X11. On Wayland the desktop decides whether the window may come to the front.
+> **Not tested yet:** clicking a notification on a real Windows computer. macOS is tested with a packaged app, and Linux on X11 and on GNOME with Wayland. On Wayland the desktop decides whether the window may come to the front.
 
 A shell of your own reports a click by calling `WindowConfig.OnNotificationClick` with the notification it showed. One that never calls it keeps working as before.
 
@@ -170,7 +170,7 @@ Every HTTP bridge call goes through one POST route (`/__gofastr/desktop/call/{ca
 ## Chrome, menus, widgets, and deep links
 
 - **Native chrome & `desktopui`:** set `WindowStyle.Chrome` (`ChromeUnified`, `ChromeHiddenTitle`, `ChromeNone`) and `Material` (`MaterialSidebar`, `MaterialWindow`, `MaterialGlass` on macOS/Windows 11). Mark borderless drag regions with `data-cui-window-drag` (and clickable controls inside them with `data-cui-window-no-drag`). Pair with `battery/desktop/ui` (`desktopui.ThemeFor`, `desktopui.Layout`, `WindowLayout`, `WidgetLayout`).
-- **Menus & tray:** declare native menu bars and tray menus in `Config`. Use `Role: "quit"` for Quit rather than writing a custom quit handler. `Checked: true` on a `MenuItem` draws a check mark beside it on macOS; it is fixed when `desktop.New` runs, and the other shells ignore it.
+- **Menus & tray:** declare native menu bars and tray menus in `Config`. Use `Role: "quit"` for Quit rather than writing a custom quit handler. `Checked: true` on a `MenuItem` draws a check mark beside it on macOS; it is fixed when `desktop.New` runs, and the other shells ignore it. A row with `Navigate` opens its page in the main window and shows that window if it was hidden.
 - **Standard macOS menus:** the app menu has Hide (⌘H), Hide Others (⌥⌘H) and Show All, and a Window menu has Minimize (⌘M) and Close (⌘W). The page no longer sees those keys. Give one of your own menu items the same `Key` to take it over; a menu you title `Window` replaces the standard one. Closing the main window quits the app unless `Tray.CloseHidesWindow` is set.
 - **Dock icon (macOS):** a click on the Dock icon shows a hidden main window and restores a minimised one. It changes nothing while the main window or another window is visible; floating widgets (`Style.Panel`) do not count. An app with `Tray.HideDock` has no icon to click.
 - **Cross-window events:** `Battery.Emit(name, payload)` broadcasts to every open window (guarded to the app's own origin); `Battery.EmitTo(id, name, payload)` targets one window. Pages listen with `__gofastr.desktop.on(name, fn)` and know their own ID via `__gofastr.desktop.windowID`.
@@ -178,6 +178,33 @@ Every HTTP bridge call goes through one POST route (`/__gofastr/desktop/call/{ca
 - **App state & preferences:** `Battery.State()` (`battery/desktop/appstate`) stores debounced JSON key-value data in `state.json` (`0600`). Declare typed settings in `Config.Preferences`, read them via `d.Preferences()`, and mount `desktop.PreferencesScreen` at `/settings`.
 - **Auto-update (macOS, Windows & Linux):** configure `Config.Update` (`FeedURL`, ed25519 `PublicKey`). Updates verify feed signature, expiry, SHA-256 and bundle version/ID, and on macOS and Windows the code signature, before swapping and relaunching. An unsigned Windows app, and a macOS app with no signing identity that sets `Config.Update.MacOSAllowAdHoc`, rely on the feed signature alone. One install runs at a time across every open instance of the app; an instance that started before another one updated the app answers that it must restart.
 - **Auto-update on Linux:** only an app installed with `gofastr desktop install` updates; a plain executable or an extracted archive answers `unsupported`. Publish the `--format=tar.gz` archive with `gofastr desktop feed --platform linux-amd64` (or `linux-arm64`). The update replaces the whole installed directory, verifies every file against the archive's `manifest.json`, writes a fresh install receipt, and relaunches, so `gofastr desktop uninstall` still removes it. ELF binaries carry no signature: the feed's ed25519 signature, which pins the archive's SHA-256, is the publisher check. An update that changes `--name` or `--scheme` is refused, because the installed desktop entry carries both; reinstall to change them. The previous version stays beside the installation as `<id>~old` until the next launch, and `gofastr desktop uninstall` removes it too. The download is capped at 256 MiB and the executable inside at 1 GiB. Linux versions are `--version` numbers such as `1.4.2`, so a pre-release such as `1.5.0-beta.1` cannot ship on Linux. A damaged installation turns updates off and logs why; reinstall it to turn them back on.
+
+## Running on Linux desktops
+
+- **Camera and microphone:** the app's own pages may use them and nobody is asked. Screen capture is refused, and so are pages from any other site. The page also needs `camera=(self)` or `microphone=(self)` in its `Permissions-Policy`, which GoFastr closes by default.
+- **Window position:** Wayland does not let an app place its window. `Window.SetFrame` applies the size and, when a position was asked for, answers `unsupported`; `Window.Frame` reports `X` and `Y` as 0. X11 applies both.
+- **Tray icon:** a PNG of up to 1024x1024. One larger than 256 pixels on a side is scaled down before it is sent.
+- **GNOME has no tray of its own.** The icon shows when the AppIndicator extension is on, as it is in Ubuntu. Without a tray, `CloseHidesWindow` does nothing, so closing the window quits the app.
+- **If the session bus goes away,** the app keeps running without its tray and notifications.
+
+### The page sandbox
+
+WebKitGTK can run pages in a sandbox made of user namespaces, with `bwrap` and `xdg-dbus-proxy`. The shell turns it on wherever it can start. Where it cannot, the app still runs and logs `pages run without WebKit's sandbox` with the reason.
+
+Ubuntu 23.10 and later keep user namespaces from programs that have no AppArmor profile, so the sandbox is off there until you add one. Save this as `/etc/apparmor.d/field-notes`, with your app's name and the real path of its executable, not of the launcher script:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile field-notes /usr/lib/field-notes/field-notes flags=(unconfined) {
+  userns,
+}
+```
+
+Then load it with `sudo apparmor_parser -r /etc/apparmor.d/field-notes` and start the app again. The profile limits nothing else: it only lets this one program make user namespaces. Keep the executable in a folder only the administrator can write, as a `.deb` does, or any program the user runs could take its place and the permission with it.
+
+> **Not tested yet:** a real camera or microphone on Linux (tests use WebKit's mock devices), and this profile on an installed app.
 
 ## Links, downloads, uploads and the camera on macOS
 
@@ -210,7 +237,7 @@ With `--notarize`, also pass `--entitlements` with a plist that sets `com.apple.
 | --- | --- |
 | `gofastr desktop run` | Build and launch the desktop app in dev mode |
 | `gofastr desktop build --id <rev.dns> --name <Name>` | Package a `.app` bundle (macOS, ad-hoc signed by default; `--sign`, `--notarize`, `--zip`, `--scheme`, `--mic-usage`, `--camera-usage`), `.exe` + `WebView2Loader.dll` (Windows; `--sign`, `--zip`), or ELF / `--format=deb` / `--format=tar.gz` (Linux). See [what a person can install without a terminal](#files-a-person-can-install-without-a-terminal). `--resources=<dir>` packages [files and helper programs](#shipping-files-and-helper-programs-with-the-app). Use `--launch-args` + `desktop.LaunchArgs` when desktop mode is a subcommand. |
-| `gofastr desktop install / uninstall` | Per-user Linux install/uninstall of an extracted `tar.gz` bundle; an installed app can auto-update |
+| `gofastr desktop install / uninstall` | Per-user Linux install/uninstall of an extracted `tar.gz` bundle; an installed app can auto-update. It refuses a folder on the way that other people can write to. A group-writable one, which Ubuntu makes by default, is fine when the group is your own and has nobody else in it |
 | `gofastr desktop types` | Generate `desktop.d.ts` TypeScript definitions for registered capabilities |
 | `gofastr desktop keygen -o <path>` | Mint an ed25519 keypair for signed update feeds |
 | `gofastr desktop feed --key ... --version ... --platform ... --archive ... --url ...` | Build and sign `manifest.json` + `manifest.json.sig`; `--archive` is the `.app` zip (macOS), the `--zip` output (Windows) or the `--format=tar.gz` archive (Linux) |

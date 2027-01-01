@@ -4,6 +4,7 @@ package markdown
 
 import (
 	"flag"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -976,7 +977,11 @@ func TestMarkdown_GiantBacktickRunNoInt32Wrap(t *testing.T) {
 	if os.Getenv("MARKDOWN_BIGINPUT") != "1" {
 		t.Skip("allocates a >2 GiB block; opt in with MARKDOWN_BIGINPUT=1")
 	}
-	runLen := 1<<31 + 2
+	wide := int64(1<<31 + 2)
+	if wide > math.MaxInt {
+		t.Skip("a string cannot be this long with a 32-bit int")
+	}
+	runLen := int(wide)
 	got := string(Render("x" + strings.Repeat("`", runLen)).HTML)
 	if !strings.HasPrefix(got, "<p>x``") || !strings.HasSuffix(got, "```</p>\n") || len(got) != len("<p>x")+runLen+len("</p>\n") {
 		t.Fatalf("giant run mangled: len=%d", len(got))

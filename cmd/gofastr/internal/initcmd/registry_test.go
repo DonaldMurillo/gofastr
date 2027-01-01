@@ -809,6 +809,8 @@ func TestReinitLeavesOlderProjectsAlone(t *testing.T) {
 }
 
 func TestInitGuardrailsAndOptInCI(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	root := scaffoldApp(t, "guarded", "--template=fullstack")
 	for _, rel := range []string{".githooks/pre-commit", ".githooks/pre-push", "scripts/pr-review-findings.sh"} {
 		info, err := os.Stat(filepath.Join(root, rel))
@@ -833,9 +835,21 @@ func TestInitGuardrailsAndOptInCI(t *testing.T) {
 	if code := runInitCode(t, "badguard", "--guardrails"); code != 2 {
 		t.Errorf("init --guardrails without --reinit exited %d, want 2", code)
 	}
+	conflictDir := inPlaceDir(t, "local-hook-conflict")
+	runProjectCommand(t, conflictDir, true, "git", "init", "-q")
+	clitest.WriteFileAll(t, filepath.Join(conflictDir, ".git/hooks/pre-push"), "#!/bin/sh\necho lfs\n")
+	out, code := capExitStdout(t, func() { RunInit([]string{".", "--template=barebones"}) })
+	if code != -1 {
+		t.Fatalf("init with existing local pre-push exited %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "Tracked Git hooks (.githooks/) were NOT enabled") {
+		t.Errorf("expected warning about tracked hooks fallback, got:\n%s", out)
+	}
 }
 
 func TestReinitGuardrailsAndOptInCI(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	root := inPlaceDir(t, "legacy-upgrade")
 	const module = "module example.test/legacy\n\ngo 1.27\n\nrequire github.com/DonaldMurillo/gofastr v0.50.0\n"
 	clitest.WriteTestFile(t, filepath.Join(root, "go.mod"), module)

@@ -12,6 +12,7 @@ When a local GoFastr app starts via `App.Start`, it writes a small owner-only JS
 
 ```go
 recs, err := localrun.List() // newest first, live processes only
+// localrun.ListIn(dir) reads another registry, for a run started with its own GOFASTR_RUNS_DIR
 for _, r := range recs {
 	fmt.Println(r.Name, r.URL, r.MCPURL(), r.MCPCommand)
 }

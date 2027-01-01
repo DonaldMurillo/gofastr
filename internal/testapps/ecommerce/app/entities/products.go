@@ -1,4 +1,4 @@
-//gofastr:generated generator=app kind=scaffold version=dev sum=4c4c00b9e0f01481
+//gofastr:generated generator=app kind=scaffold version=dev sum=569964fa6d17ae36
 
 package entities
 
@@ -19,7 +19,7 @@ type Products struct {
 	Price          string               `json:"price,omitempty"`
 	CompareAtPrice *string              `json:"compareAtPrice,omitempty"`
 	Cost           *string              `json:"cost,omitempty"`
-	Stock          int                  `json:"stock,omitempty"`
+	Stock          int                  `json:"stock"`
 	CategoryId     *string              `json:"categoryId,omitempty"`
 	Status         *ProductsStatusValue `json:"status,omitempty"`
 	Featured       *bool                `json:"featured,omitempty"`

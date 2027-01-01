@@ -111,10 +111,11 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallerRealDesktopExec
   - id: install-path-refuses-unsafe-directories
-    rule: OpenDirectory walks an absolute path from / and refuses a symlink or non-directory anywhere in it, an ancestor that is neither this user's nor root's or that is writable by group or others without the sticky bit, and a final directory that is not this user's or is writable by group or others, sticky or not.
+    rule: OpenDirectory walks an absolute path from / and refuses a symlink or non-directory anywhere in it, an ancestor that is neither this user's nor root's or that somebody else can write to without the sticky bit, and a final directory that is not this user's or that somebody else can write to, sticky or not. fileperm.OnlyOwnerWrites decides who can write, so a group-writable directory passes only when its group is the user's own private one.
     enforced_by:
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallDirectoryOwnership
       - test: internal/linuxbundle.TestOpenDirectoryRefusesAnUnsafeChain
+      - test: internal/fileperm.TestOnlyOwnerWrites
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallPathRefusals
   - id: install-path-keeps-existing-modes
     rule: OpenDirectory creates a missing part at 0700 only when create is set and never changes the mode of a directory that exists, even one it refuses.
@@ -125,6 +126,17 @@ invariants:
     enforced_by:
       - test: cmd/gofastr/internal/desktopcmd.TestLinuxInstallPayloadRefusals
 decisions:
+  - id: private-group-may-write
+    date: 2026-12-31
+    status: accepted
+    decision: The install path accepts a group-writable directory when the group is the user's own private one, with nobody else in it and no ACL entry for anyone else. The project owner approved this change to install-path-refuses-unsafe-directories.
+    rejected:
+      - option: Refuse every group-writable directory.
+        why: Ubuntu, Debian and Fedora give each user a private group and umask 0002, so ~/.local/bin is 0775 there and a correct install was refused.
+      - option: Change the directory's mode during install.
+        why: It alters a directory the installer did not make, which install-path-keeps-existing-modes forbids.
+    revisit_if: A distribution gives new users a shared primary group that reads as private here.
+    upholds: [install-path-refuses-unsafe-directories]
   - id: fixed-shell-in-exec
     date: 2026-11-29
     status: accepted

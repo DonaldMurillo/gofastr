@@ -34,7 +34,8 @@ type bustBus struct {
 	mu     sync.RWMutex
 	fan    fanout.Fanout // set by SetFanoutContext, joined once a screen is shared
 	nodeID string
-	send   func([]byte)
+	send   func([]byte, func(error))
+	tail   <-chan struct{}
 	stop   func()
 	last   bool // StopSharedPagesLast ends the busts, not the stop of SetFanoutContext
 }
@@ -160,10 +161,9 @@ func (ds *UIHost) bustNow(tags []string, all bool) {
 }
 
 func (b *bustBus) publish(tags []string, all bool) {
-	b.mu.RLock()
-	send, node := b.send, b.nodeID
-	b.mu.RUnlock()
-	if send == nil {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.send == nil {
 		return
 	}
 	body, _ := json.Marshal(bustMessage{Tags: tags, All: all})
@@ -173,7 +173,9 @@ func (b *bustBus) publish(tags []string, all bool) {
 	if len(body) > maxBustBytes {
 		body, _ = json.Marshal(bustMessage{All: true})
 	}
-	send(fanout.Wrap(node, body))
+	done := make(chan struct{})
+	b.tail = done
+	b.send(fanout.Wrap(b.nodeID, body), func(error) { close(done) })
 }
 
 // joinPageBusts carries busts between the servers that share the host's fanout, once a screen is shared.
@@ -196,19 +198,40 @@ func (ds *UIHost) joinPageBusts() error {
 	if err != nil {
 		return fmt.Errorf("uihost: subscribe to page busts: %w", err)
 	}
-	send, stopSend := fanout.PublishQueue(b.fan, bustTopic, bustQueueDepth)
+	send, stopSend := fanout.PublishQueueAcked(b.fan, bustTopic, bustQueueDepth)
 	b.nodeID, b.send, b.stop = node, send, func() { stopSend(); cancel() }
 	return nil
 }
 
-func (b *bustBus) leave() {
+func (b *bustBus) detach() (func(), <-chan struct{}) {
 	b.mu.Lock()
-	stop := b.stop
-	b.fan, b.send, b.stop = nil, nil, nil
-	b.mu.Unlock()
+	defer b.mu.Unlock()
+	stop, tail := b.stop, b.tail
+	b.fan, b.send, b.stop, b.tail = nil, nil, nil, nil
+	return stop, tail
+}
+
+func (b *bustBus) leave() {
+	stop, _ := b.detach()
 	if stop != nil {
 		stop()
 	}
+}
+
+func (b *bustBus) drain(ctx context.Context) error {
+	stop, tail := b.detach()
+	if stop == nil {
+		return nil
+	}
+	defer stop()
+	if tail != nil {
+		select {
+		case <-tail:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 // StopSharedPagesLast takes the end of page busts out of the stop of [UIHost.SetFanoutContext] and
@@ -219,8 +242,7 @@ func (ds *UIHost) StopSharedPagesLast() (stop func(context.Context) error) {
 	b.last = true
 	b.mu.Unlock()
 	return func(ctx context.Context) error {
-		b.leave()
-		return ds.StopPageCDN(ctx)
+		return errors.Join(b.drain(ctx), ds.StopPageCDN(ctx))
 	}
 }
 

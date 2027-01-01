@@ -78,6 +78,7 @@ func TestLocalPathLeak(t *testing.T) {
 		{"reasonless yaml waiver rejected", "config.yaml", "path: /Users/dom/app # gofastr:allow(GOFASTR2206)\n", 1},
 		{"reasonless html waiver rejected", "page.html", "<p>/Users/dom/app</p> <!-- gofastr:allow(GOFASTR2206) -->\n", 1},
 		{"waiver inside string literal rejected", "config.yaml", "path: \"/Users/dom/app # gofastr:allow(GOFASTR2206) fake\"\n", 1},
+		{"macOS Users Shared system folder allowed", "docs.md", "Store shared data under `/Users/Shared/gofastr/data`.\n", 0},
 		{"clean code", "app.go", "x := \"/var/lib/app/data\"\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

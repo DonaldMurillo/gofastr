@@ -35,6 +35,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DonaldMurillo/gofastr/battery/desktop"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm/filepermtest"
@@ -672,6 +673,7 @@ func TestDesktopTypesAgainstExample(t *testing.T) {
 		t.Skip("desktop types e2e: compiles internal/testapps/desktop-notes")
 	}
 	t.Chdir(must(filepath.Abs(filepath.Join("..", "..", "..", "..")))(t))
+	t.Setenv(desktop.DataDirEnv, t.TempDir())
 	out := filepath.Join(t.TempDir(), "desktop-notes.d.ts")
 	if _, code := verbOutput(t, func() {
 		runDesktopTypes([]string{"--pkg", "./internal/testapps/desktop-notes", "--out", out})

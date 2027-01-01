@@ -50,10 +50,21 @@ func NewSandboxRunner(backend SandboxBackend, opts SandboxOpts) (*SandboxRunner,
 	if !report.Conforms() {
 		return nil, &SandboxConformanceError{
 			Report: report,
-			reason: fmt.Sprintf("backend %s does not conform (every probe P1-P7 must pass):\n%s", backend.Name(), report.Summary()),
+			reason: fmt.Sprintf("backend %s does not conform (every probe P1-P7 must pass):%s\n%s", backend.Name(), hostRefusal(backend), report.Summary()),
 		}
 	}
 	return &SandboxRunner{backend: backend, opts: opts, report: report}, nil
+}
+
+// hostRefusal says why the host stops backend from starting at all, led by a
+// space, or "" when it does start or cannot tell.
+func hostRefusal(backend SandboxBackend) string {
+	if b, ok := backend.(interface{ hostRefusal() string }); ok {
+		if why := b.hostRefusal(); why != "" {
+			return " " + why
+		}
+	}
+	return ""
 }
 
 // SandboxConformanceError is the refusal to run untrusted modules on this host;

@@ -1022,6 +1022,7 @@ func TestRedisCache_BackendErrorNotMiss(t *testing.T) {
 		err  error
 	}{
 		{"connection refused", errors.New("dial tcp 127.0.0.1:6379: connect: connection refused")},
+		{"nil connection", errors.New("redis: nil connection")},
 		{"timeout", context.DeadlineExceeded},
 		{"auth rejected", errors.New("WRONGPASS invalid username-password pair")},
 	} {
@@ -1037,10 +1038,12 @@ func TestRedisCache_BackendErrorNotMiss(t *testing.T) {
 func TestGetOrSet_BackendOutageNotMiss(t *testing.T) {
 	var loads int
 	var got string
-	err := GetOrSet(context.Background(), NewRedisCache(&stubRedisClient{getErr: errors.New("connection refused")}), "hot-key", time.Minute, &got,
-		func(context.Context) (any, error) { loads++; return "loaded", nil })
-	mustIf(t, err == nil, "expected outage to surface as error")
-	mustIf(t, errors.Is(err, ErrCacheMiss), "SECURITY: [cache] GetOrSet reported outage as ErrCacheMiss (%v, loads=%d)", err, loads)
+	for _, outage := range []error{errors.New("connection refused"), errors.New("pool: redis: nil connection")} {
+		err := GetOrSet(context.Background(), NewRedisCache(&stubRedisClient{getErr: outage}), "hot-key", time.Minute, &got,
+			func(context.Context) (any, error) { loads++; return "loaded", nil })
+		mustIf(t, !errors.Is(err, outage) || loads != 0, "GetOrSet error = %v, loads = %d, want original outage and no loads", err, loads)
+		mustIf(t, errors.Is(err, ErrCacheMiss), "SECURITY: [cache] GetOrSet reported outage as ErrCacheMiss (%v, loads=%d)", err, loads)
+	}
 }
 
 func TestRedisCache_PrefixNoKeyCollision(t *testing.T) {
@@ -1432,6 +1435,8 @@ func TestRedisCacheClearFlushesOnlyWithoutAPrefix(t *testing.T) {
 	_, stored := srv.kv["k"]
 	mustIf(t, err == nil || stored, "Set of a value JSON cannot hold = %v, stored %t", err, stored)
 	var got string
-	miss := NewRedisCache(&stubRedisClient{getErr: fmt.Errorf("pool: %w", ErrCacheMiss)}).Get(ctx, "k", &got)
-	mustIf(t, !errors.Is(miss, ErrCacheMiss) || strings.Contains(miss.Error(), "redis get"), "a client's own miss = %v", miss)
+	for _, signal := range []error{ErrCacheMiss, errors.New("redis: nil")} {
+		miss := NewRedisCache(&stubRedisClient{getErr: fmt.Errorf("pool: %w", signal)}).Get(ctx, "k", &got)
+		mustIf(t, !errors.Is(miss, ErrCacheMiss) || strings.Contains(miss.Error(), "redis get"), "a client's own miss = %v", miss)
+	}
 }

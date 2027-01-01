@@ -59,7 +59,7 @@ pb := print.New(print.Config{
 - Renders over DevTools directly from memory (document bytes never touch disk) with a concurrency cap (`MaxConcurrentRenders`, default `4`, returning `503` + `Retry-After: 1` when saturated).
 - Set `Config.BaseURL` (never derived from `Host`, preventing SSRF) and list its host in `chromepdf.Options.AllowedHosts` so headless Chromium can load `/__gofastr/app.css` tokens. An empty `AllowedHosts` means no network at all. It does not widen the document's CSP: images and fonts stay blocked, and only the `BaseURL` stylesheet is fetched.
 - Page size comes from the shell's CSS `@page` rule: the renderer prints with Chromium's `PreferCSSPageSize` option, so `print.A4Portrait` or `print.Custom` sets the PDF's paper.
-- Containers usually need `chromepdf.Options{ExtraFlags: []string{"no-sandbox"}}`.
+- Containers usually need `chromepdf.Options{ExtraFlags: []string{"no-sandbox"}}`. So does a Chromium on Ubuntu 23.10 or later that did not come from a package, such as one downloaded by Playwright: Ubuntu keeps the sandbox from programs with no AppArmor profile. Prefer the packaged Chrome there, which brings its own.
 
 ## Common mistakes
 

@@ -184,6 +184,10 @@ invariants:
     rule: On Windows the preview's fresh environment carries its scratch directory as TEMP, TMP, USERPROFILE, APPDATA and LOCALAPPDATA and the host's SYSTEMROOT, SYSTEMDRIVE, WINDIR, COMSPEC and PATHEXT when set, and nothing else from the host; on other systems it adds nothing.
     enforced_by:
       - test: cmd/gofastr/internal/verifycmd.TestPreviewEnvCarriesWindowsNames
+  - id: preview-has-its-own-registry
+    rule: The preview app registers in its scratch directory and verify looks it up there, so it never shows among the user's running apps.
+    enforced_by:
+      - test: cmd/gofastr/internal/verifycmd.TestPreviewExitShowsStderrTail
   - id: preview-exit-shows-stderr
     rule: A preview that exits before it registers a listener fails with its exit status and the last 4 KiB of what it wrote to stderr.
     enforced_by:

@@ -8,6 +8,38 @@ docs:
 on_change:
   - Many of its tests need a display, D-Bus or the GTK stack and skip without them; run them under the Linux desktop CI job before merging.
 invariants:
+  - id: capture-only-for-the-apps-own-pages
+    rule: A camera or microphone request is allowed for a page of the app's own origin and refused for any other, and screen capture is always refused. WebKitGTK does not say which frame asks, so the main frame's address decides; WebKit itself refuses a frame of another origin that has no allow attribute. Every other kind of request keeps WebKit's default, which denies it.
+    enforced_by:
+      - test: battery/desktop/linux.TestGrantCaptureOnlyToTheAppsOwnPages
+      - test: battery/desktop/linux.TestNativeGoFastrBridge
+  - id: wayland-position-is-reported
+    rule: SetFrame applies the size on every display server and answers unsupported when a position was asked for on Wayland, where the compositor places windows itself and Frame reports X and Y as 0.
+    enforced_by:
+      - test: battery/desktop/linux.TestFrameErrorReportsAPositionThatCannotBeApplied
+  - id: page-sandbox-or-a-warning
+    rule: WebKit's sandbox is on wherever bwrap can make its namespaces, which is tried first because WebKit ends the app when its sandbox fails to start; elsewhere the app runs without it and logs why.
+    enforced_by:
+      - test: battery/desktop/linux.TestNativeGoFastrBridge
+  - id: tray-seen-on-kde-and-gnome
+    rule: The broker knows its own tray item in the watcher's list by the KDE spelling (name/path) and the GNOME one (name@/path), and sends no icon larger than 256 pixels a side. A watcher signal is only a hint, since any peer can send one, so the broker proves the registration itself, at most once per trayProbeGap.
+    enforced_by:
+      - test: battery/desktop/linux.TestTrayItemIsMatchesEveryWatcherSpelling
+      - test: battery/desktop/linux.TestTrayIconIsShrunkToTheBusLimit
+      - test: battery/desktop/linux.TestNativeTray
+  - id: tray-always-has-show-and-quit
+    rule: The tray menu always has Show and Quit at its top level, adding at the end only the ones the app did not put there itself, so a hidden window is never stranded.
+    enforced_by:
+      - test: battery/desktop/linux.TestTrayModelAddsOnlyMissingRecoveryRows
+      - test: battery/desktop/linux.TestTrayModelHasOneRecoveryShow
+  - id: lost-bus-does-not-end-the-app
+    rule: When the session bus dies the app keeps running without its tray, because exit-on-close is turned off at start on GIO's shared connection, which GTK and WebKit use too, and that reference is never dropped.
+    enforced_by:
+      - test: battery/desktop/linux.TestNativeTrayGraphical
+  - id: tray-replies-before-it-closes
+    rule: The broker flushes its queued messages, for at most a second, before it closes the bus, so the click on Quit gets its reply and a peer that does not read cannot hold the shutdown.
+    enforced_by:
+      - test: battery/desktop/linux.TestNativeTrayGraphical
   - id: file-manager-over-the-bus-then-the-default-app
     rule: Reveal and ShowFolder call org.freedesktop.FileManager1 on the local session bus with file URIs, open the folder in the default inode/directory app when no service answers, and answer unsupported without naming the path when there is no such app.
     enforced_by:
@@ -33,6 +65,26 @@ invariants:
       - test: battery/desktop/internal/placement.TestRestoreDropsInvisibleFrames
       - test: battery/desktop/internal/win32.TestRestoreMonitorFramePhysicalOverlapThreshold
 decisions:
+  - id: run-without-the-sandbox-when-the-host-forbids-it
+    date: 2026-12-31
+    status: accepted
+    decision: On a host that keeps user namespaces from the app, such as Ubuntu 23.10 and later without an AppArmor profile, pages run without WebKit's sandbox and the log says so.
+    rejected:
+      - option: Turn the sandbox on regardless.
+        why: WebKitGTK aborts the whole process when bwrap fails, so no unpackaged app would start on Ubuntu.
+      - option: Refuse to start without it.
+        why: The window loads only the app's own origin, and every app would need an administrator before its first run.
+    revisit_if: The .deb ships an AppArmor profile, or WebKitGTK can report a failed sandbox instead of aborting.
+    upholds: [page-sandbox-or-a-warning]
+  - id: tray-waits-on-signals
+    date: 2026-12-31
+    status: accepted
+    decision: The tray broker sleeps in the GLib main context and is woken by bus signals, and checks the watcher every two seconds as a fallback.
+    rejected:
+      - option: Poll the bus in a short loop.
+        why: It used 2.5 to 2.9 percent of a core for as long as the app ran.
+    revisit_if: A watcher is found that registers and drops items without a signal.
+    upholds: [tray-seen-on-kde-and-gnome]
   - id: frame-overlap-in-placement
     date: 2026-11-30
     status: accepted

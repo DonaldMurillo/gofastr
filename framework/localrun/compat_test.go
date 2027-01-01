@@ -486,7 +486,7 @@ func TestRegisterRefusals(t *testing.T) {
 	if _, err := Register(Record{}); err == nil {
 		t.Error("Register accepted a record with no URL")
 	}
-	if _, err := Register(Record{URL: "http://127.0.0.1:1", PID: 12345678901}); err == nil {
+	if _, err := Register(Record{URL: "http://127.0.0.1:1", PID: -1}); err == nil {
 		t.Error("Register accepted a pid outside the ID pattern")
 	}
 }

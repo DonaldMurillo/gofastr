@@ -60,10 +60,11 @@ invariants:
     enforced_by:
       - test: core/cliplugin.TestRunReportsItsOwnExitWithAProgramLeftRunning
   - id: registry-locked-and-owner-only
-    rule: User registry updates run inside one lock-protected read-modify-write transaction and refuse symlinks or group/world-writable files and directories.
+    rule: User registry updates run inside one lock-protected read-modify-write transaction and refuse symlinks and files or directories somebody other than the user can write to; on Linux fileperm.OnlyOwnerWrites decides that, so the user's own private group may have write access.
     enforced_by:
       - test: core/cliplugin.TestSaveUserConfigRefusesSymlink
       - test: core/cliplugin.TestUpdateUserConfigSerialized
+      - test: internal/fileperm.TestOnlyOwnerWrites
 decisions:
   - id: explicit-registry-and-pinned-project-trust
     date: 2026-11-21

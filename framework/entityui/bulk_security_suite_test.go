@@ -2278,7 +2278,7 @@ func TestPortedPageBoundsLandInsideRun(t *testing.T) {
 		{"id": "o2", "name": "zeta", "status": "paid", "amount": "2", "memo": "m"},
 	}
 	for _, tc := range []struct{ query, want, gone string }{
-		{fmt.Sprintf("?page=%d", int64(1)<<62+2), "zeta", "alpha"},
+		{fmt.Sprintf("?page=%d", math.MaxInt/2+3), "zeta", "alpha"},
 		{"?page=0", "alpha", "zeta"},
 		{"?page=-3", "alpha", "zeta"},
 	} {
@@ -2834,10 +2834,12 @@ func TestEnumToneByMeaning(t *testing.T) {
 
 func TestIntBoundClampsHugeBounds(t *testing.T) {
 	huge, low, nan := 1e30, -1e30, math.NaN()
-	if got := intBound(&huge); got != 1<<53 {
+	most := int64(1 << 53)
+	most = min(most, math.MaxInt)
+	if got := intBound(&huge); int64(got) != most {
 		t.Errorf("intBound(1e30) = %d", got)
 	}
-	if got := intBound(&low); got != -(1 << 53) {
+	if got := intBound(&low); int64(got) != max(int64(-1<<53), math.MinInt) {
 		t.Errorf("intBound(-1e30) = %d", got)
 	}
 	if got := intBound(&nan); got != 0 {

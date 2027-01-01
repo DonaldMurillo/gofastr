@@ -115,7 +115,7 @@ var (
 var placeholderUsers = map[string]bool{
 	"user": true, "username": true, "you": true, "yourname": true, "name": true,
 	"alice": true, "bob": true, "dev": true, "developer": true, "example": true,
-	"runner": true, "admin": true, "guest": true, "someone": true, "me": true,
+	"runner": true, "admin": true, "guest": true, "someone": true, "me": true, "shared": true,
 }
 
 var harnessFooters = []string{

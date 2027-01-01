@@ -4,6 +4,7 @@ package linux
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/battery/desktop"
@@ -47,6 +48,30 @@ func TestTrayModelHasOneRecoveryShow(t *testing.T) {
 			if tray.CloseHidesWindow != closeHides {
 				t.Error("tray planning changed the caller's CloseHidesWindow setting")
 			}
+		}
+	}
+}
+
+func TestTrayModelAddsOnlyMissingRecoveryRows(t *testing.T) {
+	show, quit := desktop.MenuItem{Role: desktop.RoleShow}, desktop.MenuItem{Role: desktop.RoleQuit}
+	for name, tc := range map[string]struct {
+		items []desktop.MenuItem
+		want  []string
+	}{
+		"both":       {[]desktop.MenuItem{show, quit}, []string{"show", "quit"}},
+		"show only":  {[]desktop.MenuItem{show}, []string{"show", "", "quit"}},
+		"in submenu": {[]desktop.MenuItem{{Children: []desktop.MenuItem{show, quit}}}, []string{"", "", "show", "quit"}},
+	} {
+		model, err := newTrayModel(context.Background(), desktop.WindowConfig{Title: "Notes", Tray: &desktop.Tray{Title: "Notes", Menu: &desktop.Menu{Items: tc.items}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, n := range model.root.children {
+			got = append(got, n.plan.Role)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: top-level roles %q, want %q", name, got, tc.want)
 		}
 	}
 }

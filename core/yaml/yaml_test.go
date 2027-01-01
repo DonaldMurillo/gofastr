@@ -205,6 +205,9 @@ func TestListIndentedScalarColumn(t *testing.T) {
 	if got := mustParse(t, "-   value").List[0].Column; got != 5 {
 		t.Errorf("scalar column = %d, want 5", got)
 	}
+	for _, item := range []string{"{key: value}", "- nested"} {
+		assertParseErr(t, "items:\n  -   "+item, "yaml:2:7:")
+	}
 }
 
 func TestCRLineBreak(t *testing.T) {
@@ -219,6 +222,9 @@ func TestListMappingDuplicateReportsKeyLine(t *testing.T) {
 }
 
 func TestInlineListScalarColumns(t *testing.T) {
+	assertParseErr(t, "v: [,a]", "yaml:1:5: empty inline list item")
+	assertParseErr(t, "v: [a,  ,b]", "yaml:1:9: empty inline list item")
+	assertParseErr(t, "v: [a,  'b]", "yaml:1:9: unterminated quoted scalar")
 	node := mustParse(t, "items: [  first, 'has, comma', third]")
 	for i, want := range []int{11, 18, 32} {
 		if got := node.Map["items"].List[i].Column; got != want {

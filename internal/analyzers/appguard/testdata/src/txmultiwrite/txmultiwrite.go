@@ -94,3 +94,23 @@ func badSelectAndWrite(ctx context.Context, db *sql.DB) error {
 	_, _ = db.ExecContext(ctx, "UPDATE a SET x = 1")
 	return nil
 }
+
+func runClosure(fn func()) { fn() }
+
+func badFuncLit(ctx context.Context, db *sql.DB) func() {
+	runClosure(func() {
+		_, _ = db.ExecContext(ctx, "UPDATE accounts SET balance = balance - 10 WHERE id = 1")
+		_, _ = db.ExecContext(ctx, "UPDATE accounts SET balance = balance + 10 WHERE id = 2") // want "sequential SQL writes on \\*sql.DB"
+	})
+	return func() {
+		_, _ = db.ExecContext(ctx, "INSERT INTO log VALUES (1)")
+		_, _ = db.ExecContext(ctx, "DELETE FROM temp_log WHERE id = 1") // want "sequential SQL writes on \\*sql.DB"
+	}
+}
+
+func goodFuncLitSeparateBoundary(ctx context.Context, db *sql.DB) func() {
+	_, _ = db.ExecContext(ctx, "UPDATE accounts SET balance = balance - 10 WHERE id = 1")
+	return func() {
+		_, _ = db.ExecContext(ctx, "UPDATE accounts SET balance = balance + 10 WHERE id = 2")
+	}
+}
