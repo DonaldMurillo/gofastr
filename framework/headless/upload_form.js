@@ -31,11 +31,24 @@
     } else {
       return false;
     }
+    const seed = NS._docSeed?.(p);
+    if (seed) {
+      const sc = document.createElement('script');
+      sc.type = 'application/json';
+      sc.id = 'gofastr-signals-partial';
+      sc.append(seed.slice(seed.indexOf('>') + 1, seed.lastIndexOf('<')));
+      root.prepend(sc);
+    }
     NS._mergeSeed?.(root);
     NS.scanAndLoadCSS?.(root);
     const u = rU ? new URL(rU, document.baseURI) : location;
+    const prevPath = location.pathname + location.search, path = u.pathname + u.search;
+    const inv = (s) => NS.invalidate?.(NS._unlocalize?.(s) ?? s);
+    inv(prevPath);
+    if (path !== prevPath) inv(path);
+    NS._navShown = (NS._navShown || 0) + 1;
     dispatchEvent(new CustomEvent('gofastr:navigate', {
-      detail: { path: u.pathname + u.search, prevPath: location.pathname + location.search, cached: false, root },
+      detail: { path, prevPath, cached: false, root },
     }));
     return true;
   }

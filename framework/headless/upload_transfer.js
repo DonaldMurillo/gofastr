@@ -43,12 +43,6 @@
     sync(r, ph, has);
     if (ev) emit(r, ev, d);
   }
-  function keys(r, inp, ks) {
-    const h = q(r, '[data-hui-upload-values]'), n = r.dataset.huiUploadValueName || inp?.name;
-    if (!h || !n) return;
-    h.textContent = '';
-    for (const k of ks) { const el = doc.createElement('input'); el.type = 'hidden'; el.name = n; el.value = k; h.appendChild(el); }
-  }
   function req(st, o) {
     return new Promise((res, rej) => {
       const m = (o.method || 'POST').toUpperCase(), x = new XMLHttpRequest(), all = o.states || [st];
@@ -62,21 +56,22 @@
       x.send(o.body ?? null);
     });
   }
-  const h = { fmt, csrf, sameO, pJSON, emit, pct, inpOf, stOf, prog, sync, settle, keys, req };
+  const h = { fmt, csrf, sameO, pJSON, emit, pct, inpOf, stOf, prog, sync, settle, req };
 
-  function wipe(r, st, inp) {
+  function wipe(r, st) {
     const sn = new Map(st.chunks); st.chunks.clear();
-    st.results = []; st.keys = []; st.percent = 0; keys(r, inp, []);
+    st.results = []; st.keys = []; st.percent = 0;
+    const v = q(r, '[data-hui-upload-values]'); if (v) v.textContent = '';
     return sn;
   }
-  function reset(r, inp) {
+  function reset(r) {
     const st = stOf(r);
     st.runID++; st.aborted = true; st.paused = st.active = false;
     if (st.xhr) { const x = st.xhr; st.xhr = null; x.abort(); }
-    const sn = wipe(r, st, inp);
+    const sn = wipe(r, st);
     if (sn.size) NS._uploadMod?.chunked?.abort(r, { chunks: sn }, h);
   }
-  if (NS._detach) NS._detach.add(() => { for (const r of [...states.keys()]) if (!r.isConnected) { reset(r, inpOf(r)); states.delete(r); } });
+  if (NS._detach) NS._detach.add(() => { for (const r of [...states.keys()]) if (!r.isConnected) { reset(r); states.delete(r); } });
 
   const modOf = (k) => NS._uploadMod && Object.hasOwn(NS._uploadMod, k) && NS._uploadMod[k];
   async function boot(lead, roots, k, fn) {
@@ -84,13 +79,15 @@
     const id = ++st.runID;
     for (const r of roots) { const rs = stOf(r); rs.runID = id; rs.active = true; rs.paused = rs.aborted = false; sync(r, 'uploading', !!inpOf(r)?.files?.length); }
     if (!modOf(k)) try { await NS.loadModule?.('headless-upload-' + k); } catch {}
-    const m = modOf(k);
-    if (st.runID !== id || !lead.isConnected || !m) {
+    const m = modOf(k), ab = roots.some((r) => stOf(r).aborted);
+    if (ab || st.runID !== id || !lead.isConnected || !m) {
       for (const r of roots) {
         const rs = stOf(r); if (rs.runID !== id) continue;
         rs.active = false;
-        if (st.runID === id && !m) { const msg = r.dataset.huiUploadFailed || ''; settle(r, 'error', rs.percent, msg, true, !!inpOf(r)?.files.length, 'upload-error', { error: msg, status: 0, retryable: true }); }
-        else sync(r, 'idle', !!inpOf(r)?.files.length);
+        const has = !!inpOf(r)?.files.length;
+        if (ab) settle(r, 'canceled', 0, r.dataset.huiUploadCanceled || '', false, has, 'upload-cancel', {}, true);
+        else if (st.runID === id && !m) { const msg = r.dataset.huiUploadFailed || ''; settle(r, 'error', rs.percent, msg, true, has, 'upload-error', { error: msg, status: 0, retryable: true }); }
+        else sync(r, 'idle', has);
       }
       return;
     }
@@ -102,7 +99,7 @@
   on(doc, 'hui:upload-change', (e) => {
     const r = e.target?.closest?.('[data-hui-upload-mode]'), inp = inpOf(r);
     if (!inp || (e.detail?.rejected && e.detail?.keptUnchanged)) return;
-    reset(r, inp);
+    reset(r);
     const has = !!inp.files.length; prog(r, 0, '', false, false); sync(r, 'idle', has);
     if (has && !e.detail?.rejected && r.hasAttribute('data-hui-upload-auto') && r.dataset.huiUploadMode !== 'form') go(r, inp, 0, false);
   });
@@ -116,7 +113,7 @@
       const was = st.active; st.aborted = true; st.paused = false;
       if (st.xhr) st.xhr.abort();
       else if (!was) {
-        const cid = ++st.runID, sn = wipe(r, st, inp);
+        const cid = ++st.runID, sn = wipe(r, st);
         (NS._uploadMod?.chunked && sn.size ? NS._uploadMod.chunked.abort(r, { chunks: sn }, h) : Promise.resolve()).then(() => {
           if (st.runID !== cid) return;
           settle(r, 'canceled', 0, r.dataset.huiUploadCanceled || '', false, !!inp?.files.length, 'upload-cancel', {}, true);

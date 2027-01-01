@@ -904,6 +904,7 @@ func TestE2E_DropFollowsAFormReset(t *testing.T) {
 
 func TestE2E_FormModeUploadSwapsSameURL200HTMLAndAllowsSoftReject(t *testing.T) {
 	var extraGets atomic.Int32
+	var gotNames atomic.Value
 	b := startBehaviorServer(t, `<main><form id="f" action="/same-html#main" method="post" enctype="multipart/form-data"><div data-hui-field>`+string(FileUpload(FileUploadProps{
 		Name: "doc", ID: "doc", Label: "Docs", Multiple: true, Clearable: true,
 		Queue:    DropQueueOptions{Append: true, MaxFiles: 1},
@@ -914,7 +915,15 @@ func TestE2E_FormModeUploadSwapsSameURL200HTMLAndAllowsSoftReject(t *testing.T) 
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprint(w, `<!doctype html><title>Refetched</title><main><p id="ok-html">Refetched via GET</p></main>`)
 		})
-		mux.HandleFunc("POST /same-html", func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc("POST /same-html", func(w http.ResponseWriter, r *http.Request) {
+			_ = r.ParseMultipartForm(1 << 20)
+			var names []string
+			if r.MultipartForm != nil {
+				for _, fh := range r.MultipartForm.File["doc"] {
+					names = append(names, fh.Filename)
+				}
+			}
+			gotNames.Store(strings.Join(names, ","))
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprint(w, `<!doctype html><title>Saved!</title><main><p id="ok-html">Saved via 200 HTML</p></main>`)
 		})
@@ -924,6 +933,7 @@ func TestE2E_FormModeUploadSwapsSameURL200HTMLAndAllowsSoftReject(t *testing.T) 
 		t.Fatal("upload modules never loaded")
 	}
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`(() => {
+		window.__sameDoc = 1;
 		const inp = document.getElementById('doc');
 		const pick = (name) => {
 			const dt = new DataTransfer();
@@ -935,11 +945,14 @@ func TestE2E_FormModeUploadSwapsSameURL200HTMLAndAllowsSoftReject(t *testing.T) 
 		pick('b.txt'); // soft MaxFiles rejection keeps a.txt and must still allow submit
 		document.getElementById('f').requestSubmit();
 	})()`))
-	if !pollTrue(ctx, `document.getElementById('ok-html')?.textContent === 'Saved via 200 HTML' && document.title === 'Saved!'`) {
-		t.Fatalf("200 HTML answer did not swap in place; title=%q body=%q", evalString(t, ctx, `document.title`), evalString(t, ctx, `document.body.textContent`))
+	if !pollTrue(ctx, `document.getElementById('ok-html')?.textContent === 'Saved via 200 HTML' && document.title === 'Saved!' && window.__sameDoc === 1`) {
+		t.Fatalf("200 HTML answer did not swap in place; title=%q sameDoc=%q body=%q", evalString(t, ctx, `document.title`), evalString(t, ctx, `String(window.__sameDoc)`), evalString(t, ctx, `document.body.textContent`))
 	}
 	if n := extraGets.Load(); n != 0 {
 		t.Fatalf("same-URL 200 HTML triggered %d extra GET request(s), want 0", n)
+	}
+	if got, _ := gotNames.Load().(string); got != "a.txt" {
+		t.Fatalf("uploaded doc filenames = %q, want %q", got, "a.txt")
 	}
 }
 

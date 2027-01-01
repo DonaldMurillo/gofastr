@@ -21,6 +21,12 @@
     if (b) { b.hidden = false; (b.querySelector('progress') || b).value = Math.max(0, Math.min(100, p)); }
     if (s && txt !== undefined) s.textContent = txt;
   };
+  const keys = (r, inp, ks) => {
+    const v = r.querySelector('[data-hui-upload-values]'), n = r.dataset.huiUploadValueName || inp?.name;
+    if (!v || !n) return;
+    v.textContent = '';
+    for (const k of ks) { const el = document.createElement('input'); el.type = 'hidden'; el.name = n; el.value = k; v.appendChild(el); }
+  };
   const fail = (r, st, status, h) => { const msg = r.dataset.huiUploadFailed || ''; h.settle(r, 'error', st.percent, msg, true, !!h.inpOf(r)?.files.length, 'upload-error', { error: msg, status, retryable: true }); return msg; };
 
   async function run(r, inp, from, res, id, h) {
@@ -109,7 +115,7 @@
         done += fs[i].size || 0;
       }
       if (st.runID !== id) return;
-      st.active = false; st.percent = 100; h.keys(r, inp, st.keys);
+      st.active = false; st.percent = 100; keys(r, inp, st.keys);
       h.settle(r, 'done', 100, r.dataset.huiUploadDone || '', true, true, 'upload-complete', { results: [...st.results], keys: [...st.keys] });
     } catch (err) {
       if (st.runID !== id) return;
@@ -117,7 +123,7 @@
       if (st.paused) return h.settle(r, 'paused', st.percent, (r.dataset.huiUploadPaused || '').replaceAll('{{percent}}', () => h.fmt(st.percent)), true, true, 'upload-pause', { percent: st.percent });
       if (st.aborted) {
         await abort(r, st, h); if (st.runID !== id) return;
-        st.results = []; st.keys = []; st.percent = 0; h.keys(r, inp, []);
+        st.results = []; st.keys = []; st.percent = 0; keys(r, inp, []);
         h.settle(r, 'canceled', 0, r.dataset.huiUploadCanceled || '', false, !!inp.files.length, 'upload-cancel', {}, true);
         (r.querySelector('[data-hui-upload-start]:not([hidden])') || inp)?.focus(); return;
       }

@@ -109,10 +109,11 @@
   function render(input) {
     if (!input || !input.id) return;
     const r = input.closest('[data-hui-drop]') || doc.querySelector('[data-hui-drop][data-hui-drop-input="' + CSS.escape(input.id) + '"]');
-    const hasTpl = !!(r && q(r, 'template[data-hui-drop-item-template]'));
+    const tpl = r && q(r, 'template[data-hui-drop-item-template]');
+    const hasCardPrev = !!(tpl && q(tpl.content, '[data-hui-drop-item-preview]'));
     for (const box of doc.querySelectorAll('[data-hui-drop-preview-for="' + CSS.escape(input.id) + '"]')) {
       const mode = box.dataset.huiDropPreviewMode || 'strip';
-      if (mode === 'strip' && hasTpl && input.files?.length) {
+      if (mode === 'strip' && hasCardPrev && input.files?.length) {
         bump(box);
         box.hidden = true;
         box.textContent = '';
