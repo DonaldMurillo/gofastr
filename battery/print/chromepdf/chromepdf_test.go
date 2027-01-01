@@ -8,14 +8,13 @@ import (
 	"bytes"
 	"context"
 	"testing"
-	"time"
 
 	"github.com/DonaldMurillo/gofastr/battery/print"
 )
 
 func TestChromeRendersMinimalPDF(t *testing.T) {
 	chrome := installedChrome(t)
-	r := New(Options{ExecPath: chrome, Timeout: 20 * time.Second, ExtraFlags: testFlags})
+	r := New(Options{ExecPath: chrome, Timeout: firstStart, ExtraFlags: testFlags})
 	html := "<!doctype html><html><head><style>@page{size:A4;margin:10mm;}</style></head><body><h1>Hello</h1></body></html>"
 
 	pdf, err := r.RenderPDF(context.Background(), html, print.A4Portrait(print.MM(10)), "http://localhost")

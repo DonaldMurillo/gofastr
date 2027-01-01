@@ -17,6 +17,10 @@ import (
 // container or an Ubuntu that keeps user namespaces from unpackaged builds.
 var testFlags = []string{"no-sandbox"}
 
+// firstStart bounds a render that may be Chrome's first on the machine, which
+// reads the whole browser from disk: a busy CI runner took over 20s.
+const firstStart = 90 * time.Second
+
 // installedChrome is the browser on PATH. Only its absence skips a test: a
 // browser that is there and renders nothing is a failure.
 func installedChrome(t *testing.T) string {
@@ -47,7 +51,7 @@ func TestSlowStartWithinTimeout(t *testing.T) {
 	real := installedChrome(t)
 	doc := "<p>x</p>"
 	page := print.A4Portrait(print.MM(10))
-	if _, err := New(Options{ExecPath: real, Timeout: 20 * time.Second, ExtraFlags: testFlags}).RenderPDF(context.Background(), doc, page, ""); err != nil {
+	if _, err := New(Options{ExecPath: real, Timeout: firstStart, ExtraFlags: testFlags}).RenderPDF(context.Background(), doc, page, ""); err != nil {
 		t.Fatalf("%s is installed but renders no PDF: %v", real, err)
 	}
 
