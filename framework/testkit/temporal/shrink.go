@@ -107,6 +107,9 @@ func ddmin[A any](cur []A, stop func() bool, check func([]A) bool) []A {
 }
 
 func shrinkPass[A any](cur []A, n int, stop func() bool, check func([]A) bool) ([]A, bool, bool) {
+	if n <= 0 || len(cur) == 0 {
+		return cur, false, false
+	}
 	chunkSize := (len(cur) + n - 1) / n
 	numChunks := (len(cur) + chunkSize - 1) / chunkSize
 	for i := 0; i < len(cur); i += chunkSize {

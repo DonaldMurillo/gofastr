@@ -33,7 +33,7 @@ type Action struct {
 	Key          string            `json:"key,omitempty"`
 	Width        int               `json:"width,omitempty"`
 	Height       int               `json:"height,omitempty"`
-	FormIndex    int               `json:"form_index,omitempty"`
+	FormIndex    int               `json:"form_index"`
 	FormValues   map[string]string `json:"form_values,omitempty"`
 	IsFormSubmit bool              `json:"is_form_submit,omitempty"`
 	IsSPAForm    bool              `json:"is_spa_form,omitempty"`

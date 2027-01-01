@@ -136,6 +136,9 @@ func (t Tree[A]) pickBig(rng *rand.Rand) (A, bool) {
 }
 
 func randUint64n(rng *rand.Rand, n uint64) uint64 {
+	if n <= 1 {
+		return 0
+	}
 	if n <= math.MaxInt64 {
 		return uint64(rng.Int63n(int64(n)))
 	}

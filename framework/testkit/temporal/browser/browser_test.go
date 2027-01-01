@@ -615,7 +615,6 @@ func TestBrowserAdversarialRound3Regressions(t *testing.T) {
 	}
 
 	releaseIframe := make(chan struct{})
-	t.Cleanup(func() { close(releaseIframe) })
 	var picked atomic.Value
 	mux := http.NewServeMux()
 	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -658,6 +657,7 @@ func TestBrowserAdversarialRound3Regressions(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(releaseIframe) })
 
 	drv := browser.NewTestDriver(t, browser.Config{
 		Origin:      srv.URL + "/",

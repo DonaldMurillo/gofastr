@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/internal/browserpath"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
+	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
 const (
@@ -636,7 +638,12 @@ func cookieParamsFromHTTP(origin string, c *http.Cookie) network.SetCookieParams
 	if !c.Expires.IsZero() {
 		p.Expires = cdp.TimeSinceEpoch(float64(c.Expires.UnixNano()) / float64(time.Second))
 	} else if c.MaxAge > 0 {
-		exp := time.Now().Add(time.Duration(c.MaxAge) * time.Second)
+		const maxAgeSeconds = int64(math.MaxInt64 / time.Second)
+		sec := int64(c.MaxAge)
+		if sec > maxAgeSeconds {
+			sec = maxAgeSeconds
+		}
+		exp := time.Now().Add(time.Duration(sec) * time.Second)
 		p.Expires = cdp.TimeSinceEpoch(float64(exp.UnixNano()) / float64(time.Second))
 	}
 	return p
@@ -955,8 +962,9 @@ func (d *Driver) evalSnapshot(
 	metrics *performance.GetMetricsResult,
 	hist *page.GetNavigationHistoryResult,
 ) error {
-	return chromedp.Do(ctx,
-		chromedptest.EvalInto(js, snap),
+	var raw []byte
+	if err := chromedp.Do(ctx,
+		chromedptest.EvalInto(js, &raw),
 		func(c context.Context, t *chromedp.Target) (chromedp.Void, error) {
 			var cerr error
 			*metrics, cerr = cdp.Call(c, t, performance.GetMetrics, cdp.Empty{})
@@ -967,7 +975,13 @@ func (d *Driver) evalSnapshot(
 			*hist, cerr = cdp.Call(c, t, page.GetNavigationHistory, cdp.Empty{})
 			return chromedp.Void{}, cerr
 		},
-	)
+	); err != nil {
+		return err
+	}
+	if len(raw) == 0 {
+		return chromedp.ErrJSNull
+	}
+	return jsonexact.Unmarshal(raw, snap)
 }
 
 func applyMetrics(st *State, metrics []*performance.Metric) {

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
 
 const defaultMaxSteps = 200
@@ -340,7 +342,7 @@ func LoadTrace[S, A any](path string) (Trace[S, A], error) {
 	if err != nil {
 		return tr, err
 	}
-	if err := json.Unmarshal(data, &tr); err != nil {
+	if err := jsonexact.Unmarshal(data, &tr); err != nil {
 		return tr, err
 	}
 	return tr, nil
