@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
@@ -1878,13 +1879,14 @@ func TestBustReachesAnotherServerThroughTheFanout(t *testing.T) {
 
 func TestBustMessageStaysUnderTheNotifyLimit(t *testing.T) {
 	var sent []bustMessage
-	b := bustBus{nodeID: "a", send: func(raw []byte) {
+	b := bustBus{nodeID: "a", send: func(raw []byte, done func(error)) {
 		_, body, ok := fanout.UnwrapForeign("b", raw)
 		var m bustMessage
 		if !ok || len(body) > maxBustBytes || json.Unmarshal(body, &m) != nil {
 			t.Errorf("sent %d bytes that another server cannot take", len(body))
 		}
 		sent = append(sent, m)
+		done(nil)
 	}}
 	var records, names []string
 	for i := range 900 {
@@ -2031,6 +2033,51 @@ func TestAScreenSharedAfterMountHearsTheOtherServers(t *testing.T) {
 			eventually(t, "the other server drops its copy", func() bool { visit(h, "/p"); return renders.Load() == 2 })
 		})
 	}
+}
+
+type heldPageFanout struct {
+	fanout.Fanout
+	release   chan struct{}
+	published int
+}
+
+func (f *heldPageFanout) Publish(ctx context.Context, topic string, payload []byte) error {
+	if topic == bustTopic {
+		<-f.release
+		f.published++
+	}
+	return f.Fanout.Publish(ctx, topic, payload)
+}
+
+func TestStopSharedPagesLastPublishesQueuedBusts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fo := &heldPageFanout{Fanout: fanout.NewInProcess(), release: make(chan struct{})}
+		writer, _ := sharedHost(t, &sharedProbe{}, app.SharedPage{Tags: []string{"nav"}})
+		stopIslands, err := writer.SetFanoutContext(fo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stopPages := writer.StopSharedPagesLast()
+		if err := stopIslands(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := writer.BustPages(t.Context(), "nav"); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+		}
+		stopped := make(chan error, 1)
+		go func() { stopped <- stopPages(t.Context()) }()
+		synctest.Wait()
+		close(fo.release)
+		if err := <-stopped; err != nil {
+			t.Fatal(err)
+		}
+		if fo.published != 2 {
+			t.Errorf("published %d page invalidations before shutdown, want 2", fo.published)
+		}
+	})
 }
 
 func TestStopSharedPagesLastKeepsBustsUntilThen(t *testing.T) {
