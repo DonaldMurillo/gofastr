@@ -16,6 +16,7 @@ function recordPage() {
     'gofastr:live-status', 'gofastr:localdb',
     'action:start', 'action:committed', 'action:rolled-back', 'action:untoggle',
     'overlay:open', 'overlay:close', 'pane-host:open', 'pane-host:close', 'gofastr:pwa-update', 'selection:change', 'fui:widget-open', 'fui:widget-close',
+    'hui:upload-change', 'hui:upload-start', 'hui:upload-progress', 'hui:upload-pause', 'hui:upload-resume', 'hui:upload-cancel', 'hui:upload-complete', 'hui:upload-error',
   ];
 
   let events = [], dropped = 0, idle = 0, fade = 0, nextId = 1;

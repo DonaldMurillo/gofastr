@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -370,10 +371,10 @@ func (u *ChunkedUploader) handleInit(w http.ResponseWriter, r *http.Request) {
 	u.sessions[id] = sess
 	u.mu.Unlock()
 
-	loc := strings.TrimSuffix(r.URL.Path, "/") + "/" + id
+	loc := strings.TrimSuffix((&url.URL{Path: r.URL.Path}).EscapedPath(), "/") + "/" + id
 	w.Header().Set("Location", loc)
 	w.Header().Set("Upload-Offset", "0")
-	writeUploadJSON(w, http.StatusCreated, ChunkedSession{
+	writeUploadJSON(w, r, http.StatusCreated, ChunkedSession{
 		UploadID:  id,
 		Offset:    0,
 		TotalSize: totalSize,
@@ -429,7 +430,7 @@ func (u *ChunkedUploader) handleStatus(w http.ResponseWriter, r *http.Request, i
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	writeUploadJSON(w, http.StatusOK, resp)
+	writeUploadJSON(w, r, http.StatusOK, resp)
 }
 
 type diskErrWriter struct {
@@ -546,7 +547,7 @@ func (u *ChunkedUploader) handlePatch(w http.ResponseWriter, r *http.Request, id
 		Complete:  sess.hasTotalSize && sess.offset == sess.totalSize,
 	}
 	w.Header().Set("Upload-Offset", strconv.FormatInt(resp.Offset, 10))
-	writeUploadJSON(w, http.StatusOK, resp)
+	writeUploadJSON(w, r, http.StatusOK, resp)
 }
 
 func (u *ChunkedUploader) handleComplete(w http.ResponseWriter, r *http.Request, id string) {
@@ -605,7 +606,7 @@ func (u *ChunkedUploader) handleComplete(w http.ResponseWriter, r *http.Request,
 		Key:          key,
 	}
 	u.removeAndCleanup(id, sess)
-	writeUploadJSON(w, http.StatusOK, meta)
+	writeUploadJSON(w, r, http.StatusOK, meta)
 }
 
 func (u *ChunkedUploader) handleDelete(w http.ResponseWriter, r *http.Request, id string) {

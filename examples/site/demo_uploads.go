@@ -230,7 +230,7 @@ func mountDemoUploadRoutes(r *router.Router) func() error {
 	servePNG := func(data []byte) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "image/png")
-			w.Header().Set("Cache-Control", "public, max-age=3600")
+			w.Header().Set("Cache-Control", "no-store")
 			_, _ = w.Write(data)
 		}
 	}

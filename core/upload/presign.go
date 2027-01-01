@@ -99,12 +99,18 @@ func writeJSONErrFor(w http.ResponseWriter, r *http.Request, code int, err error
 	handler.WriteError(w, r, &handler.Error{Code: code, Reason: i18n.StatusPhrase(code)})
 }
 
-func writeUploadJSON(w http.ResponseWriter, status int, v any) {
+func writeUploadJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		writeJSONErr(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	_, _ = w.Write(b)
+	_, _ = w.Write([]byte("\n"))
 }
 
 func decodeUploadJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -123,7 +129,7 @@ func decodeUploadJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 		writeJSONErr(w, r, http.StatusBadRequest, i18n.ReasonInvalidJSONBody)
 		return false
 	}
-	var trailing any
+	var trailing json.RawMessage
 	if err := dec.Decode(&trailing); err != io.EOF {
 		if bodylimit.TooLarge(err) {
 			writeJSONErr(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
@@ -200,6 +206,6 @@ func PresignHandler(cfg PresignConfig) http.HandlerFunc {
 		if res.Method == "" {
 			res.Method = http.MethodPut
 		}
-		writeUploadJSON(w, http.StatusOK, res)
+		writeUploadJSON(w, r, http.StatusOK, res)
 	}
 }
