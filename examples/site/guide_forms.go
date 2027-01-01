@@ -1230,7 +1230,7 @@ func exampleFileUploadTransfers() render.HTML {
 				Name:      "guide-form-file",
 				ID:        "guide-upload-form-xhr",
 				Label:     "Multipart form with XHR progress",
-				MaxSizeMB: 8,
+				MaxSizeMB: demoUploadMaxSizeMB,
 				Upload:    &ui.FileUploadTransfer{Mode: "form"},
 				Help:      "Submits via XHR with live <progress>, Cancel, and Retry.",
 			}),
@@ -1239,7 +1239,7 @@ func exampleFileUploadTransfers() render.HTML {
 			Name:      "guide-direct-file",
 			ID:        "guide-upload-direct",
 			Label:     "Direct async upload (returns storage key)",
-			MaxSizeMB: 8,
+			MaxSizeMB: demoUploadMaxSizeMB,
 			Removable: true,
 			Upload: &ui.FileUploadTransfer{
 				Mode:       "direct",
@@ -1254,7 +1254,7 @@ func exampleFileUploadTransfers() render.HTML {
 			Name:      "guide-presigned-file",
 			ID:        "guide-upload-presigned",
 			Label:     "Presigned PUT upload",
-			MaxSizeMB: 8,
+			MaxSizeMB: demoUploadMaxSizeMB,
 			Removable: true,
 			Upload: &ui.FileUploadTransfer{
 				Mode:      "presigned",
@@ -1267,7 +1267,7 @@ func exampleFileUploadTransfers() render.HTML {
 			Name:      "guide-chunked-file",
 			ID:        "guide-upload-chunked",
 			Label:     "Resumable chunked upload (Pause / Resume)",
-			MaxSizeMB: 10,
+			MaxSizeMB: demoUploadMaxSizeMB,
 			Removable: true,
 			Upload: &ui.FileUploadTransfer{
 				Mode:        "chunked",

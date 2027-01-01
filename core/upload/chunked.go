@@ -98,6 +98,7 @@ type ChunkedUploader struct {
 	closed   bool
 	reserved int // slots reserved during TempFile creation outside u.mu
 	sessions map[string]*chunkedState
+	reaper   *time.Timer
 }
 
 // NewChunkedUploader constructs a ChunkedUploader whose Close releases any
@@ -149,6 +150,10 @@ func ChunkedHandler(cfg ChunkedConfig) http.HandlerFunc {
 func (u *ChunkedUploader) Close() error {
 	u.mu.Lock()
 	u.closed = true
+	if u.reaper != nil {
+		u.reaper.Stop()
+		u.reaper = nil
+	}
 	all := make([]*chunkedState, 0, len(u.sessions))
 	for id, s := range u.sessions {
 		all = append(all, s)
@@ -161,6 +166,29 @@ func (u *ChunkedUploader) Close() error {
 	return nil
 }
 
+func (u *ChunkedUploader) armReaperLocked() {
+	if u.closed || u.reaper != nil || len(u.sessions) == 0 {
+		return
+	}
+	wait := min(max(u.cfg.SessionTTL, time.Millisecond), time.Minute)
+	u.reaper = time.AfterFunc(wait, u.reapExpired)
+}
+
+func (u *ChunkedUploader) reapExpired() {
+	u.mu.Lock()
+	u.reaper = nil
+	if u.closed {
+		u.mu.Unlock()
+		return
+	}
+	expired := u.collectExpiredLocked(time.Now().UTC())
+	u.armReaperLocked()
+	u.mu.Unlock()
+	for _, s := range expired {
+		u.abortSession(s)
+	}
+}
+
 func (u *ChunkedUploader) abortSession(s *chunkedState) {
 	// Mark aborted and cancel any in-flight PATCH read before acquiring s.mu so slow clients cannot block DELETE/Close.
 	u.mu.Lock()
@@ -168,7 +196,10 @@ func (u *ChunkedUploader) abortSession(s *chunkedState) {
 	fn := s.abortBody
 	u.mu.Unlock()
 	if fn != nil {
-		fn()
+		func() {
+			defer func() { _ = recover() }()
+			fn()
+		}()
 	}
 	s.mu.Lock()
 	s.cleanupLocked()
@@ -389,6 +420,7 @@ func (u *ChunkedUploader) handleInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.sessions[id] = sess
+	u.armReaperLocked()
 	u.mu.Unlock()
 
 	loc := strings.TrimSuffix((&url.URL{Path: r.URL.Path}).EscapedPath(), "/") + "/" + id

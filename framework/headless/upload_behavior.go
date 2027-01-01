@@ -44,9 +44,11 @@ func ensureUploadPreviewBehavior() {
 }
 
 func ensureUploadTransferBehavior() {
+	ensureUploadBehavior()
 	uiregistry.RegisterBuiltinsOnce(&ensureUploadTransferBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(UploadTransferBehaviorName, behaviorsFS.MustString("upload_transfer.js"),
-			uiregistry.Markers("[data-hui-upload-mode]"))
+			uiregistry.Markers("[data-hui-upload-mode]"),
+			uiregistry.Requires(UploadBehaviorName))
 	})
 }
 

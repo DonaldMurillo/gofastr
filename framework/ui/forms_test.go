@@ -3538,13 +3538,14 @@ func TestFileUploadVariantsAndComplexOptions(t *testing.T) {
 
 	complex := string(FileUpload(FileUploadConfig{
 		Name: "media", Label: "Media", Multiple: true, Append: true, MaxFiles: 5, MaxTotalMB: 20, Paste: true,
-		Removable: true, Preview: FilePreviewStrip,
+		Removable: true, Preview: FilePreviewStrip, CurrentPreviewURL: "/img/saved-strip.png",
 		Upload: &FileUploadTransfer{Mode: "chunked", URL: "/api/chunked", AutoUpload: true, ValueName: "media_keys", ChunkSizeKB: 128},
 	}))
 	mustContainS(t, complex, `data-hui-drop-append=""`, `data-hui-drop-max-files="5"`, `data-hui-drop-max-total="20"`,
 		`data-hui-drop-paste=""`, `data-hui-upload-mode="chunked"`, `data-hui-upload-url="/api/chunked"`,
 		`data-hui-upload-auto=""`, `data-hui-upload-value-name="media_keys"`, `data-hui-upload-chunk-kb="128"`,
-		`data-hui-upload-progress=""`, `aria-label="Media"`, `data-hui-upload-pause=""`, `data-hui-upload-cancel=""`, `data-hui-upload-retry=""`)
+		`data-hui-upload-progress=""`, `aria-label="Media"`, `data-hui-upload-pause=""`, `data-hui-upload-cancel=""`, `data-hui-upload-retry=""`,
+		`data-hui-drop-preview-mode="strip"`, `data-hui-drop-preview-current="/img/saved-strip.png"`, `src="/img/saved-strip.png"`)
 	assertHasSheets("FileUpload(Upload)", complex, "ui-fileupload", "ui-button", "ui-progress")
 
 	dz := string(FileDropzone(FileDropzoneConfig{

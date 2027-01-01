@@ -47,9 +47,9 @@
   function renderBox(box, input, mode, cur, imgCls, stateAttr) {
     const gen = bump(box);
     box.textContent = '';
-    const imgs = [...(input.files || [])].filter(isPreviewImg);
+    const files = [...(input.files || [])], imgs = files.filter(isPreviewImg);
     if (!imgs.length) {
-      if (cur) {
+      if (!files.length && cur) {
         const img = doc.createElement('img');
         if (imgCls) img.className = imgCls;
         img.src = cur;
@@ -108,8 +108,19 @@
 
   function render(input) {
     if (!input || !input.id) return;
+    const r = input.closest('[data-hui-drop]') || doc.querySelector('[data-hui-drop][data-hui-drop-input="' + CSS.escape(input.id) + '"]');
+    const hasTpl = !!(r && q(r, 'template[data-hui-drop-item-template]'));
     for (const box of doc.querySelectorAll('[data-hui-drop-preview-for="' + CSS.escape(input.id) + '"]')) {
-      renderBox(box, input, box.dataset.huiDropPreviewMode || 'strip', box.dataset.huiDropPreviewCurrent || '', '', 'data-hui-drop-preview-state');
+      const mode = box.dataset.huiDropPreviewMode || 'strip';
+      if (mode === 'strip' && hasTpl && input.files?.length) {
+        bump(box);
+        box.hidden = true;
+        box.textContent = '';
+        box.setAttribute('data-hui-drop-preview-state', 'empty');
+        continue;
+      }
+      box.hidden = false;
+      renderBox(box, input, mode, box.dataset.huiDropPreviewCurrent || '', '', 'data-hui-drop-preview-state');
     }
   }
 

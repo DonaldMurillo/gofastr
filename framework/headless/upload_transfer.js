@@ -81,19 +81,22 @@
   const modOf = (k) => NS._uploadMod && Object.hasOwn(NS._uploadMod, k) && NS._uploadMod[k];
   async function boot(lead, roots, k, fn) {
     const st = stOf(lead); if (st.active) return;
-    const id = ++st.runID; st.active = true; st.paused = st.aborted = false;
+    const id = ++st.runID;
+    for (const r of roots) { const rs = stOf(r); rs.runID = id; rs.active = true; rs.paused = rs.aborted = false; sync(r, 'uploading', !!inpOf(r)?.files?.length); }
     if (!modOf(k)) try { await NS.loadModule?.('headless-upload-' + k); } catch {}
     const m = modOf(k);
     if (st.runID !== id || !lead.isConnected || !m) {
-      if (st.runID === id) {
-        st.active = false;
-        for (const r of roots) { const msg = r.dataset.huiUploadFailed || ''; settle(r, 'error', stOf(r).percent, msg, true, !!inpOf(r)?.files.length, 'upload-error', { error: msg, status: 0, retryable: true }); }
+      for (const r of roots) {
+        const rs = stOf(r); if (rs.runID !== id) continue;
+        rs.active = false;
+        if (st.runID === id && !m) { const msg = r.dataset.huiUploadFailed || ''; settle(r, 'error', rs.percent, msg, true, !!inpOf(r)?.files.length, 'upload-error', { error: msg, status: 0, retryable: true }); }
+        else sync(r, 'idle', !!inpOf(r)?.files.length);
       }
       return;
     }
     return fn(id, m);
   }
-  const go = (r, inp, from, res) => inp?.files?.length && boot(r, [r], 'chunked', (id, m) => { sync(r, 'uploading', true); return m.run(r, inp, from, res, id, h); });
+  const go = (r, inp, from, res) => inp?.files?.length && boot(r, [r], 'chunked', (id, m) => m.run(r, inp, from, res, id, h));
   const goF = (f, frs, sub) => boot(frs[0], frs, 'form', (id, m) => m(f, frs, sub, id, h));
 
   on(doc, 'hui:upload-change', (e) => {

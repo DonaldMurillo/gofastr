@@ -43,7 +43,8 @@
   async function runForm(f, roots, sub, id, h) {
     const lead = roots[0], sts = roots.map(h.stOf), st = sts[0], ep = NS._navShown;
     const u = lead.dataset.huiUploadUrl || sub?.getAttribute('formaction') || f.getAttribute('action') || location.href;
-    if (!h.sameO(u)) { st.active = false; return; }
+    if (!h.sameO(u)) { for (const rs of sts) rs.active = false; return; }
+    const fid = (f._huiFormRun = (f._huiFormRun || 0) + 1);
     const tH = new URL(u, document.baseURI).href, m = (sub?.getAttribute('formmethod') || f.getAttribute('method') || 'POST').toUpperCase();
     f.setAttribute('aria-busy', 'true');
     roots.forEach((r, i) => {
@@ -58,15 +59,23 @@
       const x = await h.req(st, {
         method: m, url: u, states: sts, body: sub ? new FormData(f, sub) : new FormData(f),
         onP: (l, t) => {
-          if (st.runID !== id) return;
+          if (f._huiFormRun !== fid) return;
           const p = t > 0 ? Math.round((l / t) * 100) : 0;
           roots.forEach((r, i) => {
+            if (sts[i].runID !== id) return;
             sts[i].percent = p; h.prog(r, p, h.pct(r, p), true);
             h.emit(r, 'upload-progress', { loaded: l, total: t, percent: p, overallLoaded: l, overallTotal: t, overallPercent: p });
           });
         },
       });
-      if (st.runID !== id) return;
+      if (f._huiFormRun !== fid || sts.some((s) => s.runID !== id)) {
+        roots.forEach((r, i) => {
+          if (sts[i].runID !== id) return;
+          sts[i].active = false;
+          h.settle(r, 'canceled', 0, r.dataset.huiUploadCanceled || '', false, !!h.inpOf(r)?.files.length, 'upload-cancel', {}, true);
+        });
+        return;
+      }
       const isOK = x.status >= 200 && x.status < 300;
       if (!isOK || !ed) f.dispatchEvent(new CustomEvent('gofastr:formresult', { bubbles: true, detail: { ok: isOK } }));
       if (isOK) {
@@ -83,16 +92,16 @@
       if (NS._formErrors?.report) rep(); else NS.loadModule?.('formerrors')?.then(rep).catch(() => {});
       roots.forEach((r, i) => { sts[i].active = false; fail(r, sts[i], x.status, h); });
     } catch {
-      if (st.runID !== id) return;
-      const ab = sts.some((s) => s.aborted);
+      const ab = sts.some((s) => s.aborted || s.runID !== id);
       roots.forEach((r, i) => {
+        if (sts[i].runID !== id) return;
         sts[i].active = false;
         if (ab) h.settle(r, 'canceled', 0, r.dataset.huiUploadCanceled || '', false, !!h.inpOf(r)?.files.length, 'upload-cancel', {}, true);
         else fail(r, sts[i], 0, h);
       });
     } finally {
       f.removeEventListener('input', mk); f.removeEventListener('change', mk);
-      if (st.runID === id) f.removeAttribute('aria-busy');
+      if (f._huiFormRun === fid) f.removeAttribute('aria-busy');
     }
   }
 

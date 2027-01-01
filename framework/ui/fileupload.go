@@ -425,13 +425,17 @@ func uploadZoneSurface(cfg FileUploadConfig, id string, ctx context.Context, hel
 }
 
 func uploadStandalonePreview(cfg FileUploadConfig, id string) render.HTML {
-	if cfg.Preview == FilePreviewNone || cfg.Preview == FilePreviewStrip || cfg.Variant == FileUploadAvatar || cfg.Variant == FileUploadCover {
+	if cfg.Preview == FilePreviewNone || cfg.Variant == FileUploadAvatar || cfg.Variant == FileUploadCover {
+		return ""
+	}
+	clean := urlsafe.Clean(cfg.CurrentPreviewURL, urlsafe.ImageSource)
+	if cfg.Preview == FilePreviewStrip && clean == "" {
 		return ""
 	}
 	prevAttrs := headless.DropPreviewHooks(id, string(cfg.Preview), cfg.CurrentPreviewURL)
 	prevAttrs["class"] = "fui-upload__preview fui-upload__preview--" + string(cfg.Preview)
 	var initial render.HTML
-	if clean := urlsafe.Clean(cfg.CurrentPreviewURL, urlsafe.ImageSource); clean != "" {
+	if clean != "" {
 		initial = render.Tag("img", map[string]string{"src": clean, "alt": cfg.Label})
 	}
 	return render.Tag("div", prevAttrs, initial)

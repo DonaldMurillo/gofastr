@@ -595,13 +595,23 @@ func assertChunkedConcurrencyAndExpiry(t *testing.T, up *upload.ChunkedUploader,
 	wg.Wait()
 	chunkedReqStatus(t, up, httptest.NewRequest(http.MethodDelete, "/api/chunked/"+raceSess.UploadID, nil), http.StatusNoContent, "delete race session")
 
+	shortDir := t.TempDir()
 	shortUp := upload.NewChunkedUploader(upload.ChunkedConfig{
-		MaxSize: 64, SessionTTL: 5 * time.Millisecond, TempDir: stageDir, Storage: baseStore,
+		MaxSize: 64, SessionTTL: 10 * time.Millisecond, TempDir: shortDir, Storage: baseStore,
 	})
 	rec = chunkedReqStatus(t, shortUp, newJSONPost("/api/chunked", `{"filename":"ttl.txt","size":5}`), http.StatusCreated, "ttl init")
 	var ttlSess upload.ChunkedSession
 	mustOK(t, json.Unmarshal(rec.Body.Bytes(), &ttlSess))
-	time.Sleep(15 * time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if ents, err := os.ReadDir(shortDir); err == nil && len(ents) == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if ents, err := os.ReadDir(shortDir); err != nil || len(ents) != 0 {
+		t.Fatalf("expired staging file not reaped without another request: err=%v count=%d", err, len(ents))
+	}
 	chunkedReqStatus(t, shortUp, httptest.NewRequest(http.MethodHead, "/api/chunked/"+ttlSess.UploadID, nil), http.StatusNotFound, "expired session HEAD")
 	_ = shortUp.Close()
 	chunkedReqStatus(t, shortUp, newJSONPost("/api/chunked", `{"filename":"afterclose.txt","size":5}`), http.StatusServiceUnavailable, "post-Close init")

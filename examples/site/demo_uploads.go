@@ -122,8 +122,10 @@ func demoSampleImages() (avatar, cover []byte) {
 	return demoAvatarPNG, demoCoverPNG
 }
 
+const demoUploadMaxSizeMB = 4
+
 func mountDemoUploadRoutes(r *router.Router) func() error {
-	const demoMaxBytes int64 = 4 << 20
+	const demoMaxBytes int64 = demoUploadMaxSizeMB << 20
 	store := demoDiscardStorage{maxBytes: demoMaxBytes}
 	var presignSecret [32]byte
 	_, _ = rand.Read(presignSecret[:])

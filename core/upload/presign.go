@@ -43,9 +43,10 @@ type PresignResult struct {
 // PresignConfig configures PresignHandler.
 //
 // Size and AllowedTypes checks performed by PresignHandler are pre-flight checks
-// on client-declared metadata; for untrusted clients, Presign should sign
-// Content-Length and Content-Type constraints (or use POST policies / post-upload
-// verification) so object storage enforces them at PUT time.
+// on client-declared metadata, and signing Content-Length/Content-Type headers
+// constrains only the request metadata the client sends—not the stored bytes.
+// For untrusted clients, inspect the stored object's actual bytes post-upload
+// (e.g. with ValidateMIME) before attaching the key to a record or serving it.
 type PresignConfig struct {
 	MaxSize      int64    // maximum file size in bytes; <= 0 uses DefaultMaxSize
 	AllowedTypes []string // allowed base media types (fail-closed when non-empty); empty allows all

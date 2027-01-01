@@ -13,7 +13,7 @@
     if (want && x.responseURL && x.responseURL !== new URL(want, document.baseURI).href) throw 0;
   };
   const okJ = (x, want, h) => { ok(x, want); const d = h.pJSON(x.responseText); if (!d || typeof d !== 'object') throw 0; return d; };
-  const pMeta = (st, u, f, h) => h.req(st, { url: u, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename: f.name, size: f.size, contentType: f.type || 'application/octet-stream' }) });
+  const pMeta = (st, u, f, h, fb) => h.req(st, { url: u, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename: f.name, size: f.size, contentType: f.type || fb || '' }) });
   const itemP = (r, i, p, txt) => {
     const row = r.querySelector('[data-hui-drop-item-index="' + CSS.escape(String(i)) + '"]');
     if (!row) return;
@@ -51,7 +51,7 @@
       }
       if (mode === 'presigned') {
         if (!u || !h.sameO(u)) throw 0;
-        const s = okJ(await pMeta(st, u, f, h), u, h); stop();
+        const s = okJ(await pMeta(st, u, f, h, 'application/octet-stream'), u, h); stop();
         const meth = (s.method || 'PUT').toUpperCase();
         if (!s.url || !okURL(s.url) || (meth !== 'PUT' && meth !== 'POST')) throw 0;
         ok(await h.req(st, { method: meth, url: s.url, sameO: h.sameO(s.url), headers: s.headers || {}, body: f, onP: (l, t) => trk(f, i, l, t) }));
