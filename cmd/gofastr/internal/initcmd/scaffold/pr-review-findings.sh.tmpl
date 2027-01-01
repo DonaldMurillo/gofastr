@@ -4,8 +4,9 @@
 #   1. Any unresolved inline review thread
 #   2. Any unaddressed CHANGES_REQUESTED review on the current head (or GoFastr
 #      Agent Review "Must be fixed" summary section on the current head)
-#   3. Zero real review coverage when every bot review only hit a usage/size limit
-#      (pass --allow-unreviewed only after an independent local/adversarial review)
+#   3. Zero substantive reviews covering the current head commit (whether bots
+#      hit usage/size limits or no reviewer has reviewed the latest commit yet;
+#      pass --allow-unreviewed only after an independent local/adversarial review)
 set -euo pipefail
 
 detect_repo() {
@@ -40,7 +41,13 @@ done
 
 owner="${REPO%%/*}"
 name="${REPO##*/}"
-head_sha=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+pr_meta=$(gh api "repos/$REPO/pulls/$PR" --jq '(.head.sha // "") + "|" + (.user.login // "")' 2>/dev/null || true)
+IFS='|' read -r head_sha pr_author <<<"$pr_meta"
+head_short="${head_sha:0:7}"
+if [ "$GATE" = "1" ] && [ -z "$head_sha" ]; then
+  echo "GATE: could not determine pull request head SHA; refusing to pass blind." >&2
+  exit 1
+fi
 
 echo "== line comments (pulls/$PR/comments) =="
 line_comments_json=$(gh api --paginate "repos/$REPO/pulls/$PR/comments" | jq -s 'add // []')
@@ -94,38 +101,46 @@ cr_reviewers=$(jq -r '
   | .[] | "  ! [\(.user.login)] CHANGES_REQUESTED on \(.commit_id // "unknown" | .[0:10])"' <<<"$reviews_json")
 cr_count=$(printf '%s\n' "$cr_reviewers" | grep -c '^  ! ' || true)
 
-# Check GoFastr Agent Review bot summary comment for body-dumped "### Must be fixed" on current head.
-body_mustfix=$(jq -r --arg sha "$head_sha" '
+# Check GoFastr Agent Review bot summary comment for body-dumped "### Must be fixed".
+# Stale must-fix summaries from earlier commits remain blocking until a newer bot summary
+# clears them (or --allow-unreviewed is passed explicitly after independent verification).
+body_mustfix=$(jq -r --arg sha "$head_sha" --arg short "$head_short" --arg allow "$ALLOW_UNREVIEWED" '
   map(select(.user.type == "Bot" and ((.body // "") | startswith("<!-- gofastr-agent-review summary -->"))))
   | last // empty
   | select((.body // "") | contains("### Must be fixed"))
-  | select(($sha != "" and ((.body // "") | contains($sha))) or ((.body // "") | contains("Changes requested")))
+  | select($allow != "1" or ($short != "" and (((.body // "") | contains($sha)) or ((.body // "") | contains($short)))))
   | "  ! GoFastr Agent Review summary lists unaddressed \"### Must be fixed\" items"' <<<"$issue_comments_json")
 body_mustfix_count=$(printf '%s\n' "$body_mustfix" | grep -c '^  ! ' || true)
 
-# Detect zero substantive review coverage when bots only posted quota/rate-limit/skip notices.
+# Detect zero substantive review coverage on the current head when bots only posted quota/rate-limit/skip notices.
 skip_re="usage limits? reached|reached your [^.\\n]*usage limits?|review limit reached|review (was )?skipped|skipped review|(you have |you've )(exceeded|hit|reached) (the |your )?(review |api )?rate limit|exceeds? (the |your )?file limit|not enough credits"
-substantive_pr_reviews=$(jq -r --arg skip "$skip_re" '
+substantive_pr_reviews=$(jq -r --arg skip "$skip_re" --arg sha "$head_sha" --arg author "$pr_author" '
   map(select(
-    .state == "APPROVED" or .state == "CHANGES_REQUESTED" or
-    (((.body // "") | length > 0) and (.user.type != "Bot" or ((.body // "") | test($skip; "i") | not)))
+    ($sha != "" and (.commit_id // "") == $sha) and
+    ($author == "" or (.user.login // "") != $author) and (
+      .state == "APPROVED" or .state == "CHANGES_REQUESTED" or
+      (((.body // "") | length > 0) and (.user.type != "Bot" or ((.body // "") | test($skip; "i") | not)))
+    )
   )) | length' <<<"$reviews_json")
-substantive_line_comments=$(jq -r '
-  map(select((.body // "") | length > 0)) | length' <<<"$line_comments_json")
-substantive_bot_summaries=$(jq -r --arg skip "$skip_re" '
+substantive_line_comments=$(jq -r --arg sha "$head_sha" --arg author "$pr_author" '
   map(select(
-    .user.type == "Bot" and (
+    ($sha != "" and (.original_commit_id // "") == $sha) and
+    ($author == "" or (.user.login // "") != $author) and
+    ((.body // "") | length > 0)
+  )) | length' <<<"$line_comments_json")
+substantive_bot_summaries=$(jq -r --arg skip "$skip_re" --arg sha "$head_sha" --arg short "$head_short" '
+  map(select(
+    .user.type == "Bot" and $short != "" and (((.body // "") | contains($sha)) or ((.body // "") | contains($short))) and
+    ((.body // "") | test($skip; "i") | not) and (
       (((.body // "") | startswith("<!-- gofastr-agent-review summary -->")) and
        ((.body // "") | test("### Risk:|### Summary|<sub>Review "))) or
-      (((.body // "") | test("<!-- codex-pull-request-review-summary -->|<!-- This is an auto-generated comment: summarize by coderabbit")) and
-       ((.body // "") | test($skip; "i") | not))
+      ((.body // "") | test("<!-- codex-pull-request-review-summary -->|<!-- This is an auto-generated comment: summarize by coderabbit"))
     )
   )) | length' <<<"$issue_comments_json")
 substantive_reviews=$((substantive_pr_reviews + substantive_line_comments + substantive_bot_summaries))
 skipped_issue_notices=$(jq -r --arg skip "$skip_re" '
   map(select(
     .user.type == "Bot" and
-    (((.body // "") | startswith("<!-- gofastr-agent-review summary -->")) | not) and
     ((.body // "") | test($skip; "i"))
   )) | length' <<<"$issue_comments_json")
 skipped_review_notices=$(jq -r --arg skip "$skip_re" '
@@ -155,9 +170,13 @@ if [ "$GATE" = "1" ]; then
     printf '%s\n' "$body_mustfix"
     failed=1
   fi
-  if [ "$ALLOW_UNREVIEWED" != "1" ] && [ "$substantive_reviews" = "0" ] && [ "$skipped_bot_notices" != "0" ]; then
+  if [ "$ALLOW_UNREVIEWED" != "1" ] && [ "$substantive_reviews" = "0" ]; then
     echo
-    echo "GATE: all automated reviewers hit usage/size limits ($skipped_bot_notices skip notice(s)) and 0 substantive reviews exist. Run an adversarial review or pass --allow-unreviewed after verifying."
+    if [ "$skipped_bot_notices" != "0" ]; then
+      echo "GATE: all automated reviewers hit usage/size limits ($skipped_bot_notices skip notice(s)) and 0 substantive reviews cover $head_short. Run an adversarial review or pass --allow-unreviewed after verifying."
+    else
+      echo "GATE: 0 substantive reviews cover current head $head_short. Wait for a review of the latest commit or pass --allow-unreviewed after verifying."
+    fi
     failed=1
   fi
   if [ "$failed" != "0" ]; then
