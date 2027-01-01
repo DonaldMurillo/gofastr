@@ -1044,22 +1044,45 @@ func runReinit(dir string, force bool) {
 func runReinitWithOptions(dir string, force, withGuardrails, withCI bool) {
 	cli.Printf("\n  "+cli.Bold("Refreshing")+" AI onboarding files in "+cli.Bold("%s")+"\n\n", dir)
 	barebones := isBarebonesProject(dir)
+	partial := false
 	if barebones {
 		reinitBarebones(dir, force)
 	} else {
-		preserveCustom := withGuardrails || withCI
-		if !reinitHostSkill(dir, force, preserveCustom) {
+		var ok bool
+		ok, partial = reinitFrameworkOnboarding(dir, force, withGuardrails || withCI)
+		if !ok {
 			return
 		}
-		if !reinitAgentsMD(dir, force, preserveCustom) {
-			return
-		}
-		refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force)
 	}
 	if err := writeReinitGuardrails(dir, !barebones, withGuardrails, withCI); err != nil {
 		cli.Fail("Failed to install project guardrails: %v", err)
 		cli.OsExit(1)
 	}
+	reportReinitGuardrails(dir, withGuardrails, withCI)
+	if !barebones {
+		fmt.Println()
+		if partial {
+			cli.Success("Reinit complete. Customized onboarding files were kept untouched.")
+		} else {
+			cli.Success("Reinit complete. All AI onboarding files refreshed.")
+		}
+	}
+}
+
+func reinitFrameworkOnboarding(dir string, force, preserveCustom bool) (ok, partial bool) {
+	ok, keptSkill := reinitHostSkill(dir, force, preserveCustom)
+	if !ok {
+		return false, false
+	}
+	ok, keptAgents := reinitAgentsMD(dir, force, preserveCustom)
+	if !ok {
+		return false, false
+	}
+	refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force)
+	return true, keptSkill || keptAgents
+}
+
+func reportReinitGuardrails(dir string, withGuardrails, withCI bool) {
 	if withGuardrails {
 		switch handled, err := primitives.EnableTrackedHooks(dir); {
 		case err != nil:
@@ -1075,60 +1098,58 @@ func runReinitWithOptions(dir string, force, withGuardrails, withCI bool) {
 	if withCI {
 		cli.Info("  ✓ .github/workflows/ci.yml template written (opt-in)")
 	}
-	if !barebones {
-		fmt.Println()
-		cli.Success("Reinit complete. All AI onboarding files refreshed.")
-	}
 }
 
-func reinitHostSkill(dir string, force, preserveCustom bool) bool {
+func reinitHostSkill(dir string, force, preserveCustom bool) (ok, kept bool) {
 	err := agentscmd.WriteHostSkill(dir, force)
 	switch {
 	case err == nil:
 		cli.Info("  ✓ .claude/skills/gofastr-host/SKILL.md refreshed")
-		return true
+		return true, false
 	case preserveCustom && errors.Is(err, agentscmd.ErrHandWrittenSkill):
 		cli.Warn("  ⚠ .claude/skills/gofastr-host/SKILL.md kept untouched (%v)", err)
-		return true
+		return true, true
 	default:
 		cli.Fail("Failed to refresh gofastr-host skill: %v", err)
 		cli.OsExit(1)
-		return false
+		return false, false
 	}
 }
 
-func reinitAgentsMD(dir string, force, preserveCustom bool) bool {
+func reinitAgentsMD(dir string, force, preserveCustom bool) (ok, kept bool) {
 	existing, err := agentscmd.ReadProjectFile(dir, "AGENTS.md")
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		cli.Fail("Cannot read AGENTS.md: %v", err)
 		cli.OsExit(1)
-		return false
+		return false, false
 	}
 	if err != nil {
 		writeReinitAgentsMD(dir, agentscmd.BuildAgentsMD(dir))
 		cli.Info("  ✓ AGENTS.md created")
-		return true
+		return true, false
 	}
 	refreshed, changed, err := agentscmd.RefreshAgentsMD(existing)
 	switch {
 	case err != nil && force:
 		writeReinitAgentsMD(dir, agentscmd.BuildAgentsMD(dir))
 		cli.Warn("  ⚠ AGENTS.md overwritten (--force): its markers were missing, so your changes were replaced")
-	case err != nil && preserveCustom:
+	case err != nil && preserveCustom && errors.Is(err, agentscmd.ErrNoAgentsMarkers):
 		cli.Warn("  ⚠ AGENTS.md kept untouched (%v)", err)
 		cli.Info("    Run `gofastr init %s --reinit --force` to overwrite it, or add the auto markers by hand.", dir)
+		return true, true
 	case err != nil:
 		cli.Fail("AGENTS.md sync failed: %v", err)
 		cli.Info("  The file may have been edited without preserving the auto-generated markers.")
 		cli.Info("  Run `gofastr init %s --reinit --force` to overwrite it, or fix the markers by hand.", dir)
 		cli.OsExit(1)
+		return false, false
 	case changed:
 		writeReinitAgentsMD(dir, refreshed)
 		cli.Info("  ✓ AGENTS.md synced (auto section updated, your changes preserved)")
 	default:
 		cli.Info("  ✓ AGENTS.md already up to date")
 	}
-	return true
+	return true, false
 }
 
 func writeReinitAgentsMD(dir string, content []byte) {

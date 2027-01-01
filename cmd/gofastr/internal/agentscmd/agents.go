@@ -252,9 +252,15 @@ func RefreshAgentsMD(existing []byte) ([]byte, bool, error) {
 	return out, !bytes.Equal(NormalizeMD(out), NormalizeMD(existing)), nil
 }
 
+// ErrNoAgentsMarkers is returned when AGENTS.md contains neither auto-generated marker.
+var ErrNoAgentsMarkers = errors.New("missing auto-generated markers")
+
 func agentsMarkerSpan(existing []byte) (int, int, error) {
 	startCount := bytes.Count(existing, []byte(agentsAutoStart))
 	endCount := bytes.Count(existing, []byte(agentsAutoEnd))
+	if startCount == 0 && endCount == 0 {
+		return 0, 0, fmt.Errorf("%w (%q / %q): was the file edited by hand without preserving them?", ErrNoAgentsMarkers, agentsAutoStart, agentsAutoEnd)
+	}
 	if startCount == 0 || endCount == 0 {
 		return 0, 0, fmt.Errorf("missing %q / %q marker(s): was the file edited by hand without preserving them?", agentsAutoStart, agentsAutoEnd)
 	}
