@@ -1,6 +1,6 @@
 // The FileDropzone preview adapter: binds [data-fui-dropzone-preview] inputs
-// and delegates object-URL rendering, img.decode() tracking, and SPA/pagehide
-// revocation to the single headless-upload-preview engine (NS._renderPreviewBox).
+// and delegates CSP-safe data-URL rendering and img.decode() tracking to the
+// single headless-upload-preview engine (NS._renderPreviewBox).
 (function () {
   'use strict';
   const NAME = 'filedropzone';

@@ -41,7 +41,7 @@ type FileDropzoneConfig struct {
 	Multiple bool
 	Required bool
 	Disabled bool
-	// ShowPreview adds an object-URL thumbnail strip for picked images.
+	// ShowPreview adds a CSP-safe data-URL thumbnail strip for picked images.
 	ShowPreview bool
 	// PreviewMode selects the preview layout ("strip", "avatar", or "cover").
 	// Setting a non-empty PreviewMode also enables preview rendering.

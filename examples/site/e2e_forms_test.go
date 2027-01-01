@@ -269,7 +269,7 @@ func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
 		waitFor(`(() => {
 			const img = document.querySelector('[data-fui-dropzone-preview-for] img');
 			const list = document.querySelector('[data-cui-comp="ui-dropzone"] [data-hui-drop-list]');
-			return !!img && img.src.startsWith('blob:') && !!list && list.textContent.includes('notes.txt');
+			return !!img && img.src.startsWith('data:image/') && !!list && list.textContent.includes('notes.txt');
 		})()`),
 	)
 	state := evalInto[struct {
@@ -285,7 +285,7 @@ func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
 		return {
 			count: imgs.length,
 			alts: imgs.map(i => i.alt),
-			srcs: imgs.map(i => i.src.slice(0, 10)),
+			srcs: imgs.map(i => i.src.slice(0, 11)),
 			list: document.querySelector('[data-cui-comp="ui-dropzone"] [data-hui-drop-list]')?.textContent || '',
 			stray: strip ? strip.querySelectorAll('img[src="x"], script, iframe').length : 0,
 			canary: String(window.__stripXSS || 'clean'),
@@ -304,8 +304,8 @@ func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
 	if state.Canary != "clean" {
 		t.Fatal("onerror executed from a filename in the preview strip")
 	}
-	if len(state.Srcs) != 1 || !strings.HasPrefix(state.Srcs[0], "blob:") {
-		t.Errorf("preview src should be a blob: URL from URL.createObjectURL, got %v", state.Srcs)
+	if len(state.Srcs) != 1 || !strings.HasPrefix(state.Srcs[0], "data:image/") {
+		t.Errorf("preview src should be a data:image/ URL from FileReader, got %v", state.Srcs)
 	}
 	if !strings.Contains(state.List, hostile) || !strings.Contains(state.List, "notes.txt") {
 		t.Errorf("the chosen-files list should name both files, got %q", state.List)
@@ -639,7 +639,7 @@ func TestE2E_FileUpload_PreviewsQueueTriggersAndTouchTargets(t *testing.T) {
 			if (r.height < 44) return 'touch target too short for ' + sel + ': ' + r.height;
 		}
 
-		// 2. Avatar SSR CurrentPreviewURL -> pick image -> blob: preview & decode ready -> clear restores saved URL.
+		// 2. Avatar SSR CurrentPreviewURL -> pick image (verified async below).
 		const avInput = document.getElementById('guide-upload-avatar');
 		const avRoot = avInput.closest('[data-hui-drop]');
 		const avPreview = avRoot.querySelector('[data-hui-drop-preview-for="guide-upload-avatar"]');
@@ -650,11 +650,6 @@ func TestE2E_FileUpload_PreviewsQueueTriggersAndTouchTargets(t *testing.T) {
 		dt1.items.add(new File([pngBytes], 'new-avatar.png', {type: 'image/png'}));
 		avInput.files = dt1.files;
 		avInput.dispatchEvent(new Event('change', {bubbles: true}));
-		const blobImg = avPreview.querySelector('img');
-		if (!blobImg || !blobImg.src.startsWith('blob:')) return 'avatar did not render blob URL';
-		avRoot.querySelector('[data-hui-drop-clear]').click();
-		const restoredSrc = avPreview.querySelector('img')?.getAttribute('src') || '';
-		if (!restoredSrc.includes('/__gallery/demo-avatar.png')) return 'clear did not restore CurrentPreviewURL: ' + restoredSrc;
 
 		// 3. Multi-file queue: append across picks, per-file remove, MaxFiles refusal keeping prior files, and hui:upload-change events.
 		const qInput = document.getElementById('guide-upload-queue');
@@ -687,6 +682,11 @@ func TestE2E_FileUpload_PreviewsQueueTriggersAndTouchTargets(t *testing.T) {
 	if res != "ok" {
 		t.Fatalf("upload previews/queue/triggers E2E failed: %s", res)
 	}
+	mustDo(t, ctx,
+		waitFor(`(() => { const img = document.querySelector('[data-hui-drop-preview-for="guide-upload-avatar"] img'); return !!img && img.src.startsWith('data:image/png') && img.complete && img.naturalWidth > 0; })()`),
+		evalVoid(`document.getElementById('guide-upload-avatar').closest('[data-hui-drop]').querySelector('[data-hui-drop-clear]').click()`),
+		waitFor(`(document.querySelector('[data-hui-drop-preview-for="guide-upload-avatar"] img')?.getAttribute('src') || '').includes('/__gallery/demo-avatar.png')`),
+	)
 }
 
 func TestE2E_FileUpload_DirectPresignedChunkedAndFormTransfers(t *testing.T) {
@@ -758,7 +758,7 @@ func TestE2E_FileUpload_PauseCancelRetryResetPasteAndDecoupled(t *testing.T) {
 	skipShort(t)
 	ctx, _ := e2eVisit(t, "/components/fileupload", waitMod("headless-upload", "headless-upload-preview", "headless-upload-transfer", "headless-upload-chunked", "headless"))
 
-	// 1. Item template preview renders blob: for images, hides preview for non-images,
+	// 1. Item template preview renders data:image/ for images, hides preview for non-images,
 	//    Append deduplicates & preserves queue on picker cancel, clipboard paste appends,
 	//    and decoupled external <input> outside [data-hui-drop] works cleanly.
 	res := evalStr(t, ctx, `(() => {
@@ -766,7 +766,7 @@ func TestE2E_FileUpload_PauseCancelRetryResetPasteAndDecoupled(t *testing.T) {
 		const qInp = document.getElementById('guide-upload-queue');
 		const qRoot = qInp.closest('[data-hui-drop]');
 
-		// Pick image + pdf: image gets blob: preview, pdf hides [data-hui-drop-item-preview].
+		// Pick image + pdf: image gets data: preview (decoded async below), pdf hides [data-hui-drop-item-preview].
 		const dt = new DataTransfer();
 		dt.items.add(new File([png], 'shot.png', {type: 'image/png', lastModified: 100}));
 		dt.items.add(new File(['%PDF-1.4'], 'spec.pdf', {type: 'application/pdf', lastModified: 100}));
@@ -775,7 +775,7 @@ func TestE2E_FileUpload_PauseCancelRetryResetPasteAndDecoupled(t *testing.T) {
 		const rows = qRoot.querySelectorAll('[data-hui-drop-list] > li');
 		if (rows.length !== 2) return 'expected 2 template rows, got ' + rows.length;
 		const imgPreview = rows[0].querySelector('[data-hui-drop-item-preview] img');
-		if (!imgPreview || !imgPreview.src.startsWith('blob:')) return 'missing image card blob preview';
+		if (!imgPreview) return 'missing image card preview img element';
 		const pdfPreview = rows[1].querySelector('[data-hui-drop-item-preview]');
 		if (!pdfPreview || !pdfPreview.hidden) return 'non-image card preview should be hidden';
 
@@ -839,6 +839,7 @@ func TestE2E_FileUpload_PauseCancelRetryResetPasteAndDecoupled(t *testing.T) {
 	if res != "ok" {
 		t.Fatalf("queue/paste/decoupled E2E failed: %s", res)
 	}
+	mustDo(t, ctx, waitFor(`(() => { const img = document.getElementById('guide-upload-queue').closest('[data-hui-drop]').querySelector('[data-hui-drop-item-preview] img'); return !!img && img.src.startsWith('data:image/png') && img.complete && img.naturalWidth > 0; })()`))
 
 	// 2. Non-destructive formdata strips raw File entries while preserving uploaded hidden keys,
 	//    and form reset clears progress state and hidden keys.

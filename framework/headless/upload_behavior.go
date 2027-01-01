@@ -9,7 +9,7 @@ import (
 // UploadBehaviorName is the module that validates chosen files, manages queues, syncs standalone triggers, and takes chosen files back.
 const UploadBehaviorName = "headless-upload"
 
-// UploadPreviewBehaviorName is the demand-loaded module that renders object-URL image previews (strip, avatar, cover, and custom card thumbnails) with automatic revocation.
+// UploadPreviewBehaviorName is the demand-loaded module that renders CSP-safe data-URL image previews (strip, avatar, cover, and custom card thumbnails).
 const UploadPreviewBehaviorName = "headless-upload-preview"
 
 // UploadTransferBehaviorName is the demand-loaded module that owns XHR progress UI, transfer controls, and form-submit XHR progress, delegating async file pipelines to headless-upload-chunked.

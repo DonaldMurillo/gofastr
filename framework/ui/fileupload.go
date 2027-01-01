@@ -139,7 +139,7 @@ type FileUploadConfig struct {
 	Icon string
 	// Square renders FileUploadAvatar with rounded-square corners instead of a circle.
 	Square bool
-	// Preview enables local object-URL image previews (strip, avatar, or cover).
+	// Preview enables local CSP-safe data-URL image previews (strip, avatar, or cover).
 	Preview FilePreviewMode
 	// CurrentPreviewURL displays an existing saved image on SSR and restores it on clear.
 	CurrentPreviewURL string
@@ -394,7 +394,7 @@ func renderRichFileUpload(cfg FileUploadConfig, id string, ctx context.Context, 
 		render.Tag("ul", listAttrs),
 	}
 	if cfg.Preview == FilePreviewStrip || cfg.Removable || cfg.Upload != nil {
-		kids = append(kids, uploadCardTemplate(cfg.Preview == FilePreviewStrip, cfg.Removable || cfg.Preview == FilePreviewStrip, cfg.Upload != nil, cfg.Label))
+		kids = append(kids, uploadCardTemplate(cfg.Preview == FilePreviewStrip, cfg.Removable || cfg.Preview == FilePreviewStrip, cfg.Upload != nil && cfg.Multiple, cfg.Label))
 	}
 	if cfg.Preview != FilePreviewNone && cfg.Preview != FilePreviewStrip && cfg.Variant != FileUploadAvatar && cfg.Variant != FileUploadCover {
 		prevAttrs := headless.DropPreviewHooks(id, string(cfg.Preview), cfg.CurrentPreviewURL)

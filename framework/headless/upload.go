@@ -85,7 +85,7 @@ type FileUploadProps struct {
 
 	// Queue configures optional multi-file accumulation, limits, clipboard paste, and per-file removal.
 	Queue DropQueueOptions
-	// PreviewMode enables an optional object-URL preview container ("strip", "avatar", or "cover").
+	// PreviewMode enables an optional CSP-safe data-URL preview container ("strip", "avatar", or "cover").
 	PreviewMode string
 	// CurrentPreviewURL renders an existing saved preview image (safe URL only).
 	CurrentPreviewURL string
@@ -293,7 +293,7 @@ func DropTriggerHooks(inputID string) html.Attrs {
 	return Mark(kv("for", inputID), "data-hui-drop-trigger")
 }
 
-// DropPreviewHooks returns the attributes for an object-URL image preview container.
+// DropPreviewHooks returns the attributes for a CSP-safe data-URL image preview container.
 // Mode must be "", "strip", "avatar", or "cover".
 func DropPreviewHooks(inputID, mode, currentURL string) html.Attrs {
 	ensureUploadBehavior()

@@ -128,7 +128,7 @@ func EnsureRailRegistered() { ensureRailBehavior() }
 // EnsureValidityRegistered registers the field/choice validity behavior module.
 func EnsureValidityRegistered() { ensureValidityBehavior() }
 
-// EnsureUploadPreviewRegistered registers the shared object-URL upload preview behavior module.
+// EnsureUploadPreviewRegistered registers the shared CSP-safe data-URL upload preview behavior module.
 func EnsureUploadPreviewRegistered() { ensureUploadPreviewBehavior() }
 
 // EnsureRegistered registers all built-in headless runtime behaviors and

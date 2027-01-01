@@ -1,7 +1,8 @@
-// headless-upload-preview: single object-URL preview & custom item-template
-// card renderer for [data-hui-drop-preview-for], [data-hui-drop-item-template],
-// and ui.FileDropzone adapters. Automatically revokes URLs on replace, clear,
-// reset, SPA detach, and pagehide.
+// headless-upload-preview: CSP-safe data-URL image preview & custom
+// item-template card renderer for [data-hui-drop-preview-for],
+// [data-hui-drop-item-template], and ui.FileDropzone adapters. Uses
+// FileReader.readAsDataURL so previews render under strict `img-src 'self' data:`
+// CSP without requiring `blob:`, with generation guards against stale loads.
 (function () {
   'use strict';
   const NAME = 'headless-upload-preview';
@@ -11,44 +12,42 @@
   NS.loadedModules[NAME] = true;
   const doc = document, q = (n, s) => n.querySelector(s);
   const fmt = (n) => (NS.formatNumber ? NS.formatNumber(n) : String(n));
+  const MAX_PREVIEW = 16 << 20;
+  const gens = new WeakMap();
+  const bump = (box) => { const g = (gens.get(box) || 0) + 1; gens.set(box, g); return g; };
+  const isPreviewImg = (f) => !!f?.type && /^image\/(?!svg)/i.test(f.type) && f.size <= MAX_PREVIEW;
 
   function fmtSize(b) {
-    const u = b < 1024 ? 'byte' : b < 1048576 ? 'kilobyte' : 'megabyte';
-    const v = b < 1024 ? b : b < 1048576 ? Math.round(b / 102.4) / 10 : Math.round(b / 104857.6) / 10;
+    if (b < 1024) return fmt(b) + ' B';
+    const u = b < 1048576 ? 'kilobyte' : 'megabyte';
+    const v = b < 1048576 ? Math.round(b / 102.4) / 10 : Math.round(b / 104857.6) / 10;
     try { return new Intl.NumberFormat(doc.documentElement.lang || undefined, { style: 'unit', unit: u, unitDisplay: 'short' }).format(v); } catch { return fmt(v); }
   }
 
-  const byBox = new Map(), all = new Set();
-  function revoke(box) {
-    const list = byBox.get(box);
-    if (!list) return;
-    for (const u of list) { try { URL.revokeObjectURL(u); } catch {} all.delete(u); }
-    byBox.delete(box);
-  }
-  function makeURL(box, file) {
-    const u = URL.createObjectURL(file);
-    let list = byBox.get(box);
-    if (!list) byBox.set(box, list = []);
-    list.push(u);
-    all.add(u);
-    return u;
-  }
-  function loadImg(box, file, img, onDone) {
+  function loadImg(box, gen, file, img, onDone) {
     img.alt = file.name;
     img.decoding = 'async';
     img.setAttribute('data-state', 'loading');
-    img.src = makeURL(box, file);
-    const ready = () => { if (img.isConnected) img.setAttribute('data-state', 'ready'); if (onDone) onDone(); };
-    if (img.decode) img.decode().then(ready, ready);
-    else { img.onload = img.onerror = ready; }
+    const ready = () => {
+      if (gens.get(box) !== gen) return;
+      if (img.isConnected) img.setAttribute('data-state', 'ready');
+      if (onDone) onDone();
+    };
+    const rd = new FileReader();
+    rd.onload = () => {
+      if (gens.get(box) !== gen || !img.isConnected) return;
+      img.src = rd.result;
+      if (img.decode) img.decode().then(ready, ready);
+      else { img.onload = img.onerror = ready; }
+    };
+    rd.onerror = ready;
+    rd.readAsDataURL(file);
   }
-  window.addEventListener('pagehide', () => { for (const u of all) try { URL.revokeObjectURL(u); } catch {} all.clear(); byBox.clear(); });
-  if (NS._detach) NS._detach.add(() => { for (const box of [...byBox.keys()]) if (!box.isConnected) revoke(box); });
 
   function renderBox(box, input, mode, cur, imgCls, stateAttr) {
-    revoke(box);
+    const gen = bump(box);
     box.textContent = '';
-    const imgs = [...(input.files || [])].filter((f) => f.type && f.type.toLowerCase().startsWith('image/'));
+    const imgs = [...(input.files || [])].filter(isPreviewImg);
     if (!imgs.length) {
       if (cur) {
         const img = doc.createElement('img');
@@ -66,12 +65,12 @@
     box.setAttribute(stateAttr, 'loading');
     const pick = mode === 'strip' ? imgs : [imgs[0]];
     let left = pick.length;
-    const done = () => { if (--left <= 0 && box.isConnected) box.setAttribute(stateAttr, 'ready'); };
+    const done = () => { if (--left <= 0 && gens.get(box) === gen && box.isConnected) box.setAttribute(stateAttr, 'ready'); };
     for (const f of pick) {
       const img = doc.createElement('img');
       if (imgCls) img.className = imgCls;
       box.appendChild(img);
-      loadImg(box, f, img, done);
+      loadImg(box, gen, f, img, done);
     }
   }
 
@@ -79,7 +78,7 @@
     const list = root && q(root, '[data-hui-drop-list]');
     const tpl = root && q(root, 'template[data-hui-drop-item-template]');
     if (!list || !tpl) return;
-    revoke(list);
+    const gen = bump(list);
     list.textContent = '';
     const rmFmt = root.dataset.huiDropRemoveLabel || '';
     [...(input.files || [])].forEach((f, i) => {
@@ -89,9 +88,9 @@
       const s = q(frag, '[data-hui-drop-item-size]'); if (s) s.textContent = fmtSize(f.size);
       const pv = q(frag, '[data-hui-drop-item-preview]');
       if (pv) {
-        if (f.type && f.type.toLowerCase().startsWith('image/')) {
+        if (isPreviewImg(f)) {
           pv.hidden = false;
-          loadImg(list, f, pv.tagName === 'IMG' ? pv : pv.appendChild(doc.createElement('img')));
+          loadImg(list, gen, f, pv.tagName === 'IMG' ? pv : pv.appendChild(doc.createElement('img')));
         } else {
           pv.hidden = true;
         }

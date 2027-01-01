@@ -621,7 +621,7 @@ func TestE2E_RepeaterUploadAndWizardGuides(t *testing.T) {
 		guideCase{name: "dropzone", path: "/components/dropzone", do: []chromedp.Action[chromedp.Void]{
 			waitMod("headless", "filedropzone", "headless-upload-preview"),
 			evalVoid(`(() => { const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='), c => c.charCodeAt(0)); const input = document.getElementById('guide-dz-cover'); const dt = new DataTransfer(); dt.items.add(new File([png], 'cover.png', { type: 'image/png' })); input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true })); })()`),
-			waitFor(`document.querySelector('[data-fui-dropzone-preview-for="guide-dz-cover"] img.fui-drop__preview')?.src?.startsWith('blob:') && document.getElementById('guide-dz-err')?.getAttribute('aria-describedby') === 'guide-dz-err-error guide-dz-err-help'`),
+			waitFor(`(() => { const img = document.querySelector('[data-fui-dropzone-preview-for="guide-dz-cover"] img.fui-drop__preview'); return !!img && img.src.startsWith('data:image/png') && img.complete && img.naturalWidth > 0 && document.getElementById('guide-dz-err')?.getAttribute('aria-describedby') === 'guide-dz-err-error guide-dz-err-help'; })()`),
 		}},
 		guideCase{name: "stepwizard", path: "/components/stepwizard", do: []chromedp.Action[chromedp.Void]{
 			clickCSS(`#guide-wiz-live input[name="guide-wiz-plan"][value="enterprise"]`),
