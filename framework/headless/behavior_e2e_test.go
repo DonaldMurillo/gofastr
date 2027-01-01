@@ -904,7 +904,7 @@ func TestE2E_DropFollowsAFormReset(t *testing.T) {
 
 func TestE2E_FormModeUploadSwapsSameURL200HTMLAndAllowsSoftReject(t *testing.T) {
 	var extraGets atomic.Int32
-	b := startBehaviorServer(t, `<main><form id="f" action="/same-html" method="post" enctype="multipart/form-data"><div data-hui-field>`+string(FileUpload(FileUploadProps{
+	b := startBehaviorServer(t, `<main><form id="f" action="/same-html#main" method="post" enctype="multipart/form-data"><div data-hui-field>`+string(FileUpload(FileUploadProps{
 		Name: "doc", ID: "doc", Label: "Docs", Multiple: true, Clearable: true,
 		Queue:    DropQueueOptions{Append: true, MaxFiles: 1},
 		Transfer: &DropTransferOptions{Mode: "form"},

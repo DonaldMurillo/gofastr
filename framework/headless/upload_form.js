@@ -40,12 +40,14 @@
     return true;
   }
 
+  const noH = (x) => { const p = new URL(x, document.baseURI); p.hash = ''; return p.href; };
+
   async function runForm(f, roots, sub, id, h) {
     const lead = roots[0], sts = roots.map(h.stOf), st = sts[0], ep = NS._navShown;
     const u = lead.dataset.huiUploadUrl || sub?.getAttribute('formaction') || f.getAttribute('action') || location.href;
     if (!h.sameO(u)) { for (const rs of sts) rs.active = false; return; }
     const fid = (f._huiFormRun = (f._huiFormRun || 0) + 1);
-    const tH = new URL(u, document.baseURI).href, m = (sub?.getAttribute('formmethod') || f.getAttribute('method') || 'POST').toUpperCase();
+    const tH = noH(u), m = (sub?.getAttribute('formmethod') || f.getAttribute('method') || 'POST').toUpperCase();
     f.setAttribute('aria-busy', 'true');
     roots.forEach((r, i) => {
       const rs = sts[i], fs = [...(h.inpOf(r)?.files || [])];
@@ -84,7 +86,7 @@
           sts[i].active = false; sts[i].percent = 100;
           h.settle(r, 'done', 100, r.dataset.huiUploadDone || '', true, !!h.inpOf(r)?.files.length, 'upload-complete', { results: j ? [j] : [], keys: j?.key ? [j.key] : [], status: x.status });
         });
-        if (rU && h.sameO(rU) && rU !== tH) nav(rU);
+        if (rU && h.sameO(rU) && noH(rU) !== tH) nav(rU);
         else if (isHTML && x.responseText && !swapHTML(x.responseText, rU) && rU && h.sameO(rU)) nav(rU);
         return;
       }

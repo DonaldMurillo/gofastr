@@ -446,9 +446,6 @@ func uploadProgressSlot(label string, hooks map[string]string) render.HTML {
 	delete(hooks, "value")
 	hooks["class"] = "fui-upload__progress-slot"
 	hooks["data-cui-internal"] = ""
-	if label == "" {
-		label = "Upload progress"
-	}
 	return render.Tag("div", hooks, Progress(ProgressConfig{Value: 0, Max: 100, Label: label}))
 }
 
