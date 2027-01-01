@@ -114,7 +114,6 @@ invariants:
     rule: saveViewTool omits the Save view form whenever s.filterBad is true, so the list never offers a Save view form pre-loaded with an unparseable hidden filter that POST /_views rejects with 400.
     enforced_by:
       - test: framework/entityui.TestSavedViewHiddenOnInvalidFilter
-      - property: examples/meridian.TestPropertyMeridianTemporal
   - id: filter-rows-are-bounded-and-quoted
     rule: Submitted filter rows read at most maxFilterRows rows over queryable fields and known operators, quote each value with dsl.Quote, and group the box's text in parentheses beside them.
     enforced_by:

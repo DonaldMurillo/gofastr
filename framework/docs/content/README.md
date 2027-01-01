@@ -112,7 +112,7 @@ New to GoFastr? Run `gofastr docs get-started` to build your first app, or `gofa
 ## Tooling, hosts & testing
 
 - [Contracts](contracts.md) and [Strict mode](strict-mode.md): `gofastr verify` static checks, semantic coverage, and a [report](contracts.md#ask-why) of what a project writes by hand and why.
-- [Testkit](testkit.md) and [Factories](factories.md): real HTTP/DB integration tests and fixture helpers.
+- [Testkit](testkit.md), [Temporal property testing](temporal-testing.md), and [Factories](factories.md): real HTTP/DB integration tests, autonomous LTL property exploration with trace shrinking, and fixture helpers.
 - [AppSpec tutorial](tutorial-app-spec.md), [App specs](app-spec.md), and [Codegen](codegen.md): optional one-file app scaffolding.
 - [Client SDKs](sdk.md), [Customer CLI](app-cli.md), and [Releases](release.md): shipping Go/TS SDKs, branded CLIs, and release installers.
 - [Application hosts](application-hosts.md), [Local apps](local-apps.md), and [Local runs](local-runs.md): running headless or managing local state.

@@ -4,6 +4,7 @@ code:
   - framework/testkit/temporal/browser/
 docs:
   - framework/docs/content/testkit.md
+  - framework/docs/content/temporal-testing.md
 invariants:
   - id: bounded-chrome-start-and-origin-boundary
     rule: NewTestDriver reuses chromedptest.Context and NewDriver boots any self-owned Chrome through chromedptest.StartWithin while keeping exploration within the configured allowed origins and waiting for document readiness before state capture.

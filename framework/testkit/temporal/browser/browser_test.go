@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -224,14 +225,14 @@ func TestBrowserContextCancellationClean(t *testing.T) {
 }
 
 func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
-	var submissions int
+	var submissions atomic.Int64
 	mux := http.NewServeMux()
 	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/app", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			submissions++
+			submissions.Add(1)
 			http.Redirect(w, r, "/app", http.StatusSeeOther)
 			return
 		}
@@ -247,7 +248,12 @@ func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
 			<form method="POST" action="/app">
 				<input name="title" required>
 				<input name="email" type="email" required>
+				<input name="due" type="date" required>
 				<button type="submit">Create</button>
+			</form>
+			<form method="POST" action="/app">
+				<input name="locked" required>
+				<button type="submit" disabled>LockedSubmit</button>
 			</form>
 		</main></body></html>`))
 	})
@@ -266,8 +272,11 @@ func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
 		t.Fatalf("Init: %v", err)
 	}
 	assertLayeredBreakpointsAndHitTest(t, initState)
+	if len(initState.FormTargets) != 1 || initState.FormTargets[0].Label != "Create" {
+		t.Fatalf("expected only enabled Create form, got %+v", initState.FormTargets)
+	}
 
-	props := append(browser.GoFastrDefaults(), browser.NoHardNavigationPrefix("/app"))
+	props := append(browser.GoFastrDefaults(), browser.NoHardNavigationPrefix("/app/"))
 	temporal.Check(t, context.Background(), temporal.Config[browser.State, browser.Action]{
 		Driver:     drv,
 		Properties: props,
@@ -275,8 +284,8 @@ func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
 		Seed:       5,
 		MaxSteps:   20,
 	})
-	if submissions == 0 {
-		t.Fatal("expected DefaultActionsWithForms to submit the form at least once")
+	if submissions.Load() == 0 {
+		t.Fatal("expected DefaultActionsWithForms to submit the form with required date at least once")
 	}
 }
 
@@ -341,5 +350,31 @@ func TestBrowserDelayedHardNavDetected(t *testing.T) {
 	}
 	if len(res.Violations) == 0 {
 		t.Fatalf("expected NoHardNavigation to catch delayed hard reload completing during Wait, steps=%d", res.Steps)
+	}
+}
+
+func TestNoHardNavigationPrefixBoundaries(t *testing.T) {
+	click := &browser.Action{Kind: browser.ActionClick}
+	cases := []struct {
+		name     string
+		prefix   string
+		from, to string
+		wantFail bool
+	}{
+		{"root_matches_descendant", "/", "/", "/other", true},
+		{"trailing_slash_matches_descendant", "/app/", "/app", "/app/other", true},
+		{"segment_boundary_ignores_apple", "/app/", "/app", "/apple", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mon := temporal.NewMonitor(browser.NoHardNavigationPrefix(tc.prefix))
+			now := time.Now()
+			viols := mon.Step(0, now, browser.State{Path: tc.from, TimeOrigin: 100})
+			viols = append(viols, mon.Step(1, now.Add(time.Second), browser.State{Path: tc.to, TimeOrigin: 200, LastAction: click})...)
+			viols = append(viols, mon.Finish(1, now.Add(2*time.Second))...)
+			if got := len(viols) > 0; got != tc.wantFail {
+				t.Fatalf("prefix=%q %s->%s: got violations=%v (wantFail=%v)", tc.prefix, tc.from, tc.to, viols, tc.wantFail)
+			}
+		})
 	}
 }

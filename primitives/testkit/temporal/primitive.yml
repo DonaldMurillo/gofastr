@@ -4,6 +4,7 @@ code:
   - framework/testkit/temporal/
 docs:
   - framework/docs/content/testkit.md
+  - framework/docs/content/temporal-testing.md
 imports:
   - deny: internal/chromedptest
     from: [framework/testkit/temporal]

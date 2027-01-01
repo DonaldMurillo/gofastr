@@ -2,6 +2,7 @@ package temporal
 
 import (
 	"math"
+	"math/big"
 	"math/rand"
 )
 
@@ -65,7 +66,10 @@ func (t Tree[A]) Pick(rng *rand.Rand) (A, bool) {
 	if t.isLeaf {
 		return t.leaf, true
 	}
-	total := t.totalWeight()
+	total, overflow := t.totalWeight()
+	if overflow {
+		return t.pickBig(rng)
+	}
 	if total == 0 {
 		var zero A
 		return zero, false
@@ -85,7 +89,7 @@ func (t Tree[A]) Pick(rng *rand.Rand) (A, bool) {
 	return zero, false
 }
 
-func (t Tree[A]) totalWeight() uint64 {
+func (t Tree[A]) totalWeight() (uint64, bool) {
 	var total uint64
 	for _, b := range t.branches {
 		if b.Weight <= 0 || b.Tree.IsEmpty() {
@@ -93,11 +97,37 @@ func (t Tree[A]) totalWeight() uint64 {
 		}
 		w := uint64(b.Weight)
 		if w > math.MaxUint64-total {
-			return math.MaxUint64
+			return 0, true
 		}
 		total += w
 	}
-	return total
+	return total, false
+}
+
+func (t Tree[A]) pickBig(rng *rand.Rand) (A, bool) {
+	total := new(big.Int)
+	for _, b := range t.branches {
+		if b.Weight > 0 && !b.Tree.IsEmpty() {
+			total.Add(total, big.NewInt(int64(b.Weight)))
+		}
+	}
+	if total.Sign() <= 0 {
+		var zero A
+		return zero, false
+	}
+	target := new(big.Int).Rand(rng, total)
+	for _, b := range t.branches {
+		if b.Weight <= 0 || b.Tree.IsEmpty() {
+			continue
+		}
+		w := big.NewInt(int64(b.Weight))
+		if target.Cmp(w) < 0 {
+			return b.Tree.Pick(rng)
+		}
+		target.Sub(target, w)
+	}
+	var zero A
+	return zero, false
 }
 
 func randUint64n(rng *rand.Rand, n uint64) uint64 {

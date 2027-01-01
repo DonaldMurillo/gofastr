@@ -610,7 +610,7 @@ func checkMeridianCustomersCount(db *sql.DB, st browser.State) temporal.Formula[
 	}
 	got, ok := st.Custom["customersCount"].(float64)
 	if !ok || got < 0 {
-		return temporal.True[browser.State]()
+		return temporal.False[browser.State](fmt.Sprintf("/app/customers missing valid customer count (got %v)", st.Custom["customersCount"]))
 	}
 	want, _, err := queryMeridianDBCounts(db)
 	if err != nil {

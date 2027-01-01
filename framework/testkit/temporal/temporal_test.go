@@ -417,3 +417,88 @@ func TestShrinkClockErrorAndCancellation(t *testing.T) {
 		t.Fatalf("expected canceled replay to return context.Canceled, got %v", err)
 	}
 }
+
+func TestBigWeightProportionalAndClockParity(t *testing.T) {
+	rng := rand.New(rand.NewSource(11))
+	tree := temporal.Branches(
+		temporal.Branch[string]{Weight: math.MaxInt, Tree: temporal.Leaf("a")},
+		temporal.Branch[string]{Weight: math.MaxInt, Tree: temporal.Leaf("b")},
+		temporal.Branch[string]{Weight: math.MaxInt, Tree: temporal.Leaf("c")},
+		temporal.Branch[string]{Weight: math.MaxInt, Tree: temporal.Leaf("d")},
+	)
+	counts := map[string]int{}
+	for range 400 {
+		got, ok := tree.Pick(rng)
+		if !ok {
+			t.Fatal("Pick failed on 4x MaxInt branches")
+		}
+		counts[got]++
+	}
+	for _, k := range []string{"a", "b", "c", "d"} {
+		if counts[k] < 50 {
+			t.Fatalf("branch %q starved under 4x MaxInt weights: %v", k, counts)
+		}
+	}
+
+	newOneSecClock := func() func() time.Time {
+		cur := time.Unix(1_700_000_000, 0)
+		return func() time.Time {
+			out := cur
+			cur = cur.Add(time.Second)
+			return out
+		}
+	}
+	props := []temporal.Property[counterState]{
+		{
+			Name: "within-1.5s",
+			Formula: temporal.Within(temporal.Eventually(temporal.Now("v>=2", func(s counterState) bool {
+				return s.Value >= 2
+			})), 1500*time.Millisecond),
+		},
+	}
+	runRes, err := temporal.Run(context.Background(), temporal.Config[counterState, string]{
+		Driver:     &counterDriver{},
+		Properties: props,
+		Actions:    func(counterState) temporal.Tree[string] { return temporal.Leaf("inc") },
+		Seed:       1,
+		MaxSteps:   2,
+		Now:        newOneSecClock(),
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	repRes, err := temporal.ReplayWithClock(context.Background(), &counterDriver{}, props, runRes.Trace.Actions(), newOneSecClock())
+	if err != nil {
+		t.Fatalf("ReplayWithClock: %v", err)
+	}
+	if (len(runRes.Violations) > 0) != (len(repRes.Violations) > 0) {
+		t.Fatalf("Run vs ReplayWithClock verdict mismatch: run=%v replay=%v", runRes.Violations, repRes.Violations)
+	}
+}
+
+type failCaptureTB struct {
+	testing.TB
+	failed bool
+}
+
+func (f *failCaptureTB) Helper() {}
+func (f *failCaptureTB) Fatalf(string, ...any) {
+	f.failed = true
+}
+
+func TestCheckFailsOnCanceledRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	spy := &failCaptureTB{TB: t}
+	temporal.Check(spy, ctx, temporal.Config[int, string]{
+		Driver: cancelAfterInitDriver{cancel: cancel},
+		Properties: []temporal.Property[int]{
+			{Name: "always-zero", Formula: temporal.AlwaysPred("zero", func(v int) bool { return v == 0 })},
+		},
+		Actions:  func(int) temporal.Tree[string] { return temporal.Leaf("noop") },
+		Seed:     1,
+		MaxSteps: 5,
+	})
+	if !spy.failed {
+		t.Fatal("expected temporal.Check to fail when run is canceled after Init")
+	}
+}

@@ -172,7 +172,7 @@ func (d *Driver) Init(ctx context.Context) (State, error) {
 	}
 	runCtx, done := d.execCtx(ctx)
 	defer done()
-	if err := d.attachListeners(runCtx); err != nil {
+	if err := d.attachListeners(ctx); err != nil {
 		return State{}, err
 	}
 	d.resetBuffers()
@@ -299,18 +299,26 @@ func (d *Driver) execCtx(ctx context.Context) (context.Context, func()) {
 	}
 }
 
-func (d *Driver) attachListeners(runCtx context.Context) error {
+func (d *Driver) attachListeners(callerCtx context.Context) error {
 	d.mu.Lock()
 	already := d.listened
 	d.mu.Unlock()
 	if already {
 		return nil
 	}
-	// Boot or attach the target under runCtx first so caller cancellation is honored.
-	if err := chromedp.Do(runCtx); err != nil {
+	listenCtx, cancel := context.WithCancel(d.ctx)
+	var stopFwd func() bool
+	if callerCtx != nil && callerCtx.Done() != nil {
+		stopFwd = context.AfterFunc(callerCtx, cancel)
+	}
+	err := chromedp.Do(listenCtx)
+	if stopFwd != nil {
+		stopFwd()
+	}
+	if err != nil {
+		cancel()
 		return fmt.Errorf("browser: attach target: %w", err)
 	}
-	listenCtx, cancel := context.WithCancel(d.ctx)
 	if err := chromedp.Listen(listenCtx, d.handleEvent); err != nil {
 		cancel()
 		return fmt.Errorf("browser: listen target: %w", err)
@@ -463,8 +471,10 @@ func (d *Driver) dispatchSubmitForm(ctx context.Context, formIdx int, values map
 			const target = el instanceof RadioNodeList ? el[0] : el;
 			if (!target || target.disabled) continue;
 			if (target.tagName === 'SELECT') {
-				const opt = Array.from(target.options).find(o => !o.disabled && o.value !== '');
-				if (opt) target.value = opt.value;
+				const opts = Array.from(target.options);
+				const explicit = val !== '' ? opts.find(o => !o.disabled && o.value === val) : null;
+				const fallback = explicit || opts.find(o => !o.disabled && o.value !== '');
+				if (fallback) target.value = fallback.value;
 			} else if (target.type === 'checkbox') {
 				target.checked = val === 'true' || val === '1';
 			} else {
@@ -476,6 +486,8 @@ func (d *Driver) dispatchSubmitForm(ctx context.Context, formIdx int, values map
 		}
 		const btn = form.querySelector('button[type="submit"]:not([disabled]), input[type="submit"]:not([disabled]), button:not([type]):not([disabled])');
 		if (btn) { btn.click(); return true; }
+		const disabledSubmit = form.querySelector('button[type="submit"][disabled], input[type="submit"][disabled], button:not([type])[disabled]');
+		if (disabledSubmit) return false;
 		if (typeof form.requestSubmit === 'function') { form.requestSubmit(); return true; }
 		return false;
 	})()`, formIdx, string(payload))
@@ -817,7 +829,7 @@ const snapshotJSTemplate = `(() => {
     if (r.width < 2 || r.height < 2) continue;
     const action = (form.getAttribute('action') || '').trim();
     if (action.toLowerCase().includes('/logout')) continue;
-    const submitBtn = form.querySelector('button[type="submit"], input[type="submit"], button:not([type])');
+    const submitBtn = form.querySelector('button[type="submit"]:not([disabled]), input[type="submit"]:not([disabled]), button:not([type]):not([disabled])');
     if (!submitBtn) continue;
     const fields = [];
     const seen = new Set();

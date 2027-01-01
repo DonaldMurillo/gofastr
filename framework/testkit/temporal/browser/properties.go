@@ -168,11 +168,15 @@ func NoHardNavigation(sameShellPaths ...string) temporal.Property[State] {
 }
 
 // NoHardNavigationPrefix upholds runtime/no-hard-navigation for every pair of
-// distinct routes under prefix (for example "/app" or "/admin"): SPA transitions
-// between two routes in that shell must not reload the document.
+// distinct routes under prefix (for example "/", "/app", or "/admin"): SPA
+// transitions between two routes in that shell must not reload the document.
 func NoHardNavigationPrefix(prefix string) temporal.Property[State] {
+	norm := strings.TrimRight(prefix, "/")
 	return noHardNavigationMatcher("no-hard-navigation:"+prefix, func(p string) bool {
-		return p == prefix || strings.HasPrefix(p, prefix+"/")
+		if norm == "" {
+			return strings.HasPrefix(p, "/")
+		}
+		return p == norm || strings.HasPrefix(p, norm+"/")
 	})
 }
 

@@ -94,25 +94,26 @@ func Run[S, A any](ctx context.Context, cfg Config[S, A]) (Result[S, A], error) 
 	if maxSteps <= 0 && cfg.TimeLimit <= 0 {
 		maxSteps = defaultMaxSteps
 	}
+	start := nowFn()
 	var deadline time.Time
 	if cfg.TimeLimit > 0 {
-		deadline = nowFn().Add(cfg.TimeLimit)
+		deadline = start.Add(cfg.TimeLimit)
 	}
 	rng := rand.New(rand.NewSource(seed))
 	mon := NewMonitor(cfg.Properties...)
 	res := Result[S, A]{Seed: seed, Trace: Trace[S, A]{Seed: seed}}
-	start := nowFn()
 
 	st, err := cfg.Driver.Init(ctx)
 	if err != nil {
 		return res, fmt.Errorf("temporal: init: %w", err)
 	}
-	recordStep(&res, mon, 0, start, nowFn(), nil, st, cfg.OnStep)
-	if stop := shouldStop(ctx, mon, &res, cfg.ExitOnViolation, 0, maxSteps, deadline, nowFn()); stop != "" {
-		return finalizeRun(&res, mon, nowFn(), stop), nil
+	obsAt := nowFn()
+	recordStep(&res, mon, 0, start, obsAt, nil, st, cfg.OnStep)
+	if stop := shouldStop(ctx, mon, &res, cfg.ExitOnViolation, 0, maxSteps, deadline, obsAt); stop != "" {
+		return finalizeRun(&res, mon, obsAt, stop), nil
 	}
 
-	return exploreLoop(ctx, cfg, rng, mon, &res, st, start, maxSteps, deadline, nowFn)
+	return exploreLoop(ctx, cfg, rng, mon, &res, st, start, obsAt, maxSteps, deadline, nowFn)
 }
 
 func exploreLoop[S, A any](
@@ -122,7 +123,7 @@ func exploreLoop[S, A any](
 	mon *Monitor[S],
 	res *Result[S, A],
 	st S,
-	start time.Time,
+	start, lastAt time.Time,
 	maxSteps int,
 	deadline time.Time,
 	nowFn func() time.Time,
@@ -130,20 +131,21 @@ func exploreLoop[S, A any](
 	for stepIdx := 1; ; stepIdx++ {
 		act, ok := cfg.Actions(st).Pick(rng)
 		if !ok {
-			return finalizeRun(res, mon, nowFn(), "no_actions"), nil
+			return finalizeRun(res, mon, lastAt, "no_actions"), nil
 		}
 		nextState, err := cfg.Driver.Apply(ctx, act)
 		if err != nil {
 			if ctx.Err() != nil {
-				return finalizeRun(res, mon, nowFn(), "canceled"), nil
+				return finalizeRun(res, mon, lastAt, "canceled"), nil
 			}
 			return *res, fmt.Errorf("temporal: step %d: %w", stepIdx, err)
 		}
 		st = nextState
 		actCopy := act
-		recordStep(res, mon, stepIdx, start, nowFn(), &actCopy, st, cfg.OnStep)
-		if stop := shouldStop(ctx, mon, res, cfg.ExitOnViolation, stepIdx, maxSteps, deadline, nowFn()); stop != "" {
-			return finalizeRun(res, mon, nowFn(), stop), nil
+		lastAt = nowFn()
+		recordStep(res, mon, stepIdx, start, lastAt, &actCopy, st, cfg.OnStep)
+		if stop := shouldStop(ctx, mon, res, cfg.ExitOnViolation, stepIdx, maxSteps, deadline, lastAt); stop != "" {
+			return finalizeRun(res, mon, lastAt, stop), nil
 		}
 	}
 }
@@ -245,19 +247,21 @@ func ReplayWithClock[S, A any](
 	if err != nil {
 		return res, fmt.Errorf("temporal: replay init: %w", err)
 	}
-	recordStep(&res, mon, 0, start, now(), nil, st, nil)
+	lastAt := now()
+	recordStep(&res, mon, 0, start, lastAt, nil, st, nil)
 	for i, act := range actions {
 		if ctx.Err() != nil {
-			return finalizeRun(&res, mon, now(), "canceled"), nil
+			return finalizeRun(&res, mon, lastAt, "canceled"), nil
 		}
 		st, err = drv.Apply(ctx, act)
 		if err != nil {
 			return res, fmt.Errorf("temporal: replay step %d: %w", i+1, err)
 		}
 		actCopy := act
-		recordStep(&res, mon, i+1, start, now(), &actCopy, st, nil)
+		lastAt = now()
+		recordStep(&res, mon, i+1, start, lastAt, &actCopy, st, nil)
 	}
-	return finalizeRun(&res, mon, now(), "replayed"), nil
+	return finalizeRun(&res, mon, lastAt, "replayed"), nil
 }
 
 // SaveTrace atomically writes tr as JSON to path.
@@ -317,8 +321,8 @@ func FormatViolations(viols []Violation) string {
 	return b.String()
 }
 
-// Check runs [Run] inside a Go test and fails t if an error or property
-// violation occurs.
+// Check runs [Run] inside a Go test and fails t if an error, cancellation, or
+// property violation occurs.
 func Check[S, A any](t testing.TB, ctx context.Context, cfg Config[S, A]) Result[S, A] {
 	t.Helper()
 	res, err := Run(ctx, cfg)
@@ -328,6 +332,9 @@ func Check[S, A any](t testing.TB, ctx context.Context, cfg Config[S, A]) Result
 	if len(res.Violations) > 0 {
 		t.Fatalf("temporal property violation (seed=%d, steps=%d):\n%s",
 			res.Seed, res.Steps, FormatViolations(res.Violations))
+	}
+	if res.StopReason == "canceled" {
+		t.Fatalf("temporal run canceled before completion (seed=%d, steps=%d)", res.Seed, res.Steps)
 	}
 	return res
 }
