@@ -13,7 +13,7 @@
 ./battery/cdn/ 91.4
 ./battery/consent/ 98.4
 ./battery/desktop/ 94.0
-./battery/desktop/aivault/ 44.6
+./battery/desktop/aivault/ 48.5
 ./battery/desktop/appstate/ 95.1
 ./battery/desktop/desktoptest/ 36.2
 ./battery/desktop/internal/datadir/ 99.5

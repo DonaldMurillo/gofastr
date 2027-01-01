@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -33,6 +34,27 @@ func TestPrivateGroupOfNeedsAGroupNobodyElseIsIn(t *testing.T) {
 		gid, ok := privateGroupOf(c.uid, c.passwd, c.group)
 		if ok != c.want || (ok && gid != 1000) {
 			t.Errorf("%s: gid %d, %v; want %v", c.name, gid, ok, c.want)
+		}
+	}
+}
+
+func TestNoPrivateGroupWithoutTheAccountFiles(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root has no private group")
+	}
+	dir := t.TempDir()
+	passwd, group, missing := filepath.Join(dir, "passwd"), filepath.Join(dir, "group"), filepath.Join(dir, "missing")
+	uid := strconv.Itoa(os.Geteuid())
+	err := errors.Join(os.WriteFile(passwd, []byte("me:x:"+uid+":4321::/home/me:/bin/sh\n"), 0o600), os.WriteFile(group, []byte("me:x:4321:\n"), 0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gid, ok := privateGroupIn(passwd, group); !ok || gid != 4321 {
+		t.Fatalf("private group = %d, %v; want 4321", gid, ok)
+	}
+	for _, files := range [][2]string{{missing, group}, {passwd, missing}} {
+		if gid, ok := privateGroupIn(files[0], files[1]); ok {
+			t.Errorf("unreadable account file: private group %d", gid)
 		}
 	}
 }

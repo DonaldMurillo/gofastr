@@ -37,16 +37,17 @@ func hasACL(path string) bool {
 }
 
 var privateGroup = sync.OnceValues(func() (uint32, bool) {
-	passwd, err := os.ReadFile("/etc/passwd")
-	if err != nil {
-		return 0, false
-	}
-	group, err := os.ReadFile("/etc/group")
-	if err != nil {
+	return privateGroupIn("/etc/passwd", "/etc/group")
+})
+
+func privateGroupIn(passwdFile, groupFile string) (uint32, bool) {
+	passwd, passwdErr := os.ReadFile(passwdFile)
+	group, groupErr := os.ReadFile(groupFile)
+	if passwdErr != nil || groupErr != nil {
 		return 0, false
 	}
 	return privateGroupOf(uint32(os.Geteuid()), string(passwd), string(group))
-})
+}
 
 // privateGroupOf finds the group that holds the user uid alone: it is their
 // main group, has their name, lists no other member, and is no other account's
