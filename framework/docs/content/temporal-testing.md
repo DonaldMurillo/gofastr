@@ -65,7 +65,7 @@ Add SPA shell navigation checks with:
 - `browser.NoHardNavigation("/pricing", "/about", ...)` for an explicit list of routes in one shell.
 - `browser.NoHardNavigationPrefix("/app")` for every transition within routes sharing a prefix (such as `/app` or `/admin`).
 
-Both check `performance.timeOrigin` across non-exempt actions (including delayed clicks that finish during a later `WaitOnce` and same-path query-string reloads), while exempting explicit `Back`, `Forward`, `Reload`, form submissions, and driver off-origin recovery.
+Both check `performance.timeOrigin` across non-exempt actions (including delayed clicks that finish during a later `WaitOnce`, same-path query-string reloads, and `data-cui-spa` / `data-cui-rpc` form submissions), while exempting explicit `Back`, `Forward`, `Reload`, non-SPA native form submissions, and driver off-origin recovery.
 
 ## Autonomous action generators
 
@@ -74,7 +74,7 @@ Action generators return a weighted `temporal.Tree[A]` valid for the current obs
 Built-in browser generators:
 
 - `browser.DefaultActions()` combines `Clicks`, `Inputs` (typing and keys), `Scroll`, `Hovers`, `Viewports`, `Navigation` (Back/Forward/Reload), and `WaitOnce`.
-- `browser.DefaultActionsWithForms()` adds `browser.SubmitForms()`, which discovers visible HTML forms with enabled submit buttons, fills text/email/number/date/checkbox/select inputs (including edge-case payloads to exercise escaping and validation), and submits them.
+- `browser.DefaultActionsWithForms()` adds `browser.SubmitForms()`, which discovers visible HTML forms with enabled submit buttons, fills text/email/number/date/time/color/range/checkbox/radio/select inputs plus GoFastr `ui.Picker` (`headless.Combobox`) relation pickers (including edge-case payloads to exercise escaping and validation), and submits them.
 - `browser.Viewports()` inspects stylesheets—including nested `@layer` and `@supports` grouping rules, `px`/`rem`/`em` lengths, and CSS range syntax such as `(width >= 920px)`—and resizes the viewport around every discovered breakpoint to catch responsive overflow regressions.
 
 You can compose domain-specific action trees with `temporal.Weighted`, `temporal.When`, `temporal.FilterGenerator`, and `temporal.MapTree`:
@@ -115,7 +115,7 @@ Formulas evaluate incrementally step-by-step on every state observation and reso
 - `Until(a, b)` — `a` holds on every state until `b` holds, and `b` must eventually hold.
 - `Within(f, d)` — attaches a non-negative inclusive duration bound (`<= d`) to `Eventually`, `Always`, or `Until` (including explicit zero bounds `Within(f, 0)`). Panics if passed any other formula kind or a negative duration.
 - `Observe(fn)` — captures the current state `prev` to construct a context-dependent subformula (such as comparing `prev` to `Next`'s state, or cross-checking rendered UI against a live SQL query).
-- `And`, `Or`, `Implies`, `Not`, `True`, `False` — standard boolean connectives with flattening and deduplication so long `Always` runs stay bounded in memory.
+- `And`, `Or`, `Implies`, `Not`, `True`, `False` — standard boolean connectives with flattening, deduplication, Boolean contextual absorption, and `Within` deadline subsumption so long `Always` runs stay bounded in memory.
 
 <!-- gofastr:compile
 import (

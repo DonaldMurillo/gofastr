@@ -34,6 +34,7 @@ type Action struct {
 	FormIndex    int               `json:"form_index,omitempty"`
 	FormValues   map[string]string `json:"form_values,omitempty"`
 	IsFormSubmit bool              `json:"is_form_submit,omitempty"`
+	IsSPAForm    bool              `json:"is_spa_form,omitempty"`
 }
 
 // Target describes a visible, hit-tested DOM element discovered on the page.
@@ -55,11 +56,12 @@ type FormField struct {
 
 // FormTarget describes a visible HTML form with an enabled submit control.
 type FormTarget struct {
-	Index  int         `json:"index"`
-	Action string      `json:"action,omitempty"`
-	Method string      `json:"method,omitempty"`
-	Label  string      `json:"label,omitempty"`
-	Fields []FormField `json:"fields,omitempty"`
+	Index     int         `json:"index"`
+	Action    string      `json:"action,omitempty"`
+	Method    string      `json:"method,omitempty"`
+	Label     string      `json:"label,omitempty"`
+	IsSPAForm bool        `json:"is_spa_form,omitempty"`
+	Fields    []FormField `json:"fields,omitempty"`
 }
 
 // HTTPError records an HTTP response with status >= 400 observed during a step.

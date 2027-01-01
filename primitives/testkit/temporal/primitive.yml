@@ -16,10 +16,11 @@ imports:
     instead: Keep browser-specific drivers, extractors, and defaults under framework/testkit/temporal/browser.
 invariants:
   - id: finite-trace-ltl-semantics
-    rule: Always fails as soon as its subformula fails, Eventually and Until fail at Finish when never satisfied, Within enforces time bounds inclusively on Always and as a deadline on Eventually, Next holds vacuously at trace end, Observe binds the current state for contextful follow-up formulas, and And/Or flatten and deduplicate repeated unbounded obligations.
+    rule: Always fails as soon as its subformula fails, Eventually and Until fail at Finish when never satisfied, Within enforces inclusive non-negative time bounds (panicking on unsupported kinds or d < 0) on Always, Eventually, and Until, Next holds vacuously at trace end, Observe binds the current state for contextful follow-up formulas, and And/Or flatten, deduplicate, apply Boolean contextual absorption, and subsume redundant Within deadlines.
     enforced_by:
       - test: framework/testkit/temporal.TestFormulaOperatorsAndEquivalences
       - test: framework/testkit/temporal.TestStressTenThousandStepsBoundedFormula
+      - test: framework/testkit/temporal.TestAdversarialRound3CoreRegressions
       - property: framework/testkit/temporal.FuzzFormulaDuality
   - id: weighted-tree-prunes-empty-and-preserves-weights
     rule: Weighted action trees pick leaves proportionally to positive branch weights, prune empty or disabled branches without failing, and preserve weights under Filter and MapTree.

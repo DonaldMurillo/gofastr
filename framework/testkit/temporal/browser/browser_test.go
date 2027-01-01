@@ -600,3 +600,119 @@ func assertRound2Targets(t *testing.T, st browser.State) {
 		t.Fatalf("expected both NativeSubmit and SpaSubmit in ClickTargets, got %+v", st.ClickTargets)
 	}
 }
+
+func TestBrowserAdversarialRound3Regressions(t *testing.T) {
+	mon := temporal.NewMonitor(browser.NoHardNavigation("/", "/"))
+	now := time.Now()
+	viols := mon.Step(0, now, browser.State{Path: "/", URL: "http://example.test/", TimeOrigin: 100})
+	viols = append(viols, mon.Step(1, now.Add(time.Second), browser.State{
+		Path: "/", URL: "http://example.test/", TimeOrigin: 200,
+		LastAction: &browser.Action{Kind: browser.ActionSubmitForm, IsSPAForm: true},
+	})...)
+	viols = append(viols, mon.Finish(1, now.Add(2*time.Second))...)
+	if len(viols) == 0 {
+		t.Fatal("expected IsSPAForm ActionSubmitForm hard reload to violate NoHardNavigation")
+	}
+
+	releaseIframe := make(chan struct{})
+	t.Cleanup(func() { close(releaseIframe) })
+	var picked atomic.Value
+	mux := http.NewServeMux()
+	mux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/slow-frame", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if f, ok := w.(http.Flusher); ok {
+			_, _ = w.Write([]byte("<html><body>streaming"))
+			f.Flush()
+		}
+		select {
+		case <-releaseIframe:
+		case <-r.Context().Done():
+		}
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			_ = r.ParseForm()
+			picked.Store(r.FormValue("customer_id") + ":" + r.FormValue("changed"))
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html aria-busy="false"><head><title>R3</title></head><body><main>
+			<button id="loadframe" onclick="const f=document.createElement('iframe'); f.src='/slow-frame'; document.body.appendChild(f);">LoadFrame</button>
+			<button id="dlg" onclick="window.confirm('proceed?'); window.__confirmed = true;">AskConfirm</button>
+			<form method="POST" action="/">
+				<input type="hidden" name="changed" id="changed" value="0">
+				<div data-hui-combobox data-hui-combobox-pick>
+					<input type="hidden" name="customer_id" value="" data-hui-combobox-value oninput="document.getElementById('changed').value='1'">
+					<input type="text" data-hui-combobox-input aria-required="true">
+					<ul role="listbox" hidden>
+						<li role="option" data-value="">None</li>
+						<li role="option" data-value="cus_42" data-label="Acme">Acme</li>
+					</ul>
+				</div>
+				<button type="submit">PickerSubmit</button>
+			</form>
+			<script>window.addEventListener('beforeunload', e => { e.preventDefault(); e.returnValue = ''; });</script>
+		</main></body></html>`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	drv := browser.NewTestDriver(t, browser.Config{
+		Origin:      srv.URL + "/",
+		SettleDelay: 15 * time.Millisecond,
+		Extractors:  map[string]string{"confirmed": `!!window.__confirmed`},
+	})
+	st, err := drv.Init(context.Background())
+	if err != nil {
+		t.Fatalf("Init with aria-busy=false failed: %v", err)
+	}
+	assertRound3DialogAndPicker(t, drv, st, &picked)
+	if err := drv.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if _, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionWait}); err == nil {
+		t.Fatal("expected Apply after Close to return an error")
+	}
+}
+
+func assertRound3DialogAndPicker(t *testing.T, drv *browser.Driver, st browser.State, picked *atomic.Value) {
+	t.Helper()
+	var dlgBtn, frameBtn browser.Target
+	for _, tgt := range st.ClickTargets {
+		if tgt.Label == "PickerSubmit" {
+			t.Fatalf("submit button with empty required ui.Picker must be skipped from ClickTargets: %+v", tgt)
+		}
+		if tgt.Label == "AskConfirm" {
+			dlgBtn = tgt
+		}
+		if tgt.Label == "LoadFrame" {
+			frameBtn = tgt
+		}
+	}
+	if _, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionClick, X: frameBtn.X, Y: frameBtn.Y}); err != nil {
+		t.Fatalf("slow child iframe should not stall waitSettled: %v", err)
+	}
+	stDlg, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionClick, X: dlgBtn.X, Y: dlgBtn.Y})
+	if err != nil || stDlg.Custom["confirmed"] != true {
+		t.Fatalf("expected confirm dialog auto-accepted, err=%v confirmed=%v", err, stDlg.Custom["confirmed"])
+	}
+	if _, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionReload}); err != nil {
+		t.Fatalf("ActionReload with beforeunload listener failed: %v", err)
+	}
+	var formActs []browser.Action
+	browser.SubmitForms()(st).Filter(func(a browser.Action) bool {
+		formActs = append(formActs, a)
+		return true
+	})
+	if len(formActs) == 0 {
+		t.Fatal("expected picker-only form to be discovered by SubmitForms")
+	}
+	if _, err := drv.Apply(context.Background(), formActs[0]); err != nil {
+		t.Fatalf("Apply SubmitForms on picker form: %v", err)
+	}
+	if got, _ := picked.Load().(string); got != "cus_42:1" {
+		t.Fatalf("expected picker to skip empty option and fire input event (cus_42:1), got %q", got)
+	}
+}

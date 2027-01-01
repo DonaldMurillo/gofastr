@@ -66,15 +66,16 @@ type Driver struct {
 
 	listenMu sync.Mutex
 
-	mu            sync.Mutex
-	closed        bool
-	loadingFrames map[cdp.FrameID]bool
-	exceptions    []string
-	consoleErr    []string
-	httpErrs      []HTTPError
-	curWidth      int
-	curHeight     int
-	listened      bool
+	mu               sync.Mutex
+	closed           bool
+	mainFrameID      cdp.FrameID
+	mainFrameLoading bool
+	exceptions       []string
+	consoleErr       []string
+	httpErrs         []HTTPError
+	curWidth         int
+	curHeight        int
+	listened         bool
 }
 
 // NewTestDriver creates a [Driver] backed by the test binary's shared Chrome
@@ -125,7 +126,6 @@ func NewDriver(cfg Config) (*Driver, error) {
 		cfg:            cfg,
 		allowedOrigins: allowed,
 		ctx:            cfg.Context,
-		loadingFrames:  make(map[cdp.FrameID]bool),
 		curWidth:       w,
 		curHeight:      h,
 	}
@@ -198,6 +198,7 @@ func (d *Driver) Init(ctx context.Context) (State, error) {
 	d.curWidth, d.curHeight = d.cfg.Width, d.cfg.Height
 	w, h := d.curWidth, d.curHeight
 	d.mu.Unlock()
+	var frameTree page.GetFrameTreeResult
 	if err := chromedp.Do(runCtx,
 		chromedptest.Send(page.Enable, page.EnableParams{}),
 		chromedptest.Send(cdruntime.Enable, cdp.Empty{}),
@@ -208,8 +209,18 @@ func (d *Driver) Init(ctx context.Context) (State, error) {
 			Height:            int64(h),
 			DeviceScaleFactor: 1,
 		}),
+		func(c context.Context, t *chromedp.Target) (chromedp.Void, error) {
+			var cerr error
+			frameTree, cerr = cdp.Call(c, t, page.GetFrameTree, cdp.Empty{})
+			return chromedp.Void{}, cerr
+		},
 	); err != nil {
 		return State{}, fmt.Errorf("browser: enable domains: %w", err)
+	}
+	if frameTree.FrameTree != nil && frameTree.FrameTree.Frame != nil {
+		d.mu.Lock()
+		d.mainFrameID = frameTree.FrameTree.Frame.ID
+		d.mu.Unlock()
 	}
 	if err := d.setCookies(runCtx); err != nil {
 		return State{}, err
@@ -236,6 +247,9 @@ func (d *Driver) Init(ctx context.Context) (State, error) {
 func (d *Driver) Apply(ctx context.Context, action Action) (State, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return State{}, ctx.Err()
+	}
+	if err := d.checkAttachNeeded(); err != nil {
+		return State{}, err
 	}
 	runCtx, done := d.execCtx(ctx)
 	defer done()
@@ -277,7 +291,7 @@ func (d *Driver) recoverOffOrigin(runCtx context.Context, prior State, action *A
 	return recovered, nil
 }
 
-const settleReadyExpr = `document.readyState === 'complete' && !!document.documentElement && !document.documentElement.hasAttribute('aria-busy') && !document.querySelector('form[aria-busy="true"]')`
+const settleReadyExpr = `document.readyState === 'complete' && !!document.documentElement && document.documentElement.getAttribute('aria-busy') !== 'true' && !document.querySelector('form[aria-busy="true"]')`
 
 func (d *Driver) waitSettled(ctx context.Context) error {
 	if d.cfg.SettleDelay > 0 {
@@ -333,7 +347,7 @@ func (d *Driver) pollPageSettled(pollCtx context.Context, remaining time.Duratio
 
 func (d *Driver) hasLoadingFrames() bool {
 	d.mu.Lock()
-	loading := len(d.loadingFrames) > 0
+	loading := d.mainFrameLoading
 	d.mu.Unlock()
 	return loading
 }
@@ -409,9 +423,9 @@ func (d *Driver) ensureTargetReady(callerCtx context.Context) error {
 	if callerCtx != nil && callerCtx.Err() != nil {
 		return callerCtx.Err()
 	}
-	flight := d.startOrJoinAttach()
-	if flight == nil {
-		return nil
+	flight, err := d.startOrJoinAttach()
+	if err != nil || flight == nil {
+		return err
 	}
 	if callerCtx == nil || callerCtx.Done() == nil {
 		<-flight.done
@@ -425,14 +439,17 @@ func (d *Driver) ensureTargetReady(callerCtx context.Context) error {
 	}
 }
 
-func (d *Driver) startOrJoinAttach() *attachFlight {
+func (d *Driver) startOrJoinAttach() (*attachFlight, error) {
 	d.attachMu.Lock()
 	defer d.attachMu.Unlock()
+	if err := d.checkAttachNeeded(); err != nil {
+		return nil, err
+	}
 	if d.targetReady {
-		return nil
+		return nil, nil
 	}
 	if d.attachInFlight != nil {
-		return d.attachInFlight
+		return d.attachInFlight, nil
 	}
 	f := &attachFlight{done: make(chan struct{})}
 	d.attachInFlight = f
@@ -449,7 +466,7 @@ func (d *Driver) startOrJoinAttach() *attachFlight {
 		d.attachMu.Unlock()
 		close(f.done)
 	}()
-	return f
+	return f, nil
 }
 
 func wrapAttachErr(err error) error {
@@ -467,19 +484,45 @@ func (d *Driver) handleEvent(ev any) {
 		d.recordConsole(e)
 	case *network.EventResponseReceived:
 		d.recordHTTP(e)
+	case *page.EventJavascriptDialogOpening:
+		go d.acceptDialog()
+	case *page.EventFrameNavigated:
+		d.recordMainFrame(e)
 	case *page.EventFrameStartedLoading:
-		d.mu.Lock()
-		d.loadingFrames[e.FrameID] = true
-		d.mu.Unlock()
+		d.setMainFrameLoading(e.FrameID, true)
 	case *page.EventFrameStoppedLoading:
-		d.mu.Lock()
-		delete(d.loadingFrames, e.FrameID)
-		d.mu.Unlock()
+		d.setMainFrameLoading(e.FrameID, false)
 	case *page.EventFrameDetached:
-		d.mu.Lock()
-		delete(d.loadingFrames, e.FrameID)
-		d.mu.Unlock()
+		d.setMainFrameLoading(e.FrameID, false)
 	}
+}
+
+func (d *Driver) acceptDialog() {
+	if d.checkAttachNeeded() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(d.ctx, 2*time.Second)
+	defer cancel()
+	_ = chromedp.Do(ctx, chromedptest.Send(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{
+		Accept: true,
+	}))
+}
+
+func (d *Driver) recordMainFrame(e *page.EventFrameNavigated) {
+	if e.Frame == nil || e.Frame.ParentID != "" {
+		return
+	}
+	d.mu.Lock()
+	d.mainFrameID = e.Frame.ID
+	d.mu.Unlock()
+}
+
+func (d *Driver) setMainFrameLoading(frameID cdp.FrameID, loading bool) {
+	d.mu.Lock()
+	if d.mainFrameID == "" || frameID == d.mainFrameID {
+		d.mainFrameLoading = loading
+	}
+	d.mu.Unlock()
 }
 
 func (d *Driver) recordException(e *cdruntime.EventExceptionThrown) {
@@ -542,7 +585,7 @@ func (d *Driver) resetBuffers() {
 	d.exceptions = nil
 	d.consoleErr = nil
 	d.httpErrs = nil
-	clear(d.loadingFrames)
+	d.mainFrameLoading = false
 	d.mu.Unlock()
 }
 
@@ -676,11 +719,13 @@ func (d *Driver) dispatchSubmitForm(ctx context.Context, formIdx int, values map
 			if (!el || !el.hasAttribute || !el.hasAttribute('data-hui-combobox-value') || el.value) continue;
 			const picker = el.closest('[data-hui-combobox-pick]');
 			if (!picker) continue;
-			const opt = picker.querySelector('[role="option"][data-value]:not([aria-disabled="true"])');
+			const opt = picker.querySelector('[role="option"][data-value]:not([data-value=""]):not([aria-disabled="true"])');
 			if (!opt) continue;
 			el.value = opt.getAttribute('data-value') || '';
 			const textInput = picker.querySelector('[data-hui-combobox-input]');
 			if (textInput) textInput.value = opt.getAttribute('data-label') || (opt.textContent || '').trim();
+			el.dispatchEvent(new Event('input', { bubbles: true }));
+			el.dispatchEvent(new Event('change', { bubbles: true }));
 		}
 		const submits = formControls.filter(el => (el.tagName === 'BUTTON' || el.tagName === 'INPUT') && (el.type || '').toLowerCase() === 'submit');
 		const btn = submits.find(el => !el.matches(':disabled'));
@@ -1051,6 +1096,14 @@ const snapshotJSTemplate = `(() => {
       if (effTarget === '_blank') continue;
       const rawAction = (el.getAttribute('formaction') || el.form.getAttribute('action') || '').trim();
       if (rawAction.toLowerCase().includes('/logout')) continue;
+      const hasEmptyRequiredPicker = Array.from(el.form.elements || []).some(ctrl => {
+        if (!ctrl || !ctrl.hasAttribute || !ctrl.hasAttribute('data-hui-combobox-value') || ctrl.value) return false;
+        const picker = ctrl.closest('[data-hui-combobox-pick]');
+        if (!picker) return false;
+        const inp = picker.querySelector('[data-hui-combobox-input]');
+        return !!(inp && (inp.getAttribute('aria-required') === 'true' || inp.required));
+      });
+      if (hasEmptyRequiredPicker) continue;
       if (rawAction) {
         try { href = new URL(rawAction, win.location.href).href; } catch (_) { continue; }
       }
@@ -1152,9 +1205,11 @@ const snapshotJSTemplate = `(() => {
       seen.add(name);
       fields.push({ name, type: t, required: !!el.required });
     }
-    if (fields.length === 0) continue;
+    const hasPicker = formControls.some(el => el && el.hasAttribute && el.hasAttribute('data-hui-combobox-value'));
+    if (fields.length === 0 && !hasPicker) continue;
     const label = ((submitBtn.getAttribute('aria-label') || submitBtn.textContent || submitBtn.value || rawAction || 'form').replace(/\s+/g, ' ').trim()).slice(0, 64);
-    formTargets.push({ index: i, action, method: (form.getAttribute('method') || 'get').toLowerCase(), label, fields });
+    const isSpaForm = form.hasAttribute('data-cui-rpc') || form.hasAttribute('data-cui-spa');
+    formTargets.push({ index: i, action, method: (form.getAttribute('method') || 'get').toLowerCase(), label, is_spa_form: isSpaForm, fields });
   }
 
   const ae = doc.activeElement;

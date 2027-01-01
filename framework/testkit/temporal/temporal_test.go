@@ -594,3 +594,62 @@ func TestAdversarialRound2CoreRegressions(t *testing.T) {
 		t.Fatalf("expected pre-canceled Shrink to return Canceled with 0 attempts, got err=%v attempts=%d", err, shrunk.Attempts)
 	}
 }
+
+type cancelingInitDriver struct{ cancel context.CancelFunc }
+
+func (d *cancelingInitDriver) Init(ctx context.Context) (int, error) {
+	d.cancel()
+	return 0, ctx.Err()
+}
+func (d *cancelingInitDriver) Apply(context.Context, string) (int, error) { return 0, nil }
+func (d *cancelingInitDriver) Close() error                               { return nil }
+
+func TestAdversarialRound3CoreRegressions(t *testing.T) {
+	base := time.Unix(1_700_000_000, 0)
+	pos := temporal.Now("pos", func(v int) bool { return v >= 0 })
+	never := temporal.Now("never", func(v int) bool { return v < 0 })
+
+	mon := temporal.NewMonitor(
+		temporal.Property[int]{Name: "until-nested", Formula: temporal.Until(temporal.Always(pos), temporal.Eventually(never))},
+		temporal.Property[int]{Name: "always-until-nested", Formula: temporal.Always(temporal.Until(temporal.Always(pos), temporal.Eventually(never)))},
+		temporal.Property[int]{Name: "always-within-ev", Formula: temporal.Always(temporal.Within(temporal.Eventually(never), 10*time.Second))},
+		temporal.Property[int]{Name: "always-within-always", Formula: temporal.Always(temporal.Within(temporal.Always(pos), 10*time.Second))},
+		temporal.Property[int]{Name: "always-ev-within-ev", Formula: temporal.Always(temporal.Eventually(temporal.Within(temporal.Eventually(never), 5*time.Second)))},
+	)
+	for i := range 5000 {
+		mon.Step(i, base.Add(time.Duration(i)*time.Millisecond), i)
+	}
+
+	monSub := temporal.NewMonitor(temporal.Property[int]{
+		Name:    "within-ev-earliest",
+		Formula: temporal.Always(temporal.Within(temporal.Eventually(temporal.Now("hit", func(v int) bool { return v == 100 })), 10*time.Millisecond)),
+	})
+	var sawViol bool
+	for i := range 15 {
+		if viols := monSub.Step(i, base.Add(time.Duration(i)*time.Millisecond), i); len(viols) > 0 {
+			sawViol = true
+			if viols[0].Step != 11 {
+				t.Fatalf("expected earliest deadline violation at step 11, got step %d", viols[0].Step)
+			}
+			break
+		}
+	}
+	if !sawViol {
+		t.Fatal("expected Within deadline subsumption to preserve earliest failing deadline")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	res, err := temporal.Run(ctx, temporal.Config[int, string]{
+		Driver:     &cancelingInitDriver{cancel: cancel},
+		Properties: []temporal.Property[int]{{Name: "ok", Formula: temporal.True[int]()}},
+		Actions:    func(int) temporal.Tree[string] { return temporal.Leaf("a") },
+	})
+	if err != nil || res.StopReason != "canceled" {
+		t.Fatalf("Run canceled during Init: got stop=%q err=%v", res.StopReason, err)
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	rep, err := temporal.Replay(ctx2, &cancelingInitDriver{cancel: cancel2}, []temporal.Property[int]{{Name: "ok", Formula: temporal.True[int]()}}, []string{"a"})
+	if err != nil || rep.StopReason != "canceled" {
+		t.Fatalf("Replay canceled during Init: got stop=%q err=%v", rep.StopReason, err)
+	}
+}

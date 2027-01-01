@@ -62,7 +62,8 @@ func (t Tree[A]) IsEmpty() bool {
 	return true
 }
 
-// Pick selects one action from t proportionally to branch weights.
+// Pick selects one action from t proportionally to branch weights. Panics if
+// rng is nil.
 func (t Tree[A]) Pick(rng *rand.Rand) (A, bool) {
 	if rng == nil {
 		panic("temporal: Tree.Pick requires a non-nil *rand.Rand")

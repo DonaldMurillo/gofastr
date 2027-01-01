@@ -261,8 +261,8 @@ func SubmitForms() temporal.Generator[State, Action] {
 				hostileVals[fld.Name] = formValueForField(fld, n, true)
 			}
 			acts = append(acts,
-				Action{Kind: ActionSubmitForm, Label: f.Label + " (valid)", Href: f.Action, FormIndex: f.Index, FormValues: validVals},
-				Action{Kind: ActionSubmitForm, Label: f.Label + " (edge)", Href: f.Action, FormIndex: f.Index, FormValues: hostileVals},
+				Action{Kind: ActionSubmitForm, Label: f.Label + " (valid)", Href: f.Action, FormIndex: f.Index, FormValues: validVals, IsSPAForm: f.IsSPAForm},
+				Action{Kind: ActionSubmitForm, Label: f.Label + " (edge)", Href: f.Action, FormIndex: f.Index, FormValues: hostileVals, IsSPAForm: f.IsSPAForm},
 			)
 		}
 		return temporal.Leaves(acts...)

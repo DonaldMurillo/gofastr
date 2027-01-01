@@ -583,23 +583,31 @@ func summarizeTemporalTrace(tr temporal.Trace[browser.State, browser.Action]) (p
 	return len(seen), forms, maxListeners, maxLiveDOM
 }
 
-func queryMeridianDBCounts(db *sql.DB) (adminCustomers, unscopedCustomers int, err error) {
-	if err := db.QueryRow(`SELECT COUNT(*) FROM customers WHERE user_id IS NULL OR user_id = ''`).Scan(&unscopedCustomers); err != nil {
-		return 0, 0, err
+func queryMeridianDBCounts(db *sql.DB) (adminCustomers, totalOwnedRows, unscopedRows int, err error) {
+	for _, tbl := range []string{"customers", "invoices", "subscriptions", "payments"} {
+		var u, n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM ` + tbl + ` WHERE user_id IS NULL OR user_id = ''`).Scan(&u); err != nil {
+			return 0, 0, 0, err
+		}
+		if err := db.QueryRow(`SELECT COUNT(*) FROM ` + tbl).Scan(&n); err != nil {
+			return 0, 0, 0, err
+		}
+		unscopedRows += u
+		totalOwnedRows += n
 	}
 	if err := db.QueryRow(`SELECT COUNT(*) FROM customers WHERE user_id = (SELECT id FROM auth_users WHERE email = 'admin@meridian.dev')`).Scan(&adminCustomers); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
-	return adminCustomers, unscopedCustomers, nil
+	return adminCustomers, totalOwnedRows, unscopedRows, nil
 }
 
 func checkMeridianOwnerScope(db *sql.DB, st browser.State) temporal.Formula[browser.State] {
-	_, unscoped, err := queryMeridianDBCounts(db)
+	_, _, unscoped, err := queryMeridianDBCounts(db)
 	if err != nil {
-		return temporal.False[browser.State](fmt.Sprintf("query unscoped customers on %s: %v", st.Path, err))
+		return temporal.False[browser.State](fmt.Sprintf("query unscoped rows on %s: %v", st.Path, err))
 	}
 	if unscoped != 0 {
-		return temporal.False[browser.State](fmt.Sprintf("found %d unscoped customer rows after %v on %s", unscoped, st.LastAction, st.Path))
+		return temporal.False[browser.State](fmt.Sprintf("found %d unscoped rows across owned tables after %v on %s", unscoped, st.LastAction, st.Path))
 	}
 	return temporal.True[browser.State]()
 }
@@ -612,7 +620,7 @@ func checkMeridianCustomersCount(db *sql.DB, st browser.State) temporal.Formula[
 	if !ok || got < 0 {
 		return temporal.False[browser.State](fmt.Sprintf("/app/customers missing valid customer count (got %v)", st.Custom["customersCount"]))
 	}
-	want, _, err := queryMeridianDBCounts(db)
+	want, _, _, err := queryMeridianDBCounts(db)
 	if err != nil {
 		return temporal.False[browser.State](fmt.Sprintf("query admin customers: %v", err))
 	}
@@ -625,7 +633,7 @@ func checkMeridianCustomersCount(db *sql.DB, st browser.State) temporal.Formula[
 func meridianSemanticDBProperties(db *sql.DB) []temporal.Property[browser.State] {
 	return []temporal.Property[browser.State]{
 		{
-			Name: "all-customers-owner-scoped",
+			Name: "all-owned-entities-owner-scoped",
 			Formula: temporal.Always(temporal.Observe(func(st browser.State) temporal.Formula[browser.State] {
 				return checkMeridianOwnerScope(db, st)
 			})),
@@ -692,9 +700,9 @@ func TestPropertyMeridianTemporal(t *testing.T) {
 	t.Run("authenticated", func(t *testing.T) {
 		ctx := chromedptest.Context(t, chromedptest.WindowSize(1024, 768), chromedptest.Timeout(180*time.Second))
 		e2eLogin(t, ctx, base)
-		startCust, _, err := queryMeridianDBCounts(db)
+		startCust, startRows, _, err := queryMeridianDBCounts(db)
 		if err != nil {
-			t.Fatalf("initial customer count: %v", err)
+			t.Fatalf("initial db counts: %v", err)
 		}
 		drv := browser.NewTestDriver(t, browser.Config{
 			Origin:      base + "/app/customers",
@@ -709,7 +717,9 @@ func TestPropertyMeridianTemporal(t *testing.T) {
 			lbl := strings.ToLower(a.Label)
 			href := strings.ToLower(a.Href)
 			if a.Kind == browser.ActionSubmitForm {
-				return !strings.Contains(href, "/auth/password") && !strings.Contains(lbl, "password")
+				return !strings.Contains(href, "/auth/password") &&
+					!strings.Contains(lbl, "password") &&
+					!strings.Contains(href, "/app/webhooks/new")
 			}
 			if a.Kind != browser.ActionClick {
 				return true
@@ -732,15 +742,15 @@ func TestPropertyMeridianTemporal(t *testing.T) {
 			MaxSteps:        steps,
 			ExitOnViolation: true,
 		})
-		endCust, _, err := queryMeridianDBCounts(db)
+		endCust, endRows, _, err := queryMeridianDBCounts(db)
 		if err != nil {
-			t.Fatalf("final customer count: %v", err)
+			t.Fatalf("final db counts: %v", err)
 		}
 		paths, forms, maxL, maxLive := summarizeTemporalTrace(res.Trace)
 		if paths < 2 || forms == 0 {
 			t.Fatalf("expected authenticated exploration to visit >=2 paths and submit >=1 form, got paths=%d forms=%d", paths, forms)
 		}
-		t.Logf("authenticated temporal run: steps=%d paths=%d formsSubmitted=%d customers=%d->%d maxListeners=%d maxLiveDOM=%d stop=%s",
-			res.Steps, paths, forms, startCust, endCust, maxL, maxLive, res.StopReason)
+		t.Logf("authenticated temporal run: steps=%d paths=%d formsSubmitted=%d customers=%d->%d ownedRows=%d->%d maxListeners=%d maxLiveDOM=%d stop=%s",
+			res.Steps, paths, forms, startCust, endCust, startRows, endRows, maxL, maxLive, res.StopReason)
 	})
 }

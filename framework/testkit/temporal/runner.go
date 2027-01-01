@@ -104,6 +104,9 @@ func Run[S, A any](ctx context.Context, cfg Config[S, A]) (Result[S, A], error) 
 
 	st, err := cfg.Driver.Init(ctx)
 	if err != nil {
+		if ctx.Err() != nil && isContextErr(err) {
+			return finalizeRun(&res, mon, nowFn(), "canceled"), nil
+		}
 		return res, fmt.Errorf("temporal: init: %w", err)
 	}
 	obsAt := nowFn()
@@ -257,6 +260,9 @@ func ReplayWithClock[S, A any](
 	}
 	st, err := drv.Init(ctx)
 	if err != nil {
+		if ctx.Err() != nil && isContextErr(err) {
+			return finalizeRun(&res, mon, now(), "canceled"), nil
+		}
 		return res, fmt.Errorf("temporal: replay init: %w", err)
 	}
 	lastAt := now()
@@ -265,22 +271,34 @@ func ReplayWithClock[S, A any](
 	if ctx.Err() != nil {
 		return finalizeRun(&res, mon, lastAt, "canceled"), nil
 	}
+	return replayActions(ctx, drv, mon, &res, actions, start, lastAt, now)
+}
+
+func replayActions[S, A any](
+	ctx context.Context,
+	drv Driver[S, A],
+	mon *Monitor[S],
+	res *Result[S, A],
+	actions []A,
+	start, lastAt time.Time,
+	now func() time.Time,
+) (Result[S, A], error) {
 	for i, act := range actions {
 		if ctx.Err() != nil {
-			return finalizeRun(&res, mon, lastAt, "canceled"), nil
+			return finalizeRun(res, mon, lastAt, "canceled"), nil
 		}
-		st, err = drv.Apply(ctx, act)
+		st, err := drv.Apply(ctx, act)
 		if err != nil {
 			if ctx.Err() != nil && isContextErr(err) {
-				return finalizeRun(&res, mon, lastAt, "canceled"), nil
+				return finalizeRun(res, mon, lastAt, "canceled"), nil
 			}
-			return res, fmt.Errorf("temporal: replay step %d: %w", i+1, err)
+			return *res, fmt.Errorf("temporal: replay step %d: %w", i+1, err)
 		}
 		actCopy := act
 		lastAt = now()
-		recordStep(&res, mon, i+1, start, lastAt, &actCopy, st, nil)
+		recordStep(res, mon, i+1, start, lastAt, &actCopy, st, nil)
 	}
-	return finalizeRun(&res, mon, lastAt, "replayed"), nil
+	return finalizeRun(res, mon, lastAt, "replayed"), nil
 }
 
 // SaveTrace atomically writes tr as JSON to path.

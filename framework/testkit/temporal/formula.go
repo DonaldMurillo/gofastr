@@ -175,43 +175,237 @@ func markSeen[S any](f Formula[S], seen map[dedupKey]bool, seenComp *map[string]
 	return false
 }
 
-func flattenInto[S any](kind, identity, absorb formulaKind, f Formula[S], flat *[]Formula[S], seen map[dedupKey]bool, seenComp *map[string]bool) *Formula[S] {
-	if f.kind == absorb {
+type withinGroupKey struct {
+	negated bool
+	kind    formulaKind
+	id      uint64
+	started bool
+}
+
+type withinEntry struct {
+	idx      int
+	deadline time.Time
+	dur      time.Duration
+}
+
+func withinSubsumptionInfo[S any](f Formula[S]) (key withinGroupKey, strongerLater bool, deadline time.Time, dur time.Duration, ok bool) {
+	neg := false
+	inner := f
+	if f.kind == kindNot && len(f.children) == 1 {
+		neg = true
+		inner = f.children[0]
+	}
+	if !inner.hasWithin || inner.id == 0 {
+		return withinGroupKey{}, false, time.Time{}, 0, false
+	}
+	if inner.kind != kindAlways && inner.kind != kindEventually && inner.kind != kindUntil {
+		return withinGroupKey{}, false, time.Time{}, 0, false
+	}
+	strongerLater = inner.kind == kindAlways
+	if neg {
+		strongerLater = !strongerLater
+	}
+	key = withinGroupKey{negated: neg, kind: inner.kind, id: inner.id, started: inner.started}
+	if inner.started {
+		deadline = inner.origin.Add(inner.within)
+	} else {
+		dur = inner.within
+	}
+	return key, strongerLater, deadline, dur, true
+}
+
+func isWithinBetter(started bool, candDead, curDead time.Time, candDur, curDur time.Duration, wantLater bool) bool {
+	if started {
+		if wantLater {
+			return candDead.After(curDead)
+		}
+		return candDead.Before(curDead)
+	}
+	if wantLater {
+		return candDur > curDur
+	}
+	return candDur < curDur
+}
+
+type flattenState[S any] struct {
+	kind       formulaKind
+	identity   formulaKind
+	absorb     formulaKind
+	flat       []Formula[S]
+	seen       map[dedupKey]bool
+	seenComp   map[string]bool
+	withinBest map[withinGroupKey]withinEntry
+}
+
+func (st *flattenState[S]) add(f Formula[S]) *Formula[S] {
+	if f.kind == st.absorb {
 		return &f
 	}
-	if f.kind == identity {
+	if f.kind == st.identity {
 		return nil
 	}
-	if f.kind == kind {
+	if f.kind == st.kind {
 		for _, c := range f.children {
-			if hit := flattenInto(kind, identity, absorb, c, flat, seen, seenComp); hit != nil {
+			if hit := st.add(c); hit != nil {
 				return hit
 			}
 		}
 		return nil
 	}
-	if markSeen(f, seen, seenComp) {
+	if st.subsumeWithin(f) {
 		return nil
 	}
-	*flat = append(*flat, f)
+	if markSeen(f, st.seen, &st.seenComp) {
+		return nil
+	}
+	st.flat = append(st.flat, f)
 	return nil
 }
 
+func (st *flattenState[S]) subsumeWithin(f Formula[S]) bool {
+	key, strongerLater, dead, dur, ok := withinSubsumptionInfo(f)
+	if !ok {
+		return false
+	}
+	if st.withinBest == nil {
+		st.withinBest = make(map[withinGroupKey]withinEntry)
+	}
+	if prev, exists := st.withinBest[key]; exists {
+		wantLater := strongerLater
+		if st.kind == kindOr {
+			wantLater = !wantLater
+		}
+		if isWithinBetter(key.started, dead, prev.deadline, dur, prev.dur, wantLater) {
+			st.flat[prev.idx] = f
+			st.withinBest[key] = withinEntry{idx: prev.idx, deadline: dead, dur: dur}
+		}
+		return true
+	}
+	st.withinBest[key] = withinEntry{idx: len(st.flat), deadline: dead, dur: dur}
+	st.flat = append(st.flat, f)
+	return true
+}
+
 func flattenChildren[S any](kind formulaKind, fs []Formula[S], identity, absorb formulaKind) ([]Formula[S], *Formula[S]) {
-	flat := make([]Formula[S], 0, len(fs))
-	seen := make(map[dedupKey]bool, len(fs))
-	var seenComp map[string]bool
+	st := flattenState[S]{
+		kind:     kind,
+		identity: identity,
+		absorb:   absorb,
+		flat:     make([]Formula[S], 0, len(fs)),
+		seen:     make(map[dedupKey]bool, len(fs)),
+	}
 	for _, f := range fs {
-		if hit := flattenInto(kind, identity, absorb, f, &flat, seen, &seenComp); hit != nil {
+		if hit := st.add(f); hit != nil {
 			return nil, hit
 		}
 	}
-	return flat, nil
+	return st.flat, nil
+}
+
+func isBoolComposite[S any](f Formula[S]) bool {
+	if f.kind == kindAnd || f.kind == kindOr {
+		return true
+	}
+	if f.kind == kindNot && len(f.children) == 1 {
+		ck := f.children[0].kind
+		return ck == kindAnd || ck == kindOr
+	}
+	return false
+}
+
+func hasBoolComposite[S any](flat []Formula[S]) bool {
+	for _, f := range flat {
+		if isBoolComposite(f) {
+			return true
+		}
+	}
+	return false
+}
+
+func substKnownBoolean[S any](f Formula[S], known map[dedupKey]bool, assumeTrue bool) (Formula[S], bool) {
+	if k, ok := canDeduplicate(f); ok && known[k] {
+		if assumeTrue {
+			return True[S](), true
+		}
+		return False[S]("absorbed"), true
+	}
+	switch f.kind {
+	case kindNot:
+		if len(f.children) == 1 {
+			if sub, changed := substKnownBoolean(f.children[0], known, assumeTrue); changed {
+				return Not(sub), true
+			}
+		}
+	case kindAnd, kindOr:
+		return substChildrenBoolean(f, known, assumeTrue)
+	}
+	return f, false
+}
+
+func substChildrenBoolean[S any](f Formula[S], known map[dedupKey]bool, assumeTrue bool) (Formula[S], bool) {
+	changed := false
+	var out []Formula[S]
+	for i, c := range f.children {
+		sub, ch := substKnownBoolean(c, known, assumeTrue)
+		if !ch {
+			if changed {
+				out[i] = c
+			}
+			continue
+		}
+		if !changed {
+			changed = true
+			out = make([]Formula[S], len(f.children))
+			copy(out[:i], f.children[:i])
+		}
+		out[i] = sub
+	}
+	if !changed {
+		return f, false
+	}
+	if f.kind == kindAnd {
+		return And(out...), true
+	}
+	return Or(out...), true
+}
+
+func absorbBooleanContext[S any](kind formulaKind, flat []Formula[S], identity, absorb formulaKind) ([]Formula[S], *Formula[S]) {
+	if len(flat) < 2 || !hasBoolComposite(flat) {
+		return flat, nil
+	}
+	known := make(map[dedupKey]bool, len(flat))
+	for _, f := range flat {
+		if k, ok := canDeduplicate(f); ok {
+			known[k] = true
+		}
+	}
+	if len(known) == 0 {
+		return flat, nil
+	}
+	assumeTrue := kind == kindAnd
+	changed := false
+	for i, f := range flat {
+		if !isBoolComposite(f) {
+			continue
+		}
+		if sub, ch := substKnownBoolean(f, known, assumeTrue); ch {
+			flat[i] = sub
+			changed = true
+		}
+	}
+	if !changed {
+		return flat, nil
+	}
+	return flattenChildren(kind, flat, identity, absorb)
 }
 
 // And holds when every formula in fs holds.
 func And[S any](fs ...Formula[S]) Formula[S] {
 	flat, absorbed := flattenChildren(kindAnd, fs, kindTrue, kindFalse)
+	if absorbed != nil {
+		return *absorbed
+	}
+	flat, absorbed = absorbBooleanContext(kindAnd, flat, kindTrue, kindFalse)
 	if absorbed != nil {
 		return *absorbed
 	}
@@ -227,6 +421,10 @@ func And[S any](fs ...Formula[S]) Formula[S] {
 // Or holds when at least one formula in fs holds.
 func Or[S any](fs ...Formula[S]) Formula[S] {
 	flat, absorbed := flattenChildren(kindOr, fs, kindFalse, kindTrue)
+	if absorbed != nil {
+		return *absorbed
+	}
+	flat, absorbed = absorbBooleanContext(kindOr, flat, kindFalse, kindTrue)
 	if absorbed != nil {
 		return *absorbed
 	}

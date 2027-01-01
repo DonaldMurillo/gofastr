@@ -128,8 +128,10 @@ func isHardNavExempt(act *Action) bool {
 		return true
 	}
 	switch act.Kind {
-	case ActionBack, ActionForward, ActionReload, ActionSubmitForm:
+	case ActionBack, ActionForward, ActionReload:
 		return true
+	case ActionSubmitForm:
+		return !act.IsSPAForm
 	default:
 		return false
 	}
