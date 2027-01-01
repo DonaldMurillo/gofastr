@@ -929,11 +929,25 @@ func TestSiteRadioProductionCatalog(t *testing.T) {
 	if strings.Count(policy, "media.gofastr.dev") != 1 {
 		t.Errorf("unexpected media.gofastr.dev count in %q", policy)
 	}
-	if !strings.Contains(string(siteHeader(context.Background(), "", true)), "data-site-radio") {
-		t.Error("expected radio header trigger when visible")
+	assertMainLayoutRadioVisibility(t, true)
+	assertMainLayoutRadioVisibility(t, false)
+}
+
+func assertMainLayoutRadioVisibility(t *testing.T, visible bool) {
+	t.Helper()
+	docsLink := coreapp.NewOutlet("docs-link")
+	layoutApp := coreapp.NewApp("GoFastr")
+	layoutApp.SetDefaultLayout(mainLayout(docsLink, func() bool { return visible }))
+	layoutApp.Register("/", coreapp.NewStaticComponent("ok"), nil)
+	res, err := layoutApp.RenderPageResult(context.Background(), "/")
+	if err != nil {
+		t.Fatalf("RenderPageResult(visible=%v): %v", visible, err)
 	}
-	if strings.Contains(string(siteHeader(context.Background(), "", false)), "data-site-radio") {
-		t.Error("expected radio header trigger to be omitted when all tracks are hidden")
+	html := string(res.HTML)
+	for _, marker := range []string{"data-site-radio", "data-site-radio-src"} {
+		if strings.Contains(html, marker) != visible {
+			t.Errorf("mainLayout(visible=%v) marker %q present = %v; want %v", visible, marker, !visible, visible)
+		}
 	}
 }
 

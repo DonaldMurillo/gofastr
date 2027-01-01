@@ -363,6 +363,33 @@ func TestMediaStorePersistenceOrderVisibilityAndValidation(t *testing.T) {
 	if err != nil || len(fallback.VisibleTracks()) != 21 {
 		t.Fatalf("corrupt fallback err=%v count=%d", err, len(fallback.VisibleTracks()))
 	}
+	assertFailedSaveKeepsLiveState(t, reloaded, filepath.Dir(path))
+}
+
+func assertFailedSaveKeepsLiveState(t *testing.T, store *siteradio.MediaStore, dir string) {
+	t.Helper()
+	beforeManifest := slices.Clone(store.ManifestJSON())
+	beforeEntries := store.Entries()
+	moved := dir + "-moved"
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatalf("rename state dir: %v", err)
+	}
+	defer func() { _ = os.Rename(moved, dir) }()
+
+	if err := store.SetTagVisible("christmas", true); err == nil {
+		t.Fatal("expected persistence error when state directory is missing")
+	}
+	if !bytes.Equal(store.ManifestJSON(), beforeManifest) || !slices.EqualFunc(store.Entries(), beforeEntries, func(a, b siteradio.PlaylistEntry) bool {
+		return a.Track.ID == b.Track.ID && a.Visible == b.Visible
+	}) {
+		t.Fatal("failed save mutated live manifest or entries")
+	}
+	if err := os.Rename(moved, dir); err != nil {
+		t.Fatalf("restore state dir: %v", err)
+	}
+	if err := store.SetTagVisible("christmas", true); err != nil {
+		t.Fatalf("retry after restoring dir failed: %v", err)
+	}
 }
 
 type testRadioOperator struct{ roles []string }

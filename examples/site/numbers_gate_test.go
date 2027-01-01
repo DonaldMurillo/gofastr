@@ -115,6 +115,20 @@ func TestNumbersStripZeroNpmPackages(t *testing.T) {
 	if len(found) > 0 {
 		t.Fatalf("the home page claims 0 npm packages, but the repo contains: %v", found)
 	}
+	for _, tc := range []struct {
+		rel  string
+		want bool
+	}{
+		{".claude/worktrees", true},
+		{"worktrees", true},
+		{".claude/skills", false},
+		{"examples/site", false},
+	} {
+		p := filepath.Join(root, filepath.FromSlash(tc.rel))
+		if got := skipZeroNpmDir(root, p, filepath.Base(p)); got != tc.want {
+			t.Errorf("skipZeroNpmDir(%q) = %v; want %v", tc.rel, got, tc.want)
+		}
+	}
 }
 
 // The site and the size gate must measure the same way, or the page
