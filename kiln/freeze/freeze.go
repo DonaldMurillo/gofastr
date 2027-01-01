@@ -30,7 +30,7 @@ func Freeze(w *world.World, dir string) error {
 		return fmt.Errorf("freeze: mkdir: %w", err)
 	}
 	//gofastr:allow(worldreadable) gofastr.yml is a non-secret app-spec file readable by team tooling
-	if err := atomicfile.WriteFile(filepath.Join(dir, "gofastr.yml"), spec, func(f *os.File) error { return f.Chmod(0o644) }); err != nil {
+	if err := atomicfile.WriteFile(filepath.Join(dir, "gofastr.yml"), spec, atomicfile.Mode(0o644)); err != nil {
 		return fmt.Errorf("freeze: app spec: %w", err)
 	}
 	if err := writeWorldSnapshot(w, dir); err != nil {

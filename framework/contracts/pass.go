@@ -141,58 +141,77 @@ func NewPassForFiles(root string, cfg *Config, relFiles []string) (*Pass, error)
 }
 
 func (p *Pass) discoverDirs(dirs map[string]bool) error {
-	root, err := os.OpenRoot(p.Root)
-	if err != nil {
-		return err
+	if _, err := os.ReadDir(p.Root); err != nil {
+		return fmt.Errorf("read root %q: %w", p.Root, err)
 	}
-	defer root.Close()
 	for relDir := range dirs {
-		p.discoverOneDir(root, relDir)
+		p.discoverOneDir(relDir)
 	}
 	sort.Slice(p.files, func(i, j int) bool { return p.files[i].Rel < p.files[j].Rel })
 	return nil
 }
 
-func (p *Pass) discoverOneDir(root *os.Root, relDir string) {
-	dirName := "."
-	if relDir != "." && relDir != "" {
-		dirName = filepath.FromSlash(relDir)
+func (p *Pass) discoverOneDir(relDir string) {
+	if relDir == "" {
+		relDir = "."
 	}
-	dirFile, err := root.Open(dirName)
+	if relDir != "." {
+		if !filepath.IsLocal(filepath.FromSlash(relDir)) {
+			p.readFailures[relDir] = "path escapes project root"
+			return
+		}
+		if p.isScopedDirSkipped(relDir) {
+			return
+		}
+	}
+	absDir := p.Root
+	if relDir != "." {
+		absDir = filepath.Join(p.Root, filepath.FromSlash(relDir))
+	}
+	entries, err := os.ReadDir(absDir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			p.readFailures[filepath.ToSlash(dirName)] = err.Error()
+			p.readFailures[relDir] = err.Error()
 		}
 		return
 	}
-	entries, readErr := dirFile.ReadDir(-1)
-	_ = dirFile.Close()
-	if readErr != nil {
-		p.readFailures[filepath.ToSlash(dirName)] = readErr.Error()
-		return
-	}
 	for _, entry := range entries {
-		p.discoverOneEntry(root, dirName, entry)
+		p.discoverOneEntry(absDir, entry)
 	}
 }
 
-func (p *Pass) discoverOneEntry(root *os.Root, dirName string, entry fs.DirEntry) {
-	if entry.IsDir() || !isAnalysablePath(entry.Name()) {
+func (p *Pass) isScopedDirSkipped(relDir string) bool {
+	parts := strings.Split(relDir, "/")
+	cur := p.Root
+	for _, seg := range parts {
+		if sourcewalk.Excluded(seg) {
+			return true
+		}
+		cur = filepath.Join(cur, seg)
+		if info, err := os.Stat(cur); err == nil && info.IsDir() && buildoutput.StaticExport(os.DirFS(cur), ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Pass) discoverOneEntry(absDir string, entry fs.DirEntry) {
+	if entry.IsDir() {
 		return
 	}
-	relPath := entry.Name()
-	if dirName != "." {
-		relPath = filepath.Join(dirName, entry.Name())
-	}
-	if info, statErr := root.Stat(relPath); statErr == nil && info.IsDir() {
+	if entry.Type()&fs.ModeSymlink != 0 && sourcewalk.Excluded(entry.Name()) {
 		return
 	}
-	body, err := root.ReadFile(relPath)
-	if err != nil {
-		p.readFailures[filepath.ToSlash(relPath)] = err.Error()
+	if !isAnalysablePath(entry.Name()) {
 		return
 	}
-	p.appendSourceFile(filepath.ToSlash(relPath), filepath.Join(p.Root, relPath), body)
+	entryPath := filepath.Join(absDir, entry.Name())
+	if entry.Type()&fs.ModeSymlink != 0 {
+		if info, err := os.Stat(entryPath); err == nil && info.IsDir() {
+			return
+		}
+	}
+	_ = p.recordSourceFile(entryPath)
 }
 
 func resolvePassRoot(root string) (string, error) {

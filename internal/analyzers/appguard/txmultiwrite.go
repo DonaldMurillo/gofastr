@@ -28,13 +28,19 @@ func runTxMultiWrite(pass *analysis.Pass) (any, error) {
 		if pathflow.IsTestFile(pass, f) {
 			continue
 		}
-		for _, d := range f.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch fn := n.(type) {
+			case *ast.FuncDecl:
+				if fn.Body != nil {
+					checkTxBlock(pass, fn.Body)
+				}
+			case *ast.FuncLit:
+				if fn.Body != nil {
+					checkTxBlock(pass, fn.Body)
+				}
 			}
-			checkTxBlock(pass, fn.Body)
-		}
+			return true
+		})
 	}
 	return nil, nil
 }
