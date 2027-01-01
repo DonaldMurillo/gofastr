@@ -5,6 +5,7 @@ import (
 	"go/format"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1200,5 +1201,314 @@ func walk[T any](x T, ch chan int, v any) {
 	}
 	if !foundMulti {
 		t.Errorf("expected multi-peer summary in %+v", dupDiags)
+	}
+}
+
+func writeHygieneFiles(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for rel, body := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func runHygieneFixture(t *testing.T, files map[string]string) []contracts.Diagnostic {
+	t.Helper()
+	root := writeHygieneFiles(t, files)
+	pass, err := contracts.NewPass(root, contracts.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := contracts.Run(pass, contracts.RunOptions{Analyzers: []string{"hygiene"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Errors) != 0 {
+		t.Fatalf("hygiene analyzer reported execution errors: %+v", rep.Errors)
+	}
+	return rep.Diagnostics
+}
+
+func TestRepoHygieneContracts(t *testing.T) {
+	t.Parallel()
+	diags := runHygieneFixture(t, map[string]string{
+		"go.mod": "module example.com/hygiene\n\ngo 1.26\n",
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+// TODO: configure TrustedProxies before deploying
+const note = "TrustedProxies"
+const leak = "/Users/dom/code/secret/config.json"
+
+func main() {
+	app := framework.NewApp()
+	mgr := auth.New(auth.AuthConfig{})
+	app.Use(auth.SessionMiddleware(mgr))
+}
+`,
+		"review_phase2_test.go":    "package main\n",
+		"Makefile":                 "build:\n\tgo build .\n\ntest:\n\t@echo ok\n",
+		"Dockerfile":               "FROM golang:1.26\n",
+		"AUDIT_NOTES.md":           "# notes\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n",
+		".github/workflows/ci.yml": "name: CI\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n",
+		"config.json":              "{\"home\": \"/Users/dom/app\"}\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n",
+	})
+	seen := map[string]bool{}
+	seenFiles := map[string]bool{}
+	for _, d := range diags {
+		seen[d.RuleID] = true
+		seenFiles[d.RuleID+"|"+d.File] = true
+	}
+	for _, want := range []string{
+		contracts.RuleEmptyTestRecipe,
+		contracts.RuleDeployMissingProxyTrust,
+		contracts.RuleConflictMarker,
+		contracts.RuleProcessArtifactMarkdown,
+		contracts.RuleTestFileSprawl,
+		contracts.RuleLocalPathLeak,
+	} {
+		if !seen[want] {
+			t.Errorf("expected rule %s in diagnostics: %+v", want, diags)
+		}
+	}
+	for _, wantFile := range []string{
+		contracts.RuleConflictMarker + "|.github/workflows/ci.yml",
+		contracts.RuleConflictMarker + "|config.json",
+		contracts.RuleLocalPathLeak + "|config.json",
+	} {
+		if !seenFiles[wantFile] {
+			t.Errorf("expected %s in diagnostics: %+v", wantFile, diags)
+		}
+	}
+
+	cleanDiags := runHygieneFixture(t, map[string]string{
+		"go.mod": "module example.com/cleanhygiene\n\ngo 1.26\n",
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+func main() {
+	app := framework.NewApp(framework.WithConfig(framework.AppConfig{TrustedProxies: []string{"10.0.0.0/8"}}))
+	mgr := auth.New(auth.AuthConfig{})
+	app.Use(auth.SessionMiddleware(mgr))
+}
+`,
+		"main_test.go":             "package main\n",
+		"Makefile":                 "test:\n\tgo test -race ./...\n",
+		"Dockerfile":               "FROM golang:1.26\n",
+		"README.md":                "Title\n=======\nClean docs.\n",
+		".github/workflows/ci.yml": "name: CI\non: [push]\n",
+		".github/actions/example/node_modules/pkg/ci.yml": "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n",
+		"config.json":           "{\"env\": \"prod\"}\n",
+		"testdata/fixture.json": "{\"home\": \"/Users/dom/ignored\"}\n",
+	})
+	if len(cleanDiags) != 0 {
+		t.Errorf("clean project produced hygiene diagnostics: %+v", cleanDiags)
+	}
+}
+
+func TestRepoHygieneProxyTrustAndScoped(t *testing.T) {
+	t.Parallel()
+	// Aliased auth import + WithBFFPosture without TrustedProxies fires GOFASTR1420.
+	aliasedDiags := runHygieneFixture(t, map[string]string{
+		"go.mod": "module example.com/aliased\n\ngo 1.26\n",
+		"main.go": `package main
+
+import (
+	myauth "github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+func helper() {}
+
+func main() {
+	helper()
+	app := framework.NewApp(framework.WithBFFPosture(true))
+	app.Use(myauth.SessionMiddleware(nil))
+}
+`,
+		"fly.toml": "app = \"demo\"\n",
+	})
+	if len(aliasedDiags) != 1 || aliasedDiags[0].RuleID != contracts.RuleDeployMissingProxyTrust {
+		t.Errorf("expected single GOFASTR1420 for aliased auth + fly.toml, got %+v", aliasedDiags)
+	}
+
+	// Blank auth import with no auth wiring stays quiet, and bare WithTrustedProxies satisfies proxy trust.
+	blankImportDiags := runHygieneFixture(t, map[string]string{
+		"go.mod":   "module example.com/blankauth\n\ngo 1.26\n",
+		"main.go":  "package main\nimport _ \"github.com/DonaldMurillo/gofastr/battery/auth\"\nfunc main() {}\n",
+		"fly.toml": "app = \"demo\"\n",
+	})
+	if len(blankImportDiags) != 0 {
+		t.Errorf("expected zero diagnostics for blank auth import, got %+v", blankImportDiags)
+	}
+
+	withOptDiags := runHygieneFixture(t, map[string]string{
+		"go.mod": "module example.com/withopt\n\ngo 1.26\n",
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
+)
+
+func main() {
+	_ = uihost.New(uihost.WithTrustedProxies("10.0.0.0/8"))
+	_ = auth.New(auth.AuthConfig{})
+}
+`,
+		"fly.toml": "app = \"demo\"\n",
+	})
+	if len(withOptDiags) != 0 {
+		t.Errorf("expected zero diagnostics when uihost.WithTrustedProxies is called, got %+v", withOptDiags)
+	}
+
+	// Unrelated TrustedProxies reads, assignments, structs, and local no-op WithTrustedProxies must NOT silence GOFASTR1420.
+	decoyDiags := runHygieneFixture(t, map[string]string{
+		"go.mod": "module example.com/decoy\n\ngo 1.26\n",
+		"main.go": `package main
+
+import (
+	"github.com/DonaldMurillo/gofastr/battery/auth"
+	"github.com/DonaldMurillo/gofastr/framework"
+)
+
+type otherCfg struct{ TrustedProxies []string }
+
+func WithTrustedProxies(cidrs ...string) {}
+
+func main() {
+	o := otherCfg{TrustedProxies: []string{"10.0.0.0/8"}}
+	o.TrustedProxies = []string{"10.0.0.0/8"}
+	_ = o.TrustedProxies
+	WithTrustedProxies("10.0.0.0/8")
+	_ = framework.NewApp()
+	_ = auth.New(auth.AuthConfig{})
+}
+`,
+		"fly.toml": "app = \"demo\"\n",
+	})
+	if len(decoyDiags) != 1 || decoyDiags[0].RuleID != contracts.RuleDeployMissingProxyTrust {
+		t.Errorf("expected GOFASTR1420 despite unrelated TrustedProxies read/assign/struct/local func, got %+v", decoyDiags)
+	}
+
+	assertProxyTrustAssignments(t)
+	assertUnreadableHygieneFails(t)
+
+	noDeployDiags := runHygieneFixture(t, map[string]string{
+		"go.mod":  "module example.com/localonly\n\ngo 1.26\n",
+		"main.go": "package main\nfunc main() {}\n",
+	})
+	if len(noDeployDiags) != 0 {
+		t.Errorf("expected zero diagnostics for minimal repo without Dockerfile/Makefile, got %+v", noDeployDiags)
+	}
+
+	assertScopedHygieneSkipsRepoChecks(t)
+}
+
+func assertProxyTrustAssignments(t *testing.T) {
+	t.Helper()
+	const header = "package main\nimport (\n\"github.com/DonaldMurillo/gofastr/battery/auth\"\nfw \"github.com/DonaldMurillo/gofastr/framework\"\n)\n"
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{"typed var", header + "func main() {\nvar cfg fw.AppConfig\ncfg.TrustedProxies = []string{\"10.0.0.0/8\"}\n_ = fw.NewApp(fw.WithConfig(cfg))\n_ = auth.New(auth.AuthConfig{})\n}\n"},
+		{"inferred var value", header + "func main() {\nvar cfg = fw.AppConfig{}\ncfg.TrustedProxies = []string{\"10.0.0.0/8\"}\n_ = fw.NewApp(fw.WithConfig(cfg))\n_ = auth.New(auth.AuthConfig{})\n}\n"},
+		{"inferred var pointer", header + "func main() {\nvar ptr = &fw.AppConfig{}\nptr.TrustedProxies = []string{\"10.0.0.0/8\"}\n_ = fw.NewApp(fw.WithConfig(*ptr))\n_ = auth.New(auth.AuthConfig{})\n}\n"},
+		{"inferred var new", header + "func main() {\nvar ptr = new(fw.AppConfig)\nptr.TrustedProxies = []string{\"10.0.0.0/8\"}\n_ = fw.NewApp(fw.WithConfig(*ptr))\n_ = auth.New(auth.AuthConfig{})\n}\n"},
+		{"short pointer assign", header + "func main() {\nptr := &fw.AppConfig{}\nptr.TrustedProxies = []string{\"10.0.0.0/8\"}\n_ = fw.NewApp(fw.WithConfig(*ptr))\n_ = auth.New(auth.AuthConfig{})\n}\n"},
+		{"param field", header + "func configureProxy(cfg *fw.AppConfig) { cfg.TrustedProxies = []string{\"10.0.0.0/8\"} }\nfunc main() { var c fw.AppConfig; configureProxy(&c); _ = fw.NewApp(fw.WithConfig(c)); _ = auth.New(auth.AuthConfig{}) }\n"},
+	} {
+		got := runHygieneFixture(t, map[string]string{
+			"go.mod":   "module example.com/assign\n\ngo 1.26\n",
+			"main.go":  tc.src,
+			"fly.toml": "app = \"demo\"\n",
+		})
+		if len(got) != 0 {
+			t.Errorf("%s: expected zero diagnostics for TrustedProxies assignment, got %+v", tc.name, got)
+		}
+	}
+}
+
+func assertUnreadableHygieneFails(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return
+	}
+	root := writeHygieneFiles(t, map[string]string{
+		"go.mod":                   "module example.com/unreadable\n\ngo 1.26\n",
+		"main.go":                  "package main\nfunc main() {}\n",
+		"config.yaml":              "home: /Users/dom/secret\n",
+		"Makefile":                 "test:\n\t@echo ok\n",
+		".github/workflows/ci.yml": "name: CI\n",
+	})
+	for _, rel := range []string{"config.yaml", "Makefile", ".github/workflows"} {
+		restrictHygieneFixturePath(t, filepath.Join(root, filepath.FromSlash(rel)))
+	}
+	p, err := contracts.NewPass(root, contracts.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := contracts.Run(p, contracts.RunOptions{Analyzers: []string{"hygiene"}})
+	if err != nil {
+		t.Fatalf("unexpected Run error: %v", err)
+	}
+	if rep.Passed() || len(rep.Errors) == 0 {
+		t.Fatalf("expected unreadable repo files to fail hygiene run, got passed=%v errors=%+v", rep.Passed(), rep.Errors)
+	}
+	joined := strings.Join(rep.Errors, "\n")
+	for _, want := range []string{"config.yaml", "Makefile", ".github/workflows"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("expected error mentioning %q, got %s", want, joined)
+		}
+	}
+}
+
+func restrictHygieneFixturePath(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	perm := info.Mode().Perm()
+	t.Cleanup(func() { _ = os.Chmod(path, perm) })
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertScopedHygieneSkipsRepoChecks(t *testing.T) {
+	t.Helper()
+	scopedRoot := writeHygieneFiles(t, map[string]string{
+		"go.mod":         "module example.com/scopedhygiene\n\ngo 1.26\n",
+		"main.go":        "package main\nconst leak = \"/Users/dom/secret\"\n",
+		"Makefile":       "test:\n\t@echo ok\n",
+		"AUDIT_NOTES.md": "# notes\n",
+	})
+	scopedPass, err := contracts.NewPassForFiles(scopedRoot, contracts.DefaultConfig(), []string{"main.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedRep, err := contracts.Run(scopedPass, contracts.RunOptions{Analyzers: []string{"hygiene"}})
+	if err != nil || len(scopedRep.Errors) != 0 {
+		t.Fatalf("scoped hygiene run failed: err=%v errors=%+v", err, scopedRep.Errors)
+	}
+	if len(scopedRep.Diagnostics) != 1 || scopedRep.Diagnostics[0].RuleID != contracts.RuleLocalPathLeak {
+		t.Errorf("scoped hygiene expected only GOFASTR2206 on main.go, got %+v", scopedRep.Diagnostics)
 	}
 }

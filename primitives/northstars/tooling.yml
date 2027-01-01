@@ -31,6 +31,7 @@ covers:
   - streamtest
   - semver
   - sourcewalk
+  - repohygiene
   - treetest
   - guide
 decisions:

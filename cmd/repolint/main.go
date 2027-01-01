@@ -15,6 +15,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/framework/contracts"
+	"github.com/DonaldMurillo/gofastr/internal/repohygiene"
 )
 
 type finding struct {
@@ -348,25 +349,11 @@ func lintRootMarkdown(root string) ([]finding, error) {
 }
 
 func isProcessArtifactMarkdown(name string) bool {
-	if !strings.HasSuffix(name, ".md") {
-		return false
-	}
-	stem := strings.TrimSuffix(name, ".md")
-	if stem == "" || stem != strings.ToUpper(stem) {
-		return false
-	}
-	for _, tok := range []string{"AUDIT", "FINDINGS", "NOTES", "JOURNAL", "HANDOFF", "LEDGER"} {
-		if strings.Contains(stem, tok) {
-			return true
-		}
-	}
-	return false
+	return repohygiene.IsProcessArtifactMarkdown(name)
 }
 
 func isConflictMarker(line string) bool {
-	return strings.HasPrefix(line, "<<<<<<< ") ||
-		strings.HasPrefix(line, "=======") ||
-		strings.HasPrefix(line, ">>>>>>> ")
+	return repohygiene.IsConflictMarker(line)
 }
 
 func isBuildScript(rel string) bool {

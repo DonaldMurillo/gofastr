@@ -95,7 +95,7 @@ GOFASTR1001 routing/duplicate-route GOFASTR1002 routing/colon-path-parameter GOF
 GOFASTR1005 routing/non-uppercase-method GOFASTR1006 routing/prefix-without-segment-boundary GOFASTR1007 routing/foreign-router
 GOFASTR1101 testing/route-not-exercised GOFASTR1102 testing/permission-not-exercised GOFASTR1103 testing/entity-crud-not-exercised GOFASTR1104 testing/coverage-below-minimum
 GOFASTR1105 testing/disabled-test GOFASTR1106 testing/no-coverage-manifest GOFASTR1107 testing/hook-not-fired GOFASTR1108 testing/event-subscriber-not-exercised
-GOFASTR1109 testing/role-not-exercised GOFASTR1110 testing/coverage-manifest-unreadable
+GOFASTR1109 testing/role-not-exercised GOFASTR1110 testing/coverage-manifest-unreadable GOFASTR1112 testing/empty-test-recipe
 GOFASTR1201 accessibility/missing-alt GOFASTR1202 accessibility/missing-accessible-name GOFASTR1203 accessibility/unnamed-landmark GOFASTR1204 accessibility/incomplete-form-control
 GOFASTR1205 accessibility/implicit-heading-level GOFASTR1206 accessibility/missing-element-metadata
 GOFASTR1301 architecture/layer-violation GOFASTR1302 architecture/forbidden-import
@@ -103,7 +103,7 @@ GOFASTR1401 security/sql-string-concat GOFASTR1402 security/form-without-csrf GO
 GOFASTR1405 security/hardcoded-secret GOFASTR1406 security/forwarded-proto-without-enum GOFASTR1407 security/raw-json-body-decode GOFASTR1408 security/absolute-attempts-counter
 GOFASTR1409 security/unfenced-claim-write GOFASTR1410 security/folded-key-save GOFASTR1411 security/fetch-metadata-copy GOFASTR1412 security/url-attr-html-escape
 GOFASTR1413 security/vary-set-overwrites GOFASTR1414 security/dialect-twin-where-drift GOFASTR1415 security/erase-export-coverage GOFASTR1416 security/inline-ddl-constraint
-GOFASTR1417 security/status-update-skips-stamps GOFASTR1418 security/nullable-primary-key GOFASTR1419 security/safe-default-off
+GOFASTR1417 security/status-update-skips-stamps GOFASTR1418 security/nullable-primary-key GOFASTR1419 security/safe-default-off GOFASTR1420 security/deploy-missing-proxy-trust
 GOFASTR1501 performance/regexp-compile-per-call GOFASTR1502 performance/query-in-loop GOFASTR1503 performance/reflection-per-request
 GOFASTR1601 data/ignored-exec
 GOFASTR1701 entities/mcp-without-crud GOFASTR1702 entities/public-entity GOFASTR1703 entities/crud-without-auth
@@ -117,7 +117,7 @@ GOFASTR1825 rendering/owned-statement-at-rule GOFASTR1826 rendering/flex-reverse
 GOFASTR1901 permissions/unscoped-pii GOFASTR1902 permissions/unguarded-mutation GOFASTR1903 permissions/auth-not-wired GOFASTR1904 permissions/unregistered-permission
 GOFASTR2001 ai/handrolled-crud GOFASTR2002 ai/handrolled-battery GOFASTR2003 ai/raw-sql-over-repository GOFASTR2004 ai/entity-route-by-hand
 GOFASTR2005 ai/handrolled-component GOFASTR2006 ai/handrolled-script
-GOFASTR2201 quality/cognitive-complexity GOFASTR2202 quality/duplicate-code
+GOFASTR2201 quality/cognitive-complexity GOFASTR2202 quality/duplicate-code GOFASTR2203 quality/conflict-marker GOFASTR2204 quality/process-artifact-markdown GOFASTR2205 quality/test-file-sprawl GOFASTR2206 quality/local-path-leak
 `
 
 // sweepRetiredRuleIDs holds deleted IDs; none may be issued again.

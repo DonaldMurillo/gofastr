@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -63,7 +64,12 @@ type Pass struct {
 
 	*passCache
 	covered map[deferKey]bool
+	scoped  bool
 }
+
+// Scoped reports whether this pass was restricted to specific edited files
+// via [NewPassForFiles] rather than walking the entire project root.
+func (p *Pass) Scoped() bool { return p != nil && p.scoped }
 
 // A run owns its coverage results, but shares the immutable source snapshot,
 // ASTs and memoized discovery with every other use of this Pass.
@@ -102,6 +108,91 @@ func NewPass(root string, cfg *Config) (*Pass, error) {
 		return nil, err
 	}
 	return p, nil
+}
+
+// NewPassForFiles discovers only source files residing in the directories of
+// the named project-relative files (plus the root directory when empty). This
+// lets per-edit hooks analyze the touched package without walking a large repo.
+func NewPassForFiles(root string, cfg *Config, relFiles []string) (*Pass, error) {
+	if len(relFiles) == 0 {
+		return NewPass(root, cfg)
+	}
+	dirs := make(map[string]bool, len(relFiles))
+	for _, rf := range relFiles {
+		d := filepath.ToSlash(filepath.Dir(filepath.Clean(filepath.FromSlash(rf))))
+		dirs[d] = true
+	}
+	abs, err := resolvePassRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
+	p := &Pass{
+		Root: abs, ModulePath: ReadModulePath(abs), Config: cfg, scoped: true,
+		passCache: &passCache{fset: token.NewFileSet(), sources: map[string][]byte{}, asts: map[string]*ast.File{},
+			readFailures: map[string]string{}, parseFailures: map[string]string{}, memo: map[string]any{}},
+	}
+	if err := p.discoverDirs(dirs); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *Pass) discoverDirs(dirs map[string]bool) error {
+	root, err := os.OpenRoot(p.Root)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for relDir := range dirs {
+		p.discoverOneDir(root, relDir)
+	}
+	sort.Slice(p.files, func(i, j int) bool { return p.files[i].Rel < p.files[j].Rel })
+	return nil
+}
+
+func (p *Pass) discoverOneDir(root *os.Root, relDir string) {
+	dirName := "."
+	if relDir != "." && relDir != "" {
+		dirName = filepath.FromSlash(relDir)
+	}
+	dirFile, err := root.Open(dirName)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			p.readFailures[filepath.ToSlash(dirName)] = err.Error()
+		}
+		return
+	}
+	entries, readErr := dirFile.ReadDir(-1)
+	_ = dirFile.Close()
+	if readErr != nil {
+		p.readFailures[filepath.ToSlash(dirName)] = readErr.Error()
+		return
+	}
+	for _, entry := range entries {
+		p.discoverOneEntry(root, dirName, entry)
+	}
+}
+
+func (p *Pass) discoverOneEntry(root *os.Root, dirName string, entry fs.DirEntry) {
+	if entry.IsDir() || !isAnalysablePath(entry.Name()) {
+		return
+	}
+	relPath := entry.Name()
+	if dirName != "." {
+		relPath = filepath.Join(dirName, entry.Name())
+	}
+	if info, statErr := root.Stat(relPath); statErr == nil && info.IsDir() {
+		return
+	}
+	body, err := root.ReadFile(relPath)
+	if err != nil {
+		p.readFailures[filepath.ToSlash(relPath)] = err.Error()
+		return
+	}
+	p.appendSourceFile(filepath.ToSlash(relPath), filepath.Join(p.Root, relPath), body)
 }
 
 func resolvePassRoot(root string) (string, error) {
@@ -186,17 +277,21 @@ func (p *Pass) recordSourceFile(path string) error {
 		p.readFailures[rel] = readErr.Error()
 		return nil
 	}
+	p.appendSourceFile(rel, path, body)
+	return nil
+}
+
+func (p *Pass) appendSourceFile(rel, abs string, body []byte) {
 	p.sources[rel] = body
-	isGo, isCSS, isScript := strings.HasSuffix(path, ".go"), strings.HasSuffix(path, ".css"), IsScriptPath(path)
+	isGo, isCSS, isScript := strings.HasSuffix(abs, ".go"), strings.HasSuffix(abs, ".css"), IsScriptPath(abs)
 	pkg := ""
 	if isGo {
-		pkg = ImportPathFor(p.ModulePath, p.Root, filepath.Dir(path))
+		pkg = ImportPathFor(p.ModulePath, p.Root, filepath.Dir(abs))
 	}
 	p.files = append(p.files, SourceFile{
-		Rel: rel, Abs: path, IsTest: isGo && strings.HasSuffix(rel, "_test.go"),
+		Rel: rel, Abs: abs, IsTest: isGo && strings.HasSuffix(rel, "_test.go"),
 		IsCSS: isCSS, IsScript: isScript, IsGenerated: IsGeneratedSource(body), Package: pkg,
 	})
-	return nil
 }
 
 func (p *Pass) filterFiles(keep func(SourceFile) bool) []SourceFile {
