@@ -101,12 +101,14 @@ cr_reviewers=$(jq -r '
   | .[] | "  ! [\(.user.login)] CHANGES_REQUESTED on \(.commit_id // "unknown" | .[0:10])"' <<<"$reviews_json")
 cr_count=$(printf '%s\n' "$cr_reviewers" | grep -c '^  ! ' || true)
 
-# Check latest GoFastr Agent Review bot summary comment for body-dumped "### Must be fixed" on the current head.
-body_mustfix=$(jq -r --arg sha "$head_sha" --arg short "$head_short" '
+# Check latest GoFastr Agent Review bot summary comment for body-dumped "### Must be fixed".
+# Stale must-fix summaries from earlier commits remain blocking until a newer bot summary
+# clears them (or --allow-unreviewed is passed explicitly after independent verification).
+body_mustfix=$(jq -r --arg sha "$head_sha" --arg short "$head_short" --arg allow "$ALLOW_UNREVIEWED" '
   map(select(.user.type == "Bot" and ((.body // "") | startswith("<!-- gofastr-agent-review summary -->"))))
   | last // empty
-  | select($short != "" and (((.body // "") | contains($sha)) or ((.body // "") | contains($short))))
   | select((.body // "") | contains("### Must be fixed"))
+  | select($allow != "1" or ($short != "" and (((.body // "") | contains($sha)) or ((.body // "") | contains($short)))))
   | "  ! GoFastr Agent Review summary lists unaddressed \"### Must be fixed\" items"' <<<"$issue_comments_json")
 body_mustfix_count=$(printf '%s\n' "$body_mustfix" | grep -c '^  ! ' || true)
 

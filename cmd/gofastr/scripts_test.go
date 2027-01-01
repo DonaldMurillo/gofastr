@@ -416,9 +416,23 @@ func TestReviewGateCatchesChangesRequestedMustFixAndZeroCoverage(t *testing.T) {
 			wantSub:  "unaddressed must-fix",
 		},
 		{
-			name:    "stale bot must-fix summary on older commit does not block reviewed current head",
-			env:     []string{defHeadPR, `REVIEWS=[{"user":{"login":"alice"},"state":"APPROVED","commit_id":"def7890123","body":"lgtm"}]`, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"}]`},
+			name:     "stale bot must-fix summary on older commit still blocks despite other reviewer approval",
+			env:      []string{defHeadPR, `REVIEWS=[{"user":{"login":"alice"},"state":"APPROVED","commit_id":"def7890123","body":"lgtm"}]`, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"}]`},
+			wantFail: true,
+			wantSub:  "unaddressed must-fix",
+		},
+		{
+			name:    "allow-unreviewed lifts stale bot must-fix on older commit",
+			args:    []string{"7", "--gate", "--allow-unreviewed"},
+			env:     []string{defHeadPR, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"}]`},
 			wantSub: okGate,
+		},
+		{
+			name:     "allow-unreviewed does not lift current-head bot must-fix",
+			args:     []string{"7", "--gate", "--allow-unreviewed"},
+			env:      []string{reviewHeadPR, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"}]`},
+			wantFail: true,
+			wantSub:  "unaddressed must-fix",
 		},
 		{
 			name:    "non-bot spoofed must-fix summary ignored",
@@ -549,6 +563,12 @@ func TestScaffoldReviewGateEnforcesCurrentHeadCoverage(t *testing.T) {
 			env:      []string{"REPO=owner/repo", `PR_JSON={"user":{"login":"pr-author"}}`},
 			wantFail: true,
 			wantSub:  "could not determine pull request head SHA",
+		},
+		{
+			name:     "stale bot must-fix summary still blocks despite other reviewer approval",
+			env:      []string{"REPO=owner/repo", `PR_JSON={"head":{"sha":"def7890123"},"user":{"login":"pr-author"}}`, `REVIEWS=[{"user":{"login":"alice"},"state":"APPROVED","commit_id":"def7890123","body":"lgtm"}]`, `ISSUE_COMMENTS=[{"user":{"login":"gofastr-agent-review[bot]","type":"Bot"},"created_at":"2026-01-01T00:00:00Z","body":"<!-- gofastr-agent-review summary -->\nChanges requested on abc1234567\n### Must be fixed\n- broken auth"}]`},
+			wantFail: true,
+			wantSub:  "unaddressed must-fix",
 		},
 		{
 			name:    "allow-unreviewed passes",
