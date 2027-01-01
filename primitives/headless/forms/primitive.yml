@@ -7,6 +7,11 @@ code:
   - framework/headless/choice.go
   - framework/headless/validation.go
   - framework/headless/upload.go
+  - framework/headless/upload_behavior.go
+  - framework/headless/upload_preview.js
+  - framework/headless/upload_transfer.js
+  - framework/headless/upload_chunked.js
+  - framework/headless/upload_form.js
   - framework/headless/otp.go
   - framework/headless/otp_behavior.go
   - framework/headless/otp.js

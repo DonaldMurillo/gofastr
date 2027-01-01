@@ -866,6 +866,44 @@ func TestReinitGuardrailsAndOptInCI(t *testing.T) {
 	if !clitest.FileExists(root, ".github/workflows/ci.yml") {
 		t.Error("reinit --ci did not create .github/workflows/ci.yml")
 	}
+	assertReinitGuardrailsPreservesCustomOnboarding(t, module)
+}
+
+func assertReinitGuardrailsPreservesCustomOnboarding(t *testing.T, module string) {
+	t.Helper()
+	customRoot := inPlaceDir(t, "legacy-custom-agents")
+	clitest.WriteTestFile(t, filepath.Join(customRoot, "go.mod"), module)
+	const customAgents = "# Custom Repo Instructions\n\nDo not overwrite me.\n"
+	const customSkill = "---\nname: gofastr-host\n---\n\n# Hand-written skill\n"
+	clitest.WriteTestFile(t, filepath.Join(customRoot, "AGENTS.md"), customAgents)
+	clitest.WriteFileAll(t, filepath.Join(customRoot, ".claude/skills/gofastr-host/SKILL.md"), customSkill)
+	runProjectCommand(t, customRoot, true, "git", "init", "-q")
+	out, code := capExitStdout(t, func() { RunInit([]string{".", "--reinit", "--guardrails"}) })
+	if code != -1 {
+		t.Fatalf("reinit --guardrails with custom onboarding files exited %d:\n%s", code, out)
+	}
+	if strings.Contains(out, "All AI onboarding files refreshed") || !strings.Contains(out, "Customized onboarding files were kept untouched") {
+		t.Errorf("expected partial refresh message, got:\n%s", out)
+	}
+	if got := clitest.ReadFile(t, customRoot, "AGENTS.md"); got != customAgents {
+		t.Errorf("reinit --guardrails overwrote custom AGENTS.md: %q", got)
+	}
+	if got := clitest.ReadFile(t, customRoot, ".claude/skills/gofastr-host/SKILL.md"); got != customSkill {
+		t.Errorf("reinit --guardrails overwrote custom SKILL.md: %q", got)
+	}
+	for _, rel := range []string{".githooks/pre-commit", ".githooks/pre-push", "scripts/pr-review-findings.sh", settings.FileName} {
+		if !clitest.FileExists(customRoot, rel) {
+			t.Errorf("reinit --guardrails with custom onboarding files missing %s", rel)
+		}
+	}
+	if code := runInitCode(t, ".", "--reinit"); code != 1 {
+		t.Errorf("plain --reinit with custom onboarding files exited %d, want 1", code)
+	}
+	// Malformed marker pairs still error even with --guardrails.
+	clitest.WriteTestFile(t, filepath.Join(customRoot, "AGENTS.md"), "<!-- gofastr-batteries:end -->\n<!-- gofastr-batteries:start -->\n")
+	if code := runInitCode(t, ".", "--reinit", "--guardrails"); code != 1 {
+		t.Errorf("reinit --guardrails with reversed markers exited %d, want 1", code)
+	}
 }
 
 func TestReinitGuardrailsUpgradesLegacyHookAndWarnsOnCustomHook(t *testing.T) {

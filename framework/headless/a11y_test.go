@@ -259,6 +259,25 @@ func TestUploadAnnouncesWhatWasChosen(t *testing.T) {
 	hasNone(t, got, "aria-live")
 }
 
+func TestUploadHooksRefuseInvalidConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fn   func()
+	}{
+		{"TransferDrop bad mode", func() { TransferDrop(nil, DropTransferOptions{Mode: "ftp", URL: "/up"}, nil) }},
+		{"TransferDrop missing URL for direct", func() { TransferDrop(nil, DropTransferOptions{Mode: "direct"}, nil) }},
+		{"TransferDrop protocol-relative URL", func() { TransferDrop(nil, DropTransferOptions{Mode: "direct", URL: "//evil.test/up"}, nil) }},
+		{"TransferDrop cross-origin URL", func() { TransferDrop(nil, DropTransferOptions{Mode: "direct", URL: "https://evil.test/up"}, nil) }},
+		{"TransferDrop backslash URL", func() { TransferDrop(nil, DropTransferOptions{Mode: "direct", URL: `/\evil`}, nil) }},
+		{"TransferDrop CRLF URL", func() { TransferDrop(nil, DropTransferOptions{Mode: "direct", URL: "/up\r\nX: 1"}, nil) }},
+		{"DropPreviewHooks bad mode", func() { DropPreviewHooks("up", "mosaic", "") }},
+		{"FileTrigger missing For", func() { FileTrigger(FileTriggerProps{Label: "Pick"}, nil) }},
+		{"FileTrigger missing Label and content", func() { FileTrigger(FileTriggerProps{For: "up"}, nil) }},
+	} {
+		mustRefuse(t, tc.name, tc.fn)
+	}
+}
+
 func TestUploadHintIsTiedToTheInput(t *testing.T) {
 	hasAll(t, FileUpload(FileUploadProps{Name: "backup", ID: "up", Label: "Drag a backup here", Hint: ".tar.gz up to 2 GB"}, nil),
 		`aria-describedby="up-accept"`, `id="up-accept"`)

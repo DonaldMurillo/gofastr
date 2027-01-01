@@ -269,7 +269,7 @@ func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
 		waitFor(`(() => {
 			const img = document.querySelector('[data-fui-dropzone-preview-for] img');
 			const list = document.querySelector('[data-cui-comp="ui-dropzone"] [data-hui-drop-list]');
-			return !!img && img.src.startsWith('data:image') && !!list && list.textContent.includes('notes.txt');
+			return !!img && img.src.startsWith('data:image/') && !!list && list.textContent.includes('notes.txt');
 		})()`),
 	)
 	state := evalInto[struct {
@@ -285,7 +285,7 @@ func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
 		return {
 			count: imgs.length,
 			alts: imgs.map(i => i.alt),
-			srcs: imgs.map(i => i.src.slice(0, 10)),
+			srcs: imgs.map(i => i.src.slice(0, 11)),
 			list: document.querySelector('[data-cui-comp="ui-dropzone"] [data-hui-drop-list]')?.textContent || '',
 			stray: strip ? strip.querySelectorAll('img[src="x"], script, iframe').length : 0,
 			canary: String(window.__stripXSS || 'clean'),
@@ -304,8 +304,8 @@ func TestE2E_FileDropzone_PreviewStripRendersThumbnails(t *testing.T) {
 	if state.Canary != "clean" {
 		t.Fatal("onerror executed from a filename in the preview strip")
 	}
-	if len(state.Srcs) != 1 || !strings.HasPrefix(state.Srcs[0], "data:image") {
-		t.Errorf("preview src should be a data: URL from FileReader, got %v", state.Srcs)
+	if len(state.Srcs) != 1 || !strings.HasPrefix(state.Srcs[0], "data:image/") {
+		t.Errorf("preview src should be a data:image/ URL from FileReader, got %v", state.Srcs)
 	}
 	if !strings.Contains(state.List, hostile) || !strings.Contains(state.List, "notes.txt") {
 		t.Errorf("the chosen-files list should name both files, got %q", state.List)
@@ -624,3 +624,234 @@ const uploadPickAndDropJS = `(() => {
 	pick(fresh, files('test.csv', 'text/csv'));
 	return fresh.files.length && other.isConnected && !error() ? 'ok' : 'replacement input';
 })()`
+
+func TestE2E_FileUpload_PreviewsQueueTriggersAndTouchTargets(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/fileupload", waitMod("headless-upload", "headless-upload-preview", "headless-upload-transfer", "headless"))
+
+	res := evalStr(t, ctx, `(() => {
+		// 1. Verify button trigger and standalone FileTrigger touch targets >= 44px.
+		for (const sel of ['#guide-upload-cv', '#guide-standalone-input']) {
+			const inp = document.querySelector(sel);
+			const lbl = document.querySelector('label[for="' + inp.id + '"]');
+			if (!lbl) return 'missing label for ' + sel;
+			const r = lbl.getBoundingClientRect();
+			if (r.height < 44) return 'touch target too short for ' + sel + ': ' + r.height;
+		}
+
+		// 2. Avatar SSR CurrentPreviewURL -> pick image (verified async below).
+		const avInput = document.getElementById('guide-upload-avatar');
+		const avRoot = avInput.closest('[data-hui-drop]');
+		const avPreview = avRoot.querySelector('[data-hui-drop-preview-for="guide-upload-avatar"]');
+		const initialSrc = avPreview.querySelector('img')?.getAttribute('src') || '';
+		if (!initialSrc.includes('/__gallery/demo-avatar.png')) return 'missing avatar CurrentPreviewURL: ' + initialSrc;
+		const pngBytes = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,10,73,68,65,84,120,156,99,0,1,0,0,5,0,1,13,10,45,180,0,0,0,0,73,69,78,68,174,66,96,130]);
+		const dt1 = new DataTransfer();
+		dt1.items.add(new File([pngBytes], 'new-avatar.png', {type: 'image/png'}));
+		avInput.files = dt1.files;
+		avInput.dispatchEvent(new Event('change', {bubbles: true}));
+
+		// 3. Multi-file queue: append across picks, per-file remove, MaxFiles refusal keeping prior files, and hui:upload-change events.
+		const qInput = document.getElementById('guide-upload-queue');
+		const qRoot = qInput.closest('[data-hui-drop]');
+		let changeEvents = 0;
+		qRoot.addEventListener('hui:upload-change', () => { changeEvents++; });
+		const pickOne = (name) => {
+			const dt = new DataTransfer();
+			dt.items.add(new File([pngBytes], name, {type: 'image/png'}));
+			qInput.files = dt.files;
+			qInput.dispatchEvent(new Event('change', {bubbles: true}));
+		};
+		pickOne('one.png');
+		pickOne('two.png');
+		if (qInput.files.length !== 2) return 'append failed, got ' + qInput.files.length;
+		if (qRoot.querySelectorAll('[data-hui-drop-item-remove]').length !== 2) return 'missing per-item remove buttons';
+		// Exceed MaxFiles=5 with 4 more files: should reject and keep the 2 existing files.
+		const over = new DataTransfer();
+		for (let i = 0; i < 4; i++) over.items.add(new File([pngBytes], 'extra' + i + '.png', {type: 'image/png'}));
+		qInput.files = over.files;
+		qInput.dispatchEvent(new Event('change', {bubbles: true}));
+		if (qInput.files.length !== 2) return 'over-MaxFiles should keep prior 2 files, got ' + qInput.files.length;
+		if (!document.getElementById('guide-upload-queue-error')) return 'missing MaxFiles error';
+		// Remove first item via its remove button.
+		qRoot.querySelector('[data-hui-drop-item-remove]').click();
+		if (qInput.files.length !== 1 || qInput.files[0].name !== 'two.png') return 'item remove failed: ' + qInput.files.length;
+		if (changeEvents < 4) return 'missing hui:upload-change events: ' + changeEvents;
+		return 'ok';
+	})()`)
+	if res != "ok" {
+		t.Fatalf("upload previews/queue/triggers E2E failed: %s", res)
+	}
+	mustDo(t, ctx,
+		waitFor(`(() => { const img = document.querySelector('[data-hui-drop-preview-for="guide-upload-avatar"] img'); return !!img && img.src.startsWith('data:image/png') && img.complete && img.naturalWidth > 0; })()`),
+		evalVoid(`document.getElementById('guide-upload-avatar').closest('[data-hui-drop]').querySelector('[data-hui-drop-clear]').click()`),
+		waitFor(`(document.querySelector('[data-hui-drop-preview-for="guide-upload-avatar"] img')?.getAttribute('src') || '').includes('/__gallery/demo-avatar.png')`),
+	)
+}
+
+func TestE2E_FileUpload_DirectPresignedChunkedAndFormTransfers(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/fileupload", waitMod("headless-upload", "headless-upload-transfer", "headless-upload-chunked", "headless"))
+
+	// 1. Direct async upload (AutoUpload: true) populates hidden uploaded_key.
+	mustDo(t, ctx, evalVoid(`(() => {
+		const inp = document.getElementById('guide-upload-direct');
+		const dt = new DataTransfer();
+		dt.items.add(new File(['hello direct upload'], 'direct.txt', {type: 'text/plain'}));
+		inp.files = dt.files;
+		inp.dispatchEvent(new Event('change', {bubbles: true}));
+	})()`), waitFor(`(() => {
+		const root = document.getElementById('guide-upload-direct').closest('[data-hui-upload-mode]');
+		const hidden = root.querySelector('[data-hui-upload-values] input[type="hidden"][name="uploaded_key"]');
+		return root.getAttribute('data-hui-upload-state') === 'done' && !!hidden && hidden.value.includes('direct');
+	})()`))
+
+	// 2. Presigned PUT upload negotiates presigned URL, PUTs bytes, and populates presigned_key.
+	mustDo(t, ctx, evalVoid(`(() => {
+		const inp = document.getElementById('guide-upload-presigned');
+		const root = inp.closest('[data-hui-upload-mode]');
+		const dt = new DataTransfer();
+		dt.items.add(new File(['hello presigned put'], 'signed.txt', {type: 'text/plain'}));
+		inp.files = dt.files;
+		inp.dispatchEvent(new Event('change', {bubbles: true}));
+		root.querySelector('[data-hui-upload-start]').click();
+	})()`), waitFor(`(() => {
+		const root = document.getElementById('guide-upload-presigned').closest('[data-hui-upload-mode]');
+		const hidden = root.querySelector('[data-hui-upload-values] input[type="hidden"][name="presigned_key"]');
+		return root.getAttribute('data-hui-upload-state') === 'done' && !!hidden && hidden.value.startsWith('demo/signed');
+	})()`))
+
+	// 3. Resumable chunked upload splits a 180 KiB file into 64 KiB chunks and populates chunked_key.
+	mustDo(t, ctx, evalVoid(`(() => {
+		const inp = document.getElementById('guide-upload-chunked');
+		const root = inp.closest('[data-hui-upload-mode]');
+		const buf = new Uint8Array(180 * 1024);
+		buf.fill(65); // 'A' (valid text/plain)
+		const dt = new DataTransfer();
+		dt.items.add(new File([buf], 'large-notes.txt', {type: 'text/plain'}));
+		inp.files = dt.files;
+		inp.dispatchEvent(new Event('change', {bubbles: true}));
+		root.querySelector('[data-hui-upload-start]').click();
+	})()`), waitFor(`(() => {
+		const root = document.getElementById('guide-upload-chunked').closest('[data-hui-upload-mode]');
+		const hidden = root.querySelector('[data-hui-upload-values] input[type="hidden"][name="chunked_key"]');
+		const slot = root.querySelector('[data-hui-upload-progress]');
+		const prog = slot && (slot.tagName === 'PROGRESS' ? slot : slot.querySelector('progress'));
+		return root.getAttribute('data-hui-upload-state') === 'done' && !!prog && prog.value === 100 && !!hidden && hidden.value.includes('large-notes');
+	})()`))
+
+	// 4. Form XHR progress upload intercepts form submit and reports completion.
+	mustDo(t, ctx, evalVoid(`(() => {
+		const inp = document.getElementById('guide-upload-form-xhr');
+		const form = inp.closest('form');
+		const dt = new DataTransfer();
+		dt.items.add(new File(['form xhr body'], 'report.txt', {type: 'text/plain'}));
+		inp.files = dt.files;
+		inp.dispatchEvent(new Event('change', {bubbles: true}));
+		form.requestSubmit();
+	})()`), waitFor(`(() => {
+		const root = document.getElementById('guide-upload-form-xhr').closest('[data-hui-upload-mode]');
+		return root.getAttribute('data-hui-upload-state') === 'done';
+	})()`))
+}
+
+func TestE2E_FileUpload_PauseCancelRetryResetPasteAndDecoupled(t *testing.T) {
+	skipShort(t)
+	ctx, _ := e2eVisit(t, "/components/fileupload", waitMod("headless-upload", "headless-upload-preview", "headless-upload-transfer", "headless-upload-chunked", "headless"))
+
+	// 1. Item cards, dedupe, picker-cancel preservation, paste, standalone disabled trigger, decoupled input.
+	res := evalStr(t, ctx, `(() => {
+		const png = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,10,73,68,65,84,120,156,99,0,1,0,0,5,0,1,13,10,45,180,0,0,0,0,73,69,78,68,174,66,96,130]);
+		const mk = (tag, attrs, ...kids) => { const el = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v); el.append(...kids); return el; };
+		const pick = (inp, ...fs) => { const dt = new DataTransfer(); fs.forEach((f) => dt.items.add(f)); inp.files = dt.files; inp.dispatchEvent(new Event('change', {bubbles: true})); };
+		const qInp = document.getElementById('guide-upload-queue'), qRoot = qInp.closest('[data-hui-drop]');
+
+		pick(qInp, new File([png], 'shot.png', {type: 'image/png', lastModified: 100}), new File(['%PDF-1.4'], 'spec.pdf', {type: 'application/pdf', lastModified: 100}));
+		const rows = qRoot.querySelectorAll('[data-hui-drop-list] > li');
+		if (rows.length !== 2) return 'expected 2 template rows, got ' + rows.length;
+		if (!rows[0].querySelector('[data-hui-drop-item-preview] img')) return 'missing image card preview img';
+		if (!rows[1].querySelector('[data-hui-drop-item-preview]')?.hidden) return 'non-image card preview should be hidden';
+
+		pick(qInp, new File([png], 'shot.png', {type: 'image/png', lastModified: 100}));
+		if (qInp.files.length !== 2) return 'duplicate was not deduplicated: ' + qInp.files.length;
+		pick(qInp);
+		if (qInp.files.length !== 2) return 'picker cancel wiped append queue: ' + qInp.files.length;
+
+		const pasteDT = new DataTransfer(); pasteDT.items.add(new File([png], 'pasted.png', {type: 'image/png', lastModified: 200}));
+		qRoot.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: pasteDT}));
+		if (qInp.files.length !== 3) return 'clipboard paste did not append, got ' + qInp.files.length;
+
+		const disIn = mk('input', {id: 'ext-dis', type: 'file', disabled: ''});
+		const extRoot = mk('div', {id: 'ext-root', 'data-hui-drop': '', 'data-hui-drop-input': 'ext-in', 'data-hui-drop-one': '{{name}} picked', 'data-hui-drop-many': '{{n}} picked'}, mk('ul', {'data-hui-drop-list': ''}), mk('span', {'data-hui-drop-status': ''}));
+		const extIn = mk('input', {id: 'ext-in', type: 'file'});
+		const host = mk('div', null, mk('label', {for: 'ext-dis', 'data-hui-drop-trigger': ''}, 'Disabled trigger'), disIn, extRoot, extIn);
+		document.body.appendChild(host);
+		window.__gofastr._moduleScanners['headless-upload'](host);
+		if (host.querySelector('[data-hui-drop-trigger]').getAttribute('aria-disabled') !== 'true') return 'standalone disabled trigger missing aria-disabled';
+		pick(extIn, new File(['hi'], 'decoupled.txt', {type: 'text/plain'}));
+		if (!extRoot.querySelector('[data-hui-drop-list]').textContent.includes('decoupled.txt')) return 'external input did not populate decoupled drop root';
+		if (!extRoot.querySelector('[data-hui-drop-status]').textContent.includes('decoupled.txt')) return 'external input did not announce status';
+		host.remove();
+		return 'ok';
+	})()`)
+	if res != "ok" {
+		t.Fatalf("queue/paste/decoupled E2E failed: %s", res)
+	}
+	mustDo(t, ctx, waitFor(`(() => { const img = document.getElementById('guide-upload-queue').closest('[data-hui-drop]').querySelector('[data-hui-drop-item-preview] img'); return !!img && img.src.startsWith('data:image/png') && img.complete && img.naturalWidth > 0; })()`))
+
+	// 2. Non-destructive formdata strips raw File entries while preserving uploaded hidden keys; reset clears state.
+	mustDo(t, ctx, evalVoid(`(() => { const inp = document.getElementById('guide-upload-direct'), dt = new DataTransfer(); dt.items.add(new File(['direct payload'], 'keep-key.txt', {type: 'text/plain'})); inp.files = dt.files; inp.dispatchEvent(new Event('change', {bubbles: true})); })()`),
+		waitFor(`document.getElementById('guide-upload-direct').closest('[data-hui-upload-mode]').getAttribute('data-hui-upload-state') === 'done'`))
+	fdRes := evalStr(t, ctx, `(() => {
+		const inp = document.getElementById('guide-upload-direct'), root = inp.closest('[data-hui-upload-mode]'), form = document.createElement('form');
+		root.parentNode.insertBefore(form, root); form.appendChild(root);
+		const fd = new FormData(form), keys = fd.getAll('uploaded_key'), raw = fd.getAll(inp.name).filter((v) => v instanceof File);
+		if (!keys.length || !String(keys[0]).includes('keep-key')) return 'missing uploaded_key in FormData';
+		if (raw.length !== 0) return 'raw File was not stripped non-destructively from FormData';
+		if (inp.files.length !== 1) return 'input.files should remain intact';
+		form.reset(); return 'ok';
+	})()`)
+	if fdRes != "ok" {
+		t.Fatalf("formdata/reset E2E failed: %s", fdRes)
+	}
+	mustDo(t, ctx, waitFor(`(() => { const r = document.getElementById('guide-upload-direct').closest('[data-hui-upload-mode]'); return r.getAttribute('data-hui-upload-state') === 'idle' && r.querySelectorAll('[data-hui-upload-values] input').length === 0; })()`))
+
+	// 3. Chunked upload Pause -> Resume (single hui:upload-start) -> transient 500 -> Retry -> Complete.
+	mustDo(t, ctx, evalVoid(`(() => {
+		const origSend = XMLHttpRequest.prototype.send, origOpen = XMLHttpRequest.prototype.open;
+		let patchCount = 0, failNextComplete = true;
+		window.__uploadEvents = [];
+		const inp = document.getElementById('guide-upload-chunked'), root = inp.closest('[data-hui-upload-mode]');
+		for (const ev of ['hui:upload-start','hui:upload-pause','hui:upload-resume','hui:upload-cancel','hui:upload-error','hui:upload-complete']) root.addEventListener(ev, () => window.__uploadEvents.push(ev));
+		XMLHttpRequest.prototype.open = function (m, u, ...rest) { this.__m = m; this.__u = u; return origOpen.call(this, m, u, ...rest); };
+		XMLHttpRequest.prototype.send = function (body) {
+			if (this.__m === 'PATCH' && String(this.__u).includes('/demo-upload/chunked/') && ++patchCount === 2) setTimeout(() => root.querySelector('[data-hui-upload-pause]')?.click(), 0);
+			if (this.__m === 'POST' && String(this.__u).endsWith('/complete') && failNextComplete) {
+				failNextComplete = false;
+				Object.defineProperty(this, 'status', { value: 500, configurable: true });
+				Object.defineProperty(this, 'responseText', { value: '{"error":"retry me"}', configurable: true });
+				setTimeout(() => this.onload && this.onload(), 0); return;
+			}
+			return origSend.call(this, body);
+		};
+		const buf = new Uint8Array(180 * 1024); buf.fill(66);
+		const dt = new DataTransfer(); dt.items.add(new File([buf], 'resumable.txt', {type: 'text/plain'}));
+		inp.files = dt.files; inp.dispatchEvent(new Event('change', {bubbles: true}));
+		root.querySelector('[data-hui-upload-start]').click();
+	})()`),
+		waitFor(`document.getElementById('guide-upload-chunked').closest('[data-hui-upload-mode]').getAttribute('data-hui-upload-state') === 'paused'`),
+		evalVoid(`document.getElementById('guide-upload-chunked').closest('[data-hui-upload-mode]').querySelector('[data-hui-upload-pause]').click()`),
+		waitFor(`document.getElementById('guide-upload-chunked').closest('[data-hui-upload-mode]').getAttribute('data-hui-upload-state') === 'error'`),
+		evalVoid(`document.getElementById('guide-upload-chunked').closest('[data-hui-upload-mode]').querySelector('[data-hui-upload-retry]').click()`),
+		waitFor(`document.getElementById('guide-upload-chunked').closest('[data-hui-upload-mode]').getAttribute('data-hui-upload-state') === 'done'`),
+	)
+	evRes := evalStr(t, ctx, `(() => {
+		const evs = window.__uploadEvents || [], starts = evs.filter((e) => e === 'hui:upload-start').length;
+		if (starts !== 1) return 'expected 1 hui:upload-start, got ' + starts + ' (' + evs.join(',') + ')';
+		if (!evs.includes('hui:upload-pause') || !evs.includes('hui:upload-resume') || !evs.includes('hui:upload-error') || !evs.includes('hui:upload-complete')) return 'missing events: ' + evs.join(',');
+		return 'ok';
+	})()`)
+	if evRes != "ok" {
+		t.Fatalf("chunked pause/resume/retry E2E failed: %s", evRes)
+	}
+}
