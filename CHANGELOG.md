@@ -26,17 +26,41 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+## [0.112.0] - 2027-01-01
+
 ### Added
 
 - **Camera and microphone in Linux desktop apps.** The app's own pages may
   use them; other sites and screen capture are refused. Open `camera` or
   `microphone` in your `Permissions-Policy` first. See
-  [the Linux notes](framework/docs/content/desktop.md#running-on-linux-desktops).
+  [the Linux notes](https://github.com/DonaldMurillo/gofastr/blob/v0.112.0/framework/docs/content/desktop.md#running-on-linux-desktops).
 - **WebKit's page sandbox is on in Linux desktop apps where the system
   allows it.** On Ubuntu 23.10 and later it needs an AppArmor profile, and
   the app logs a warning without one. See
-  [how to add it](framework/docs/content/desktop.md#the-page-sandbox).
+  [how to add it](https://github.com/DonaldMurillo/gofastr/blob/v0.112.0/framework/docs/content/desktop.md#the-page-sandbox).
 - **`localrun.ListIn(dir)`** lists the runs of a registry you name.
+- **Flexible file uploads** ([#1388](https://github.com/DonaldMurillo/gofastr/pull/1388)).
+  `framework/headless` and `framework/ui` add customizable upload previews,
+  custom triggers, multi-file queues, and async/chunked uploads.
+- **Tracked local hooks, opt-in CI, review gates, and scoped audit hook**
+  ([#1384](https://github.com/DonaldMurillo/gofastr/pull/1384),
+  [#1390](https://github.com/DonaldMurillo/gofastr/pull/1390),
+  [#1391](https://github.com/DonaldMurillo/gofastr/pull/1391)).
+  `gofastr init` ships repo guardrails, preserves custom `AGENTS.md` on
+  `--reinit --guardrails`, and scopes `pr-review-findings` to the current
+  head SHA.
+- **Expanded `gofastr verify` rules and browser probes**
+  ([#1383](https://github.com/DonaldMurillo/gofastr/pull/1383),
+  [#1386](https://github.com/DonaldMurillo/gofastr/pull/1386)).
+  Ports repolint hygiene checks as six contract rules and adds five
+  `appguard` AST analyzers plus three `uiaudit` browser probes.
+- **Runtime radio playlist configuration and private admin page for `examples/site`**
+  ([#1398](https://github.com/DonaldMurillo/gofastr/pull/1398)).
+  `siteradio.MediaStore` persists track order and visibility atomically
+  under `$XDG_STATE_HOME`, `siteradio/radioadmin.Page` manages order,
+  per-track visibility, and seasonal metadata tags from a private
+  `battery/admin` host, and hiding all tracks omits the site's radio
+  trigger. See [static export](https://github.com/DonaldMurillo/gofastr/blob/v0.112.0/framework/docs/content/static-export.md#example-site-radio-player-and-upstream-asset-cache-examplessitesiteradio).
 
 ### Fixed
 
@@ -57,7 +81,7 @@ few lines, and link the PR or the docs page for the rest.
   `MemoryMax` ignored it and read only a container's limit.
 - **Refused process modules say why.** On a host that keeps user namespaces
   from the server, the error now names the cause and points to
-  [the AppArmor profile](framework/docs/content/process-modules.md#linux-sandbox)
+  [the AppArmor profile](https://github.com/DonaldMurillo/gofastr/blob/v0.112.0/framework/docs/content/process-modules.md#linux-sandbox)
   to add.
 - **The ChatGPT plan store says what is missing on Linux:** the `secret-tool`
   program, or a keyring that answers. `chatgpt.New` now wraps
@@ -71,6 +95,9 @@ few lines, and link the PR or the docs page for the rest.
   an isolated run could fail, on a 32-bit build such as 32-bit ARM.
 - **`gofastr verify` no longer lists its preview app among your running
   apps,** and a macOS bundle's executable is always `0755`.
+- **Shared-page shutdown, Redis error handling, SQL quoting, and YAML diagnostics**
+  ([#1389](https://github.com/DonaldMurillo/gofastr/pull/1389),
+  [#1393](https://github.com/DonaldMurillo/gofastr/pull/1393)).
 - **A refused analyzer command names only the opt-ins you can use** ([#1328](https://github.com/DonaldMurillo/gofastr/issues/1328)).
   When `contracts.complexity.command` or `contracts.duplication.command` comes
   from a discovered settings file, `gofastr build`, `dev` and `defer` told you
