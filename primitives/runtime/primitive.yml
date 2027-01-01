@@ -502,3 +502,12 @@ decisions:
         why: Pushing core past the initial congestion window costs an extra round trip on cold loads, and moving bytes into widgets without a typical-page budget hides real page bloat.
     revisit_if: Transport defaults raise the initial congestion window across supported networks.
     upholds: [runtime.bundle/served-code-is-minified]
+  - id: shared-hydration-engine-budget-exception
+    date: 2027-01-01
+    status: accepted
+    decision: "Owner-approved ~100-byte gzip level-6 (and ~48-byte level-1) exception to carve-demand-modules-never-raise-core-budget for separating the shared progressive hydration engine into frag/hydrate.js across all five bundles (#1360, #1400); carve-demand-modules-never-raise-core-budget stays in force for future changes."
+    rejected:
+      - option: Keep a separate duplicated observer and monkey-patched loadModule wrapper in frag/boot-root.js to save ~90 gzip bytes in runtime.js.
+        why: Duplicate hydration engines drift (boot-root.js already missed empty-signal rescans and internal loader allowlist enforcement), and ~100 bytes adds no round trip to runtime.js while embed-runtime.js stays under its existing limit.
+    revisit_if: Core runtime features can be carved into demand modules to recover the ~100-byte exception.
+    upholds: [runtime.bundle/served-code-is-minified]

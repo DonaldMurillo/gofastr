@@ -1820,3 +1820,132 @@ func TestTickerStopsWithNoNodes(t *testing.T) {
 	// again when the module's scanner sees it.
 	chromedptest.MustDof(t, ctx, "a ticker added after the stop never started", chromedp.Evaluate[chromedp.Void](`(() => { const s = document.createElement('span'); s.id = 'tick2'; s.setAttribute('data-cui-tick-elapsed', String(Date.now())); document.body.appendChild(s); window.__gofastr._moduleScanners.widgethelpers(document); })()`), chromedp.Poll[chromedp.Void](`document.getElementById('tick2').textContent !== ''`, chromedp.WithPollingTimeout(3*time.Second)))
 }
+
+// TestRouterModulesRequireNavFragment verifies #1400 PR 2: a page that defines
+// both a host loadPage global and window.__gofastr_routes loads all four router
+// modules under runtime.js, and loads none of them under hydration.js or
+// embed-runtime.js where nav.js is absent.
+func TestRouterModulesRequireNavFragment(t *testing.T) {
+	chromedptest.Parallel(t)
+	wantRouter := []string{"activelink", "intercept", "parts", "preload"}
+	for _, tc := range []struct {
+		name     string
+		source   func() (string, error)
+		wantMods []string
+	}{
+		{"hydration", HydrationJS, nil},
+		{"embed", EmbedJS, nil},
+		{"runtime", RuntimeJS, wantRouter},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkRouterModuleRequests(t, tc.source, tc.wantMods)
+		})
+	}
+}
+
+func checkRouterModuleRequests(t *testing.T, source func() (string, error), wantMods []string) {
+	t.Helper()
+	js, err := source()
+	if err != nil {
+		t.Fatalf("compose bundle: %v", err)
+	}
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/bundle.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(js))
+	})
+	mux.HandleFunc("/__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
+		mu.Lock()
+		seen[name] = true
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/javascript")
+		fmt.Fprintf(w, "window.__gofastr.loadedModules[%q] = true;\n", name)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"></head><body>
+<script>
+window.loadPage = function () {};
+window.__gofastr_routes = [{path: '/items', intercept: true, preload: 'hover', deferred: ['body']}];
+</script>
+<script defer src="/__gofastr/bundle.js"></script>
+</body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second), chromedptest.Reusable())
+	chromedptest.MustDof(t, ctx, "boot bundle", chromedp.Navigate(srv.URL),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadModule`, chromedp.WithPollingTimeout(10*time.Second)))
+	if len(wantMods) > 0 {
+		chromedptest.MustDof(t, ctx, "router modules did not load",
+			chromedp.Poll[chromedp.Void](`['activelink','intercept','parts','preload'].every(m => window.__gofastr.loadedModules[m])`, chromedp.WithPollingTimeout(10*time.Second)))
+		return
+	}
+	chromedptest.MustDof(t, ctx, "idle window",
+		chromedp.Evaluate[chromedp.Void](`new Promise(r => setTimeout(r, 250))`, chromedp.EvalAwaitPromise))
+	mu.Lock()
+	defer mu.Unlock()
+	for _, m := range []string{"activelink", "intercept", "parts", "preload"} {
+		if seen[m] {
+			t.Errorf("nav-less bundle requested router module %q despite omitting nav.js", m)
+		}
+	}
+}
+
+// TestScopedRootOmitsDataCuiOS verifies #1400 PR 2: frag/kernel.js stamps
+// data-cui-os onto <html> in document bundles and leaves a scoped container's
+// attributes untouched in hydration-root.js.
+func TestScopedRootOmitsDataCuiOS(t *testing.T) {
+	chromedptest.Parallel(t)
+	rootJS, err := RootJS()
+	if err != nil {
+		t.Fatalf("RootJS: %v", err)
+	}
+	hydJS, err := HydrationJS()
+	if err != nil {
+		t.Fatalf("HydrationJS: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/root.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(rootJS))
+	})
+	mux.HandleFunc("/__gofastr/hydration.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		_, _ = w.Write([]byte(hydJS))
+	})
+	mux.HandleFunc("/scoped", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><body><main id="area"></main>
+<script id="gofastr-root-runtime-modules" type="application/json">{}</script>
+<script id="gofastr-root-behaviors" type="application/json">{}</script>
+<script src="/__gofastr/root.js" data-cui-hydration-root="area"></script></body></html>`)
+	})
+	mux.HandleFunc("/doc", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><body><script defer src="/__gofastr/hydration.js"></script></body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	ctx := chromedptest.Context(t, chromedptest.Timeout(30*time.Second), chromedptest.Reusable())
+	var rootAttr, htmlAttr string
+	chromedptest.MustDof(t, ctx, "scoped data-cui-os check", chromedp.Navigate(srv.URL+"/scoped"),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.root`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`document.querySelector('#area').getAttribute('data-cui-os') || ''`, &rootAttr),
+		chromedptest.EvalInto(`document.documentElement.getAttribute('data-cui-os') || ''`, &htmlAttr))
+	if rootAttr != "" || htmlAttr != "" {
+		t.Errorf("scoped root set data-cui-os (container=%q, html=%q), want empty", rootAttr, htmlAttr)
+	}
+	var docAttr string
+	chromedptest.MustDof(t, ctx, "document data-cui-os check", chromedp.Navigate(srv.URL+"/doc"),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?.loadModule`, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedptest.EvalInto(`document.documentElement.getAttribute('data-cui-os') || ''`, &docAttr))
+	if docAttr != "mac" && docAttr != "other" {
+		t.Errorf("document bundle data-cui-os = %q, want mac or other", docAttr)
+	}
+}

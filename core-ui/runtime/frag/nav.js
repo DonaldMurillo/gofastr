@@ -875,6 +875,15 @@
       l.onload = () => { if (!l.sheet) l.onerror(); };
       this._insertSheet(l);
     },
+    _routeModules() {
+      const r = window.__gofastr_routes;
+      if (Array.isArray(r)) {
+        if (r.some((x) => x.intercept)) loadModule('intercept');
+        if (r.some((x) => x.preload)) loadModule('preload');
+        if (r.some((x) => x.deferred?.length)) loadModule('parts');
+      }
+      (window.requestIdleCallback || ((f) => setTimeout(f, 150)))(() => loadModule('activelink').catch(() => {}));
+    },
   });
 
   const _warmEnv = (e) => {

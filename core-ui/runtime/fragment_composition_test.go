@@ -231,23 +231,24 @@ func TestEmbedCompositionOmitsNav(t *testing.T) {
 	}
 }
 
-// TestBootToleratesAMissingNav pins the one cross-fragment reference that
-// makes a nav-less composition possible. boot gates the activelink
-// idle-load on nav's presence by probing the loadPage symbol; without the
-// typeof probe the embed bundle throws a ReferenceError at boot and takes
-// hydration, module loading and the CSS scanner down with it, a failure
-// that looks like "the embed renders nothing".
+// TestBootToleratesAMissingNav pins that boot.js delegates router demand
+// module loading to nav.js's optional _G._routeModules?.() hook rather than
+// probing a global loadPage symbol (which a host page can define on window).
 func TestBootToleratesAMissingNav(t *testing.T) {
 	src, err := fs.ReadFile(fragFS, "frag/boot.js")
 	if err != nil {
 		t.Fatalf("read boot fragment: %v", err)
 	}
-	if !strings.Contains(string(src), "typeof loadPage === 'function'") {
-		t.Fatal("boot.js references a nav symbol without a typeof probe — the embed composition omits nav and would throw at boot")
+	body := string(src)
+	if !strings.Contains(body, "_G._routeModules?.()") {
+		t.Fatal("boot.js must delegate route-module loading through _G._routeModules?.() so nav-less bundles never load router modules")
+	}
+	if strings.Contains(body, "loadPage") {
+		t.Fatal("boot.js still references loadPage; route-module loading belongs in nav.js's _G._routeModules")
 	}
 	// The old cross-fragment call must stay gone: active-link highlighting
 	// was carved into src/activelink.js and boot must not call it bare.
-	if strings.Contains(string(src), "updateActiveLink") {
+	if strings.Contains(body, "updateActiveLink") {
 		t.Fatal("boot.js references updateActiveLink — that symbol was carved out of core (src/activelink.js)")
 	}
 }
@@ -470,5 +471,99 @@ func TestWidgetRPCListenersRecoverFromMissingModule(t *testing.T) {
 	click, _, _ = strings.Cut(click, "\n  };")
 	if _, recovery, _ := strings.Cut(click, "_rpc(n, 0, { on: n.checked }).catch(async () => {"); !strings.Contains(recovery, "await _warnModuleUnavailable('RPC');") {
 		t.Errorf("_rpcClick swallows a module-load failure:\n%s", click)
+	}
+}
+
+// TestHydrationEngineBoundary pins the progressive hydration engine boundary
+// (#1360, #1400): every composition includes hydrate.js unchanged, only
+// hydrate.js constructs a MutationObserver, hydrate.js names no host feature,
+// boot-root.js does not monkey-patch _G.loadModule, and every fragment in
+// every composition order appears after all of its declared dependencies.
+func TestHydrationEngineBoundary(t *testing.T) {
+	for name, order := range map[string][]string{
+		"full":      fullFragmentOrder,
+		"hydration": hydrationFragmentOrder,
+		"root":      rootFragmentOrder,
+		"static":    staticFragmentOrder,
+		"embed":     embedFragmentOrder,
+	} {
+		checkCompositionHydrateAndDeps(t, name, order)
+	}
+	checkSingleMutationObserverFragment(t)
+	checkHydrateFragmentIsHostAgnostic(t)
+}
+
+func checkCompositionHydrateAndDeps(t *testing.T, name string, order []string) {
+	t.Helper()
+	if !slices.Contains(order, "hydrate") {
+		t.Errorf("composition %q omits shared hydrate fragment", name)
+	}
+	seen := make(map[string]bool, len(order))
+	for _, frag := range order {
+		def, ok := fragments[frag]
+		if !ok {
+			t.Errorf("composition %q references undeclared fragment %q", name, frag)
+			continue
+		}
+		for _, dep := range def.deps {
+			if !seen[dep] {
+				t.Errorf("composition %q places %q before its dependency %q", name, frag, dep)
+			}
+		}
+		seen[frag] = true
+	}
+}
+
+func checkSingleMutationObserverFragment(t *testing.T) {
+	t.Helper()
+	entries, err := fs.ReadDir(fragFS, "frag")
+	if err != nil {
+		t.Fatalf("read frag dir: %v", err)
+	}
+	var observers []string
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".js") {
+			continue
+		}
+		raw, err := fs.ReadFile(fragFS, "frag/"+e.Name())
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		if strings.Contains(string(raw), "new MutationObserver") {
+			observers = append(observers, e.Name())
+		}
+	}
+	if !slices.Equal(observers, []string{"hydrate.js"}) {
+		t.Errorf("new MutationObserver found in %v, want only [hydrate.js]", observers)
+	}
+}
+
+func checkHydrateFragmentIsHostAgnostic(t *testing.T) {
+	t.Helper()
+	hydrateSrc, err := readFragment("hydrate")
+	if err != nil {
+		t.Fatalf("read hydrate fragment: %v", err)
+	}
+	for _, hostToken := range []string{
+		"loadPage",
+		"data-cui-rpc",
+		"__fuiStaticDispatch",
+		"data-component",
+		"data-widget",
+		"data-action",
+		"scanAndLoadCSS",
+		"loadComponentCSS",
+		"toast",
+	} {
+		if strings.Contains(hydrateSrc, hostToken) {
+			t.Errorf("frag/hydrate.js references host runtime token %q", hostToken)
+		}
+	}
+	bootRootSrc, err := readFragment("boot-root")
+	if err != nil {
+		t.Fatalf("read boot-root fragment: %v", err)
+	}
+	if strings.Contains(bootRootSrc, "_G.loadModule") {
+		t.Error("frag/boot-root.js reassigns _G.loadModule; scope enforcement belongs in frag/loader.js")
 	}
 }

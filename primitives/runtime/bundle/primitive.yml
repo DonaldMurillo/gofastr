@@ -1,5 +1,5 @@
 primitive: runtime.bundle
-summary: The Go side of the browser runtime's delivery - the full, static and embed compositions of frag/*.js inside one IIFE, the embed loader, the colour-scheme bootstrap, the split modules of src/*.js, each minified once under minify.Enabled, and the markup generation a navigation fetch names.
+summary: The Go side of the browser runtime's delivery - the full, static, embed, hydration and root compositions of frag/*.js inside one IIFE sharing frag/hydrate.js, the embed loader, the colour-scheme bootstrap, the split modules of src/*.js, each minified once under minify.Enabled, and the markup generation a navigation fetch names.
 code:
   - core-ui/runtime/runtime.go
   - core-ui/runtime/doc.go
@@ -44,6 +44,15 @@ decisions:
     rejected:
       - option: Ship nav with a flag that turns soft navigation off inside a frame.
         why: Code that is absent cannot be re-enabled by mistake.
+    upholds: [compositions-share-fragments]
+  - id: shared-hydration-engine
+    date: 2027-01-01
+    status: accepted
+    decision: All five runtime compositions share frag/hydrate.js directly before boot or boot-root for marker discovery, scanner activation and the single MutationObserver, while keeping one runtime and one hydration scope per document.
+    rejected:
+      - option: Expose a public JavaScript hydrator factory or support multiple independent hydration roots per document now.
+        why: Property names are not shortened by the minifier, every behavior module keeps one set of state per document, and multi-root isolation is deferred until a concrete host needs it.
+    revisit_if: A concrete host integration requires multiple independent hydration roots and per-root signal stores on one document.
     upholds: [compositions-share-fragments]
   - id: embed-budgets
     date: 2026-11-20

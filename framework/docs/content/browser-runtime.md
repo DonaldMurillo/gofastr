@@ -104,6 +104,14 @@ Keep a complete control inside the root, including the copy source for a copy bu
 
 Use a single hydration root and a single runtime tag per document. The runtime still publishes `window.__gofastr`. Custom behaviors opt in with [`registry.RootScoped()`](runtime-contract.md) and must keep their listeners and DOM changes inside the root.
 
+Host integration rules:
+
+- **Put one runtime tag on a page.** Nothing enforces this. A second tag replaces `window.__gofastr` under modules that already hold the first one.
+- **Place `HydrationTagFor` after its container.** It looks the container up once, while the script runs.
+- **Replace what is inside the container, or inside `<body>`, not the element itself.** The hydration engine stays attached to the element it started with.
+- **Scoped containers are minimal.** A scoped container gets signals and the `RootScoped` behaviors. It does not get live-region roles on signals, `data-cui-prefetch`, toasts or component CSS. Use `<output>`, or set `role="status"`, for a value that should be announced.
+- **Trusted Types.** A site that enforces Trusted Types must allow the `gofastr` policy.
+
 With `widget.HydrationTag()`, the browser submits a `data-cui-spa` search form with `method="get"` directly to its action. No navigation listener is needed for that form.
 
 If a control specifies `data-cui-rpc-navigate`, connect your router to [`gofastr:requestnavigate`](runtime-contract.md) on `window`. Acknowledge the event with `preventDefault()` and route to `event.detail.href`. Without a listener, the runtime warns and leaves the current page in place.
