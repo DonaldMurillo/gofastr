@@ -284,6 +284,8 @@ func TestBrowserSubmitFormsAndPrefixSPA(t *testing.T) {
 			</form>
 			<form method="POST" action="/app">
 				<input name="slug" value="keep-slug" readonly>
+				<input name="addEventListener" value="1">
+				<input name="removeEventListener" value="2">
 				<input name="title" required>
 				<input name="email" type="email" required>
 				<input name="due" type="date" required>
@@ -922,5 +924,38 @@ func assertOffOriginRecovery(t *testing.T, drv *browser.Driver, st browser.State
 	rec, err := drv.Apply(context.Background(), browser.Action{Kind: browser.ActionClick, X: matches[0].X, Y: matches[0].Y})
 	if err != nil || !rec.RecoveredOffOrigin {
 		t.Fatalf("expected off-origin recovery, err=%v recovered=%v", err, rec.RecoveredOffOrigin)
+	}
+}
+
+func TestGoFastrDefaultsLimits(t *testing.T) {
+	props := browser.GoFastrDefaults()
+	now := time.Now()
+	base := browser.State{
+		Path:             "/",
+		ContentType:      "text/html",
+		Title:            "OK",
+		ViewportWidth:    1024,
+		OverflowPx:       2,
+		JSEventListeners: 2999,
+		LiveDOMNodes:     9999,
+	}
+	if viols := temporal.NewMonitor(props...).Step(0, now, base); len(viols) != 0 {
+		t.Fatalf("expected GoFastrDefaults to pass at (overflow=2, listeners=2999, dom=9999), got %v", viols)
+	}
+	cases := []struct {
+		want string
+		edit func(*browser.State)
+	}{
+		{"no-horizontal-overflow", func(s *browser.State) { s.OverflowPx = 3 }},
+		{"bounded-event-listeners", func(s *browser.State) { s.JSEventListeners = 3000 }},
+		{"bounded-live-dom-nodes", func(s *browser.State) { s.LiveDOMNodes = 10000 }},
+	}
+	for _, tc := range cases {
+		st := base
+		tc.edit(&st)
+		viols := temporal.NewMonitor(props...).Step(0, now, st)
+		if len(viols) != 1 || viols[0].Property != tc.want {
+			t.Fatalf("%s: expected single violation, got %v", tc.want, viols)
+		}
 	}
 }

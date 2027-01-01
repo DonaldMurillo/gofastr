@@ -748,15 +748,16 @@ func (d *Driver) dispatchSubmitForm(ctx context.Context, formIdx int, values map
 		}
 		const submits = formControls.filter(el => (el.tagName === 'BUTTON' || el.tagName === 'INPUT') && (el.type || '').toLowerCase() === 'submit');
 		const btn = submits.find(el => !el.matches(':disabled'));
-		if (!btn && (submits.length > 0 || typeof form.requestSubmit !== 'function')) return false;
+		const reqSubmit = typeof HTMLFormElement !== 'undefined' && HTMLFormElement.prototype.requestSubmit;
+		if (!btn && (submits.length > 0 || typeof reqSubmit !== 'function')) return false;
 		let submitted = false;
 		const onSubmit = () => { submitted = true; };
-		form.addEventListener('submit', onSubmit, { capture: true, once: true });
+		EventTarget.prototype.addEventListener.call(form, 'submit', onSubmit, { capture: true, once: true });
 		try {
 			if (btn) btn.click();
-			else form.requestSubmit();
+			else reqSubmit.call(form);
 		} finally {
-			form.removeEventListener('submit', onSubmit, { capture: true });
+			EventTarget.prototype.removeEventListener.call(form, 'submit', onSubmit, { capture: true });
 		}
 		return submitted;
 	})()`, formIdx, string(payload))
