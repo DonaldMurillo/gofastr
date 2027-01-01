@@ -91,6 +91,8 @@ func resolveBuiltinBehavior(name string) bool {
 		ensureUploadTransferBehavior()
 	case UploadChunkedBehaviorName:
 		ensureUploadChunkedBehavior()
+	case UploadFormBehaviorName:
+		ensureUploadFormBehavior()
 	case ValidityBehaviorName:
 		ensureValidityBehavior()
 	case WhenBehaviorName:
@@ -176,6 +178,7 @@ func registerBuiltins() {
 	ensureUploadPreviewBehavior()
 	ensureUploadTransferBehavior()
 	ensureUploadChunkedBehavior()
+	ensureUploadFormBehavior()
 	ensureValidityBehavior()
 	ensureWhenBehavior()
 	ensureWizardBehavior()

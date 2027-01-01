@@ -259,7 +259,11 @@ func TransferDrop(root html.Attrs, opts DropTransferOptions, s *Strings) html.At
 		panic("headless: TransferDrop URL " + strconv.Quote(opts.URL) + " must be a same-origin path starting with /")
 	}
 	ensureUploadTransferBehavior()
-	ensureUploadChunkedBehavior()
+	if mode == "form" {
+		ensureUploadFormBehavior()
+	} else {
+		ensureUploadChunkedBehavior()
+	}
 	w := s.readOnly()
 	root = putKV(root,
 		"data-hui-upload-mode", mode,

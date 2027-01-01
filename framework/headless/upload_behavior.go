@@ -18,11 +18,15 @@ const UploadTransferBehaviorName = "headless-upload-transfer"
 // UploadChunkedBehaviorName is the demand-loaded module that implements direct multipart, presigned PUT, and resumable Upload-Offset chunked upload pipelines for headless-upload-transfer.
 const UploadChunkedBehaviorName = "headless-upload-chunked"
 
+// UploadFormBehaviorName is the demand-loaded module that streams form-mode FormData uploads over XHR and swaps same-URL 200 HTML responses in place.
+const UploadFormBehaviorName = "headless-upload-form"
+
 var (
 	ensureUploadBehaviorOnce         sync.Once
 	ensureUploadPreviewBehaviorOnce  sync.Once
 	ensureUploadTransferBehaviorOnce sync.Once
 	ensureUploadChunkedBehaviorOnce  sync.Once
+	ensureUploadFormBehaviorOnce     sync.Once
 )
 
 func ensureUploadBehavior() {
@@ -50,5 +54,12 @@ func ensureUploadChunkedBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureUploadChunkedBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(UploadChunkedBehaviorName, behaviorsFS.MustString("upload_chunked.js"),
 			uiregistry.Markers("[data-hui-upload-url]"))
+	})
+}
+
+func ensureUploadFormBehavior() {
+	uiregistry.RegisterBuiltinsOnce(&ensureUploadFormBehaviorOnce, func() {
+		_ = uiregistry.RegisterBehavior(UploadFormBehaviorName, behaviorsFS.MustString("upload_form.js"),
+			uiregistry.Markers("[data-hui-upload-mode]"))
 	})
 }

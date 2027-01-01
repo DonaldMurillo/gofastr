@@ -337,23 +337,12 @@
   display: none;
 }
 .fui-upload__card-remove {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-inline-size: var(--spacing-touch-target, 44px);
-  min-block-size: var(--spacing-touch-target, 44px);
-  border: 0;
-  border-radius: var(--radii-sm, 6px);
-  background: transparent;
   color: var(--color-text-muted, #52525B);
   font-size: var(--text-lg, 1.125rem);
   line-height: 1;
-  cursor: pointer;
 }
-.fui-upload__card-remove:hover {
+.fui-upload__card-remove:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--color-danger, #B91C1C);
-  background: var(--color-surface-soft, #F4F4F5);
 }
 
 /* Transfer progress & controls */

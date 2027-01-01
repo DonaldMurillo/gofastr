@@ -14,6 +14,13 @@
   };
   const okJ = (x, want, h) => { ok(x, want); const d = h.pJSON(x.responseText); if (!d || typeof d !== 'object') throw 0; return d; };
   const pMeta = (st, u, f, h) => h.req(st, { url: u, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename: f.name, size: f.size, contentType: f.type || 'application/octet-stream' }) });
+  const itemP = (r, i, p, txt) => {
+    const row = r.querySelector('[data-hui-drop-item-index="' + CSS.escape(String(i)) + '"]');
+    if (!row) return;
+    const b = row.querySelector('[data-hui-drop-item-progress]'), s = row.querySelector('[data-hui-drop-item-status]');
+    if (b) { b.hidden = false; b.value = Math.max(0, Math.min(100, p)); }
+    if (s && txt !== undefined) s.textContent = txt;
+  };
   const fail = (r, st, status, h) => { const msg = r.dataset.huiUploadFailed || ''; h.settle(r, 'error', st.percent, msg, true, !!h.inpOf(r)?.files.length, 'upload-error', { error: msg, status, retryable: true }); return msg; };
 
   async function run(r, inp, from, res, id, h) {
@@ -31,7 +38,7 @@
       if (st.runID !== id) return;
       const fp = t > 0 ? Math.round((l / t) * 100) : 0, ovL = done + Math.min(l, f.size), ovP = tot > 0 ? Math.round((ovL / tot) * 100) : fp;
       st.percent = ovP;
-      h.prog(r, ovP, h.pct(r, ovP), true); h.itemP(r, i, fp, h.pct(r, fp));
+      h.prog(r, ovP, h.pct(r, ovP), true); itemP(r, i, fp, h.pct(r, fp));
       h.emit(r, 'upload-progress', { file: f, index: i, loaded: l, total: t, percent: fp, overallLoaded: ovL, overallTotal: tot, overallPercent: ovP });
     };
     async function sendOne(f, i) {
@@ -40,7 +47,7 @@
         if (!u || !h.sameO(u)) throw 0;
         const fd = new FormData(); fd.append(r.dataset.huiUploadField || 'file', f, f.name);
         const d = okJ(await h.req(st, { url: u, body: fd, onP: (l, t) => trk(f, i, l, t) }), u, h);
-        h.itemP(r, i, 100, r.dataset.huiUploadDone || ''); return d;
+        itemP(r, i, 100, r.dataset.huiUploadDone || ''); return d;
       }
       if (mode === 'presigned') {
         if (!u || !h.sameO(u)) throw 0;
@@ -48,7 +55,7 @@
         const meth = (s.method || 'PUT').toUpperCase();
         if (!s.url || !okURL(s.url) || (meth !== 'PUT' && meth !== 'POST')) throw 0;
         ok(await h.req(st, { method: meth, url: s.url, sameO: h.sameO(s.url), headers: s.headers || {}, body: f, onP: (l, t) => trk(f, i, l, t) }));
-        h.itemP(r, i, 100, r.dataset.huiUploadDone || '');
+        itemP(r, i, 100, r.dataset.huiUploadDone || '');
         return { key: s.key || '', originalName: f.name, size: f.size, mimeType: f.type };
       }
       const base = (u || '').replace(/\/+$/, ''); if (!base || !h.sameO(base)) throw 0;
@@ -88,7 +95,7 @@
       const fin = await h.req(st, { url: uID + '/complete' });
       if (fin.status === 404 || fin.status === 410) st.chunks.delete(i);
       const meta = okJ(fin, uID + '/complete', h);
-      st.chunks.delete(i); h.itemP(r, i, 100, r.dataset.huiUploadDone || '');
+      st.chunks.delete(i); itemP(r, i, 100, r.dataset.huiUploadDone || '');
       return meta;
     }
     try {
@@ -114,58 +121,7 @@
         h.settle(r, 'canceled', 0, r.dataset.huiUploadCanceled || '', false, !!inp.files.length, 'upload-cancel', {}, true);
         (r.querySelector('[data-hui-upload-start]:not([hidden])') || inp)?.focus(); return;
       }
-      h.itemP(r, cur, st.percent, fail(r, st, err?.status || 0, h));
-    }
-  }
-
-  async function runForm(f, roots, sub, id, h) {
-    const lead = roots[0], sts = roots.map(h.stOf), st = sts[0], ep = NS._navShown;
-    const u = lead.dataset.huiUploadUrl || sub?.getAttribute('formaction') || f.getAttribute('action') || location.href;
-    if (!h.sameO(u)) { st.active = false; return; }
-    const tH = new URL(u, document.baseURI).href, m = (sub?.getAttribute('formmethod') || f.getAttribute('method') || 'POST').toUpperCase();
-    f.setAttribute('aria-busy', 'true');
-    roots.forEach((r, i) => {
-      const rs = sts[i], fs = [...(h.inpOf(r)?.files || [])];
-      rs.active = true; rs.paused = rs.aborted = false; rs.runID = id; rs.percent = 0;
-      h.sync(r, 'uploading', !!fs.length); h.prog(r, 0, h.pct(r, 0), true);
-      h.emit(r, 'upload-start', { files: fs, mode: 'form', totalBytes: fs.reduce((a, x) => a + (x.size || 0), 0) });
-    });
-    let ed = false; const mk = (ev) => { if (ev.target?.type !== 'file') ed = true; };
-    f.addEventListener('input', mk); f.addEventListener('change', mk);
-    try {
-      const x = await h.req(st, {
-        method: m, url: u, states: sts, body: sub ? new FormData(f, sub) : new FormData(f),
-        onP: (l, t) => {
-          if (st.runID !== id) return;
-          const p = t > 0 ? Math.round((l / t) * 100) : 0;
-          roots.forEach((r, i) => { sts[i].percent = p; h.prog(r, p, h.pct(r, p), true); h.emit(r, 'upload-progress', { loaded: l, total: t, percent: p, overallLoaded: l, overallTotal: t, overallPercent: p }); });
-        },
-      });
-      if (st.runID !== id) return;
-      const isOK = x.status >= 200 && x.status < 300;
-      if (!isOK || !ed) f.dispatchEvent(new CustomEvent('gofastr:formresult', { bubbles: true, detail: { ok: isOK } }));
-      if (isOK) {
-        const j = h.pJSON(x.responseText), rU = x.responseURL;
-        roots.forEach((r, i) => { sts[i].active = false; sts[i].percent = 100; h.settle(r, 'done', 100, r.dataset.huiUploadDone || '', true, !!h.inpOf(r)?.files.length, 'upload-complete', { results: j ? [j] : [], keys: j?.key ? [j.key] : [], status: x.status }); });
-        if (rU && h.sameO(rU) && (rU !== tH || /text\/html/i.test(gh(x, 'Content-Type')))) {
-          if (NS.navigate) NS.navigate(rU, { force: true }); else location.assign(rU);
-        }
-        return;
-      }
-      const rep = () => NS._formErrors?.report?.(f, x.status, x.responseText, {}, ep);
-      if (NS._formErrors?.report) rep(); else NS.loadModule?.('formerrors')?.then(rep).catch(() => {});
-      roots.forEach((r, i) => { sts[i].active = false; fail(r, sts[i], x.status, h); });
-    } catch {
-      if (st.runID !== id) return;
-      const ab = sts.some((s) => s.aborted);
-      roots.forEach((r, i) => {
-        sts[i].active = false;
-        if (ab) h.settle(r, 'canceled', 0, r.dataset.huiUploadCanceled || '', false, !!h.inpOf(r)?.files.length, 'upload-cancel', {}, true);
-        else fail(r, sts[i], 0, h);
-      });
-    } finally {
-      f.removeEventListener('input', mk); f.removeEventListener('change', mk);
-      if (st.runID === id) f.removeAttribute('aria-busy');
+      itemP(r, cur, st.percent, fail(r, st, err?.status || 0, h));
     }
   }
 
@@ -177,7 +133,6 @@
     st.chunks.clear();
   }
 
-  NS._uploadAsync = { run, runForm, abort };
-  NS._moduleScanners = NS._moduleScanners || {};
-  NS._moduleScanners[NAME] = function () {};
+  (NS._uploadMod ||= {}).chunked = { run, abort };
+  (NS._moduleScanners ||= {})[NAME] = function () {};
 })();

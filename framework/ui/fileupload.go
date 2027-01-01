@@ -457,8 +457,8 @@ func uploadCardTemplate(withThumb, withRemove, withProgress bool, label string) 
 	rowKids = append(rowKids, render.Tag("div", map[string]string{"class": "fui-upload__card-meta"}, metaKids...))
 	if withRemove {
 		rm := headless.DropItemRemoveHooks()
-		rm["class"] = "fui-upload__card-remove"
-		rowKids = append(rowKids, render.Tag("button", rm, render.Text("×")))
+		rm["class"] = joinNonEmpty(buttonClassTokens(ButtonGhost, ""), "fui-button--icon", "fui-upload__card-remove")
+		rowKids = append(rowKids, buttonStyle.WrapHTML(render.Tag("button", rm, render.Text("×"))))
 	}
 	return render.Tag("template", headless.DropItemTemplateHooks(),
 		render.Tag("li", map[string]string{"class": "fui-upload__card"}, rowKids...),

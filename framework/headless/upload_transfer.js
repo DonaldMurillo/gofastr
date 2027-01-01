@@ -28,13 +28,6 @@
     if (b) { b.hidden = !bar; b.value = clamp(p); }
     if (l) { l.hidden = !(st ?? bar); l.textContent = txt || ''; }
   }
-  function itemP(r, i, p, txt) {
-    const row = q(r, '[data-hui-drop-item-index="' + CSS.escape(String(i)) + '"]');
-    if (!row) return;
-    const b = q(row, '[data-hui-drop-item-progress]'), s = q(row, '[data-hui-drop-item-status]');
-    if (b) { b.hidden = false; b.value = clamp(p); }
-    if (s && txt !== undefined) s.textContent = txt;
-  }
   function sync(r, ph, has) {
     r.setAttribute('data-hui-upload-state', ph);
     const m = r.dataset.huiUploadMode || 'form', busy = ph === 'uploading' || ph === 'paused';
@@ -69,7 +62,7 @@
       x.send(o.body ?? null);
     });
   }
-  const h = { fmt, csrf, sameO, pJSON, emit, pct, inpOf, stOf, prog, itemP, sync, settle, keys, req };
+  const h = { fmt, csrf, sameO, pJSON, emit, pct, inpOf, stOf, prog, sync, settle, keys, req };
 
   function wipe(r, st, inp) {
     const sn = new Map(st.chunks); st.chunks.clear();
@@ -81,24 +74,27 @@
     st.runID++; st.aborted = true; st.paused = st.active = false;
     if (st.xhr) { const x = st.xhr; st.xhr = null; x.abort(); }
     const sn = wipe(r, st, inp);
-    if (sn.size) NS._uploadAsync?.abort(r, { chunks: sn }, h);
+    if (sn.size) NS._uploadMod?.chunked?.abort(r, { chunks: sn }, h);
   }
   if (NS._detach) NS._detach.add(() => { for (const r of [...states.keys()]) if (!r.isConnected) { reset(r, inpOf(r)); states.delete(r); } });
 
-  async function boot(lead, roots, fn) {
+  const modOf = (k) => NS._uploadMod && Object.hasOwn(NS._uploadMod, k) && NS._uploadMod[k];
+  async function boot(lead, roots, k, fn) {
     const st = stOf(lead); if (st.active) return;
     const id = ++st.runID; st.active = true; st.paused = st.aborted = false;
-    if (!NS._uploadAsync) try { await NS.loadModule?.('headless-upload-chunked'); } catch {}
-    if (st.runID !== id || !lead.isConnected || !NS._uploadAsync) {
+    if (!modOf(k)) try { await NS.loadModule?.('headless-upload-' + k); } catch {}
+    const m = modOf(k);
+    if (st.runID !== id || !lead.isConnected || !m) {
       if (st.runID === id) {
         st.active = false;
         for (const r of roots) { const msg = r.dataset.huiUploadFailed || ''; settle(r, 'error', stOf(r).percent, msg, true, !!inpOf(r)?.files.length, 'upload-error', { error: msg, status: 0, retryable: true }); }
       }
       return;
     }
-    return fn(id);
+    return fn(id, m);
   }
-  const go = (r, inp, from, res) => inp?.files?.length && boot(r, [r], (id) => { sync(r, 'uploading', true); return NS._uploadAsync.run(r, inp, from, res, id, h); });
+  const go = (r, inp, from, res) => inp?.files?.length && boot(r, [r], 'chunked', (id, m) => { sync(r, 'uploading', true); return m.run(r, inp, from, res, id, h); });
+  const goF = (f, frs, sub) => boot(frs[0], frs, 'form', (id, m) => m(f, frs, sub, id, h));
 
   on(doc, 'hui:upload-change', (e) => {
     const r = e.target?.closest?.('[data-hui-upload-mode]'), inp = inpOf(r);
@@ -118,7 +114,7 @@
       if (st.xhr) st.xhr.abort();
       else if (!was) {
         const cid = ++st.runID, sn = wipe(r, st, inp);
-        (NS._uploadAsync && sn.size ? NS._uploadAsync.abort(r, { chunks: sn }, h) : Promise.resolve()).then(() => {
+        (NS._uploadMod?.chunked && sn.size ? NS._uploadMod.chunked.abort(r, { chunks: sn }, h) : Promise.resolve()).then(() => {
           if (st.runID !== cid) return;
           settle(r, 'canceled', 0, r.dataset.huiUploadCanceled || '', false, !!inp?.files.length, 'upload-cancel', {}, true);
           (q(r, '[data-hui-upload-start]:not([hidden])') || inp)?.focus();
@@ -129,7 +125,7 @@
       else if (st.paused && inp) { st.paused = false; emit(r, 'upload-resume', { percent: st.percent }); go(r, inp, st.results.filter(Boolean).length, true); }
     } else if ((r.dataset.huiUploadMode || 'form') === 'form') {
       const f = r.closest('form'), frs = f && [...qa(f, '[data-hui-upload-mode="form"]')];
-      if (frs?.length) boot(frs[0], frs, (id) => NS._uploadAsync.runForm(f, frs, null, id, h));
+      if (frs?.length) goF(f, frs, null);
     } else if (inp?.files.length) {
       go(r, inp, st.results.filter(Boolean).length, true);
       (q(r, '[data-hui-upload-pause]:not([hidden])') || q(r, '[data-hui-upload-cancel]:not([hidden])'))?.focus();
@@ -163,7 +159,7 @@
     if (!frs.length) return;
     const u = frs[0].dataset.huiUploadUrl || e.submitter?.getAttribute('formaction') || f.getAttribute('action') || location.href;
     if (!sameO(u)) return;
-    e.preventDefault(); boot(frs[0], frs, (id) => NS._uploadAsync.runForm(f, frs, e.submitter || null, id, h));
+    e.preventDefault(); goF(f, frs, e.submitter || null);
   });
 
   function scan(sc) {

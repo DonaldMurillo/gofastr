@@ -28,6 +28,14 @@ const (
 	DefaultChunkedSessionTTL = time.Hour
 )
 
+var (
+	reasonSessionNotFound  = i18n.Define("upload.session_not_found", "upload session not found")
+	reasonOffsetMismatch   = i18n.Define("upload.offset_mismatch", "upload offset mismatch")
+	reasonIncompleteUpload = i18n.Define("upload.incomplete", "upload is incomplete")
+	reasonTooManySessions  = i18n.Define("upload.too_many_sessions", "too many active upload sessions")
+	reasonInvalidRequest   = i18n.Define("upload.invalid_request", "invalid upload request")
+)
+
 // ChunkedConfig configures a resumable chunked upload handler.
 type ChunkedConfig struct {
 	MaxSize      int64         // maximum assembled file size in bytes; <= 0 uses DefaultMaxSize
