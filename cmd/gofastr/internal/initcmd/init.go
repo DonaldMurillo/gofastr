@@ -1047,13 +1047,11 @@ func runReinitWithOptions(dir string, force, withGuardrails, withCI bool) {
 	if barebones {
 		reinitBarebones(dir, force)
 	} else {
-		if err := agentscmd.WriteHostSkill(dir, force); err != nil {
-			cli.Fail("Failed to refresh gofastr-host skill: %v", err)
-			cli.OsExit(1)
+		preserveCustom := withGuardrails || withCI
+		if !reinitHostSkill(dir, force, preserveCustom) {
+			return
 		}
-		cli.Info("  ✓ .claude/skills/gofastr-host/SKILL.md refreshed")
-
-		if !reinitAgentsMD(dir, force, withGuardrails || withCI) {
+		if !reinitAgentsMD(dir, force, preserveCustom) {
 			return
 		}
 		refreshStockFile(dir, "CLAUDE.md", []byte(claudeMD), force)
@@ -1080,6 +1078,22 @@ func runReinitWithOptions(dir string, force, withGuardrails, withCI bool) {
 	if !barebones {
 		fmt.Println()
 		cli.Success("Reinit complete. All AI onboarding files refreshed.")
+	}
+}
+
+func reinitHostSkill(dir string, force, preserveCustom bool) bool {
+	err := agentscmd.WriteHostSkill(dir, force)
+	switch {
+	case err == nil:
+		cli.Info("  ✓ .claude/skills/gofastr-host/SKILL.md refreshed")
+		return true
+	case preserveCustom && errors.Is(err, agentscmd.ErrHandWrittenSkill):
+		cli.Warn("  ⚠ .claude/skills/gofastr-host/SKILL.md kept untouched (%v)", err)
+		return true
+	default:
+		cli.Fail("Failed to refresh gofastr-host skill: %v", err)
+		cli.OsExit(1)
+		return false
 	}
 }
 
