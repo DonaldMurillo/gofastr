@@ -107,7 +107,7 @@ func composeFull() (string, error) {
 var hydrationFragmentOrder = []string{"document", "kernel", "loader", "signals", "toast", "boot-hydration", "hydrate", "boot"}
 
 func composeHydration() (string, error) {
-	return composeFragments("((loadPage) => {\n  'use strict';\n", hydrationFragmentOrder)
+	return composeFragments("(() => {\n  'use strict';\n", hydrationFragmentOrder)
 }
 
 var rootFragmentOrder = []string{"root", "kernel", "loader", "signals", "hydrate", "boot-root"}
