@@ -1197,8 +1197,8 @@ func parseUintASCII(s string) (int, bool) {
 
 type streamMD struct {
 	w         mdWriter
-	skipTag   string
-	skipDepth int
+	open      []string
+	skipAt    int
 	linkHref  []string
 	linkStart []int
 }
@@ -1208,7 +1208,7 @@ type streamMD struct {
 // nesting cap (for example, deeply nested lists).
 func htmlToMarkdownStreaming(s string) string {
 	z := nethtml.NewTokenizer(strings.NewReader(s))
-	st := streamMD{w: mdWriter{lastRune: ' '}}
+	st := streamMD{w: mdWriter{lastRune: ' '}, skipAt: -1}
 	st.w.b.Grow(len(s))
 	for {
 		tt := z.Next()
@@ -1219,26 +1219,60 @@ func htmlToMarkdownStreaming(s string) string {
 	}
 }
 
+func (st *streamMD) skipping() bool {
+	return st.skipAt >= 0
+}
+
+func (st *streamMD) syncSkip() {
+	if st.skipAt >= len(st.open) {
+		st.skipAt = -1
+	}
+}
+
+func (st *streamMD) closeUntil(tag string) {
+	for i := len(st.open) - 1; i >= 0; i-- {
+		if st.open[i] == tag {
+			st.open = st.open[:i]
+			st.syncSkip()
+			return
+		}
+	}
+}
+
+func (st *streamMD) pushOpen(tag string, tt nethtml.TokenType) {
+	if tt == nethtml.StartTagToken && !isVoidHTMLTag(tag) {
+		st.open = append(st.open, tag)
+	}
+}
+
+func impliedClosesOnStart(tag string) bool {
+	switch tag {
+	case "p", "li", "dt", "dd", "td", "th", "tr", "option",
+		"h1", "h2", "h3", "h4", "h5", "h6":
+		return true
+	}
+	return false
+}
+
 func (st *streamMD) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
 	switch tt {
 	case nethtml.TextToken:
-		if st.skipDepth == 0 {
+		if !st.skipping() {
 			st.w.writeTextNode(&nethtml.Node{Type: nethtml.TextNode, Data: z.Token().Data})
 		}
 	case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
 		st.handleStart(tt, z.Token())
 	case nethtml.EndTagToken:
 		tag := strings.ToLower(z.Token().Data)
-		if st.skipDepth > 0 {
-			if tag == st.skipTag {
-				st.skipDepth--
-				if st.skipDepth == 0 {
-					st.skipTag = ""
-				}
-			}
-			return
+		wasSkipping := st.skipping()
+		skipRoot := ""
+		if wasSkipping {
+			skipRoot = st.open[st.skipAt]
 		}
-		st.handleEnd(tag)
+		st.closeUntil(tag)
+		if !wasSkipping || (!st.skipping() && tag != skipRoot) {
+			st.handleEnd(tag)
+		}
 	}
 }
 
@@ -1253,19 +1287,22 @@ func isVoidHTMLTag(tag string) bool {
 
 func (st *streamMD) handleStart(tt nethtml.TokenType, tok nethtml.Token) {
 	tag := strings.ToLower(tok.Data)
-	if st.skipDepth > 0 {
-		if tag == st.skipTag && tt == nethtml.StartTagToken && !isVoidHTMLTag(tag) {
-			st.skipDepth++
-		}
+	if tt == nethtml.StartTagToken && impliedClosesOnStart(tag) {
+		st.closeUntil(tag)
+	}
+	if st.skipping() {
+		st.pushOpen(tag, tt)
 		return
 	}
 	if tag == "script" || tag == "style" || isHiddenChrome(tok.Attr) {
-		if tt == nethtml.StartTagToken && !isVoidHTMLTag(tag) {
-			st.skipTag = tag
-			st.skipDepth = 1
+		n := len(st.open)
+		st.pushOpen(tag, tt)
+		if len(st.open) > n {
+			st.skipAt = len(st.open) - 1
 		}
 		return
 	}
+	st.pushOpen(tag, tt)
 	if st.handleInlineStart(tag, tok.Attr) {
 		return
 	}

@@ -2930,6 +2930,23 @@ func TestHTMLToMarkdownSubtreeFencesAndStreamingVoid(t *testing.T) {
 		strings.Contains(gotUnmatched, "alert") {
 		t.Fatalf("streaming fallback with unmatched closer = %q, want visible text without hidden or script text", gotUnmatched)
 	}
+
+	omitted := strings.Repeat("<div>", 520) +
+		`<span hidden>secret omitted` +
+		strings.Repeat("</div>", 520) +
+		`<p>visible after omitted</p>`
+	gotOmitted := htmlToMarkdown(omitted)
+	if !strings.Contains(gotOmitted, "visible after omitted") || strings.Contains(gotOmitted, "secret") {
+		t.Fatalf("streaming fallback with omitted skip closer = %q, want visible text without hidden text", gotOmitted)
+	}
+
+	implied := strings.Repeat("<div>", 520) +
+		`<p hidden>secret implied<p>visible after implied</p>` +
+		strings.Repeat("</div>", 520)
+	gotImplied := htmlToMarkdown(implied)
+	if !strings.Contains(gotImplied, "visible after implied") || strings.Contains(gotImplied, "secret") {
+		t.Fatalf("streaming fallback with implied skip close = %q, want visible text without hidden text", gotImplied)
+	}
 }
 
 func BenchmarkScreenLLMMD(b *testing.B) {
