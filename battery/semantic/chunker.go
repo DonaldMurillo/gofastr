@@ -41,23 +41,23 @@ func (f *FixedWindow) Chunk(doc Document) ([]Chunk, error) {
 	if strings.TrimSpace(text) == "" {
 		return nil, nil
 	}
-	runes := []rune(text)
-	if len(runes) <= f.Size {
+	step := f.Size - min(max(f.Overlap, 0), f.Size-1)
+	byteStart, byteEnd := 0, advanceRunes(text, 0, f.Size)
+	if byteEnd == len(text) {
 		return []Chunk{newChunk(doc, 0, len(text), text)}, nil
 	}
-	step := f.Size - min(max(f.Overlap, 0), f.Size-1)
-	var chunks []Chunk
-	for start := 0; start < len(runes); start += step {
-		end := min(start+f.Size, len(runes))
-		chunkText := string(runes[start:end])
-		byteStart := len(string(runes[:start]))
-		byteEnd := byteStart + len(chunkText)
-		chunks = append(chunks, newChunk(doc, byteStart, byteEnd, chunkText))
-		if end == len(runes) {
-			break
+	chunks := make([]Chunk, 0, len(text)/step+1)
+	for {
+		chunks = append(chunks, newChunk(doc, byteStart, byteEnd, text[byteStart:byteEnd]))
+		if byteEnd == len(text) {
+			return chunks, nil
 		}
+		byteStart = advanceRunes(text, byteStart, step)
+		if byteStart >= len(text) {
+			return chunks, nil
+		}
+		byteEnd = advanceRunes(text, byteEnd, step)
 	}
-	return chunks, nil
 }
 
 func advanceRunes(s string, i, n int) int {
