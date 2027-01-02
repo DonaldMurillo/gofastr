@@ -315,7 +315,15 @@ func (b *CoverageBatch) Flush() error {
 	if dir == "" {
 		dir = axecov.DefaultDir()
 	}
-	return axecov.RecordBatch(dir, entries)
+	if err := axecov.RecordBatch(dir, entries); err != nil {
+		b.mu.Lock()
+		for p, schemes := range entries {
+			b.pages[p] = append(schemes, b.pages[p]...)
+		}
+		b.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 // WithCoverageBatch buffers coverage writes from Scan into b instead of

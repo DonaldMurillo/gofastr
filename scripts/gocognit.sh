@@ -305,11 +305,11 @@ GO
     span_bin="$tmp/span/span"
     if [ -n "${GOFASTR_TOOLS_DIR:-}" ]; then
       go_ver=$(go env GOVERSION)
-      cached_span="$GOFASTR_TOOLS_DIR/gocognit-span-v1-${go_ver}"
+      span_hash=$( (sha256sum "$tmp/span/main.go" 2>/dev/null || shasum -a 256 "$tmp/span/main.go") | awk '{print substr($1, 1, 16)}')
+      cached_span="$tools_dir/gocognit-span-${span_hash}-${go_ver}"
       if [ -x "$cached_span" ]; then
         span_bin="$cached_span"
       else
-        mkdir -p "$GOFASTR_TOOLS_DIR"
         (cd "$tmp/span" && export GOWORK=off GOFLAGS= GO111MODULE=on && go mod init span >/dev/null 2>&1 && go build -o span .) ||
           { echo "gocognit: could not build the span reader" >&2; exit 1; }
         cp "$tmp/span/span" "$cached_span.$$" && mv -f "$cached_span.$$" "$cached_span"

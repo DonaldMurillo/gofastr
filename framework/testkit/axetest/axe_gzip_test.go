@@ -470,4 +470,27 @@ func TestCoverageBatchAndPreloadScript(t *testing.T) {
 	if got := m.Pages["/docs"]; len(got) != 2 || got[0] != "dark" || got[1] != "light" {
 		t.Fatalf("flushed /docs schemes = %v, want [dark light]", got)
 	}
+	// If Flush fails (target path is a regular file), buffered entries remain for retry.
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	retry := NewCoverageBatch(blocker)
+	retry.Record("/retry", "dark")
+	if err := retry.Flush(); err == nil {
+		t.Fatal("expected Flush to fail when target dir is a regular file")
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if err := retry.Flush(); err != nil {
+		t.Fatalf("retry Flush: %v", err)
+	}
+	rm, err := axecov.Read(blocker)
+	if err != nil {
+		t.Fatalf("Read after retry: %v", err)
+	}
+	if got := rm.Pages["/retry"]; len(got) != 1 || got[0] != "dark" {
+		t.Fatalf("retried /retry schemes = %v, want [dark]", got)
+	}
 }

@@ -1079,15 +1079,17 @@ jobs:
             GOOS=js GOARCH=wasm go build ./framework ./framework/ui/... ./battery/... ./sqlite/... ./examples/teamwork ./examples/localfirst >"$logdir/js-wasm.log" 2>&1 &
             p_wasm=$!
           else
-            GOOS=windows /tmp/gofastr-affected -buildable -- go build >"$logdir/windows.log" 2>&1 &
+            outbin="$RUNNER_TEMP/xcompile-bin"
+            mkdir -p "$outbin/windows" "$outbin/darwin" "$outbin/linux-386" "$outbin/js-wasm"
+            GOOS=windows /tmp/gofastr-affected -buildable -- go build -o "$outbin/windows/" >"$logdir/windows.log" 2>&1 &
             p_win=$!
-            GOOS=darwin /tmp/gofastr-affected -buildable -- go build >"$logdir/darwin.log" 2>&1 &
+            GOOS=darwin /tmp/gofastr-affected -buildable -- go build -o "$outbin/darwin/" >"$logdir/darwin.log" 2>&1 &
             p_dar=$!
-            GOOS=linux GOARCH=386 /tmp/gofastr-affected -buildable -- go build >"$logdir/linux-386.log" 2>&1 &
+            GOOS=linux GOARCH=386 /tmp/gofastr-affected -buildable -- go build -o "$outbin/linux-386/" >"$logdir/linux-386.log" 2>&1 &
             p_386=$!
             GOOS=js GOARCH=wasm /tmp/gofastr-affected -buildable \
               -match 'gofastr/(framework|framework/ui(/.*)?|battery(/.*)?|sqlite(/.*)?|examples/(teamwork|localfirst))$' \
-              -- go build >"$logdir/js-wasm.log" 2>&1 &
+              -- go build -o "$outbin/js-wasm/" >"$logdir/js-wasm.log" 2>&1 &
             p_wasm=$!
           fi
 
