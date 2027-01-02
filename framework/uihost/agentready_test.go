@@ -2227,3 +2227,93 @@ type polledPage struct{}
 func (polledPage) Render() render.HTML {
 	return render.Tag("div", map[string]string{"data-cui-poll": "5s", "data-cui-poll-src": "/rows"}, render.Text("Nothing yet."))
 }
+
+func TestARDDiscoveryLinksAndAgentmap(t *testing.T) {
+	ds := newISOHost(
+		WithSitemap(SitemapConfig{BaseURL: "https://acme.example"}),
+		WithRobots(RobotsConfig{Disallow: []string{"/__gofastr/"}}),
+		WithAgentReady(AgentReadyConfig{Title: "Acme", Summary: "Acme app"}),
+	)
+	ds.SetARDManifestPaths("/.well-known/ai-catalog.json", "/.well-known/ard.json")
+	ds.SetRSLPath("/license.xml")
+
+	rec := get(ds, "/")
+	wantStatus(t, rec, http.StatusOK)
+	linkHdr := rec.Header().Get("Link")
+	wantContains(t, linkHdr,
+		`<https://acme.example/.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/ai-catalog+json"`,
+		`<https://acme.example/.well-known/ard.json>; rel="ard"; type="application/ai-catalog+json"`,
+		`<https://acme.example/license.xml>; rel="license"; type="application/rsl+xml"`,
+	)
+	body := rec.Body.String()
+	wantContains(t, body,
+		`<link rel="ai-catalog" type="application/ai-catalog+json" href="/.well-known/ai-catalog.json">`,
+		`<link rel="ard" type="application/ai-catalog+json" href="/.well-known/ard.json">`,
+		`<link rel="license" type="application/rsl+xml" href="/license.xml">`,
+	)
+
+	robots, ok := ds.RobotsTXT("")
+	if !ok {
+		t.Fatal("RobotsTXT returned false")
+	}
+	wantContains(t, robots,
+		"Agentmap: https://acme.example/.well-known/ai-catalog.json\n",
+		"License: https://acme.example/license.xml\n",
+	)
+
+	explicit := newISOHost(WithRobots(RobotsConfig{
+		AgentmapURL: "https://cdn.acme.example/ard.json",
+		LicenseURL:  "https://cdn.acme.example/rsl.xml",
+	}))
+	robotsExplicit, ok := explicit.RobotsTXT("")
+	if !ok {
+		t.Fatal("explicit RobotsTXT returned false")
+	}
+	wantContains(t, robotsExplicit,
+		"Agentmap: https://cdn.acme.example/ard.json\n",
+		"License: https://cdn.acme.example/rsl.xml\n",
+	)
+
+	plain := newISOHost(
+		WithSitemap(SitemapConfig{BaseURL: "https://acme.example"}),
+		WithRobots(RobotsConfig{}),
+		WithAgentReady(AgentReadyConfig{Title: "Acme"}),
+	)
+	plainRec := get(plain, "/")
+	if strings.Contains(plainRec.Header().Get("Link"), `rel="ai-catalog"`) ||
+		strings.Contains(plainRec.Header().Get("Link"), `rel="license"`) ||
+		strings.Contains(plainRec.Body.String(), `rel="ard"`) ||
+		strings.Contains(plainRec.Body.String(), `rel="license"`) {
+		t.Error("ARD/RSL links emitted when not configured")
+	}
+	if plainRobots, _ := plain.RobotsTXT(""); strings.Contains(plainRobots, "Agentmap:") || strings.Contains(plainRobots, "License:") {
+		t.Error("Agentmap or License emitted when ARD/RSL were not configured")
+	}
+
+	// AppConfig.BaseURL fallback via SetAppBaseURL + subpath + blank line after AllowAIBots: false.
+	noAI := false
+	appBaseHost := newISOHost(
+		WithRobots(RobotsConfig{AgentmapURL: "https://evil.example/a\nDisallow: /secret"}),
+		WithAgentReady(AgentReadyConfig{Title: "Acme", AllowAIBots: &noAI}),
+	)
+	appBaseHost.SetAppBaseURL("https://app.example")
+	appBaseHost.SetRSLPath("/license.xml")
+	appRobots, ok := appBaseHost.RobotsTXT("/sub")
+	if !ok {
+		t.Fatal("appBaseHost RobotsTXT returned false")
+	}
+	if strings.Contains(appRobots, "Disallow: /secret") {
+		t.Errorf("robots.txt allowed newline directive injection:\n%s", appRobots)
+	}
+	wantContains(t, appRobots, "\n\nAgentmap: https://evil.example/a\nLicense: https://app.example/sub/license.xml\n")
+
+	// Link header rejects delimiter injection in discovery paths and strips DEL/control bytes from markdownAlternate.
+	appBaseHost.SetRSLPath(`/bad>;rel="evil"`)
+	injRec := get(appBaseHost, "/")
+	if strings.Contains(injRec.Header().Get("Link"), `rel="evil"`) || strings.Contains(injRec.Header().Get("Link"), `rel="license"`) {
+		t.Errorf("Link header leaked injected RSL path: %q", injRec.Header().Get("Link"))
+	}
+	if got := markdownAlternate("/docs\r\n\x7f/page"); got != "/docs/page/llm.md" {
+		t.Errorf("markdownAlternate kept control or DEL: %q", got)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	stdhtml "html"
 	"log"
 	"log/slog"
 	"mime"
@@ -18,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
+	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 )
 
 // AgentReadyConfig configures the WithAgentReady bundle; the zero value
@@ -258,9 +260,97 @@ func WithAgentLinkHeaders() Option {
 	return func(ds *UIHost) { ds.ensureAgentReady().linkHeaders = true }
 }
 
+// SetAppBaseURL forwards framework.AppConfig.BaseURL as a fallback pinned origin
+// for robots.txt and discovery headers when UIHost has no explicit BaseURL.
+func (ds *UIHost) SetAppBaseURL(base string) {
+	ds.discoveryMu.Lock()
+	ds.appBaseURL = base
+	ds.discoveryMu.Unlock()
+}
+
+func (ds *UIHost) getAppBaseURL() string {
+	ds.discoveryMu.RLock()
+	defer ds.discoveryMu.RUnlock()
+	return ds.appBaseURL
+}
+
 // SetMCPManifestPath names the served MCP manifest for the discovery
 // links; an empty path omits the link.
-func (ds *UIHost) SetMCPManifestPath(path string) { ds.mcpManifestPath = path }
+func (ds *UIHost) SetMCPManifestPath(path string) {
+	ds.discoveryMu.Lock()
+	ds.mcpManifestPath = path
+	ds.discoveryMu.Unlock()
+}
+
+func (ds *UIHost) getMCPManifestPath() string {
+	ds.discoveryMu.RLock()
+	defer ds.discoveryMu.RUnlock()
+	return ds.mcpManifestPath
+}
+
+// SetARDManifestPaths names the served ARD v1.0 well-known paths (typically
+// "/.well-known/ai-catalog.json" and "/.well-known/ard.json") so the host
+// emits rel="ai-catalog" and rel="ard" Link headers, HTML <link> elements,
+// and the robots.txt Agentmap directive when configured.
+func (ds *UIHost) SetARDManifestPaths(aiCatalogPath, ardPath string) {
+	ds.discoveryMu.Lock()
+	ds.ardCatalogPath = aiCatalogPath
+	ds.ardPath = ardPath
+	ds.discoveryMu.Unlock()
+}
+
+func (ds *UIHost) getARDManifestPaths() (string, string) {
+	ds.discoveryMu.RLock()
+	defer ds.discoveryMu.RUnlock()
+	return ds.ardCatalogPath, ds.ardPath
+}
+
+// SetRSLPath names the served RSL 1.0 XML license path (typically
+// "/license.xml") so the host emits rel="license" Link headers, HTML <link>
+// elements, and the robots.txt License directive when configured.
+func (ds *UIHost) SetRSLPath(path string) {
+	ds.discoveryMu.Lock()
+	ds.rslPath = path
+	ds.discoveryMu.Unlock()
+}
+
+func (ds *UIHost) getRSLPath() string {
+	ds.discoveryMu.RLock()
+	defer ds.discoveryMu.RUnlock()
+	return ds.rslPath
+}
+
+// AgentCardSummary reports the configured A2A agent card's metadata for
+// cross-layer discovery (such as framework.WithARD).
+func (ds *UIHost) AgentCardSummary() (name, desc, version string, ok bool) {
+	if ds.agentReady == nil || ds.agentReady.card == nil {
+		return "", "", "", false
+	}
+	c := ds.agentReady.card
+	return cmp.Or(c.Name, "GoFastr Agent"), c.Description, cmp.Or(c.Version, "1.0.0"), true
+}
+
+// AgentCardSigned reports whether the UIHost serves a signed A2A agent card
+// with a companion /.well-known/jwks.json endpoint.
+func (ds *UIHost) AgentCardSigned() bool {
+	return ds != nil && ds.agentReady != nil && ds.agentReady.card != nil && len(ds.agentReady.card.SigningKeys) > 0
+}
+
+func (ds *UIHost) ardHeadLinks() []string {
+	catPath, ardPath := ds.getARDManifestPaths()
+	rslPath := ds.getRSLPath()
+	var out []string
+	if catPath != "" && isSafeHeadURL(catPath) {
+		out = append(out, fmt.Sprintf(`<link rel="ai-catalog" type="application/ai-catalog+json" href="%s">`, stdhtml.EscapeString(catPath)))
+	}
+	if ardPath != "" && isSafeHeadURL(ardPath) {
+		out = append(out, fmt.Sprintf(`<link rel="ard" type="application/ai-catalog+json" href="%s">`, stdhtml.EscapeString(ardPath)))
+	}
+	if rslPath != "" && isSafeHeadURL(rslPath) {
+		out = append(out, fmt.Sprintf(`<link rel="license" type="application/rsl+xml" href="%s">`, stdhtml.EscapeString(rslPath)))
+	}
+	return out
+}
 
 type agentReadyConfig struct {
 	baseURL        string
@@ -349,11 +439,7 @@ func (ds *UIHost) handleLLMsFullTxt(w http.ResponseWriter, req *http.Request) {
 
 func renderLLMsTxt(cfg *llmsCfg, ds *UIHost) string {
 	var b strings.Builder
-	title := cfg.title
-	if title == "" {
-		title = "GoFastr Application"
-	}
-	fmt.Fprintf(&b, "# %s\n\n", title)
+	fmt.Fprintf(&b, "# %s\n\n", cmp.Or(cfg.title, "GoFastr Application"))
 	if cfg.summary != "" {
 		for line := range strings.SplitSeq(strings.TrimSpace(cfg.summary), "\n") {
 			fmt.Fprintf(&b, "> %s\n", line)
@@ -363,48 +449,64 @@ func renderLLMsTxt(cfg *llmsCfg, ds *UIHost) string {
 	if cfg.whenToUse != "" {
 		fmt.Fprintf(&b, "## When to use\n\n%s\n\n", strings.TrimSpace(cfg.whenToUse))
 	}
-
 	sections := cfg.sections
 	if len(sections) == 0 {
 		sections = defaultLLMsSections(ds)
 	}
+	renderLLMsSections(&b, sections)
+	renderLLMsCLI(&b, cfg.cli)
+	renderLLMsAutoLinks(&b, ds)
+	return strings.TrimRight(b.String(), "\n") + "\n"
+}
+
+func renderLLMsSections(b *strings.Builder, sections []LLMsTxtSection) {
 	for _, sec := range sections {
-		fmt.Fprintf(&b, "## %s\n\n", sec.Title)
+		fmt.Fprintf(b, "## %s\n\n", sec.Title)
 		for _, l := range sec.Links {
 			if l.Notes != "" {
-				fmt.Fprintf(&b, "- [%s](%s): %s\n", l.Name, l.URL, l.Notes)
+				fmt.Fprintf(b, "- [%s](%s): %s\n", l.Name, l.URL, l.Notes)
 			} else {
-				fmt.Fprintf(&b, "- [%s](%s)\n", l.Name, l.URL)
+				fmt.Fprintf(b, "- [%s](%s)\n", l.Name, l.URL)
 			}
 		}
 		b.WriteString("\n")
 	}
-	if cfg.cli != nil && cfg.cli.Install != "" {
-		if cfg.cli.Name != "" {
-			fmt.Fprintf(&b, "## CLI\n\nInstall `%s`:\n\n", cfg.cli.Name)
-		} else {
-			b.WriteString("## CLI\n\nInstall:\n\n")
-		}
-		fmt.Fprintf(&b, "```sh\n%s\n```\n\n", cfg.cli.Install)
-		if cfg.cli.Docs != "" {
-			fmt.Fprintf(&b, "Docs: [CLI documentation](%s)\n\n", cfg.cli.Docs)
-		}
+}
+
+func renderLLMsCLI(b *strings.Builder, cli *CLIToolConfig) {
+	if cli == nil || cli.Install == "" {
+		return
 	}
-	if ds != nil && ds.agentReady != nil {
-		if ep := ds.agentReady.openAPI; ep != "" && !strings.Contains(b.String(), ep) {
-			fmt.Fprintf(&b, "## API\n\n- [OpenAPI spec](%s): machine-readable API catalog\n\n", ep)
-		}
-		if ds.agentReady.card != nil && ds.agentReady.card.MCPEndpoint != "" &&
-			!strings.Contains(b.String(), ds.agentReady.card.MCPEndpoint) {
-			fmt.Fprintf(&b, "## MCP\n\n- [MCP endpoint](%s): Streamable HTTP JSON-RPC tool surface\n",
-				ds.agentReady.card.MCPEndpoint)
-			if ds.mcpManifestPath != "" && !strings.Contains(b.String(), ds.mcpManifestPath) {
-				fmt.Fprintf(&b, "- [MCP manifest](%s): well-known discovery manifest\n", ds.mcpManifestPath)
-			}
-			b.WriteString("\n")
-		}
+	if cli.Name != "" {
+		fmt.Fprintf(b, "## CLI\n\nInstall `%s`:\n\n", cli.Name)
+	} else {
+		b.WriteString("## CLI\n\nInstall:\n\n")
 	}
-	return strings.TrimRight(b.String(), "\n") + "\n"
+	fmt.Fprintf(b, "```sh\n%s\n```\n\n", cli.Install)
+	if cli.Docs != "" {
+		fmt.Fprintf(b, "Docs: [CLI documentation](%s)\n\n", cli.Docs)
+	}
+}
+
+func renderLLMsAutoLinks(b *strings.Builder, ds *UIHost) {
+	if ds == nil || ds.agentReady == nil {
+		return
+	}
+	if ep := ds.agentReady.openAPI; ep != "" && !strings.Contains(b.String(), ep) {
+		fmt.Fprintf(b, "## API\n\n- [OpenAPI spec](%s): machine-readable API catalog\n\n", ep)
+	}
+	if ds.agentReady.card == nil || ds.agentReady.card.MCPEndpoint == "" {
+		return
+	}
+	if strings.Contains(b.String(), ds.agentReady.card.MCPEndpoint) {
+		return
+	}
+	fmt.Fprintf(b, "## MCP\n\n- [MCP endpoint](%s): Streamable HTTP JSON-RPC tool surface\n",
+		ds.agentReady.card.MCPEndpoint)
+	if mcpManifest := ds.getMCPManifestPath(); mcpManifest != "" && !strings.Contains(b.String(), mcpManifest) {
+		fmt.Fprintf(b, "- [MCP manifest](%s): well-known discovery manifest\n", mcpManifest)
+	}
+	b.WriteString("\n")
 }
 
 func defaultLLMsSections(ds *UIHost) []LLMsTxtSection {
@@ -427,7 +529,13 @@ func (ds *UIHost) handleAgentCard(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	doc := buildAgentCard(cfg, ds.resolveBaseURL(req))
+	base := ds.resolveBaseURL(req)
+	if ds.agentReady.signing == nil {
+		if staticBase, _ := req.Context().Value(staticBasePathKey{}).(string); staticBase != "" {
+			base = redirecturl.JoinBase(base, staticBase)
+		}
+	}
+	doc := buildAgentCard(cfg, base)
 	if ds.agentReady.signing != nil {
 		sigs, err := signAgentCard(doc, ds.agentReady.signing)
 		if err != nil {
@@ -494,8 +602,15 @@ func buildAgentCard(cfg *AgentCardConfig, baseURL string) map[string]any {
 	return doc
 }
 
-func (ds *UIHost) resolveBaseURL(req *http.Request) string {
+func (ds *UIHost) discoveryBaseURL() string {
 	if base := ds.pinnedBaseURL(); base != "" {
+		return base
+	}
+	return strings.TrimRight(ds.getAppBaseURL(), "/")
+}
+
+func (ds *UIHost) resolveBaseURL(req *http.Request) string {
+	if base := ds.discoveryBaseURL(); base != "" {
 		return base
 	}
 	scheme, _ := clientip.Scheme(req, ds.trustedFor(req))
@@ -519,7 +634,7 @@ func (ds *UIHost) requestCtx(ctx context.Context, req *http.Request) context.Con
 	return app.WithRequest(ctx, req)
 }
 
-func (ds *UIHost) baseURLPinned() bool { return ds.pinnedBaseURL() != "" }
+func (ds *UIHost) baseURLPinned() bool { return ds.discoveryBaseURL() != "" }
 
 type acceptPreference struct {
 	quality     float64
@@ -600,11 +715,39 @@ func acceptsProblemJSON(r *http.Request) bool {
 	return readAcceptPreferences(r).prefersProblemJSON(false)
 }
 
-func (ds *UIHost) writeAgentLinkHeaders(ctx context.Context, w http.ResponseWriter, req *http.Request) {
-	if ds.agentReady == nil || !ds.agentReady.linkHeaders {
-		return
+func hasDisallowedLinkChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= 0x20 || c == 0x7f || c == '<' || c == '>' || c == ';' || c == ',' || c == '"' {
+			return true
+		}
 	}
-	base := ds.resolveBaseURL(req)
+	return false
+}
+
+func safeLinkTarget(base, target string) string {
+	if target == "" || hasDisallowedLinkChar(target) {
+		return ""
+	}
+	if strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "//") {
+		return base + target
+	}
+	if isSafeHeadURL(target) &&
+		((len(target) >= 8 && strings.EqualFold(target[:8], "https://")) ||
+			(len(target) >= 7 && strings.EqualFold(target[:7], "http://"))) {
+		return target
+	}
+	return ""
+}
+
+func appendSafeLink(links []string, base, target, format string) []string {
+	if u := safeLinkTarget(base, target); u != "" {
+		return append(links, fmt.Sprintf(format, u))
+	}
+	return links
+}
+
+func (ds *UIHost) coreAgentLinks(base string) []string {
 	var links []string
 	if ds.sitemapConfig != nil {
 		links = append(links, fmt.Sprintf(`<%s/sitemap.xml>; rel="sitemap"; type="application/xml"`, base))
@@ -615,16 +758,39 @@ func (ds *UIHost) writeAgentLinkHeaders(ctx context.Context, w http.ResponseWrit
 	if ds.agentReady.card != nil {
 		links = append(links, fmt.Sprintf(`<%s/.well-known/agent-card.json>; rel="agent-card"; type="application/json"`, base))
 	}
-	if ds.agentReady.card != nil && ds.agentReady.card.MCPEndpoint != "" {
-		links = append(links, fmt.Sprintf(`<%s%s>; rel="service"`, base, ds.agentReady.card.MCPEndpoint))
+	return links
+}
+
+func (ds *UIHost) markdownAlternateLink(ctx context.Context, req *http.Request, base string) string {
+	if !ds.pageDocsOn() || routeMetaOff(ctx) {
+		return ""
 	}
-	if ds.agentReady.openAPI != "" {
-		links = append(links, fmt.Sprintf(`<%s%s>; rel="service-desc"; type="application/json"`, base, ds.agentReady.openAPI))
+	scr, _, ok := ds.App.Router.Resolve(routePath(req))
+	if !ok || scr.NoLLMMD {
+		return ""
 	}
-	if ds.pageDocsOn() && !routeMetaOff(ctx) {
-		if scr, _, ok := ds.App.Router.Resolve(routePath(req)); ok && !scr.NoLLMMD {
-			links = append(links, fmt.Sprintf(`<%s%s>; rel="alternate"; type="text/markdown"`, base+i18n.PathPrefix(ctx), markdownAlternate(req.URL.EscapedPath())))
-		}
+	return fmt.Sprintf(`<%s%s>; rel="alternate"; type="text/markdown"`, base+i18n.PathPrefix(ctx), markdownAlternate(req.URL.EscapedPath()))
+}
+
+func (ds *UIHost) writeAgentLinkHeaders(ctx context.Context, w http.ResponseWriter, req *http.Request) {
+	if ds.agentReady == nil || !ds.agentReady.linkHeaders {
+		return
+	}
+	base := ds.resolveBaseURL(req)
+	if hasDisallowedLinkChar(base) {
+		return
+	}
+	links := ds.coreAgentLinks(base)
+	catPath, ardPath := ds.getARDManifestPaths()
+	links = appendSafeLink(links, base, catPath, `<%s>; rel="ai-catalog"; type="application/ai-catalog+json"`)
+	links = appendSafeLink(links, base, ardPath, `<%s>; rel="ard"; type="application/ai-catalog+json"`)
+	links = appendSafeLink(links, base, ds.getRSLPath(), `<%s>; rel="license"; type="application/rsl+xml"`)
+	if ds.agentReady.card != nil {
+		links = appendSafeLink(links, base, ds.agentReady.card.MCPEndpoint, `<%s>; rel="service"`)
+	}
+	links = appendSafeLink(links, base, ds.agentReady.openAPI, `<%s>; rel="service-desc"; type="application/json"`)
+	if alt := ds.markdownAlternateLink(ctx, req, base); alt != "" {
+		links = append(links, alt)
 	}
 	ds.addLinks(w, links)
 }
@@ -649,7 +815,7 @@ func markdownAlternate(path string) string {
 	var b strings.Builder
 	b.Grow(len(path))
 	for i := range len(path) {
-		if c := path[i]; c >= 0x20 || c == '\t' {
+		if c := path[i]; (c >= 0x20 && c != 0x7f) || c == '\t' {
 			b.WriteByte(c)
 		}
 	}

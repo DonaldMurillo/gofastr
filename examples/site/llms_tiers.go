@@ -110,7 +110,11 @@ func (*llmsExport) ExportPage(string, string) error   { return nil }
 
 func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error) {
 	files := map[string][]byte{}
-	for _, p := range []string{"/llms.txt", "/llms-full.txt", "/.well-known/agent-card.json"} {
+	for _, p := range []string{
+		"/llms.txt",
+		"/llms-full.txt",
+		hostSkillPath,
+	} {
 		rec := httptest.NewRecorder()
 		e.handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil))
 		if rec.Code != http.StatusOK {

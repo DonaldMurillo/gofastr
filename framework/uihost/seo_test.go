@@ -320,10 +320,10 @@ func TestRobotsDefaultsToAllow(t *testing.T) {
 
 func TestRobotsCustomRules(t *testing.T) {
 	ds := New(app.NewApp("x"), WithRobots(RobotsConfig{
-		UserAgent: "GPTBot", Disallow: []string{"/private", "/admin"}, CrawlDelay: 5, SitemapURL: "https://example.com/sitemap.xml",
+		UserAgent: "GPTBot", Allow: []string{"/pub\tlic"}, Disallow: []string{"/private", "/admin", "/ta\x01b", ""}, CrawlDelay: 5, SitemapURL: "https://example.com/sitemap.xml",
 	}))
 	wantContains(t, getOK(t, ds, "/robots.txt"),
-		"User-agent: GPTBot", "Disallow: /private", "Disallow: /admin", "Crawl-delay: 5", "Sitemap: https://example.com/sitemap.xml")
+		"User-agent: GPTBot\nAllow: /pub\tlic\nDisallow: /private\nDisallow: /admin\nDisallow: /ta\x01b\nDisallow: \nCrawl-delay: 5\n", "Sitemap: https://example.com/sitemap.xml")
 }
 
 func TestRobotsDerivesSitemapFromBaseURL(t *testing.T) {

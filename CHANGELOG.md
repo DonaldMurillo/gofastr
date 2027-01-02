@@ -26,6 +26,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Agent discovery documents** ([#1409](https://github.com/DonaldMurillo/gofastr/pull/1409)). `framework.WithARD`, `WithDIDWeb`, `WithAgentPlugin`, `WithRSL` and `WithNLWeb` publish an agent catalog, a did:web document, an Agent Plugins package, license terms and an `/ask` endpoint. See [Agent-ready endpoints](framework/docs/content/agent-ready.md). With `WithARD` and `WithMCP` on and `AppConfig.BaseURL` set, call `App.InitPlugins` before `App.ExportStatic`, which otherwise returns an error; `gofastr export` already does.
+
 ### Changed
 
 - **SQLite files switch to WAL when first opened**

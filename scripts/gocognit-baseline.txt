@@ -818,7 +818,6 @@
 24 framework/ui/theme/options_test.go TestOptionsCatalogueCoversTheFlattenedVocabulary
 19 framework/ui/toast.go AddToast
 32 framework/uihost/agentready.go readAcceptPreferences
-32 framework/uihost/agentready.go renderLLMsTxt
 26 framework/uihost/asset_revision_linux_test.go TestAssetURLRewriteKeepingModTime
 24 framework/uihost/embed_actions.go (*reachWalker).walk
 27 framework/uihost/firstpaint.go patchPolicy

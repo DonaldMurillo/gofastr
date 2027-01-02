@@ -38,7 +38,11 @@ func noCtxSection(fn func() map[string]any) func(context.Context) map[string]any
 	return func(_ context.Context) map[string]any { return fn() }
 }
 
+// registerBuiltinTools registers tools in order and stops at the first that
+// fails. An explicit set then withdraws the ones it added, so InitPlugins can
+// be called again; a dev-implied set keeps them, since its caller only warns.
 func (a *App) registerBuiltinTools(kind string, tools []mcpToolSpec, opts ...mcp.ToolOption) error {
+	var added []string
 	for _, t := range tools {
 		if a.devInspect.adds(t.name) || a.skipDevEntityMCPCollision(t.name) {
 			continue
@@ -48,10 +52,24 @@ func (a *App) registerBuiltinTools(kind string, tools []mcpToolSpec, opts ...mcp
 			toolOpts = append(slices.Clip(opts), t.hints)
 		}
 		if err := a.MCP.RegisterTool(t.name, t.description, t.schema, t.handler, toolOpts...); err != nil {
+			if !impliedByDev(opts) {
+				for _, name := range added {
+					a.MCP.UnregisterTool(name)
+				}
+			}
 			return fmt.Errorf("framework: register MCP %s %q: %w", kind, t.name, err)
 		}
+		added = append(added, t.name)
 	}
 	return nil
+}
+
+func impliedByDev(opts []mcp.ToolOption) bool {
+	var t mcp.Tool
+	for _, opt := range opts {
+		opt(&t)
+	}
+	return t.DevImplied()
 }
 
 func (a *App) introspectionToolOptions() []mcp.ToolOption {
@@ -339,62 +357,74 @@ func (a *App) probeRoutineLiveness(ctx context.Context, name string, dialect mig
 	}
 }
 
+// mcpInitOnce runs one step of initMCPTools until it succeeds, then never
+// again, so an InitPlugins call after a failure continues where it stopped.
+func (a *App) mcpInitOnce(step string, run func() error) error {
+	if a.mcpInitDone[step] {
+		return nil
+	}
+	if err := run(); err != nil {
+		return err
+	}
+	if a.mcpInitDone == nil {
+		a.mcpInitDone = map[string]bool{}
+	}
+	a.mcpInitDone[step] = true
+	return nil
+}
+
 func (a *App) initMCPTools() error {
-	for _, register := range a.mcpRegistrars {
-		if err := register(a.MCP); err != nil {
+	for i, register := range a.mcpRegistrars {
+		if err := a.mcpInitOnce(fmt.Sprintf("registrar %d", i), func() error { return register(a.MCP) }); err != nil {
 			return fmt.Errorf("register MCP tools: %w", err)
 		}
 	}
 	if err := a.registerAddedDevTools(); err != nil {
 		return err
 	}
-	if err := a.initMCPIntrospection(); err != nil {
-		return err
-	}
-	if err := a.initMCPControl(); err != nil {
-		return err
-	}
-	liveRegistered := false
-	if a.liveAdminIntrospection != nil {
-		if err := a.registerLiveAdminIntrospection(); err != nil {
+	for _, step := range []struct {
+		name string
+		on   bool
+		run  func() error
+	}{
+		{"introspection", a.mcpIntrospection, func() error {
+			return a.unlessDevImplied("introspection", a.mcpIntrospectionDevImplied, a.registerIntrospectionTools())
+		}},
+		{"contracts", a.mcpIntrospection, func() error {
+			return a.unlessDevImplied("contract", a.mcpIntrospectionDevImplied, a.registerContractTools())
+		}},
+		{"dev", a.mcpIntrospection && dev.DevMCPEnabled(), a.registerDevTools},
+		{"control", a.mcpControl, func() error {
+			return a.unlessDevImplied("control", a.mcpControlDevImplied, a.registerControlTools())
+		}},
+		{"live admin", a.liveAdminIntrospection != nil, a.registerLiveAdminIntrospection},
+	} {
+		if !step.on {
+			continue
+		}
+		if err := a.mcpInitOnce(step.name, step.run); err != nil {
 			return err
 		}
-		liveRegistered = true
 	}
-	for _, appCfg := range a.mcpApps {
-		if err := a.MCP.RegisterApp(appCfg); err != nil {
-			if liveRegistered {
-				a.MCP.UnregisterTool(LiveAdminIntrospectionToolName)
-			}
+	for i, appCfg := range a.mcpApps {
+		if err := a.mcpInitOnce(fmt.Sprintf("app %d", i), func() error { return a.MCP.RegisterApp(appCfg) }); err != nil {
 			return fmt.Errorf("framework: register MCP app %q: %w", appCfg.Name, err)
 		}
 	}
 	return nil
 }
 
-func (a *App) initMCPIntrospection() error {
-	if !a.mcpIntrospection {
-		return nil
+// unlessDevImplied returns err, or only logs it for a tool set that dev mode
+// turned on by itself.
+func (a *App) unlessDevImplied(set string, devImplied bool, err error) error {
+	if err == nil || !devImplied {
+		return err
 	}
-	if err := a.registerIntrospectionTools(); err != nil {
-		if !a.mcpIntrospectionDevImplied {
-			return err
-		}
-		a.Logger().Warn("dev MCP introspection tools partially skipped", "error", err)
-	}
-	if err := a.registerContractTools(); err != nil {
-		if !a.mcpIntrospectionDevImplied {
-			return err
-		}
-		a.Logger().Warn("dev MCP contract tools partially skipped", "error", err)
-	}
-	if dev.DevMCPEnabled() {
-		a.registerDevTools()
-	}
+	a.Logger().Warn("dev MCP "+set+" tools partially skipped", "error", err)
 	return nil
 }
 
-func (a *App) registerDevTools() {
+func (a *App) registerDevTools() error {
 	for _, set := range []struct {
 		name     string
 		register func() error
@@ -405,6 +435,7 @@ func (a *App) registerDevTools() {
 			a.Logger().Warn("dev MCP "+set.name+" tools partially skipped", "error", err)
 		}
 	}
+	return nil
 }
 
 func (a *App) registerLinkedContractTools() error {
@@ -414,19 +445,6 @@ func (a *App) registerLinkedContractTools() error {
 		return nil
 	}
 	return a.registerContractDevTools()
-}
-
-func (a *App) initMCPControl() error {
-	if !a.mcpControl {
-		return nil
-	}
-	if err := a.registerControlTools(); err != nil {
-		if !a.mcpControlDevImplied {
-			return err
-		}
-		a.Logger().Warn("dev MCP control tools partially skipped", "error", err)
-	}
-	return nil
 }
 
 func readOnlyToolHints() mcp.ToolOption {
