@@ -255,6 +255,7 @@
   const _runMountActions = (r) => {
     if (document.__fuiStaticDispatch) return;
     _each(r, '[data-action-mount]', (el) => {
+      if (el._cuiM) return;
       const a = el.getAttribute('data-action-mount'), n = closestAttr(el, 'data-component') ?? closestAttr(el, 'data-widget');
       el._cuiM = 1;
       if (n && a) _G.trigger(n, a, collectParams(el));

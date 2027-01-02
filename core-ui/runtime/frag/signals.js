@@ -39,23 +39,24 @@
       } else {
         ts = _all('[data-cui-signal="' + CSS.escape(n) + '"]');
       }
-      for (const e of ts) {
-        if (!this._renderSignal(e, s, value)) continue;
-        if (e.hasAttribute('data-cui-flash-on-update') && !(red ??= !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) {
-          clearTimeout(e._cuiFT);
-          fl.push(e);
-        }
-        if (e.hasAttribute('data-cui-scroll-bottom-on-update')) {
-          const sel = e.getAttribute('data-cui-scroll-bottom-on-update');
-          let t = e;
-          if (sel) { try { t = e.querySelector(sel) || _one(sel) || e; } catch (_) {} }
+      for (const node of ts) {
+        if (!this._renderSignal(node, s, value)) continue;
+        if (node.hasAttribute('data-cui-flash-on-update') && !(red ??= !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) clearTimeout(node._cuiFT), fl.push(node);
+        if (node.hasAttribute('data-cui-scroll-bottom-on-update')) {
+          const sel = node.getAttribute('data-cui-scroll-bottom-on-update');
+          let t = node;
+          if (sel) { try { t = node.querySelector(sel) || _one(sel) || node; } catch (_) {} }
           Promise.resolve().then(() => { try { t.scrollTop = t.scrollHeight; } catch (_) {} });
         }
       }
       if (fl.length) requestAnimationFrame(() => {
         fl.forEach((e) => e.classList.remove('cui-flash'));
         D.body?.offsetWidth;
-        fl.forEach((e) => e.isConnected && (e.classList.add('cui-flash'), e._cuiFT = setTimeout(() => e.classList.remove('cui-flash'), +e.getAttribute('data-cui-flash-duration-ms') || 600)));
+        fl.forEach((e) => {
+          if (!e.isConnected) return;
+          e.classList.add('cui-flash');
+          e._cuiFT = setTimeout(() => e.classList.remove('cui-flash'), parseInt(e.getAttribute('data-cui-flash-duration-ms') || 600));
+        });
       });
     },
 

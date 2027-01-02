@@ -485,3 +485,37 @@ func TestReplay_RedeliversAfterFix(t *testing.T) {
 	waitForDelivery(t, o, id, "svc", "dispatched")
 	waitForParent(t, o, id, "dispatched")
 }
+
+func TestOutboxPurgeExpiredIfDueThrottle(t *testing.T) {
+	ctx := context.Background()
+	db, o := openOutbox(t, WithRetention(time.Millisecond))
+	tx, _ := db.BeginTx(ctx, nil)
+	id, err := o.Append(ctx, tx, "t", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = tx.Commit()
+	past := time.Now().UTC().Add(-time.Hour)
+	if _, err := db.ExecContext(ctx, `UPDATE event_outbox SET status = 'dispatched', created_at = ? WHERE id = ?`, past, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.purgeExpiredIfDue(ctx); err != nil {
+		t.Fatalf("first purgeExpiredIfDue: %v", err)
+	}
+	// Second immediate call hits the throttle window and returns nil cleanly.
+	if err := o.purgeExpiredIfDue(ctx); err != nil {
+		t.Fatalf("throttled purgeExpiredIfDue: %v", err)
+	}
+	tx2, _ := db.BeginTx(ctx, nil)
+	id2, err := o.Append(ctx, tx2, "t", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = tx2.Commit()
+	if _, err := db.ExecContext(ctx, `UPDATE event_outbox SET status = 'dispatched', created_at = ? WHERE id = ?`, past, id2); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.purgeExpired(ctx); err != nil {
+		t.Fatalf("direct purgeExpired: %v", err)
+	}
+}

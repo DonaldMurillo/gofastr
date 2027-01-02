@@ -33,15 +33,19 @@
         }
         if (sig) _G._sigMap = 0;
         for (const n of add) {
-          let p = n.parentNode;
-          while (p && p !== D && !add.has(p)) p = p.parentNode;
-          if (!p || p === D) _scanForModules(n), onNode?.(n), _runScanners(n);
+          let p = n;
+          while ((p = p.parentNode) && !add.has(p));
+          p || (_scanForModules(n), onNode?.(n), _runScanners(n));
         }
         if (rm) for (const fn of _detach) fn();
       };
       const mo = new MutationObserver(run);
       mo.observe(D === document ? D.body : D, { childList: true, subtree: true, attributeFilter: [...(af || []), 'data-cui-signal'] });
-      _G._flushMut = () => { const r = mo.takeRecords(); r.length && run(r); };
+      let q = [];
+      _G._flushMut = () => {
+        const r = mo.takeRecords();
+        if (r.length) _G._sigMap = 0, q.length || Promise.resolve().then(() => run(q.splice(0))), q.push(...r);
+      };
     }
     _scanForModules(D);
   }

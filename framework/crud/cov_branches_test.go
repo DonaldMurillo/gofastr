@@ -5,11 +5,13 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -1821,6 +1823,62 @@ func TestCovFaultDriverPassthrough(t *testing.T) {
 	if err := tx.Commit(); !errors.Is(err, errCovInjected) {
 		t.Fatalf("expected injected commit error, got %v", err)
 	}
+}
+
+func TestUnmarshalEntityFastPathTypes(t *testing.T) {
+	type subItem struct {
+		Name string `json:"name"`
+	}
+	type richRow struct {
+		I64   int64      `json:"i64"`
+		U64   uint64     `json:"u64"`
+		F64   float64    `json:"f64"`
+		Tags  []string   `json:"tags"`
+		Subs  []subItem  `json:"subs"`
+		Ptrs  []*subItem `json:"ptrs"`
+		Label *string    `json:"label"`
+	}
+	initLabel := "stale"
+	dst := richRow{Label: &initLabel}
+	row := map[string]any{
+		"i64":   int32(42),
+		"u64":   uint(7),
+		"f64":   float32(1.5),
+		"tags":  []any{"a", "b"},
+		"subs":  []map[string]any{{"name": "one"}},
+		"ptrs":  []any{nil, map[string]any{"name": "two"}},
+		"label": nil,
+	}
+	if err := UnmarshalEntity(row, &dst); err != nil {
+		t.Fatalf("UnmarshalEntity: %v", err)
+	}
+	if dst.I64 != 42 || dst.U64 != 7 || dst.F64 != 1.5 || len(dst.Tags) != 2 || len(dst.Subs) != 1 || len(dst.Ptrs) != 2 || dst.Ptrs[0] != nil || dst.Ptrs[1].Name != "two" || dst.Label != nil {
+		t.Fatalf("unexpected decoded struct: %+v", dst)
+	}
+	// Exercise additional converter arms (uint64/float64/int64/string slice).
+	var dst2 richRow
+	row2 := map[string]any{
+		"i64":  float64(9),
+		"u64":  int64(11),
+		"f64":  uint64(3),
+		"tags": []string{"x"},
+		"subs": []any{map[string]any{"name": "three"}},
+	}
+	if err := UnmarshalEntity(row2, &dst2); err != nil {
+		t.Fatalf("UnmarshalEntity row2: %v", err)
+	}
+	if dst2.I64 != 9 || dst2.U64 != 11 || dst2.F64 != 3 || len(dst2.Subs) != 1 {
+		t.Fatalf("unexpected dst2: %+v", dst2)
+	}
+	for _, n := range []any{int(1), int8(2), int16(3), uint64(4), uint(5), float64(6), "bad", float64(1.5), float64(-1), uint64(1 << 63), json.Number("12"), json.Number("-3")} {
+		_, _ = toExactInt64(n)
+		_, _ = toExactUint64(n)
+		_, _ = toFloat64(n)
+	}
+	var dst3 richRow
+	_ = UnmarshalEntity(map[string]any{"tags": []any{1}, "subs": "not-slice", "ptrs": []any{"bad"}}, &dst3)
+	_ = assignStringSlice(reflect.ValueOf(&dst3.Tags).Elem(), 123)
+	_ = assignMapStructSlice(reflect.ValueOf(&dst3.Subs).Elem(), &rowFieldPlan{elemType: reflect.TypeOf(dst3.Subs)}, reflect.TypeOf(subItem{}), []map[string]any{{"name": 123}})
 }
 
 var _ = context.Background

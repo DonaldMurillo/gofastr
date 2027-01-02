@@ -860,3 +860,28 @@ func TestMiddlewareSendsNoBudgetHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestLimiterDeadlineAndScopeCoverage(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	if !stateDeadline(&rlState{}, time.Minute).IsZero() {
+		t.Fatal("empty rlState must have zero deadline")
+	}
+	st := &rlState{attempts: []time.Time{now, now.Add(5 * time.Second)}}
+	if got := stateDeadline(st, time.Minute); !got.Equal(now.Add(65 * time.Second)) {
+		t.Fatalf("attempts deadline = %v, want %v", got, now.Add(65*time.Second))
+	}
+	st.blockedUntil = now.Add(2 * time.Hour)
+	if got := stateDeadline(st, time.Minute); !got.Equal(now.Add(2 * time.Hour)) {
+		t.Fatalf("blocked deadline = %v, want %v", got, now.Add(2*time.Hour))
+	}
+	rl := NewLimiter(Config{MaxAttempts: 2, Window: time.Minute, BlockDuration: time.Minute, Scope: "login"})
+	if rl.Scope() != "login" {
+		t.Fatalf("Scope() = %q, want login", rl.Scope())
+	}
+	rl.Allow("k1")
+	rl.lastSweep.Store(0)
+	rl.sweepIfDue(time.Now().Add(2 * time.Minute))
+	if rl.totalKeys.Load() != 0 {
+		t.Fatalf("totalKeys after expired sweep = %d, want 0", rl.totalKeys.Load())
+	}
+}

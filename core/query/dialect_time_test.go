@@ -1639,3 +1639,48 @@ func TestBuildersLeaveOtherNamesBare(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLiteNonCanonicalTimePredicate(t *testing.T) {
+	if got := SQLiteNonCanonicalTimePredicate("2006-01-02 15:04:05.999999999-07:00"); got != "0" {
+		t.Fatalf("empty cols = %q, want 0", got)
+	}
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE ts (id TEXT, v TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	rows := []struct {
+		id, val       string
+		wantSQLite    bool
+		wantRFC3339   bool
+	}{
+		{"canon_s", "2026-01-02 03:04:05+00:00", false, true},
+		{"canon_f", "2026-01-02 03:04:05.123456+00:00", false, true},
+		{"bad_char", "2026-01-02 03:04:05.12x3+00:00", true, true},
+		{"canon_z", "2026-01-02T03:04:05Z", true, false},
+		{"canon_zf", "2026-01-02T03:04:05.5Z", true, false},
+		{"bad_zf", "2026-01-02T03:04:05.5a5Z", true, true},
+	}
+	for _, r := range rows {
+		if _, err := db.Exec(`INSERT INTO ts VALUES (?, ?)`, r.id, r.val); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(layout string, want func(i int) bool) {
+		pred := SQLiteNonCanonicalTimePredicate(layout, "v")
+		for i, r := range rows {
+			var matched int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM ts WHERE id = ? AND (`+pred+`)`, r.id).Scan(&matched); err != nil {
+				t.Fatalf("query %s (%s): %v", r.id, layout, err)
+			}
+			if (matched == 1) != want(i) {
+				t.Errorf("layout=%s id=%s val=%q matched=%d want=%v", layout, r.id, r.val, matched, want(i))
+			}
+		}
+	}
+	check("2006-01-02 15:04:05.999999999-07:00", func(i int) bool { return rows[i].wantSQLite })
+	check(time.RFC3339Nano, func(i int) bool { return rows[i].wantRFC3339 })
+}

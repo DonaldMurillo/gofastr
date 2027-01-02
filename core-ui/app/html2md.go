@@ -199,6 +199,9 @@ func (w *mdWriter) walkStructuralElement(n *nethtml.Node, tag string) bool {
 }
 
 func (w *mdWriter) walkGenericElement(n *nethtml.Node, tag string) {
+	w.afterLink = false
+	w.stripLeadSpace = false
+	w.itemLead = false
 	if tag == "cite" && w.inPre == 0 {
 		w.pendingSpace = true
 	}
@@ -284,7 +287,10 @@ func (w *mdWriter) writeInlineCode(n *nethtml.Node) {
 	w.stripLeadSpace = false
 	w.afterLink = false
 	content := textWS.Replace(scrubControls(extractPlainText(n)))
-	if w.escMode == escapeCell {
+	switch w.escMode {
+	case escapeLink:
+		content = mdLinkTextEscaper.Replace(content)
+	case escapeCell:
 		content = strings.ReplaceAll(content, "|", `\|`)
 	}
 	w.b.WriteString(mdCodeSpan(content))
@@ -1189,38 +1195,44 @@ func parseUintASCII(s string) (int, bool) {
 	return n, true
 }
 
+type streamMD struct {
+	w         mdWriter
+	skipDepth int
+	linkHref  []string
+	linkStart []int
+}
+
 // htmlToMarkdownStreaming is a linear O(n) fallback used only when
 // nethtml.ParseFragment refuses a document deeper than x/net/html's 512-node
 // nesting cap (for example, deeply nested lists).
 func htmlToMarkdownStreaming(s string) string {
 	z := nethtml.NewTokenizer(strings.NewReader(s))
-	w := mdWriter{lastRune: ' '}
-	w.b.Grow(len(s))
-	skipDepth := 0
+	st := streamMD{w: mdWriter{lastRune: ' '}}
+	st.w.b.Grow(len(s))
 	for {
 		tt := z.Next()
 		if tt == nethtml.ErrorToken {
-			return strings.TrimSpace(collapseWhitespace(w.b.String()))
+			return strings.TrimSpace(collapseWhitespace(st.w.b.String()))
 		}
-		skipDepth = w.handleStreamToken(tt, z, skipDepth)
+		st.handleToken(tt, z)
 	}
 }
 
-func (w *mdWriter) handleStreamToken(tt nethtml.TokenType, z *nethtml.Tokenizer, skipDepth int) int {
+func (st *streamMD) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
 	switch tt {
 	case nethtml.TextToken:
-		if skipDepth == 0 {
-			w.writeTextNode(&nethtml.Node{Type: nethtml.TextNode, Data: z.Token().Data})
+		if st.skipDepth == 0 {
+			st.w.writeTextNode(&nethtml.Node{Type: nethtml.TextNode, Data: z.Token().Data})
 		}
 	case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
-		return w.handleStreamStart(tt, z.Token(), skipDepth)
+		st.handleStart(tt, z.Token())
 	case nethtml.EndTagToken:
-		if skipDepth > 0 {
-			return skipDepth - 1
+		if st.skipDepth > 0 {
+			st.skipDepth--
+			return
 		}
-		w.streamEndTag(strings.ToLower(z.Token().Data))
+		st.handleEnd(strings.ToLower(z.Token().Data))
 	}
-	return skipDepth
 }
 
 func isVoidHTMLTag(tag string) bool {
@@ -1232,55 +1244,116 @@ func isVoidHTMLTag(tag string) bool {
 	return false
 }
 
-func (w *mdWriter) handleStreamStart(tt nethtml.TokenType, tok nethtml.Token, skipDepth int) int {
+func (st *streamMD) handleStart(tt nethtml.TokenType, tok nethtml.Token) {
 	tag := strings.ToLower(tok.Data)
-	if skipDepth > 0 || tag == "script" || tag == "style" || isHiddenChrome(tok.Attr) {
+	if st.skipDepth > 0 || tag == "script" || tag == "style" || isHiddenChrome(tok.Attr) {
 		if tt == nethtml.StartTagToken && !isVoidHTMLTag(tag) {
-			return skipDepth + 1
+			st.skipDepth++
 		}
-		return skipDepth
+		return
 	}
-	w.streamStartTag(tag)
-	return skipDepth
+	if st.handleInlineStart(tag, tok.Attr) {
+		return
+	}
+	st.handleBlockStart(tag)
 }
 
-func (w *mdWriter) streamStartTag(tag string) {
+func (st *streamMD) handleInlineStart(tag string, attrs []nethtml.Attribute) bool {
+	switch tag {
+	case "a":
+		if href, ok := attrVal(attrs, "href"); ok {
+			st.w.b.WriteByte('[')
+			st.linkHref = append(st.linkHref, mdLinkDest(href))
+			st.linkStart = append(st.linkStart, st.w.b.Len())
+		}
+	case "img":
+		if src, ok := attrVal(attrs, "src"); ok {
+			alt, _ := attrVal(attrs, "alt")
+			st.w.b.WriteString("![")
+			st.w.b.WriteString(mdLinkTextEscaper.Replace(alt))
+			st.w.b.WriteString("](")
+			st.w.b.WriteString(mdLinkDest(src))
+			st.w.b.WriteByte(')')
+		}
+	case "strong", "b":
+		st.w.b.WriteString("**")
+	case "em", "i":
+		st.w.b.WriteByte('*')
+	case "code":
+		st.w.b.WriteByte('`')
+	default:
+		return false
+	}
+	return true
+}
+
+func streamHeadingLevel(tag string) int {
+	if len(tag) == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6' {
+		return int(tag[1] - '0')
+	}
+	return 0
+}
+
+func (st *streamMD) handleBlockStart(tag string) {
+	if level := streamHeadingLevel(tag); level > 0 {
+		st.w.b.WriteByte('\n')
+		for range level {
+			st.w.b.WriteByte('#')
+		}
+		st.w.b.WriteByte(' ')
+		return
+	}
 	switch tag {
 	case "ul", "menu":
-		w.open = append(w.open, openList{marker: "- "})
-		w.listClosed = false
+		st.w.open = append(st.w.open, openList{marker: "- "})
+		st.w.listClosed = false
 	case "ol":
-		w.open = append(w.open, openList{marker: "1. "})
-		w.listClosed = false
+		st.w.open = append(st.w.open, openList{marker: "1. "})
+		st.w.listClosed = false
 	case "li":
-		w.writeListItemMarker()
+		st.w.writeListItemMarker()
 	case "p":
-		if !w.itemLead {
-			w.b.WriteString("\n\n")
+		if !st.w.itemLead {
+			st.w.b.WriteString("\n\n")
 		}
 	case "br":
-		w.b.WriteByte('\n')
+		st.w.b.WriteByte('\n')
 	default:
-		if blockTagSet[tag] && !w.itemLead {
-			w.b.WriteByte('\n')
+		if blockTagSet[tag] && !st.w.itemLead {
+			st.w.b.WriteByte('\n')
 		}
 	}
 }
 
-func (w *mdWriter) streamEndTag(tag string) {
+func (st *streamMD) handleEnd(tag string) {
 	switch tag {
-	case "ul", "ol", "menu":
-		if len(w.open) > 0 {
-			w.open = w.open[:len(w.open)-1]
+	case "a":
+		if n := len(st.linkHref); n > 0 {
+			href := st.linkHref[n-1]
+			st.linkHref = st.linkHref[:n-1]
+			st.linkStart = st.linkStart[:n-1]
+			st.w.b.WriteString("](")
+			st.w.b.WriteString(href)
+			st.w.b.WriteByte(')')
 		}
-		w.listClosed = true
+	case "strong", "b":
+		st.w.b.WriteString("**")
+	case "em", "i":
+		st.w.b.WriteByte('*')
+	case "code":
+		st.w.b.WriteByte('`')
+	case "ul", "ol", "menu":
+		if len(st.w.open) > 0 {
+			st.w.open = st.w.open[:len(st.w.open)-1]
+		}
+		st.w.listClosed = true
 	case "li":
-		w.itemLead = false
+		st.w.itemLead = false
 	case "p":
-		w.b.WriteByte('\n')
+		st.w.b.WriteByte('\n')
 	default:
-		if blockTagSet[tag] {
-			w.b.WriteByte('\n')
+		if blockTagSet[tag] || streamHeadingLevel(tag) > 0 {
+			st.w.b.WriteByte('\n')
 		}
 	}
 }
