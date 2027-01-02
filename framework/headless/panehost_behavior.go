@@ -14,7 +14,7 @@ var ensurePaneHostBehaviorOnce sync.Once
 func ensurePaneHostBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensurePaneHostBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(PaneHostBehaviorName, behaviorsFS.MustString("panehost.js"),
-			uiregistry.Markers("[data-hui-panehost]"),
+			uiregistry.Markers("[data-hui-panehost]"), uiregistry.LazyLoad(uiregistry.LazyIdle, "[data-hui-pane-deeplink]", "[data-hui-pane-open]"),
 			uiregistry.Requires("overlay"))
 	})
 }

@@ -56,10 +56,10 @@
   // Hydrate routes, catalog, locales, and signal seed from CSP-safe inline JSON blocks.
   const _json = (t) => { try { return JSON.parse(t || 'null'); } catch (_) { return null; } };
   const _readInlineJSON = (id) => _json(document.getElementById(id)?.textContent);
-  if (!window.__gofastr_routes) { const r = _readInlineJSON('gofastr-routes'); if (r) window.__gofastr_routes = r; }
-  if (!window.__gofastr_catalog) { const c = _readInlineJSON('gofastr-catalog'); if (c) window.__gofastr_catalog = c; }
-  if (!window.__gofastr_locales) { const l = _readInlineJSON('gofastr-locales'); if (l) window.__gofastr_locales = l; }
-  if (!window.__gofastr_signals_seed) { const sg = _readInlineJSON('gofastr-signals'); if (sg) window.__gofastr_signals_seed = sg; }
+  for (const k of ['routes', 'catalog', 'locales', 'signals']) {
+    const p = '__gofastr_' + (k === 'signals' ? 'signals_seed' : k);
+    if (!window[p]) { const v = _readInlineJSON('gofastr-' + k); if (v) window[p] = v; }
+  }
 
   // Locale prefixes: strip prefix for route/cache keys, add current prefix for runtime fetches.
   const _locBase = () => window.__gofastr_locales?.base || '';
@@ -115,8 +115,8 @@
   };
 
   // Trusted Types pass-through policy (core/middleware.TrustedTypesPolicy) for HTML & script URL sinks.
-  let _tp;
-  try { _tp = trustedTypes.createPolicy('gofastr', { createHTML: String, createScriptURL: String }); } catch (_) {}
+  let _tp = window.__gofastr_tp;
+  if (!_tp?.createHTML || !_tp?.createScriptURL) try { _tp = window.__gofastr_tp = trustedTypes.createPolicy('gofastr', { createHTML: String, createScriptURL: String }); } catch (_) {}
   const _html = (s) => _tp?.createHTML(s ?? '') ?? s;
   const _scriptURL = (u) => _tp?.createScriptURL(u) ?? u;
 

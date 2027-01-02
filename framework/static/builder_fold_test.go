@@ -2350,3 +2350,28 @@ func TestRouteGraphAndCatalogFiltersLeaveBrokenEntriesAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticExportLazyWithBasePath(t *testing.T) {
+	a := coreapp.NewApp("lazy-static")
+	a.Register("/", &renderScreen{Body: `<main><button data-cui-signal-inc="n">+</button></main>`}, nil, coreapp.LazyJS(coreapp.LazyInteraction))
+	host := uihost.New(a)
+	out := t.TempDir()
+	b := &Builder{Host: host, OutDir: out, BasePath: "/demo"}
+	if _, err := b.Build(context.Background()); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "__gofastr", "lazy.js")); err != nil {
+		t.Fatalf("missing exported __gofastr/lazy.js: %v", err)
+	}
+	html, err := os.ReadFile(filepath.Join(out, "index.html"))
+	if err != nil {
+		t.Fatalf("read index.html: %v", err)
+	}
+	want := `src="/demo/__gofastr/lazy.js" data-cui-lazy="interaction" data-cui-lazy-scripts="/demo/__gofastr/runtime.js"`
+	if !strings.Contains(string(html), want) {
+		t.Errorf("exported HTML missing %q:\n%s", want, string(html))
+	}
+	if got := b.rewriteBaseURLs(`<script defer src="/__gofastr/lazy.js" data-cui-lazy="interaction" data-cui-lazy-scripts="/__gofastr/runtime.js /__gofastr/actions.js"></script>`); !strings.Contains(got, `data-cui-lazy-scripts="/demo/__gofastr/runtime.js /demo/__gofastr/actions.js"`) {
+		t.Errorf("rewriteBaseURLs multi-script = %q", got)
+	}
+}

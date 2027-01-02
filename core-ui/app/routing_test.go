@@ -1395,3 +1395,17 @@ func TestTagPageRecordsOnlyWhereTracked(t *testing.T) {
 		t.Errorf("tags = %q", got)
 	}
 }
+
+func TestLazyJSOption(t *testing.T) {
+	for _, mode := range []string{LazyInteraction, LazyHover, LazyVisible, LazyIdle, LazyNever} {
+		a := NewApp("x")
+		a.Register("/"+mode, sharedComp{}, nil, LazyJS(mode))
+		scr, ok := a.Router.ScreenByPattern("/" + mode)
+		if !ok || scr.LazyJS != mode {
+			t.Errorf("mode %q: Screen.LazyJS = %q", mode, scr.LazyJS)
+		}
+	}
+	if got := panicText(func() { LazyJS("bogus") }); !strings.Contains(got, "bogus") {
+		t.Errorf("unknown mode panic = %q, want mention of bogus", got)
+	}
+}

@@ -56,7 +56,7 @@ func runtimeModulePreloadLinks(pageHTML string, skip ...string) string {
 }
 
 func widgetSSRHTML(r *http.Request) (string, []string) {
-	return widgetSSRHTMLCtx(r.Context(), r)
+	return widgetSSRHTMLCtx(r.Context(), ssrOpenWidgets(r))
 }
 
 func (ds *UIHost) injectChrome(ctx context.Context, page, pagePath, sessionID, presenceTopic string) string {

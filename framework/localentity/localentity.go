@@ -41,7 +41,7 @@ var formJS string
 
 var (
 	_ = registry.RegisterBehavior("localentity", listJS,
-		registry.Markers("[data-fui-local-list]", "[data-fui-local-count]"),
+		registry.Markers("[data-fui-local-list]", "[data-fui-local-count]"), registry.LazyLoad(registry.LazyIdle),
 		registry.Requires("localdb"))
 	_ = registry.RegisterBehavior("localentity-form", formJS,
 		registry.Markers("[data-fui-local-form]"),

@@ -18,7 +18,7 @@ import (
 //go:embed browserzone.js
 var browserZoneJS string
 
-var _ = registry.RegisterBehavior("browserzone", browserZoneJS, registry.Markers("[data-cui-browser-zone]", "[data-cui-time-choice]"))
+var _ = registry.RegisterBehavior("browserzone", browserZoneJS, registry.Markers("[data-cui-browser-zone]", "[data-cui-time-choice]"), registry.LazyLoad(registry.LazyIdle))
 
 const (
 	cookieName  = "gofastr_tz"

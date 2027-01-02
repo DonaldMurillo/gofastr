@@ -410,6 +410,29 @@ invariants:
     rule: Navigating away while a widget chrome or stylesheet fetch is in flight drops the stale answer so it never mounts on the next page.
     enforced_by:
       - test: core-ui/runtime.TestStaleChromeSkipsNextPage
+  - id: lazy-replay-follows-the-users-order
+    rule: When lazy.js replays events captured before the runtime loaded, each queued edit, Save, RPC or kiln form submit and RPC or kiln control press runs in the user's order against the fields as the user had them at that event, a field the user did not change keeps what an earlier replayed item wrote, items after an RPC or kiln form submit or control press, by pointer or shortcut, wait until the rpc module has read its form or failed to load, but not for the server's answer, items after one that opens a data-cui-confirm or leave-guard question wait for its answer, and the fields end on the user's latest values. Capture goes on until the queue is empty, so an event during a wait runs after the older ones and a Save queued before a later edit is sent without it, and then stops, also when a module failed to load. What replay itself dispatches, a submit while a question is open and input inside the question's dialog are not captured. A Save whose chosen file changed after it is not sent, because script cannot restore the old file. No module's own listener sees a queued event before its turn, also when that module has already loaded.
+    enforced_by:
+      - test: framework/headless.TestE2E_LazyHydration
+  - id: lazy-takes-only-what-the-live-control-would
+    rule: "Before the runtime loads, lazy.js cancels a key or click only when the live control would act on it: a key its module does not read, a moving or typing key with Alt, Ctrl or Meta on a control that is not a text field taking it, and a Ctrl, Meta, Shift or Alt click on a link stay the browser's. A key a registered keydown interaction names starts the loading when its scope is on the page, but is neither cancelled nor replayed."
+    enforced_by:
+      - test: framework/headless.TestE2E_LazyHydration
+      - test: framework/uihost.TestE2E_LazyJSRegisteredKeys
+  - id: unserved-controls-load-at-idle
+    rule: A screen that asks for the interaction, hover or visible lazy mode is served in idle mode when its page or an open widget holds a control that must work without, or before, an action lazy.js captures, which is a kernel marker classed LazyIdle in demandLoadMarkers, a selector a registered behaviour gives LazyIdle, or an open widget with a backdrop, a drag to dismiss, or a close on Escape or an outside click; never stays never, and background freshness keeps the mode asked for.
+    enforced_by:
+      - test: framework/uihost.TestLazyJSScreenChrome
+      - test: framework/uihost.TestE2E_LazyJSServesControlsThatCannotWait
+  - id: lost-input-controls-load-eagerly
+    rule: A screen whose page or open widget holds a selector a registered behaviour gives LazyEager, such as the record picker, is served with the eager runtime and without lazy.js whatever lazy mode it asks for, except never, which stays never unless an offline form already lifts it.
+    enforced_by:
+      - test: framework/uihost.TestLazyJSScreenChrome
+      - test: framework/uihost.TestE2E_LazyJSServesControlsThatCannotWait
+  - id: lazy-start-is-classified
+    rule: Every marker of the kernel and of every behaviour registered outside examples/ has a row in lazyStart saying whether a lazy screen starts it on the reader's action, at idle, eagerly or as background freshness, and the row matches the class runtime.LazyClassOf gives it.
+    enforced_by:
+      - test: core-ui/runtime/internal/treegate.TestLazyStartIsClassified
 decisions:
   - id: anchored-popover-placement-stays-in-script
     date: 2026-11-28
@@ -511,3 +534,16 @@ decisions:
         why: Duplicate hydration engines drift (boot-root.js already missed empty-signal rescans and internal loader allowlist enforcement), and ~100 bytes adds no round trip to runtime.js while embed-runtime.js stays under its existing limit.
     revisit_if: Core runtime features can be carved into demand modules to recover the ~100-byte exception.
     upholds: [runtime.bundle/served-code-is-minified]
+  - id: lazy-js-standalone-loader
+    date: 2027-01-02
+    status: accepted
+    decision: "Per-screen (app.LazyJS) and per-root (widget.HydrationTagLazy, widget.HydrationTagForLazy) lazy JS loading ships as a standalone external script (/__gofastr/lazy.js, <= 6 KiB gzip) rather than an inline contract or a core-runtime feature, shares the single 'gofastr' Trusted Types policy via window.__gofastr_tp, enforces a fail-closed same-origin <base>/__gofastr/*.js script allowlist, inlines #gofastr-behaviors on live lazy screens, promotes pages with data-cui-spa/data-cui-confirm/data-hui-leave-guard to idle with offline-form preloads (upholding forms-answer-offline), and captures/replays pre-hydration interactions (including application/json forms, snapshotted submit/input sequences, global shortcuts, pointer-driven controls, tree items, and sliders) in FIFO order while keeping plain links and native inputs unblocked (#1402)."
+    rejected:
+      - option: Emit an inline <script> jsaction contract at the top of <body>.
+        why: Conflicts with GoFastr's strict CSP (script-src 'self', no 'unsafe-inline') and would require per-page script hashing.
+      - option: Add a parallel jsaction="..." HTML attribute DSL alongside data-cui-* and data-hui-*.
+        why: GoFastr controls already declare their interactive surface via data-cui-*, data-hui-*, and behavior manifests; a second dispatch attribute vocabulary would duplicate contracts and bloat SSR HTML.
+      - option: Create a second Trusted Types policy name for lazy.js.
+        why: Default CSP allows only the single 'gofastr' policy without 'allow-duplicates'; sharing window.__gofastr_tp keeps default CSP unchanged and also lets multiple scoped roots coexist under Trusted Types.
+    revisit_if: Browsers or CSP defaults change how Trusted Types policies are shared across deferred scripts.
+    upholds: [runtime.bundle/served-code-is-minified, sinks-go-through-the-trusted-types-policy]

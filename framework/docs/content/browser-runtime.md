@@ -80,10 +80,30 @@ Choose one pair for a page and its server. All three serve behavior modules on d
 | What you need | Mount on the mux | Include once per document |
 | --- | --- | --- |
 | Signals and supported controls inside one container | `widget.HydrationHandler()` | `widget.HydrationTagFor("account")` |
+| Lazy hydration inside one container (e.g. below the fold) | `widget.HydrationHandler()` | `widget.HydrationTagForLazy("account", "visible")` |
 | Controls across an existing page | `widget.HydrationHandler()` | `widget.HydrationTag()` |
+| Lazy hydration across an existing page | `widget.HydrationHandler()` | `widget.HydrationTagLazy("interaction")` |
 | GoFastr navigation and widget discovery | `widget.RuntimeHandler()` | `widget.RuntimeTag()` |
 
 The document-wide hydration tag loads `hydration.js` and the modules for your controls. There is no widget catalog request or idle active-link download. The full runtime also discovers widgets registered in the process. See [Widgets](widgets.md) to mount their endpoints. Mixing handlers and tags causes a 404 for the startup script.
+
+### Defer runtime JavaScript until needed
+
+When visitors mostly read, scroll, or follow links without touching interactive controls, defer GoFastr's runtime with a trigger mode:
+
+- **Full GoFastr screens (`core-ui/app`)**: pass `app.LazyJS(mode)` as a screen option alongside `app.Shared(...)` or `app.AsArticle()`:
+  - `app.LazyInteraction` (`"interaction"`): download `manifest.js` and `runtime.js` only when the user interacts with a GoFastr control.
+  - `app.LazyHover` (`"hover"`): warm on `pointerover` / `focusin` of an interactive control.
+  - `app.LazyVisible` (`"visible"`): load via `IntersectionObserver` (`200px` rootMargin) when an interactive control nears the viewport.
+  - `app.LazyIdle` (`"idle"`): load on `requestIdleCallback` (with a 2 s timeout fallback).
+  - `app.LazyNever` (`"never"`): emit **0 B** of GoFastr runtime JS (no `manifest.js`, `runtime.js`, `lazy.js`, or module preloads; shared pages without native POST forms also omit `visitor.js`, while shared pages with a native POST form keep a minimal `visitor.js` so CSRF submission still works). Screens carrying `data-cui-confirm`, `data-cui-spa`, or `data-hui-leave-guard` automatically promote to `idle` (with `rpc`/`confirm` preloads) so confirmation dialogs and offline form handling never drop silently.
+  - A screen with a control that must work without, or before, an action `lazy.js` captures loads at `idle` instead of `interaction`, `hover` or `visible`. Examples are a saved draft, a growing textarea, a scroll effect, a drag handle and a registered behaviour with a `keydown` interaction. `never` stays `never`. Polls and live updates do not change the mode, so they start at the trigger you asked for. 
+  - A screen with a record picker (`data-hui-combobox-pick`) does not use `app.LazyJS`: it gets the normal eager runtime, also when it asks for `idle`, because a name cleared before the JS is in would send the old record. `never` stays `never`. [The full rules](runtime-contract.md) name the option for your own behaviours, `registry.LazyLoad`.
+- **Standalone Go servers (`core-ui/widget`)**: call `widget.HydrationTagLazy(mode)` or `widget.HydrationTagForLazy(rootID, mode)` with `"interaction"`, `"hover"`, `"visible"`, or `"idle"`. These keep the mode you pass, so use `"idle"` around a control that cannot wait for that action, and the normal `widget.HydrationTag()` or `widget.HydrationTagFor(rootID)` around a record picker. `widget.HydrationHandler()` and `widget.MountRuntime` serve `/__gofastr/lazy.js` automatically.
+
+When a screen has an active script registered with `RegisterExternalScript`, `RegisterDocumentScript` (in scope for that route), or `WithExtraScripts` (such as `battery/desktop` or `battery/localfirst`), `uihost` logs a one-time warning and serves the eager `runtime.js` before those scripts so their post-runtime ordering contract holds; out-of-scope routes keep their `app.LazyJS` mode.
+
+`/__gofastr/lazy.js` runs as a deferred external script (strict CSP and Trusted Types compatible), captures pre-hydration clicks, the keys each control acts on, GoFastr form submits, and reactive inputs in FIFO order, awaits any matching demand modules after loading, removes its own listeners, and replays the captured events without dropping the first interaction. A replayed Save sends what the form held when the user pressed it, plus what earlier queued actions filled in, and later edits stay on screen. The one exception is a file input: if the chosen file changed after Save, that Save is not sent and the user must press it again. Plain `<a href>` links, native text selection, and native `<input>` typing stay unblocked, and so do keys and clicks the live control would ignore, such as Alt+Left on a tab or a Ctrl click on a link.
 
 ### Keep hydration inside one container
 

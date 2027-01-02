@@ -29,6 +29,12 @@ invariants:
       - test: core-ui/registry.TestRegisterBehaviorRefusesReservedNames
       - test: core-ui/registry.TestReservationRefusesAnEarlierRegistration
       - test: core-ui/registry.TestStyleAndBehaviorMayShareAName
+  - id: keydown-implies-lazy-idle
+    rule: LazyLoad takes the class LazyIdle or LazyEager and marker selectors, or none for all of the behaviour's markers, and panics on any other class or selector and on an OnRequest module. A keydown interaction makes every marker without a class idle unless its Scope is one selector starting at [data-cui-widget]:not([hidden]), where the runtime is already loaded. A second registration with other classes panics.
+    enforced_by:
+      - test: core-ui/registry.TestRegisterBehaviorRules
+      - test: core-ui/registry.TestRegisterBehaviorDuplicates
+      - test: core-ui/registry.TestBehaviorMarkerIndexAndCaches
   - id: marker-attrs-are-known
     rule: IsMarkerAttr is true for the attribute of every registered marker, so core-ui/noderender drops it from untrusted IR.
     enforced_by:

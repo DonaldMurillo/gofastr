@@ -34,6 +34,10 @@ func (ds *UIHost) handleRuntimeJS(w http.ResponseWriter, r *http.Request) {
 	serveVersionedText(w, r, "application/javascript; charset=utf-8", runtime.MustRuntimeJS(), widget.RuntimeHash(), false)
 }
 
+func (ds *UIHost) handleLazyJS(w http.ResponseWriter, r *http.Request) {
+	serveVersionedText(w, r, "application/javascript; charset=utf-8", runtime.MustLazyLoaderJS(), widget.LazyHash(), false)
+}
+
 // Mount registers the host's routes on r and claims its NotFound and
 // MethodNotAllowed handlers, so call it after every other route is registered.
 func (ds *UIHost) Mount(r *router.Router) {
@@ -53,6 +57,7 @@ func (ds *UIHost) Mount(r *router.Router) {
 	}
 
 	r.Get("/__gofastr/runtime.js", http.HandlerFunc(ds.handleRuntimeJS))
+	r.Get("/__gofastr/lazy.js", http.HandlerFunc(ds.handleLazyJS))
 	if ds.mountEmbedFn != nil {
 		ds.mountEmbedFn(r)
 	}

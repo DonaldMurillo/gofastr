@@ -121,7 +121,7 @@ func previewRuntimeModule(p string) bool {
 }
 
 var previewAssets = []string{
-	"/__gofastr/runtime.js", "/__gofastr/color-scheme.js", "/__gofastr/actions.js",
+	"/__gofastr/runtime.js", "/__gofastr/lazy.js", "/__gofastr/color-scheme.js", "/__gofastr/actions.js",
 	"/__gofastr/manifest.js", "/__gofastr/app.css", "/__gofastr/comp-bundle.css",
 }
 

@@ -141,7 +141,7 @@ func (ds *UIHost) HasActions() bool {
 	return len(ds.actionJS) > 0
 }
 
-func (ds *UIHost) actionScriptTags(page string) []string {
+func (ds *UIHost) actionScriptURLs(page string) []string {
 	ds.mu.RLock()
 	defer ds.mu.RUnlock()
 	if len(ds.actionJS) == 0 {
@@ -154,9 +154,21 @@ func (ds *UIHost) actionScriptTags(page string) []string {
 		}
 	}
 	sort.Strings(ids)
-	tags := make([]string, len(ids))
+	urls := make([]string, len(ids))
 	for i, id := range ids {
-		tags[i] = `<script defer src="/__gofastr/widget/` + id + `.js?v=` + ds.actionHash[id] + `"></script>`
+		urls[i] = `/__gofastr/widget/` + id + `.js?v=` + ds.actionHash[id]
+	}
+	return urls
+}
+
+func (ds *UIHost) actionScriptTags(page string) []string {
+	urls := ds.actionScriptURLs(page)
+	if len(urls) == 0 {
+		return nil
+	}
+	tags := make([]string, len(urls))
+	for i, u := range urls {
+		tags[i] = `<script defer src="` + u + `"></script>`
 	}
 	return tags
 }

@@ -2590,6 +2590,7 @@ func TestHydrationSizeBudget(t *testing.T) {
 		{"embed-runtime.js", EmbedJS, 0, false},
 		{"hydration.js", HydrationJS, 12 * 1024, false},
 		{"hydration-root.js", RootJS, 12 * 1024, false},
+		{"lazy.js", LazyLoaderJS, 6 * 1024, false},
 	} {
 		js, err := b.source()
 		if err != nil {

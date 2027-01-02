@@ -44,10 +44,10 @@ var sendJS string
 var editJS string
 
 var (
-	_         = registry.RegisterBehavior("canvas-board", boardJS, registry.Markers("[data-fui-board]"), registry.Requires("canvas"))
+	_         = registry.RegisterBehavior("canvas-board", boardJS, registry.Markers("[data-fui-board]"), registry.LazyLoad(registry.LazyIdle), registry.Requires("canvas"))
 	_         = registry.RegisterBehavior("canvas-board-keep", keepJS, registry.Markers("[data-fui-board]"), registry.Requires("canvas-board"))
 	_         = registry.RegisterBehavior("canvas-board-view", viewJS, registry.Markers("[data-fui-board]"), registry.Requires("canvas-board-keep"))
-	_         = registry.RegisterBehavior("canvas-board-send", sendJS, registry.Markers("[data-fui-board-edit]"), registry.Requires("canvas-board-view"))
+	_         = registry.RegisterBehavior("canvas-board-send", sendJS, registry.Markers("[data-fui-board-edit]"), registry.LazyLoad(registry.LazyIdle), registry.Requires("canvas-board-view"))
 	_         = registry.RegisterBehavior("canvas-board-edit", editJS, registry.Markers("[data-fui-board-edit]"), registry.Requires("canvas-board-send"))
 	gripHelp  = i18n.Define("board.grip_help", "Arrow keys move it, and Shift with an arrow key moves it further.")
 	portOut   = i18n.Define("board.port_out", "Connect {{node}}")

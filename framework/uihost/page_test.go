@@ -22,6 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/app/decide"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
+	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
@@ -34,6 +35,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	fdb "github.com/DonaldMurillo/gofastr/framework/db"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	_ "github.com/DonaldMurillo/gofastr/framework/ui" // registers confirm dialog template
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
@@ -2446,6 +2448,146 @@ func TestPurgerDefaults(t *testing.T) {
 	if got := p.maxAge(time.Hour); got != 60*time.Second {
 		t.Errorf("while purges fail a page is kept for %v, want 60 seconds", got)
 	}
+}
+
+func TestLazyJSScreenChrome(t *testing.T) {
+	a := app.NewApp("lazy-test")
+	tabBody := htmlComp(`<main><div data-hui-tabs><button type="button" role="tab">A</button></div><button data-cui-signal-inc="n">+</button></main>`)
+	a.Register("/never", tabBody, nil, app.LazyJS(app.LazyNever))
+	a.Register("/shared-never", tabBody, nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyNever))
+	a.Register("/shared-never-post", htmlComp(`<main><form method="post" action="/login"><button type="submit">Go</button></form></main>`), nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyNever))
+	a.Register("/never-confirm", htmlComp(`<main><form method="post" action="/del" data-cui-confirm="Delete?"><button type="submit">Del</button></form></main>`), nil, app.LazyJS(app.LazyNever))
+	a.Register("/shared-never-confirm", htmlComp(`<main><form method="post" action="/del" data-cui-confirm="Delete?"><button type="submit">Del</button></form></main>`), nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyNever))
+	a.Register("/lazy", tabBody, nil, app.LazyJS(app.LazyInteraction))
+	a.Register("/lazy-form", htmlComp(`<main><form data-cui-spa method="post" action="/save"><button type="submit">Save</button></form></main>`), nil, app.LazyJS(app.LazyInteraction))
+	a.Register("/shared-lazy", tabBody, nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyHover))
+	pane := htmlComp(string(headless.Resizable(headless.ResizableProps{ID: "rz", Axis: "vertical", Label: "Pane", Min: 200, Max: 600, Initial: 300}, nil, render.Raw("<p>Body</p>"))))
+	a.Register("/resizable", pane, nil, app.LazyJS(app.LazyInteraction))
+	a.Register("/never-resizable", pane, nil, app.LazyJS(app.LazyNever))
+	a.Register("/sortable", htmlComp(string(headless.SortableList(headless.SortableListProps{Label: "Order", RPCPath: "/order", Items: []headless.SortableItem{{Key: "a", Label: "A"}}}, nil))), nil, app.LazyJS(app.LazyHover))
+	a.Register("/persist", htmlComp(`<textarea data-cui-persist-storage="draft"></textarea>`), nil, app.LazyJS(app.LazyInteraction))
+	a.Register("/autogrow", htmlComp(`<textarea data-cui-autogrow></textarea>`), nil, app.LazyJS(app.LazyVisible))
+	a.Register("/gallery", htmlComp(`<a data-fui-lightbox="a"><img alt="A"></a>`), nil, app.LazyJS(app.LazyInteraction))
+	a.Register("/carousel", htmlComp(string(headless.Carousel(headless.CarouselProps{ID: "slides", Label: "Slides", Slides: []headless.CarouselSlide{{Content: render.Text("One")}, {Content: render.Text("Two")}}}, nil))), nil, app.LazyJS(app.LazyInteraction))
+	picker := string(headless.Combobox(headless.ComboboxProps{ID: "owner", Name: "owner", Label: "Owner", Island: &headless.Island{Endpoint: "/owners", Signal: "owners"}, Pick: &headless.ComboboxPick{Name: "owner_id", Value: "42", Label: "Ada"}}, nil))
+	a.Register("/picker", htmlComp(picker), nil, app.LazyJS(app.LazyInteraction))
+	a.Register("/idle-picker", htmlComp(picker+`<textarea data-cui-autogrow></textarea>`), nil, app.LazyJS(app.LazyIdle))
+	a.Register("/never-picker", htmlComp(picker), nil, app.LazyJS(app.LazyNever))
+	a.Register("/never-confirm-picker", htmlComp(`<form data-cui-confirm="Save?">`+picker+`</form>`), nil, app.LazyJS(app.LazyNever))
+	ds := New(a)
+	r := router.New()
+	ds.Mount(r)
+
+	for _, path := range []string{"/never", "/shared-never"} {
+		body := getOK(t, r, path)
+		wantAbsent(t, body, `/__gofastr/runtime.js`, `/__gofastr/manifest.js`, `/__gofastr/lazy.js`, `/__gofastr/visitor.js`, `rel="preload"`)
+		wantContains(t, body, `<meta name="color-scheme"`)
+	}
+	sharedNeverPost := getOK(t, r, "/shared-never-post")
+	wantContains(t, sharedNeverPost, `/__gofastr/visitor.js?v=`, `data-cui-visitor=""`)
+	wantAbsent(t, sharedNeverPost, `/__gofastr/runtime.js`, `/__gofastr/manifest.js`, `/__gofastr/lazy.js`, `rel="preload"`, `gofastr-sse`)
+	for _, path := range []string{"/never-confirm", "/shared-never-confirm"} {
+		wantContains(t, getOK(t, r, path), `data-cui-lazy="idle"`, `rel="preload"`)
+	}
+
+	lazyBody := getOK(t, r, "/lazy")
+	wantContains(t, lazyBody,
+		`id="gofastr-behaviors"`,
+		`<script defer src="/__gofastr/lazy.js?v=`+widget.LazyHash()+`"`,
+		`data-cui-lazy="interaction"`,
+		`data-cui-lazy-scripts="/__gofastr/manifest.js?v=`,
+		`/__gofastr/runtime.js?v=`+widget.RuntimeHash(),
+	)
+	wantAbsent(t, lazyBody, `<script defer src="/__gofastr/runtime.js`, `<script defer src="/__gofastr/manifest.js`, `rel="preload"`)
+
+	lazyForm := getOK(t, r, "/lazy-form")
+	wantContains(t, lazyForm, `data-cui-lazy="idle"`, `rel="preload"`)
+
+	// lazy.js cannot replay a drag or see plain typing, so those screens load at idle. A carousel scrolls natively.
+	for path, want := range map[string]string{"/persist": app.LazyIdle, "/autogrow": app.LazyIdle, "/gallery": app.LazyInteraction, "/resizable": app.LazyIdle, "/sortable": app.LazyIdle, "/carousel": app.LazyInteraction} {
+		page := getOK(t, r, path)
+		wantContains(t, page, `data-cui-lazy="`+want+`"`)
+		wantAbsent(t, page, `rel="preload"`)
+	}
+	wantAbsent(t, getOK(t, r, "/never-resizable"), `data-cui-lazy=`, `/__gofastr/runtime.js`)
+	if mode, off := ds.effectiveLazyJS("<main></main>", "/lazy", &inlineHead{markup: `<i data-hui-sortable-grip></i>`}); mode != app.LazyIdle || off {
+		t.Fatalf("SSR-open widget with a drag control: effectiveLazyJS = (%q, %v), want (%q, false)", mode, off, app.LazyIdle)
+	}
+
+	// A record picker empties its hidden id on blur, so its screen takes the eager runtime.
+	for _, path := range []string{"/picker", "/idle-picker", "/never-confirm-picker"} {
+		page := getOK(t, r, path)
+		wantContains(t, page, `<script defer src="/__gofastr/runtime.js`)
+		wantAbsent(t, page, `/__gofastr/lazy.js`)
+	}
+	wantAbsent(t, getOK(t, r, "/never-picker"), `/__gofastr/runtime.js`, `/__gofastr/lazy.js`)
+
+	a.Register("/open-widget", tabBody, nil, app.LazyJS(app.LazyInteraction))
+	widget.MountBuilder(r, widget.New("lazy-corner").Pages("/open-widget").Slot("body", htmlComp(`<p>Always here</p>`)))
+	widget.MountBuilder(r, widget.New("lazy-dialog").Mount(widget.Center).Hidden().DeepLink("modal", "lazy").Pages("/open-widget").Slot("body", htmlComp(`<p>Dialog</p>`)))
+	plain := getOK(t, r, "/open-widget")
+	wantContains(t, plain, `data-cui-widget="lazy-corner"`, `data-cui-lazy="interaction"`)
+	wantContains(t, getOK(t, r, "/open-widget?modal=lazy"), `data-cui-widget="lazy-dialog"`, `data-cui-lazy="idle"`)
+
+	t.Run("an app's own keydown behaviour", func(t *testing.T) {
+		registry.IsolateForTest(t)
+		registry.RegisterBehavior("grid-keys", "x", registry.Markers("[data-grid]"),
+			registry.Interactions(registry.Interaction{Event: "keydown", Keys: []string{"ArrowDown"}, Scope: "[data-grid]"}))
+		if mode, _ := ds.effectiveLazyJS("<main><table data-grid></table></main>", "/lazy", nil); mode != app.LazyIdle {
+			t.Errorf("effectiveLazyJS = %q, want %q", mode, app.LazyIdle)
+		}
+	})
+
+	sharedLazy := getOK(t, r, "/shared-lazy")
+	wantContains(t, sharedLazy, `/__gofastr/visitor.js?v=`, `data-cui-lazy="hover"`, `/__gofastr/lazy.js?v=`+widget.LazyHash())
+	wantAbsent(t, sharedLazy, `<script defer src="/__gofastr/runtime.js`, `rel="preload"`)
+
+	if mode, off := ds.effectiveLazyJS("<main><p>ok</p></main>", "/lazy", &inlineHead{
+		markup:     `<div data-cui-widget="w"><form data-cui-confirm="Sure?"></form></div>`,
+		confirmTpl: `<template data-cui-confirm-dialog></template>`,
+	}); mode != app.LazyIdle || !off {
+		t.Fatalf("SSR-open confirm widget: effectiveLazyJS = (%q, %v), want (%q, true)", mode, off, app.LazyIdle)
+	}
+	if mode, off := ds.effectiveLazyJS("<main><p>ok</p></main>", "/lazy", &inlineHead{
+		confirmTpl: `<template data-cui-confirm-dialog></template>`,
+	}); mode != app.LazyInteraction || off {
+		t.Fatalf("inert confirm template only: effectiveLazyJS = (%q, %v), want (%q, false)", mode, off, app.LazyInteraction)
+	}
+
+	rec := get(r, "/__gofastr/lazy.js?v="+widget.LazyHash())
+	wantStatus(t, rec, http.StatusOK)
+	wantHeaderContains(t, rec, "Cache-Control", "immutable")
+
+	// Active external/document scripts require runtime.js before them, while out-of-scope routes stay lazy.
+	aDoc := app.NewApp("lazy-doc")
+	aDoc.Register("/lazy", tabBody, nil, app.LazyJS(app.LazyInteraction))
+	aDoc.Register("/admin", tabBody, nil, app.LazyJS(app.LazyInteraction))
+	aDoc.Register("/never", tabBody, nil, app.LazyJS(app.LazyNever))
+	dsDoc := New(aDoc)
+	if err := dsDoc.RegisterDocumentScript("/admin-only.js", func(p string) bool { return p == "/admin" }); err != nil {
+		t.Fatal(err)
+	}
+	rDoc := router.New()
+	dsDoc.Mount(rDoc)
+	wantContains(t, getOK(t, rDoc, "/lazy"), `data-cui-lazy="interaction"`)
+	adminBody := getOK(t, rDoc, "/admin")
+	wantContains(t, adminBody, `<script defer src="/__gofastr/runtime.js`, `<script defer src="/admin-only.js" data-cui-doc>`)
+	wantAbsent(t, adminBody, `data-cui-lazy=`)
+	if strings.Index(adminBody, `/__gofastr/runtime.js`) > strings.Index(adminBody, `/admin-only.js`) {
+		t.Fatal("document script appeared before runtime.js")
+	}
+
+	aExt := app.NewApp("lazy-ext")
+	aExt.Register("/never", tabBody, nil, app.LazyJS(app.LazyNever))
+	dsExt := New(aExt)
+	if err := dsExt.RegisterExternalScript("/desktop-bridge.js"); err != nil {
+		t.Fatal(err)
+	}
+	rExt := router.New()
+	dsExt.Mount(rExt)
+	extBody := getOK(t, rExt, "/never")
+	wantContains(t, extBody, `<script defer src="/__gofastr/runtime.js`, `<script defer src="/desktop-bridge.js">`)
+	wantAbsent(t, extBody, `data-cui-lazy=`)
 }
 
 func BenchmarkSharedPageHitThroughMiddleware(b *testing.B) {

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/seo"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
@@ -300,7 +302,8 @@ type documentViewer struct {
 func (ds *UIHost) writeDocument(w http.ResponseWriter, r *http.Request, ctx context.Context, html render.HTML, path string, who documentViewer, comp component.Component, status int) {
 	page := scrubTitleInvisibles(string(html))
 	tplCtx := render.WithIDScopeFrom(ctx, context.Background())
-	widgets, toastSheets := widgetSSRHTMLCtx(tplCtx, r)
+	open := ssrOpenWidgets(r)
+	widgets, toastSheets := widgetSSRHTMLCtx(tplCtx, open)
 	confirmTpl := string(preset.ConfirmTemplateHTML(tplCtx))
 	if strings.Contains(page, "data-cui-dictate") {
 		page = injectDictateTemplate(tplCtx, page)
@@ -320,10 +323,15 @@ func (ds *UIHost) writeDocument(w http.ResponseWriter, r *http.Request, ctx cont
 		markup:     widgets,
 		sheets:     toastSheets,
 		confirmTpl: confirmTpl,
+		idle:       slices.ContainsFunc(open, closesItself),
 	}
 	parts := ds.buildChromeParts(ctx, page, path, who.sessionID, who.presence, true, comp, inline, status)
 	if who.shared {
-		ds.writeVisitorChrome(parts, confirmTpl+widgets)
+		if parts.lazyMode != app.LazyNever {
+			ds.writeVisitorChrome(parts, confirmTpl+widgets)
+		} else if hasNativePostForm(parts.page, widgets) {
+			ds.writeVisitorCSRFOnly(parts)
+		}
 	}
 	headData := headDataBlock(ctx, parts.page, parts.headOpenInsert, parts.headMeta.String(), parts.headAfterComp.String(), confirmTpl, widgets)
 
@@ -469,13 +477,10 @@ func injectWidgetSSR(page, widgets string) string {
 	return replaceChromeMarker(page, "</body>", widgets+"</body>", "widget chrome")
 }
 
-func widgetSSRHTMLCtx(ctx context.Context, r *http.Request) (string, []string) {
-	b := borrowBuilder()
-	defer returnBuilder(b)
-	var toastSheets []string
-	u := r.URL
-	q := u.Query()
-	for _, d := range widget.AvailableOn(u.Path) {
+func ssrOpenWidgets(r *http.Request) []*widget.Definition {
+	var out []*widget.Definition
+	q := r.URL.Query()
+	for _, d := range widget.AvailableOn(r.URL.Path) {
 		var open bool
 		switch {
 		case d.DeepLinkKey != "" && d.DeepLinkValue != "":
@@ -485,9 +490,23 @@ func widgetSSRHTMLCtx(ctx context.Context, r *http.Request) (string, []string) {
 		default:
 			continue
 		}
-		if !open || !d.OfferedTo(r) {
-			continue
+		if open && d.OfferedTo(r) {
+			out = append(out, d)
 		}
+	}
+	return out
+}
+
+// closesItself reports a widget whose Escape, outside click, focus trap or drag only its module handles.
+func closesItself(d *widget.Definition) bool {
+	return d.Backdrop || d.CloseOnEscape || d.CloseOnClickOutside || d.DragDismiss
+}
+
+func widgetSSRHTMLCtx(ctx context.Context, open []*widget.Definition) (string, []string) {
+	b := borrowBuilder()
+	defer returnBuilder(b)
+	var toastSheets []string
+	for _, d := range open {
 		chrome := widget.RenderChromeCtx(ctx, d)
 		if preset.IsToastStack(d) {
 			live, held := registry.ScanSplit(chrome)
@@ -735,6 +754,7 @@ type inlineHead struct {
 	markup     string
 	sheets     []string
 	confirmTpl string
+	idle       bool // markup holds an open widget that cannot wait for a press
 }
 
 type chromeParts struct {
@@ -745,6 +765,7 @@ type chromeParts struct {
 	headAfterComp  *strings.Builder
 	headTail       *strings.Builder
 	scripts        *strings.Builder
+	lazyMode       string
 }
 
 func (c chromeParts) release() {
@@ -774,6 +795,51 @@ func (ds *UIHost) injectChromeDoc(ctx context.Context, page, pagePath, sessionID
 	return applyChromeParts(parts)
 }
 
+func (ds *UIHost) screenLazyJS(pagePath string) string {
+	if ds.App == nil || ds.App.Router == nil || pagePath == "" {
+		return ""
+	}
+	scr, _, ok := ds.App.Router.Resolve(pagePath)
+	if !ok || scr == nil {
+		return ""
+	}
+	return scr.LazyJS
+}
+
+func hasOfflineFormMarkers(html string) bool {
+	return strings.Contains(html, "data-cui-spa") || strings.Contains(html, "data-cui-confirm") || strings.Contains(html, "data-hui-leave-guard")
+}
+
+func (ds *UIHost) effectiveLazyJS(page, pagePath string, inline *inlineHead) (mode string, offlineForms bool) {
+	mode = ds.screenLazyJS(pagePath)
+	if mode == "" {
+		return "", false
+	}
+	if src, ok := ds.hasRuntimeExtraScripts(pagePath); ok {
+		scopeKey := ds.extraScriptScopeKey(pagePath)
+		if _, seen := ds.lazyExtraScriptWarned.LoadOrStore(scopeKey, struct{}{}); !seen {
+			slog.Warn("uihost: screen LazyJS disabled because registered external/document scripts require eager runtime ordering",
+				"path", pagePath, "lazy_js", mode, "script", src)
+		}
+		return "", false
+	}
+	idle := false
+	if inline != nil {
+		page, idle = page+inline.markup, inline.idle
+	}
+	offlineForms = hasOfflineFormMarkers(page)
+	if mode == app.LazyNever && !offlineForms {
+		return mode, false
+	}
+	switch class := runtime.LazyClassOf(page); {
+	case class == registry.LazyEager:
+		return "", false
+	case offlineForms || idle || class == registry.LazyIdle:
+		return app.LazyIdle, offlineForms
+	}
+	return mode, false
+}
+
 func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, inline *inlineHead, status int) chromeParts {
 	ds.markServingBegun()
 	page = ds.injectPageLoading(page)
@@ -784,11 +850,12 @@ func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionI
 	headAfterComp := borrowBuilder()
 	headTail := borrowBuilder()
 	scripts := borrowBuilder()
+	lazyMode, offlineForms := ds.effectiveLazyJS(page, pagePath, inline)
 
-	ds.writeChromeMeta(ctx, headMeta, pagePath, sessionID, presenceTopic, bundle, comp, status)
+	ds.writeChromeMeta(ctx, headMeta, pagePath, sessionID, presenceTopic, bundle, comp, status, lazyMode)
 	inlined := ds.writeChromeStyles(ctx, headAfterComp, headTail, page, bundle, inline)
-	ds.writeChromeDataAndPreloads(ctx, headTail, page, bundle, inline)
-	ds.writeChromeScripts(ctx, scripts, page, pagePath, bundle)
+	ds.writeChromeDataAndPreloads(ctx, headTail, page, bundle, inline, lazyMode, offlineForms)
+	ds.writeChromeScripts(ctx, scripts, page, pagePath, bundle, lazyMode)
 
 	return chromeParts{
 		page:           page,
@@ -798,6 +865,7 @@ func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionI
 		headAfterComp:  headAfterComp,
 		headTail:       headTail,
 		scripts:        scripts,
+		lazyMode:       lazyMode,
 	}
 }
 
@@ -831,8 +899,8 @@ func (ds *UIHost) streamURL(ctx context.Context, sessionID, presenceTopic string
 	return base
 }
 
-func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builder, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, status int) {
-	if sessionID != "" && !ds.noLiveChannel {
+func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builder, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, status int, lazyMode string) {
+	if sessionID != "" && !ds.noLiveChannel && lazyMode != app.LazyNever {
 		headClose.WriteString(`<meta name="gofastr-sse" content="`)
 		headClose.WriteString(ds.streamURL(ctx, sessionID, presenceTopic, comp, status))
 		headClose.WriteString("\">\n")
@@ -863,7 +931,7 @@ func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builde
 		headClose.WriteString(strings.Join(headParts, "\n"))
 		headClose.WriteByte('\n')
 	}
-	if !bundle {
+	if !bundle && lazyMode != app.LazyNever {
 		writeLineIf(headClose, routesJSONScript(ctx, ds))
 		writeLineIf(headClose, ds.localesJSONScript())
 	}
@@ -908,13 +976,22 @@ func (ds *UIHost) writeAppCSSTag(b *strings.Builder, inlined *firstPaintPlan, bu
 	b.WriteString("\" id=\"cui-app-css\">\n")
 }
 
-func (ds *UIHost) writeChromeDataAndPreloads(ctx context.Context, headTail *strings.Builder, page string, bundle bool, inline *inlineHead) {
+func (ds *UIHost) writeChromeDataAndPreloads(ctx context.Context, headTail *strings.Builder, page string, bundle bool, inline *inlineHead, lazyMode string, offlineForms bool) {
+	if lazyMode == app.LazyNever {
+		return
+	}
 	if bundle {
 		writeLineIf(headTail, widget.ComputeManifestScript())
 		writeLineIf(headTail, registry.DataBlocksHTML())
+		if lazyMode != "" {
+			writeLineIf(headTail, widget.BehaviorsManifestScript())
+		}
 	} else {
 		writeLineIf(headTail, catalogJSONScript(ds))
 		writeLineIf(headTail, runtimeModuleManifestScript())
+	}
+	if lazyMode != "" && !offlineForms {
+		return
 	}
 	skip := ""
 	if IsStaticExport(ctx) {
@@ -927,7 +1004,16 @@ func (ds *UIHost) writeChromeDataAndPreloads(ctx context.Context, headTail *stri
 	writeLineIf(headTail, runtimeModulePreloadLinksExtra(page, confirmTpl, skip))
 }
 
-func (ds *UIHost) writeChromeScripts(ctx context.Context, scripts *strings.Builder, page, pagePath string, bundle bool) {
+func (ds *UIHost) writeChromeScripts(ctx context.Context, scripts *strings.Builder, page, pagePath string, bundle bool, lazyMode string) {
+	if lazyMode == app.LazyNever {
+		ds.writeExtraScriptTags(scripts, pagePath)
+		return
+	}
+	if lazyMode != "" {
+		ds.writeLazyChromeScripts(ctx, scripts, page, pagePath, bundle, lazyMode)
+		ds.writeExtraScriptTags(scripts, pagePath)
+		return
+	}
 	runtimeSrc := "/__gofastr/runtime.js"
 	if bundle {
 		_, mHash := ds.manifestJS(ctx)
@@ -950,16 +1036,54 @@ func (ds *UIHost) writeChromeScripts(ctx context.Context, scripts *strings.Build
 	ds.writeExtraScriptTags(scripts, pagePath)
 }
 
+func (ds *UIHost) writeLazyChromeScripts(ctx context.Context, scripts *strings.Builder, page, _ string, bundle bool, lazyMode string) {
+	var deferred []string
+	lazySrc := "/__gofastr/lazy.js"
+	if bundle {
+		_, mHash := ds.manifestJS(ctx)
+		deferred = append(deferred, "/__gofastr/manifest.js?v="+mHash, "/__gofastr/runtime.js?v="+widget.RuntimeHash())
+		deferred = append(deferred, ds.actionScriptURLs(page)...)
+		lazySrc += "?v=" + widget.LazyHash()
+	} else {
+		deferred = append(deferred, "/__gofastr/runtime.js")
+		if ds.HasActions() {
+			deferred = append(deferred, "/__gofastr/actions.js")
+		}
+	}
+	fmt.Fprintf(scripts, `<script defer src="%s" data-cui-lazy="%s" data-cui-lazy-scripts="%s"></script>`+"\n",
+		lazySrc, stdhtml.EscapeString(lazyMode), stdhtml.EscapeString(strings.Join(deferred, " ")))
+}
+
+func (ds *UIHost) extraScriptScopeKey(pagePath string) string {
+	if ds.App != nil && ds.App.Router != nil {
+		if screen, _, ok := ds.App.Router.Resolve(pagePath); ok && screen != nil {
+			return screen.Path
+		}
+	}
+	return pagePath
+}
+
+func (ds *UIHost) hasRuntimeExtraScripts(pagePath string) (string, bool) {
+	if len(ds.extraScripts) == 0 {
+		return "", false
+	}
+	scopeKey := ds.extraScriptScopeKey(pagePath)
+	for _, s := range ds.extraScripts {
+		if s.standalone {
+			continue
+		}
+		if s.scope == nil || s.scope(scopeKey) {
+			return s.src, true
+		}
+	}
+	return "", false
+}
+
 func (ds *UIHost) writeExtraScriptTags(scripts *strings.Builder, pagePath string) {
 	if len(ds.extraScripts) == 0 {
 		return
 	}
-	scopeKey := pagePath
-	if ds.App != nil && ds.App.Router != nil {
-		if screen, _, ok := ds.App.Router.Resolve(pagePath); ok && screen != nil {
-			scopeKey = screen.Path
-		}
-	}
+	scopeKey := ds.extraScriptScopeKey(pagePath)
 	for _, s := range ds.extraScripts {
 		if s.scope != nil && !s.scope(scopeKey) {
 			continue // document-lifetime script out of scope on this page

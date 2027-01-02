@@ -223,7 +223,7 @@ var (
 	entries          = map[string]*Entry{}
 	eagerCache       []string
 	behaviorsCache   []*BehaviorEntry
-	markerIndexCache map[string][]BehaviorMarkerMatch
+	markerIndexCache *markerIndex
 	frozen           bool
 
 	prepareRunMu        sync.Mutex

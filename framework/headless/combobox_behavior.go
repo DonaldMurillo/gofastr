@@ -15,6 +15,6 @@ var ensureComboboxBehaviorOnce sync.Once
 func ensureComboboxBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureComboboxBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(ComboboxBehaviorName, behaviorsFS.MustString("combobox.js"),
-			uiregistry.Markers("[data-hui-combobox-input]"))
+			uiregistry.Markers("[data-hui-combobox-input]"), uiregistry.LazyLoad(uiregistry.LazyEager, "[data-hui-combobox-pick]"))
 	})
 }

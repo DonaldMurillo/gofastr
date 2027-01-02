@@ -15,6 +15,6 @@ var ensureResizableBehaviorOnce sync.Once
 func ensureResizableBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureResizableBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(ResizableBehaviorName, behaviorsFS.MustString("resizable.js"),
-			uiregistry.Markers("[data-hui-resizable]"))
+			uiregistry.Markers("[data-hui-resizable]"), uiregistry.LazyLoad(uiregistry.LazyIdle))
 	})
 }

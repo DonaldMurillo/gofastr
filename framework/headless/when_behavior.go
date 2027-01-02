@@ -15,6 +15,6 @@ var ensureWhenBehaviorOnce sync.Once
 func ensureWhenBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureWhenBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(WhenBehaviorName, behaviorsFS.MustString("when.js"),
-			uiregistry.Markers("[data-hui-when]"), uiregistry.RootScoped())
+			uiregistry.Markers("[data-hui-when]"), uiregistry.LazyLoad(uiregistry.LazyIdle), uiregistry.RootScoped())
 	})
 }

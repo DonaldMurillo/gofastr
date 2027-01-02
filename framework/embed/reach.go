@@ -188,6 +188,7 @@ func routesOverlap(a, b string) bool {
 
 var runtimeEndpoints = []string{
 	"/__gofastr/runtime.js",
+	"/__gofastr/lazy.js",
 	"/__gofastr/color-scheme.js",
 	"/__gofastr/actions.js",
 	"/__gofastr/manifest.js",

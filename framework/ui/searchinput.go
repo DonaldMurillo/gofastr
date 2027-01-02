@@ -22,7 +22,7 @@ var searchInputBehOnce sync.Once
 
 func ensureSearchInputBehavior() {
 	registry.RegisterBuiltinsOnce(&searchInputBehOnce, func() {
-		_ = registry.RegisterBehavior("searchinput", searchInputJS, registry.Markers(`[data-cui-comp="ui-search-input"]`))
+		_ = registry.RegisterBehavior("searchinput", searchInputJS, registry.Markers(`[data-cui-comp="ui-search-input"]`), registry.LazyLoad(registry.LazyIdle))
 	})
 }
 

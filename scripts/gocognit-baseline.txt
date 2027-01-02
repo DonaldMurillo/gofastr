@@ -474,7 +474,6 @@
 20 core-ui/runtime/navguard_history_e2e_test.go TestNavGuardHistoryReplaceAndBranch
 16 core-ui/runtime/navguard_history_e2e_test.go TestNavGuardHistorySupersedeAndDispose
 21 core-ui/runtime/navguard_history_e2e_test.go TestNavGuardHistoryTraverseToRefused
-19 core-ui/runtime/preload_test.go TestDemandLoadMarkersMatchRuntimeJS
 20 core-ui/runtime/runtime_security_test.go scanCookieConcat
 23 core-ui/runtime/runtime_security_test.go scanModuleURLShape
 32 core-ui/store/slice.go jsKeyOrder

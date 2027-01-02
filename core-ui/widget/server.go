@@ -50,6 +50,7 @@ func newRuntimeAsset(path string, source func() (string, error)) runtimeAsset {
 var fullRuntime = newRuntimeAsset("/__gofastr/runtime.js", runtime.RuntimeJS)
 var rootRuntime = newRuntimeAsset("/__gofastr/hydration-root.js", runtime.RootJS)
 var hydrationRuntime = newRuntimeAsset("/__gofastr/hydration.js", runtime.HydrationJS)
+var lazyLoader = newRuntimeAsset("/__gofastr/lazy.js", runtime.LazyLoaderJS)
 
 func rootTag(rootID string) string {
 	hashes, behaviors := runtime.RootManifests()
@@ -57,16 +58,49 @@ func rootTag(rootID string) string {
 		rootRuntime.script(` data-cui-hydration-root="`+render.Escape(rootID)+`"`)
 }
 
+func validateLazyMode(caller, mode string) {
+	switch mode {
+	case "interaction", "hover", "visible", "idle":
+	default:
+		panic(caller + ": unknown lazy mode " + mode + ` (use "interaction", "hover", "visible", or "idle")`)
+	}
+}
+
+func lazyHydrationTag(mode string) string {
+	return RuntimeModuleManifestScript() + lazyLoader.deferScript(
+		` data-cui-lazy="`+render.Escape(mode)+`" data-cui-lazy-scripts="`+render.Escape(hydrationRuntime.url())+`"`,
+	)
+}
+
+func lazyRootTag(rootID, mode string) string {
+	hashes, behaviors := runtime.RootManifests()
+	return inlineManifest("gofastr-root-runtime-modules", hashes) + inlineManifest("gofastr-root-behaviors", behaviors) +
+		lazyLoader.deferScript(
+			` data-cui-lazy="`+render.Escape(mode)+`" data-cui-lazy-scripts="`+render.Escape(rootRuntime.url())+`" data-cui-hydration-root="`+render.Escape(rootID)+`"`,
+		)
+}
+
+func (a runtimeAsset) url() string {
+	return a.path + `?v=` + a.hash()
+}
+
 func (a runtimeAsset) tag() string {
 	return RuntimeModuleManifestScript() + a.script("")
 }
 
 func (a runtimeAsset) script(attrs string) string {
-	return `<script src="` + a.path + `?v=` + a.hash() + `"` + attrs + `></script>`
+	return `<script src="` + a.url() + `"` + attrs + `></script>`
+}
+
+func (a runtimeAsset) deferScript(attrs string) string {
+	return `<script defer src="` + a.url() + `"` + attrs + `></script>`
 }
 
 // RuntimeHash returns the core runtime's content hash, its ?v= value.
 func RuntimeHash() string { return fullRuntime.hash() }
+
+// LazyHash returns the lazy loader's content hash, its ?v= value.
+func LazyHash() string { return lazyLoader.hash() }
 
 func RuntimeModuleHash(name string) string { return runtime.ModuleHash(name) }
 

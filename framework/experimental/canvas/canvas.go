@@ -57,8 +57,8 @@ var canvasJS string
 var selectJS string
 
 var (
-	_          = registry.RegisterBehavior("canvas", canvasJS, registry.Markers("[data-fui-canvas]"))
-	_          = registry.RegisterBehavior("canvas-select", selectJS, registry.Markers("[data-fui-canvas-select]"))
+	_          = registry.RegisterBehavior("canvas", canvasJS, registry.Markers("[data-fui-canvas]"), registry.LazyLoad(registry.LazyIdle))
+	_          = registry.RegisterBehavior("canvas-select", selectJS, registry.Markers("[data-fui-canvas-select]"), registry.LazyLoad(registry.LazyIdle))
 	selectHelp = i18n.Define("canvas.select_help", "Arrow keys move a box over the drawing, Shift and the arrow keys resize it, Enter chooses what is in it and Escape clears it.")
 	selectBox  = i18n.Define("canvas.select_box", "Box from {{left}}% to {{right}}% across, {{top}}% to {{bottom}}% down.")
 	areaFields = []string{"x0", "y0", "x1", "y1"}

@@ -16,6 +16,6 @@ func ensureControlsBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureControlsBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(ControlsBehaviorName, behaviorsFS.MustString("controls.js"),
 			uiregistry.Markers("[data-hui-counter-value]", "[data-hui-counter-animate]", "[data-hui-number-input-decrement]",
-				"[data-hui-slider-output]", "[data-hui-range-slider]", "[data-hui-json]"), uiregistry.RootScoped())
+				"[data-hui-slider-output]", "[data-hui-range-slider]", "[data-hui-json]"), uiregistry.LazyLoad(uiregistry.LazyIdle, "[data-hui-counter-animate]"), uiregistry.RootScoped())
 	})
 }

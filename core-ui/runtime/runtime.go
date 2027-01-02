@@ -15,7 +15,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/mediatype"
 )
 
-//go:generate go run ../../internal/gzembed/cmd/packembed -out assets.tar.gz colorscheme.js embed-loader.js frag/*.js src/*.js
+//go:generate go run ../../internal/gzembed/cmd/packembed -out assets.tar.gz colorscheme.js embed-loader.js lazy-loader.js frag/*.js src/*.js
 
 //go:embed assets.tar.gz
 var runtimeAssetsTarGZ []byte
@@ -270,6 +270,34 @@ func EmbedLoaderJS() (string, error) {
 // MustEmbedLoaderJS returns the embed loader or panics.
 func MustEmbedLoaderJS() string {
 	js, err := EmbedLoaderJS()
+	if err != nil {
+		panic(err)
+	}
+	return js
+}
+
+var (
+	lazyLoaderOnce sync.Once
+	lazyLoaderData string
+	lazyLoaderErr  error
+)
+
+// LazyLoaderJS returns the standalone lazy runtime loader served at /__gofastr/lazy.js.
+func LazyLoaderJS() (string, error) {
+	lazyLoaderOnce.Do(func() {
+		raw, err := fs.ReadFile(runtimeAssetsFS, "lazy-loader.js")
+		if err != nil {
+			lazyLoaderErr = err
+			return
+		}
+		lazyLoaderData = minify.ServedJS(string(raw))
+	})
+	return lazyLoaderData, lazyLoaderErr
+}
+
+// MustLazyLoaderJS returns the lazy runtime loader or panics.
+func MustLazyLoaderJS() string {
+	js, err := LazyLoaderJS()
 	if err != nil {
 		panic(err)
 	}

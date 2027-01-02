@@ -16,12 +16,12 @@ var passkeyJS string
 var passkeyManageJS string
 
 var _ = registry.RegisterBehavior("passkey", passkeyJS,
-	registry.Markers("[data-passkey-login]", "[data-passkey-autofill]"))
+	registry.Markers("[data-passkey-login]", "[data-passkey-autofill]"), registry.LazyLoad(registry.LazyIdle))
 
 var _ = registry.RegisterBehavior("passkey-manage", passkeyManageJS,
 	registry.Requires("passkey"),
 	registry.Markers("[data-passkey-register]", "[data-passkey-upgrade]", "[data-passkey-rename]",
-		"[data-passkey-delete]", "[data-passkey-reauth]", "[data-passkey-list]"))
+		"[data-passkey-delete]", "[data-passkey-reauth]", "[data-passkey-list]"), registry.LazyLoad(registry.LazyIdle))
 
 var (
 	sayPasskeyAdded      = i18n.Define("auth.passkey_added", "Passkey added")

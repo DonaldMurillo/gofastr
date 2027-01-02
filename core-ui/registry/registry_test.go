@@ -421,6 +421,9 @@ func TestRegisterBehaviorRules(t *testing.T) {
 		{"del", "x", "attribute selector", []BehaviorOption{Markers("[data-x=\"a\x7fb\"]")}},
 		{"quote", "x", "attribute selector", []BehaviorOption{Markers(`[data-x="a"b"]`)}},
 		{"tab", "x", "attribute selector", []BehaviorOption{Markers("[data-x=\"a\tb\"]")}},
+		{"idle-sel", "x", "LazyLoad selector", []BehaviorOption{Markers("[data-x]"), LazyLoad(LazyIdle, ".a-class")}},
+		{"idle-api", "x", "OnRequest takes no LazyLoad", []BehaviorOption{OnRequest(), LazyLoad(LazyIdle)}},
+		{"class", "x", "is not LazyIdle or LazyEager", []BehaviorOption{Markers("[data-x]"), LazyLoad("never")}},
 		{"a" + strings.Repeat("b", 64), "x", "must match", []BehaviorOption{Markers("[data-x]")}},
 	} {
 		mustPanic(t, bad.want, func() { RegisterBehavior(bad.name, bad.src, bad.opts...) })
@@ -443,6 +446,9 @@ func TestRegisterBehaviorDuplicates(t *testing.T) {
 	mustPanic(t, "duplicate name", func() { RegisterBehavior("dup", "(()=>{ /* other */ })()", Markers("[data-x]")) })
 	mustPanic(t, "duplicate name", func() { RegisterBehavior("dup", "(()=>{})()", Markers("[data-z]")) })
 	mustPanic(t, "duplicate name", func() { RegisterBehavior("dup", "(()=>{})()", Markers("[data-x]"), LoadIdle()) })
+	mustPanic(t, "duplicate name", func() { RegisterBehavior("dup", "(()=>{})()", Markers("[data-x]"), LazyLoad(LazyIdle)) })
+	RegisterBehavior("dup-lazy", "x", Markers("[data-x]"), LazyLoad(LazyIdle))
+	mustPanic(t, "duplicate name", func() { RegisterBehavior("dup-lazy", "x", Markers("[data-x]"), LazyLoad(LazyEager)) })
 	mustPanic(t, "duplicate name", func() {
 		RegisterBehavior("dup", "(()=>{})()", Markers("[data-x]"), func(e *BehaviorEntry) { e.Source = "(()=>{ /* other */ })()" })
 	})
@@ -999,9 +1005,30 @@ func TestBehaviorMarkerIndexAndCaches(t *testing.T) {
 	if again := BehaviorMarkerIndex(); len(again) != 2 || &again["data-y"][0] != &idx["data-y"][0] {
 		t.Error("the second BehaviorMarkerIndex call rebuilt the index")
 	}
+	keys := func(scope string) BehaviorOption {
+		return Interactions(Interaction{Event: "keydown", Keys: []string{"k"}, Scope: scope})
+	}
+	IsolateForTest(t)
+	RegisterBehavior("good", "x", Markers("[data-x]"))
+	RegisterStyle("eager", func(style.Theme) string { return ".a{}" }, WithLoad(LoadAlways))
+	RegisterBehavior("part", "x", Markers("[data-part]"), LazyLoad(LazyIdle, `[data-part-live="a&b"]`), LazyLoad(LazyEager, "[data-part-pick]"))
+	RegisterBehavior("whole", "x", LazyLoad(LazyEager), Markers("[data-whole]"))
+	RegisterBehavior("keys", "x", Markers("[data-keys]", "[data-keys-eager]"), keys("[data-keys]"), LazyLoad(LazyEager, "[data-keys-eager]"))
+	RegisterBehavior("modal", "x", Markers("[data-modal]"), keys("[data-cui-widget]:not([hidden]) [data-modal]"))
+	RegisterBehavior("either", "x", Markers("[data-either]"), keys("[data-cui-widget]:not([hidden]) [data-either],[data-either]"))
+	var lazy []string
+	for _, ms := range LazyIndex() {
+		for _, m := range ms {
+			lazy = append(lazy, m.Sub+" "+m.Name)
+		}
+	}
+	slices.Sort(lazy)
+	if want := []string{"data-either idle", "data-keys idle", "data-keys-eager eager", `data-part-live="a&amp;b" idle`, "data-part-pick eager", "data-whole eager"}; !slices.Equal(lazy, want) {
+		t.Errorf("LazyIndex holds %q, want %q", lazy, want)
+	}
 	first, eager := Behaviors(), EagerNames()
 	first[0], eager[0] = nil, "scribbled"
-	if second := Behaviors(); len(second) != 2 || second[0] == nil || second[0].Name != "good" {
+	if second := Behaviors(); len(second) != 6 || second[0] == nil || second[0].Name != "either" {
 		t.Errorf("Behaviors handed out its cache: %v", second)
 	}
 	if got := EagerNames(); !slices.Equal(got, []string{"eager"}) {

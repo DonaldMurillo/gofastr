@@ -118,7 +118,11 @@ func stringLit(e ast.Expr) (string, bool) {
 
 // MarkerSelectors returns the selector literals passed to registry.Markers in src, and every argument that is not one.
 func MarkerSelectors(src string) (selectors, nonLiteral []string) {
-	if bad := registryCalls(src, "Markers", func(call *ast.CallExpr) {
+	return selectorArgs(src, "Markers")
+}
+
+func selectorArgs(src, option string) (selectors, nonLiteral []string) {
+	if bad := registryCalls(src, option, func(call *ast.CallExpr) {
 		for _, a := range call.Args {
 			if s, ok := stringLit(a); ok {
 				selectors = append(selectors, s)

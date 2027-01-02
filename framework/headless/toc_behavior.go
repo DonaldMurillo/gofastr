@@ -15,7 +15,7 @@ func ensureTOCBehavior() {
 	ensureRailBehavior()
 	uiregistry.RegisterBuiltinsOnce(&ensureTOCBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(TOCBehaviorName, behaviorsFS.MustString("toc.js"),
-			uiregistry.Markers("[data-hui-toc]"),
+			uiregistry.Markers("[data-hui-toc]"), uiregistry.LazyLoad(uiregistry.LazyIdle),
 			uiregistry.Requires(RailBehaviorName))
 	})
 }

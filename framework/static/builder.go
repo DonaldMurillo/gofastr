@@ -428,6 +428,13 @@ func (b *Builder) collectRuntimeAssets() ([]generatedAsset, error) {
 		{urlPath: "/__gofastr/runtime.js", body: []byte(runtime.MustStaticJS())},
 		{urlPath: "/__gofastr/color-scheme.js", body: []byte(colorScheme)},
 	}
+	if b.hasLazyScreen() {
+		lazyJS, err := runtime.LazyLoaderJS()
+		if err != nil {
+			return nil, fmt.Errorf("static: lazy.js: %w", err)
+		}
+		assets = append(assets, generatedAsset{urlPath: "/__gofastr/lazy.js", body: []byte(lazyJS)})
+	}
 	if js := b.Host.GetActionJS(); js != "" {
 		assets = append(assets, generatedAsset{urlPath: "/__gofastr/actions.js", body: []byte(js)})
 	}
@@ -443,6 +450,18 @@ func (b *Builder) collectRuntimeAssets() ([]generatedAsset, error) {
 		}
 	}
 	return assets, nil
+}
+
+func (b *Builder) hasLazyScreen() bool {
+	if b.Host == nil || b.Host.App == nil || b.Host.App.Router == nil {
+		return false
+	}
+	for _, p := range b.Host.App.Router.Paths() {
+		if scr, ok := b.Host.App.Router.ScreenByPattern(p); ok && scr != nil && scr.LazyJS != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func collectComputeAssets() ([]generatedAsset, error) {

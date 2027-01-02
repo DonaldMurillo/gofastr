@@ -14,6 +14,6 @@ var ensureCarouselBehaviorOnce sync.Once
 func ensureCarouselBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureCarouselBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(CarouselBehaviorName, behaviorsFS.MustString("carousel.js"),
-			uiregistry.Markers("[data-hui-carousel]"))
+			uiregistry.Markers("[data-hui-carousel]"), uiregistry.LazyLoad(uiregistry.LazyIdle, "[data-hui-carousel-rotate-ms]"))
 	})
 }

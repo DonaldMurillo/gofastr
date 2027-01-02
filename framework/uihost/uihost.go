@@ -26,89 +26,90 @@ import (
 
 // UIHost serves a core-ui application's pages, assets, islands and sessions.
 type UIHost struct {
-	App                 *app.App
-	Islands             *island.Manager
-	mu                  sync.RWMutex
-	variants            themeVariants
-	sessionKey          []byte
-	previousSessionKeys [][]byte
-	actionJS            map[string]string
-	actionHash          map[string]string
-	actionHandlers      map[string]*component.ActionRegistry
-	actionComps         map[string]component.Component
-	actionScreens       map[string]*app.Screen
-	customCSS           string
-	extraScripts        []externalScript
-	scriptMu            sync.Mutex
-	servingStarted      atomic.Bool
-	staticDir           string
-	staticFS            fs.FS
-	staticRootOnce      sync.Once
-	staticRoot          *rootfs.Root
-	versions            assetVersions
-	llmMDPublic         bool
-	headHTML            string
-	headCacheOnce       sync.Once
-	headCache           parsedHostHead
-	lang                string
-	langFunc            func(path string) string
-	headTags            []string
-	socialTags          []string
-	faviconURL          string
-	noLiveChannel       bool
-	trustedProxies      []string
-	proxies             clientip.Proxies
-	noInlineFirstPaint  bool
-	firstPaint          firstPaintCache
-	appIcons            map[string][]byte
-	notFoundScreen      component.Component
-	errorScreen         component.Component
-	pageLoading         component.Component
-	organization        *OrganizationConfig
-	sitemapConfig       *SitemapConfig
-	sitemapMemo         sitemapMemo
-	pathLocales         *i18n.PathLocales
-	robotsConfig        *RobotsConfig
-	agentReady          *agentReadyConfig
-	discoveryMu         sync.RWMutex
-	appBaseURL          string
-	mcpManifestPath     string
-	ardCatalogPath      string
-	ardPath             string
-	rslPath             string
-	pwaConfig           *PWAConfig
-	pwaSWOnce           sync.Once
-	pwaSW               string
-	pwaSWErr            error
-	strict              bool
-	coreRouter          *router.Router
-	strictConfig        StrictConfig
-	siteDescription     string
-	embedHost           *fembed.Host
-	embedThemes         embedThemeState
-	routeScripts        perLocale[string]
-	routeMarshalCount   atomic.Int64
-	catalogCacheOnce    sync.Once
-	catalogCache        string
-	catalogMarshalCount atomic.Int64
-	appCSSOnce          sync.Once
-	appCSSBody          string
-	appCSSHash          string
-	appCSSContribN      int
-	appCSSFrozenWarn    sync.Once
-	appCSSLayoutsSeen   atomic.Uint64
-	themeHashMu         sync.RWMutex
-	themeHashPtr        *style.Theme
-	themeHashVal        string
-	themeHashSet        bool
-	transitionWarnMu    sync.Mutex
-	catalogListed       atomic.Pointer[map[string]bool]
-	transitionWarned    map[*app.Layout]bool
-	manifests           perLocale[manifestEntry]
-	shared              sharedPages
-	standalone          *router.Router
-	standaloneOnce      sync.Once
-	firstRenderFreeOnce sync.Once
+	App                   *app.App
+	Islands               *island.Manager
+	mu                    sync.RWMutex
+	variants              themeVariants
+	sessionKey            []byte
+	previousSessionKeys   [][]byte
+	actionJS              map[string]string
+	actionHash            map[string]string
+	actionHandlers        map[string]*component.ActionRegistry
+	actionComps           map[string]component.Component
+	actionScreens         map[string]*app.Screen
+	customCSS             string
+	extraScripts          []externalScript
+	lazyExtraScriptWarned sync.Map
+	scriptMu              sync.Mutex
+	servingStarted        atomic.Bool
+	staticDir             string
+	staticFS              fs.FS
+	staticRootOnce        sync.Once
+	staticRoot            *rootfs.Root
+	versions              assetVersions
+	llmMDPublic           bool
+	headHTML              string
+	headCacheOnce         sync.Once
+	headCache             parsedHostHead
+	lang                  string
+	langFunc              func(path string) string
+	headTags              []string
+	socialTags            []string
+	faviconURL            string
+	noLiveChannel         bool
+	trustedProxies        []string
+	proxies               clientip.Proxies
+	noInlineFirstPaint    bool
+	firstPaint            firstPaintCache
+	appIcons              map[string][]byte
+	notFoundScreen        component.Component
+	errorScreen           component.Component
+	pageLoading           component.Component
+	organization          *OrganizationConfig
+	sitemapConfig         *SitemapConfig
+	sitemapMemo           sitemapMemo
+	pathLocales           *i18n.PathLocales
+	robotsConfig          *RobotsConfig
+	agentReady            *agentReadyConfig
+	discoveryMu           sync.RWMutex
+	appBaseURL            string
+	mcpManifestPath       string
+	ardCatalogPath        string
+	ardPath               string
+	rslPath               string
+	pwaConfig             *PWAConfig
+	pwaSWOnce             sync.Once
+	pwaSW                 string
+	pwaSWErr              error
+	strict                bool
+	coreRouter            *router.Router
+	strictConfig          StrictConfig
+	siteDescription       string
+	embedHost             *fembed.Host
+	embedThemes           embedThemeState
+	routeScripts          perLocale[string]
+	routeMarshalCount     atomic.Int64
+	catalogCacheOnce      sync.Once
+	catalogCache          string
+	catalogMarshalCount   atomic.Int64
+	appCSSOnce            sync.Once
+	appCSSBody            string
+	appCSSHash            string
+	appCSSContribN        int
+	appCSSFrozenWarn      sync.Once
+	appCSSLayoutsSeen     atomic.Uint64
+	themeHashMu           sync.RWMutex
+	themeHashPtr          *style.Theme
+	themeHashVal          string
+	themeHashSet          bool
+	transitionWarnMu      sync.Mutex
+	catalogListed         atomic.Pointer[map[string]bool]
+	transitionWarned      map[*app.Layout]bool
+	manifests             perLocale[manifestEntry]
+	shared                sharedPages
+	standalone            *router.Router
+	standaloneOnce        sync.Once
+	firstRenderFreeOnce   sync.Once
 
 	mountEmbedFn         func(*router.Router)
 	enforceEmbedFn       func()
@@ -156,10 +157,10 @@ func New(application *app.App, opts ...Option) *UIHost {
 		ds.reconcileIconsFn()
 	}
 	if dev.LiveReloadEnabled() {
-		ds.extraScripts = append([]externalScript{{src: dev.LiveReloadScriptURL}}, ds.extraScripts...)
+		ds.extraScripts = append([]externalScript{{src: dev.LiveReloadScriptURL, standalone: true}}, ds.extraScripts...)
 	}
 	if dev.LayoutLayerEnabled() {
-		ds.extraScripts = append(ds.extraScripts, externalScript{src: dev.LayoutLayerScriptURL})
+		ds.extraScripts = append(ds.extraScripts, externalScript{src: dev.LayoutLayerScriptURL, standalone: true})
 	}
 	if gaps := style.DarkPaletteGaps(ds.activeTheme()); len(gaps) > 0 {
 		slog.Default().Warn(fmt.Sprintf(

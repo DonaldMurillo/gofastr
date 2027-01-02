@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -31,6 +32,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal/browser"
 	_ "github.com/DonaldMurillo/gofastr/framework/ui" // registers component styles & options compiler
@@ -77,6 +79,14 @@ func e2eEval[T any](t *testing.T, ctx context.Context, js string) T {
 	var v T
 	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(js, &v))
 	return v
+}
+
+// e2eHolds evaluates js, and is false while the page is being replaced.
+func e2eHolds(ctx context.Context, js string) func() bool {
+	return func() bool {
+		var ok bool
+		return chromedp.Do(ctx, chromedptest.EvalInto(js, &ok)) == nil && ok
+	}
 }
 
 type plainSiteComp struct {
@@ -1220,6 +1230,84 @@ func (w *statusCaptureWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
+func TestE2E_LazyJSScreenModes(t *testing.T) {
+	a := app.NewApp("lazy-e2e")
+	var mountHits atomic.Int32
+	slowComp := &actionTestComp{
+		html: `<main><div data-component="slowact"><div data-action-mount="ping"></div><button id="go-slow" data-cui-signal-inc="s">+</button><output id="s-val" data-cui-signal="s">0</output></div></main>`,
+		actions: func() {
+			component.On("ping", func(*component.ComponentContext) { mountHits.Add(1) }, component.WithClientJS(`G.serverAction("ping", params);`))
+		},
+	}
+	a.Register("/never", htmlComp(`<main><h1>Static</h1><a id="go" href="/dest">Go</a></main>`), nil, app.LazyJS(app.LazyNever))
+	a.Register("/dest", htmlComp(`<main><h1 id="arrived">Arrived</h1></main>`), nil, app.LazyJS(app.LazyNever))
+	a.Register("/shared-lazy", htmlComp(`<main><button id="inc" data-cui-signal-inc="n">+</button><output id="val" data-cui-signal="n">0</output></main>`), nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyInteraction))
+	a.Register("/slow-widget", slowComp, nil, app.LazyJS(app.LazyInteraction))
+
+	ds := New(a)
+	ds.CompileActions("slowact", slowComp)
+	r := router.New()
+	ds.Mount(r)
+	var hits sync.Map
+	wrapped := middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		v, _ := hits.LoadOrStore(req.URL.Path, new(atomic.Int32))
+		v.(*atomic.Int32).Add(1)
+		if req.URL.Path == "/__gofastr/widget/slowact.js" {
+			time.Sleep(250 * time.Millisecond)
+		}
+		r.ServeHTTP(w, req)
+	}))
+	srv := e2eServer(t, wrapped)
+
+	ctx := e2eExecCtx(t)
+	chromedptest.MustDof(t, ctx, "open LazyNever page and follow native link",
+		chromedp.Navigate(srv.URL+"/never"),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.WaitVisible(chromedp.ID(`arrived`)),
+	)
+	for _, forbidden := range []string{"/__gofastr/runtime.js", "/__gofastr/manifest.js", "/__gofastr/lazy.js"} {
+		if v, ok := hits.Load(forbidden); ok && v.(*atomic.Int32).Load() != 0 {
+			t.Fatalf("LazyNever fetched %s", forbidden)
+		}
+	}
+
+	chromedptest.MustDof(t, ctx, "open Shared+LazyInteraction page",
+		chromedp.Navigate(srv.URL+"/shared-lazy"),
+		e2ePoll(`!!document.getElementById('inc') && document.readyState === 'complete'`, 10*time.Second),
+	)
+	time.Sleep(150 * time.Millisecond)
+	if v, ok := hits.Load("/__gofastr/runtime.js"); ok && v.(*atomic.Int32).Load() != 0 {
+		t.Fatal("Shared+LazyInteraction loaded runtime.js before user click")
+	}
+	chromedptest.MustDof(t, ctx, "click signal button to lazy-load and replay",
+		chromedp.Click(chromedp.ID(`inc`)),
+		e2ePoll(`document.getElementById('val')?.textContent === '1'`, 10*time.Second),
+	)
+	if v, ok := hits.Load("/__gofastr/runtime.js"); !ok || v.(*atomic.Int32).Load() != 1 {
+		t.Fatalf("expected exactly 1 runtime.js load after first click")
+	}
+
+	// Slow widget script must not be double-loaded or double-mounted by actionloader while pending.
+	chromedptest.MustDof(t, ctx, "open slow-widget lazy screen and click",
+		chromedp.Navigate(srv.URL+"/slow-widget"),
+		e2ePoll(`!!document.getElementById('go-slow') && document.readyState === 'complete'`, 10*time.Second),
+		chromedp.Click(chromedp.ID(`go-slow`)),
+		e2ePoll(`document.getElementById('s-val')?.textContent === '1' && window.__gofastr?.loadedModules?.actionloader === true`, 10*time.Second),
+	)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && mountHits.Load() < 1 {
+		time.Sleep(25 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := mountHits.Load(); got != 1 {
+		t.Fatalf("slow widget data-action-mount fired %d times, want 1", got)
+	}
+	if v, ok := hits.Load("/__gofastr/widget/slowact.js"); !ok || v.(*atomic.Int32).Load() != 1 {
+		t.Fatalf("slow widget script fetched %d times, want 1", v.(*atomic.Int32).Load())
+	}
+}
+
 type temporalItemStore struct {
 	mu    sync.Mutex
 	items []string
@@ -1335,4 +1423,68 @@ func TestPropertyUIHostRuntimeTemporal(t *testing.T) {
 		t.Fatalf("expected DefaultActionsWithForms to create new items, count stayed at %d (steps=%d)", store.count(), res.Steps)
 	}
 	t.Logf("uihost runtime temporal run: steps=%d serverItems=2->%d", res.Steps, store.count())
+}
+
+// Each screen asks for the interaction mode and holds a control that cannot wait for it.
+func TestE2E_LazyJSServesControlsThatCannotWait(t *testing.T) {
+	a := app.NewApp("lazy-controls")
+	picker := string(headless.Combobox(headless.ComboboxProps{ID: "cb", Name: "q", Label: "Owner", Island: &headless.Island{Endpoint: "/owners", Signal: "owners"}, Pick: &headless.ComboboxPick{Name: "owner", Value: "42", Label: "Ann"}}, nil))
+	for path, body := range map[string]string{
+		"/sent":  `<h1>Sent</h1>`,
+		"/draft": `<textarea id="d" data-cui-persist-storage="lazy"></textarea>`,
+		"/count": `<textarea id="s"></textarea><span id="n" data-cui-charcount-source="#s">0</span>`,
+		"/when":  `<div id="w" data-hui-when="c" data-hui-when-value="x"><input></div><select name="c"><option>y</option></select>`,
+		"/pick":  `<form action="/sent">` + picker + `<button id="save">Save</button></form>`,
+	} {
+		a.Register(path, htmlComp("<main>"+body+"</main>"), nil, app.LazyJS(app.LazyInteraction))
+	}
+	ds := New(a)
+	r := router.New()
+	ds.Mount(r)
+	srv, ctx := e2eServer(t, r), e2eExecCtx(t)
+	for _, tc := range []struct {
+		path, done string
+		acts       []chromedp.Action[chromedp.Void]
+	}{
+		{"/sent", `!localStorage.setItem('gofastr.persist.lazy', 'old draft')`, nil},
+		{"/draft", `document.getElementById('d').value === 'old draft'`, nil},
+		{"/count", `document.getElementById('n').textContent.includes('3')`, []chromedp.Action[chromedp.Void]{chromedp.Focus("#s"), chromedp.KeyEvent("abc")}},
+		{"/when", `document.getElementById('w').hidden`, nil},
+		{"/pick", `location.pathname === '/sent' && new URLSearchParams(location.search).get('owner') === ''`, []chromedp.Action[chromedp.Void]{
+			chromedp.Focus("#cb"), chromedp.Evaluate[chromedp.Void](`document.getElementById('cb').select()`), chromedp.KeyEvent("\b"), chromedp.KeyEvent("\t"), chromedp.Click("#save")}},
+	} {
+		chromedptest.MustDof(t, ctx, tc.path, append([]chromedp.Action[chromedp.Void]{chromedp.Navigate(srv.URL + tc.path)}, tc.acts...)...)
+		pollUntil(t, e2eHolds(ctx, tc.done), 10*time.Second, tc.path+": "+tc.done)
+	}
+}
+
+// A screen with a registered keydown interaction gives the module its keys, and
+// leaves them to a link, a button and a field outside the module's scope.
+func TestE2E_LazyJSRegisteredKeys(t *testing.T) {
+	registry.IsolateForTest(t)
+	registry.RegisterBehavior("grid-keys", `(() => { document.addEventListener('keydown', (e) => { if (e.target.closest('[data-grid]')) window.gridKeys = (window.gridKeys || '') + e.key; }); window.__gofastr.loadedModules['grid-keys'] = true; })();`,
+		registry.Markers("[data-grid]"), registry.Interactions(registry.Interaction{Event: "keydown", Keys: []string{"Enter", "k"}, Scope: "[data-grid]"}))
+	a := app.NewApp("lazy-keys")
+	a.Register("/", htmlComp(`<main><div id="grid" data-grid tabindex="0">Grid</div><a id="link" href="/there">Go</a>`+
+		`<button id="btn" type="button" popovertarget="pop">Open</button><div id="pop" popover>P</div><form action="/there"><input id="field" name="q"></form></main>`), nil, app.LazyJS(app.LazyInteraction))
+	a.Register("/there", htmlComp(`<main><h1>There</h1></main>`), nil)
+	ds := New(a)
+	r := router.New()
+	ds.Mount(r)
+	srv, ctx := e2eServer(t, r), e2eExecCtx(t)
+	k := chromedptest.Send(input.DispatchKeyEvent, input.DispatchKeyEventParams{Type: "keyDown", Key: "k", Code: "KeyK", Text: "k", WindowsVirtualKeyCode: 75})
+	for _, tc := range []struct {
+		focus, did string
+		keys       []chromedp.Action[chromedp.Void]
+	}{
+		{"#grid", `window.gridKeys === 'Enterk'`, []chromedp.Action[chromedp.Void]{chromedptest.PressEnter(), k}},
+		{"#link", `location.pathname === '/there'`, []chromedp.Action[chromedp.Void]{chromedptest.PressEnter()}},
+		{"#btn", `document.getElementById('pop').matches(':popover-open')`, []chromedp.Action[chromedp.Void]{chromedptest.PressEnter()}},
+		{"#field", `document.getElementById('field').value === 'k'`, []chromedp.Action[chromedp.Void]{k}},
+		{"#field", `location.pathname === '/there'`, []chromedp.Action[chromedp.Void]{chromedptest.PressEnter()}},
+	} {
+		chromedptest.MustDof(t, ctx, "open "+tc.focus, chromedp.Navigate(srv.URL+"/"), e2ePoll(`window.__gofastr?.loadedModules?.['grid-keys'] === true`, 10*time.Second), chromedp.Focus(tc.focus))
+		chromedptest.MustDof(t, ctx, "press on "+tc.focus, tc.keys...)
+		pollUntil(t, e2eHolds(ctx, tc.did), 10*time.Second, tc.focus+": "+tc.did)
+	}
 }

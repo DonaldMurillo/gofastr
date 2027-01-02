@@ -1,4 +1,4 @@
-//gofastr:test-reads core-ui/runtime/colorscheme.js core-ui/runtime/embed-loader.js core-ui/runtime/frag/*.js core-ui/runtime/src/*.js
+//gofastr:test-reads core-ui/runtime/colorscheme.js core-ui/runtime/embed-loader.js core-ui/runtime/lazy-loader.js core-ui/runtime/frag/*.js core-ui/runtime/src/*.js
 
 package runtime
 
@@ -2823,6 +2823,7 @@ func TestReservedEmbeddedModuleNamesMatchesSrcFS(t *testing.T) {
 func TestAssetsArchiveMatchesDisk(t *testing.T) {
 	checkRuntimeAssetFile(t, "colorscheme.js")
 	checkRuntimeAssetFile(t, "embed-loader.js")
+	checkRuntimeAssetFile(t, "lazy-loader.js")
 	for _, dir := range []string{"frag", "src"} {
 		checkRuntimeAssetDir(t, dir)
 	}
