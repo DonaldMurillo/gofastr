@@ -21,18 +21,25 @@ func CanonicalRecipes() []Recipe {
 	return []Recipe{
 		{
 			ID:        "screens-layout",
-			Title:     "Screens + ui.Stack + framework/ui",
+			Title:     "Product Shell, Brand Theme & Composed Screens (ui-composition-recipes)",
 			Category:  "ui",
-			Packages:  []string{"framework/uihost", "core-ui/app", "framework/ui"},
-			Keywords:  []string{"screen", "page", "html", "template", "layout", "css", "ssr", "view", "dashboard"},
-			WhenToUse: "Every HTML page or interactive view in a GoFastr app.",
-			Avoid:     "Never render raw HTML strings, html/template pages, or ad-hoc CSS stylesheets outside <name>.style.css.",
-			Snippet: `app.NewScreen("/orders", app.NewContextComponent(func(ctx context.Context) render.HTML {
+			Packages:  []string{"framework/uihost", "core-ui/app", "framework/ui", "framework/ui/theme"},
+			Keywords:  []string{"screen", "page", "html", "template", "layout", "css", "ssr", "view", "dashboard", "shell", "header", "footer", "sidebar", "landing", "theme", "brand", "dark"},
+			WhenToUse: "Every HTML page, app shell, or public site in a GoFastr app. Read `gofastr docs ui-composition-recipes` and replace starter placeholder chrome.",
+			Avoid:     "Never leave the starter ContainerNarrow layout or flat default theme untouched, and never render raw HTML strings, html/template pages, or ad-hoc CSS outside <name>.style.css.",
+			Snippet: `// 1. Brand the theme (light + dark):
+site := app.NewApp("Acme").WithTheme(uitheme.Default(uitheme.Overrides{
+    Primary: "#1D4ED8", Background: "#F8FAFC", Surface: "#FFFFFF",
+    Dark: &uitheme.Overrides{Primary: "#60A5FA", Background: "#0B1120", Surface: "#111827"},
+}))
+// 2. Real shell: run 'gofastr generate package siteheader' (+ 'sitefooter'), or compose ui.ContentRow + ui.Sidebar + ui.ThemeToggle.
+// 3. Lead each screen with one dominant surface (ui.RecordSummary + ui.MetricBand, ui.HeroSplit, ui.PaneHost, or ui.FilterToolbar + ui.DataTable/ui.Gallery):
+site.RegisterScreen(app.NewScreen("/orders", app.NewContextComponent(func(ctx context.Context) render.HTML {
     return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
-        ui.PageHeader(ui.PageHeaderConfig{Title: "Orders"}),
+        ui.RecordSummary(ui.RecordSummaryConfig{Title: "Active orders", Metrics: ui.MetricBand(ui.MetricBandConfig{Items: kpis})}),
         ui.DataTable(ui.DataTableConfig{Responsive: ui.ResponsiveRows}, orders, cols...),
     )
-}))`,
+})), nil)`,
 			ContractIDs: []string{"GOFASTR2005", "GOFASTR2007", "GOFASTR2010", "GOFASTR1801"},
 		},
 		{
@@ -90,13 +97,14 @@ framework.OnBeforeCreate[Order](fwApp, "orders", validateOrder)`,
 		},
 		{
 			ID:        "ui-components",
-			Title:     "Design-System Primitives (framework/ui & headless)",
+			Title:     "Design-System Primitives & Composition (framework/ui & headless)",
 			Category:  "ui",
 			Packages:  []string{"framework/ui", "framework/headless", "core-ui/widget/preset"},
-			Keywords:  []string{"table", "form", "modal", "dialog", "filter", "toolbar", "tabs", "toast", "pagination", "dropdown", "card"},
-			WhenToUse: "Tables, filter toolbars, forms, modals, tabs, pagination, badges, and record summaries.",
-			Avoid:     "Never hand-roll modal-backdrop or filter-bar divs, custom pagination JS, or inline style/script tags.",
-			Snippet: `ui.FilterToolbar(ui.FilterToolbarConfig{Action: "/orders", Search: &ui.FilterSearch{Name: "q"}, Facets: facets})
+			Keywords:  []string{"table", "form", "modal", "dialog", "filter", "toolbar", "tabs", "toast", "pagination", "dropdown", "card", "hero", "metrics", "timeline", "gallery", "detail", "recordsummary", "chrome"},
+			WhenToUse: "RecordSummary + MetricBand, HeroSplit, Timeline, DetailList, FilterToolbar + DataTable/Gallery, forms, modals, tabs, badges, and ThemeToggle.",
+			Avoid:     "Never hand-roll modal-backdrop or filter-bar divs, custom pagination JS, inline style/script tags, or uniform card walls without a dominant focal element.",
+			Snippet: `ui.HeroSplit(ui.HeroSplitConfig{Ratio: ui.HeroSplitCopyWide, Copy: leadCopy, Media: primaryArtifact})
+ui.FilterToolbar(ui.FilterToolbarConfig{Action: "/catalog", Dropdown: true, Compact: true, Search: &ui.FilterSearch{Name: "q"}, Facets: facets})
 ui.Form(ui.FormConfig{Action: "/orders", Method: "POST", Ctx: ctx}, fields...)`,
 			ContractIDs: []string{"GOFASTR2005", "GOFASTR2006", "GOFASTR2010", "GOFASTR1804", "GOFASTR1805"},
 		},

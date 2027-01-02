@@ -8,6 +8,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/urlprefix"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 )
 
 // SetPathLocales tells the host the app names the reader's locale in the
@@ -37,7 +38,7 @@ func (ds *UIHost) localeAlternates(ctx context.Context, pagePath string) []Hrefl
 		return nil
 	}
 	basePath, _ := ctx.Value(staticBasePathKey{}).(string)
-	return localeLinks(*ds.pathLocales, joinBaseURL(base, basePath), pagePath)
+	return localeLinks(*ds.pathLocales, redirecturl.JoinBase(base, basePath), pagePath)
 }
 
 type staticBasePathKey struct{}
@@ -67,7 +68,7 @@ func (ds *UIHost) localizeSEO(ctx context.Context, pagePath string, s SEO) SEO {
 		if set, tag, ok := i18n.PathLocale(ctx); ok {
 			path = set.Path(tag, path)
 		}
-		s.Canonical = joinBaseURL(cfg.BaseURL, basePath) + path
+		s.Canonical = redirecturl.JoinBase(cfg.BaseURL, basePath) + path
 	} else {
 		s.Canonical = ds.localizeURL(ctx, s.Canonical)
 	}

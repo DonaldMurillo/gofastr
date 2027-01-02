@@ -18,6 +18,7 @@ var pingIslandHandler = render.HTMLHandler(func(_ *http.Request) render.HTML {
 	return render.Text("Rendered by Go at " + time.Now().UTC().Format(time.TimeOnly) + " UTC.")
 })
 
+// Starter screen: replace with a product composition from `gofastr docs ui-composition-recipes`.
 type HomeScreen struct{}
 
 func (h *HomeScreen) Render() render.HTML {

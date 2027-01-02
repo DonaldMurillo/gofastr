@@ -419,7 +419,137 @@ func TestAgentDiscoveryDocuments(t *testing.T) {
 
 	home := get("/")
 	mustContain(t, "home JSON-LD", home, `<script type="application/ld+json">`, `"@type":"SoftwareApplication"`, `"@type":"WebSite"`, `"codeRepository":"https://github.com/DonaldMurillo/gofastr"`)
+	mustContain(t, "home ARD/RSL head links", home,
+		`<link rel="ai-catalog" type="application/ai-catalog+json" href="/.well-known/ai-catalog.json">`,
+		`<link rel="ard" type="application/ai-catalog+json" href="/.well-known/ard.json">`,
+		`<link rel="license" type="application/rsl+xml" href="/license.xml">`)
 	mustNotContain(t, "docs JSON-LD", get("/get-started"), `"@type":"SoftwareApplication"`)
+
+	homeRec := appServe(app, http.MethodGet, "/")
+	mustContain(t, "home Link header", homeRec.Header().Get("Link"),
+		`<`+publicURL()+`/.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/ai-catalog+json"`,
+		`<`+publicURL()+`/.well-known/ard.json>; rel="ard"; type="application/ai-catalog+json"`,
+		`<`+publicURL()+`/license.xml>; rel="license"; type="application/rsl+xml"`)
+	mustContain(t, "robots.txt Agentmap & License", get("/robots.txt"),
+		"Agentmap: "+publicURL()+"/.well-known/ai-catalog.json",
+		"License: "+publicURL()+"/license.xml")
+
+	catRec := appServe(app, http.MethodGet, "/.well-known/ai-catalog.json")
+	ardRec := appServe(app, http.MethodGet, "/.well-known/ard.json")
+	if catRec.Code != http.StatusOK || ardRec.Code != http.StatusOK {
+		t.Fatalf("ARD status codes: ai-catalog=%d ard=%d", catRec.Code, ardRec.Code)
+	}
+	if catRec.Body.String() != ardRec.Body.String() {
+		t.Error("ai-catalog.json and ard.json bodies differ")
+	}
+	if ct := catRec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/ai-catalog+json") {
+		t.Errorf("ARD Content-Type = %q", ct)
+	}
+	if cors := catRec.Header().Get("Access-Control-Allow-Origin"); cors != "*" {
+		t.Errorf("ARD CORS = %q, want *", cors)
+	}
+	var manifest struct {
+		SpecVersion string `json:"specVersion"`
+		Host        struct {
+			DisplayName string `json:"displayName"`
+		} `json:"host"`
+		Entries []struct {
+			Identifier            string   `json:"identifier"`
+			Type                  string   `json:"type"`
+			URL                   string   `json:"url"`
+			Digest                string   `json:"digest"`
+			RepresentativeQueries []string `json:"representativeQueries"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(catRec.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("decode ARD manifest: %v", err)
+	}
+	if manifest.SpecVersion != "1.0" || manifest.Host.DisplayName != "GoFastr" || len(manifest.Entries) != 5 {
+		t.Fatalf("unexpected ARD manifest header/count: %+v", manifest)
+	}
+	pluginDigest := ""
+	for _, e := range manifest.Entries {
+		if !strings.HasPrefix(e.Identifier, "urn:air:gofastr.dev:") || e.Type == "" || e.URL == "" {
+			t.Errorf("malformed ARD entry: %+v", e)
+		}
+		if n := len(e.RepresentativeQueries); n < 2 || n > 5 {
+			t.Errorf("entry %s has %d representativeQueries, want 2..5", e.Identifier, n)
+		}
+		if e.Identifier == "urn:air:gofastr.dev:plugin/gofastr" {
+			pluginDigest = e.Digest
+		}
+	}
+
+	searchReq := httptest.NewRequest(http.MethodPost, "/ard/search", strings.NewReader(`{"query":{"text":"GoFastr documentation MCP"}}`))
+	searchReq.Header.Set("Content-Type", "application/json")
+	searchRec := httptest.NewRecorder()
+	app.Router().ServeHTTP(searchRec, searchReq)
+	if searchRec.Code != http.StatusOK {
+		t.Fatalf("POST /ard/search: %d %s", searchRec.Code, searchRec.Body.String())
+	}
+	mustContain(t, "POST /ard/search", searchRec.Body.String(), `"urn:air:gofastr.dev:mcp/docs"`, `"score"`, `"source"`)
+
+	exploreReq := httptest.NewRequest(http.MethodPost, "/ard/explore", strings.NewReader(`{"resultType":{"facets":[{"field":"type"}]}}`))
+	exploreReq.Header.Set("Content-Type", "application/json")
+	exploreRec := httptest.NewRecorder()
+	app.Router().ServeHTTP(exploreRec, exploreReq)
+	if exploreRec.Code != http.StatusOK {
+		t.Fatalf("POST /ard/explore: %d %s", exploreRec.Code, exploreRec.Body.String())
+	}
+	mustContain(t, "POST /ard/explore", exploreRec.Body.String(), `"resultType"`, `"facets"`, `"application/mcp-server-card+json"`)
+
+	agentsRec := appServe(app, http.MethodGet, "/ard/agents")
+	if agentsRec.Code != http.StatusOK {
+		t.Fatalf("GET /ard/agents: %d", agentsRec.Code)
+	}
+	mustContain(t, "GET /ard/agents", agentsRec.Body.String(), `"items"`, `"total": 5`)
+
+	didRec := appServe(app, http.MethodGet, "/.well-known/did.json")
+	if didRec.Code != http.StatusOK || !strings.HasPrefix(didRec.Header().Get("Content-Type"), "application/did+ld+json") {
+		t.Fatalf("did.json: %d ct=%q", didRec.Code, didRec.Header().Get("Content-Type"))
+	}
+	mustContain(t, "did.json", didRec.Body.String(), `"did:web:gofastr.dev"`, `"AgenticResourceDiscovery"`)
+
+	rslRec := appServe(app, http.MethodGet, "/license.xml")
+	if rslRec.Code != http.StatusOK || !strings.HasPrefix(rslRec.Header().Get("Content-Type"), "application/rsl+xml") {
+		t.Fatalf("license.xml: %d ct=%q", rslRec.Code, rslRec.Header().Get("Content-Type"))
+	}
+	mustContain(t, "license.xml", rslRec.Body.String(), `xmlns="https://rslstandard.org/rsl"`, `search ai-input`, `ai-train`)
+
+	mustContain(t, "plugin.json", get("/plugin.json"), `"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"`, `"name": "gofastr"`)
+	mustContain(t, "mcp.json", get("/mcp.json"), `"https://agent-plugins.org/schemas/1.1.0/mcp.schema.json"`, `"streamable-http"`, publicURL()+"/mcp")
+	zipRec := appServe(app, http.MethodGet, agentPluginPath)
+	if zipRec.Code != http.StatusOK || zipRec.Header().Get("Content-Type") != framework.ARDTypeAgentPluginsZip || zipRec.Body.Len() < 100 {
+		t.Fatalf("agent plugin zip: %d ct=%q len=%d", zipRec.Code, zipRec.Header().Get("Content-Type"), zipRec.Body.Len())
+	}
+	wantDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(zipRec.Body.Bytes()))
+	if pluginDigest != wantDigest {
+		t.Fatalf("ARD plugin/gofastr digest = %q, want %q", pluginDigest, wantDigest)
+	}
+
+	mustContain(t, "auth.md", get("/auth.md"), "public and read-only", publicURL()+"/mcp")
+	mustContain(t, "api-catalog", get("/.well-known/api-catalog"), `"linkset"`, publicURL()+"/ard", publicURL()+"/ask")
+
+	askRec := appServe(app, http.MethodGet, "/ask?query=entity")
+	if askRec.Code != http.StatusOK {
+		t.Fatalf("GET /ask: %d %s", askRec.Code, askRec.Body.String())
+	}
+	mustContain(t, "GET /ask", askRec.Body.String(), `"query_id"`, `"results"`, `"https://schema.org"`)
+
+	mustContain(t, "home WebMCP script", home, `/__gofastr/webmcp.js`)
+	webmcpDoc := get("/__gofastr/webmcp/tools.json")
+	mustContain(t, "WebMCP tools", webmcpDoc, `"search_docs"`, `"list_agent_resources"`, `"/ask"`, `"/ard/agents"`)
+
+	origOrigin := siteOrigin
+	defer func() { siteOrigin = origOrigin }()
+	siteOrigin = "https://example.com:8443"
+	if got := ardConfig().Host.Identifier; got != "did:web:example.com%3A8443" {
+		t.Errorf("ardConfig().Host.Identifier with port = %q, want did:web:example.com%%3A8443", got)
+	}
+	siteOrigin = "https://gofastr.dev:443"
+	if got := ardConfig().Host.Identifier; got != "did:web:gofastr.dev" {
+		t.Errorf("ardConfig().Host.Identifier with default 443 = %q, want did:web:gofastr.dev", got)
+	}
 }
 
 func TestDocMarkdownRoutesServeRawDocs(t *testing.T) {
@@ -492,7 +622,26 @@ func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
 	if err := json.Unmarshal([]byte(cardRaw), &card); err != nil {
 		t.Errorf("agent-card.json: %v", err)
 	}
-	mustContain(t, "agent-card.json", cardRaw, `"GoFastr"`, "/mcp")
+	mustContain(t, "agent-card.json", cardRaw, `"GoFastr"`, `"https://gofastr.dev/gofastr/mcp"`)
+	aiCatRaw := read(".well-known/ai-catalog.json")
+	ardRaw := read(".well-known/ard.json")
+	if aiCatRaw != ardRaw {
+		t.Error("exported .well-known/ai-catalog.json and .well-known/ard.json differ")
+	}
+	mustContain(t, "ard.json", ardRaw, `"specVersion": "1.0"`, `"urn:air:gofastr.dev:mcp/docs"`, `"urn:air:gofastr.dev:plugin/gofastr"`, `"https://gofastr.dev/gofastr/.well-known/agent-plugins/gofastr.zip"`, `"urn:air:gofastr.dev:registry/gofastr"`, `"sha256:`)
+	mustContain(t, "did.json", read(".well-known/did.json"), `"did:web:gofastr.dev"`, `"https://gofastr.dev/gofastr/mcp"`, `"https://gofastr.dev/gofastr/.well-known/ai-catalog.json"`)
+	mustContain(t, "mcp server-card", read(".well-known/mcp/server-card.json"), `"https://gofastr.dev/gofastr/mcp"`)
+	mustContain(t, "mcp manifest", read(".well-known/mcp.json"), `"https://gofastr.dev/gofastr/mcp"`)
+	mustContain(t, "agent-skills index", read(".well-known/agent-skills/index.json"), `"gofastr-host"`, `"https://gofastr.dev/gofastr/.well-known/agent-skills/gofastr-host/SKILL.md"`)
+	mustContain(t, "host SKILL.md", read(strings.TrimPrefix(hostSkillPath, "/")), "name: gofastr-host")
+	mustContain(t, "license.xml", read("license.xml"), `xmlns="https://rslstandard.org/rsl"`, `url="/gofastr/"`, `https://gofastr.dev/gofastr/license`)
+	mustContain(t, "plugin.json", read("plugin.json"), `"name": "gofastr"`, `"https://gofastr.dev/gofastr/"`)
+	mustContain(t, "mcp.json", read("mcp.json"), `"streamable-http"`, `"https://gofastr.dev/gofastr/mcp"`)
+	if len(read(strings.TrimPrefix(agentPluginPath, "/"))) < 100 {
+		t.Error("exported agent plugin zip is unexpectedly small")
+	}
+	mustContain(t, "auth.md", read("auth.md"), "public and read-only")
+	mustContain(t, "api-catalog", read(".well-known/api-catalog"), `"linkset"`)
 	siblings := 0
 	for _, tp := range corpusTopics(t) {
 		want, err := docs.Get(tp.Name)
