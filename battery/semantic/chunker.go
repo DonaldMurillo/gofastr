@@ -47,15 +47,10 @@ func (f *FixedWindow) Chunk(doc Document) ([]Chunk, error) {
 	}
 	step := f.Size - min(max(f.Overlap, 0), f.Size-1)
 	var chunks []Chunk
-	prevStart := 0
-	byteStart := 0
 	for start := 0; start < len(runes); start += step {
-		if start > prevStart {
-			byteStart += len(string(runes[prevStart:start]))
-			prevStart = start
-		}
 		end := min(start+f.Size, len(runes))
 		chunkText := string(runes[start:end])
+		byteStart := len(string(runes[:start]))
 		byteEnd := byteStart + len(chunkText)
 		chunks = append(chunks, newChunk(doc, byteStart, byteEnd, chunkText))
 		if end == len(runes) {
@@ -63,6 +58,14 @@ func (f *FixedWindow) Chunk(doc Document) ([]Chunk, error) {
 		}
 	}
 	return chunks, nil
+}
+
+func advanceRunes(s string, i, n int) int {
+	for remaining := n; remaining > 0 && i < len(s); remaining-- {
+		_, w := utf8.DecodeRuneInString(s[i:])
+		i += w
+	}
+	return i
 }
 
 func newChunk(doc Document, byteStart, byteEnd int, text string) Chunk {

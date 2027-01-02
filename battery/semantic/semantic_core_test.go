@@ -336,6 +336,8 @@ func TestLangAwareEmptyCodeLanguageFallsBackToExtension(t *testing.T) {
 func TestFixedWindowNegativeOverlapDoesNotSkipText(t *testing.T) {
 	chunks := mustChunk(t, &FixedWindow{Size: 3, Overlap: -1}, doc("example", "abcdef"))
 	mustIf(t, len(chunks) != 2 || chunks[0].Text != "abc" || chunks[1].Text != "def", "got %+v", chunks)
+	odd := mustChunk(t, NewFixedWindow(3, 0), doc("odd", "abcdefg"))
+	mustIf(t, len(odd) != 3 || odd[0].Text != "abc" || odd[1].Text != "def" || odd[2].Text != "g", "got %+v", odd)
 }
 
 func TestFixedWindowRejectsInvalidUTF8Offsets(t *testing.T) {
