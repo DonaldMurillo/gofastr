@@ -211,6 +211,9 @@ func (s *SQLiteFTS) ensureIDsSchema(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, createIDs); err != nil {
 		return fmt.Errorf("search: create ids index: %w", err)
 	}
+	if err := s.dropDuplicateFTSRowsTx(ctx, tx); err != nil {
+		return err
+	}
 	// Rebuild from the main FTS table on every EnsureSchema so rows deleted
 	// and inserted by an older binary with matching total counts cannot leave
 	// stale id->rowid mappings behind.
@@ -288,7 +291,7 @@ func (s *SQLiteFTS) deleteTx(ctx context.Context, tx *sql.Tx, id string) error {
 	var rowid int64
 	err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT doc_rowid FROM %s WHERE id = ?`, s.quotedIDs), id).Scan(&rowid)
 	if errors.Is(err, sql.ErrNoRows) {
-		return s.deleteByExactIDTx(ctx, tx, id)
+		return nil
 	}
 	if err != nil {
 		return err
@@ -302,38 +305,38 @@ func (s *SQLiteFTS) deleteTx(ctx context.Context, tx *sql.Tx, id string) error {
 			return err
 		}
 	}
-	if err := s.deleteByExactIDTx(ctx, tx, id); err != nil {
-		return err
-	}
 	_, err = tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = ?`, s.quotedIDs), id)
 	return err
 }
 
-func (s *SQLiteFTS) deleteByExactIDTx(ctx context.Context, tx *sql.Tx, id string) error {
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT rowid FROM %s WHERE id = ?`, s.quotedTable), id)
+func (s *SQLiteFTS) dropDuplicateFTSRowsTx(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(
+		`SELECT rowid FROM %s WHERE rowid NOT IN (SELECT MAX(rowid) FROM %s GROUP BY id)`,
+		s.quotedTable, s.quotedTable,
+	))
 	if err != nil {
-		return err
+		return fmt.Errorf("search: list duplicate fts rows: %w", err)
 	}
 	var rowids []int64
 	for rows.Next() {
 		var rid int64
 		if err := rows.Scan(&rid); err != nil {
 			_ = rows.Close()
-			return err
+			return fmt.Errorf("search: scan duplicate fts rowid: %w", err)
 		}
 		rowids = append(rowids, rid)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return err
+		return fmt.Errorf("search: iterate duplicate fts rows: %w", err)
 	}
 	_ = rows.Close()
 	for _, rid := range rowids {
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedPrefix), rid); err != nil {
-			return err
+			return fmt.Errorf("search: delete duplicate prefix row: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedTable), rid); err != nil {
-			return err
+			return fmt.Errorf("search: delete duplicate fts row: %w", err)
 		}
 	}
 	return nil

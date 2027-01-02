@@ -241,12 +241,19 @@ func (m *Memory) Search(ctx context.Context, query Query) ([]Result, error) {
 	}
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		m.mu.RLock()
 		if len(terms) == 0 || !m.vocabDirty {
 			break
 		}
 		m.mu.RUnlock()
 		m.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
 		m.rebuildVocabLocked()
 		m.mu.Unlock()
 	}

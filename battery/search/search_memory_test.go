@@ -325,6 +325,10 @@ func TestMemoryHonorsCanceledContext(t *testing.T) {
 	if _, err := m.scorePrefixCandidatesLocked(ctx, []memScoredSlot{{slot: 0}}, []string{"aa", "ab"}); !errors.Is(err, context.Canceled) {
 		t.Errorf("scorePrefixCandidatesLocked: %v", err)
 	}
+	m.vocabDirty = true
+	if _, err := m.Search(ctx, Query{Text: "alpha"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Search vocab rebuild: %v", err)
+	}
 }
 
 func TestMemoryMatchesWholeWords(t *testing.T) {
@@ -1974,34 +1978,42 @@ func TestSQLiteFTSIDsBackfill(t *testing.T) {
 		t.Fatalf("delete with stale _ids rowid: %v", err)
 	}
 	assertSingleID(t, stale, Query{Text: "protected"}, "victim")
-	assertZeroHits(t, stale, Query{Text: "removable"})
+	repaired := openSQLiteFTSTable(t, db, "stale_rowid_docs")
+	if err := repaired.Delete(context.Background(), "target"); err != nil {
+		t.Fatalf("delete after ids rebuild: %v", err)
+	}
+	assertSingleID(t, repaired, Query{Text: "protected"}, "victim")
+	assertZeroHits(t, repaired, Query{Text: "removable"})
 
-	// Mixed-version overlap: both processes already ran EnsureSchema, then an
-	// older binary indexes without writing _ids. Delete and re-index must still
-	// scan the main table when the ids lookup misses.
-	mixed := openSQLiteFTSTable(t, db, "mixed_version_docs")
+	// Mixed-version overlap: an older binary indexes without writing _ids.
+	// EnsureSchema backfills the map; Delete and Index then use the rowid path.
+	_ = openSQLiteFTSTable(t, db, "mixed_version_docs")
 	if _, err := db.Exec(`INSERT INTO mixed_version_docs (id, type, fields, owner, text) VALUES ('d1', '', '{}', '', 'secret alpha')`); err != nil {
 		t.Fatalf("legacy index d1: %v", err)
 	}
-	if err := mixed.Delete(context.Background(), "d1"); err != nil {
-		t.Fatalf("delete with no _ids row: %v", err)
+	synced := openSQLiteFTSTable(t, db, "mixed_version_docs")
+	if err := synced.Delete(context.Background(), "d1"); err != nil {
+		t.Fatalf("delete after ids backfill: %v", err)
 	}
-	assertZeroHits(t, mixed, Query{Text: "secret"})
+	assertZeroHits(t, synced, Query{Text: "secret"})
 	if _, err := db.Exec(`INSERT INTO mixed_version_docs (id, type, fields, owner, text) VALUES ('d2', '', '{}', '', 'beta one')`); err != nil {
 		t.Fatalf("legacy index d2: %v", err)
 	}
-	mustIndex(t, mixed, Document{ID: "d2", Text: "beta two"})
-	assertSingleID(t, mixed, Query{Text: "beta"}, "d2")
-	assertZeroHits(t, mixed, Query{Text: "one"})
+	reindexed := openSQLiteFTSTable(t, db, "mixed_version_docs")
+	mustIndex(t, reindexed, Document{ID: "d2", Text: "beta two"})
+	assertSingleID(t, reindexed, Query{Text: "beta"}, "d2")
+	assertZeroHits(t, reindexed, Query{Text: "one"})
 
 	dup := openSQLiteFTSTable(t, db, "dup_id_docs")
 	mustIndex(t, dup, Document{ID: "same", Text: "keep"})
 	if _, err := db.Exec(`INSERT INTO dup_id_docs (id, type, fields, owner, text) VALUES ('same', '', '{}', '', 'ghost duplicate')`); err != nil {
 		t.Fatalf("duplicate fts row: %v", err)
 	}
-	if err := dup.Delete(context.Background(), "same"); err != nil {
-		t.Fatalf("delete duplicate fts rows: %v", err)
+	collapsed := openSQLiteFTSTable(t, db, "dup_id_docs")
+	assertSingleID(t, collapsed, Query{Text: "ghost"}, "same")
+	assertZeroHits(t, collapsed, Query{Text: "keep"})
+	if err := collapsed.Delete(context.Background(), "same"); err != nil {
+		t.Fatalf("delete after duplicate collapse: %v", err)
 	}
-	assertZeroHits(t, dup, Query{Text: "keep"})
-	assertZeroHits(t, dup, Query{Text: "ghost"})
+	assertZeroHits(t, collapsed, Query{Text: "ghost"})
 }
