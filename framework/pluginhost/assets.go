@@ -138,6 +138,12 @@ func isCompressibleAsset(contentType string) bool {
 		ct = ct[:i]
 	}
 	ct = strings.ToLower(strings.TrimSpace(ct))
+	if ct == "text/html" || ct == "application/xhtml+xml" {
+		// Leave HTML uncompressed so response-rewriting middleware (urlprefix,
+		// dev HTML injection) can inspect and rewrite bodies before outer
+		// compression runs.
+		return false
+	}
 	if strings.HasPrefix(ct, "text/") {
 		return true
 	}
@@ -146,7 +152,6 @@ func isCompressibleAsset(contentType string) bool {
 		"application/json",
 		"application/wasm",
 		"application/xml",
-		"application/xhtml+xml",
 		"image/svg+xml":
 		return true
 	}

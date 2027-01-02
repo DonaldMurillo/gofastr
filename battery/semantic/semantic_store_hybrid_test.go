@@ -1230,4 +1230,33 @@ func TestFlatStoreFastPathsAndKeywordCompaction(t *testing.T) {
 	if _, err := s.Candidates(gone, vec3(1, 0, 0), Filter{}, 5); !errors.Is(err, context.Canceled) {
 		t.Fatalf("s.Candidates cancelled = %v", err)
 	}
+
+	// Re-indexing a single document repeatedly must reclaim slot storage on compaction.
+	kwReclaim := NewMemoryKeyword()
+	for i := range 200 {
+		mustNoErr(t, kwReclaim.Index(bg, "only", fmt.Sprintf("alpha version%d", i)))
+	}
+	if len(kwReclaim.docIDs) > 65 || len(kwReclaim.docLens) > 65 || len(kwReclaim.docTerms) > 65 {
+		t.Fatalf("MemoryKeyword slots not reclaimed: docIDs=%d docLens=%d docTerms=%d",
+			len(kwReclaim.docIDs), len(kwReclaim.docLens), len(kwReclaim.docTerms))
+	}
+	gotReclaim := must(kwReclaim.Search(bg, "alpha", 5))(t)
+	if len(gotReclaim) != 1 || gotReclaim[0].ChunkID != "only" {
+		t.Fatalf("MemoryKeyword after slot compaction = %+v, want [only]", gotReclaim)
+	}
+}
+
+func TestPgVectorDeterministicTieBreakBeforeLimit(t *testing.T) {
+	s := newPgStoreCfg(t, openPgVector(t), PgVectorConfig{Dim: 3, Model: "test"})
+	bg := context.Background()
+	// Insert "b" before "a" with identical vectors so physical insertion order
+	// favors "b"; LIMIT 1 must still pick "a" deterministically.
+	mustNoErr(t, s.Add(bg, []Chunk{
+		{ID: "b", DocID: "d1", Text: "second", Vec: vec3(1, 0, 0)},
+		{ID: "a", DocID: "d1", Text: "first", Vec: vec3(1, 0, 0)},
+	}))
+	hits := must(s.Candidates(bg, vec3(1, 0, 0), Filter{}, 1))(t)
+	if len(hits) != 1 || hits[0].Chunk.ID != "a" {
+		t.Fatalf("PgVector tied LIMIT 1 = %+v, want [a]", hits)
+	}
 }

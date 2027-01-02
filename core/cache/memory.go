@@ -1,7 +1,7 @@
 package cache
 
 import (
-	"container/list"
+	"container/heap"
 	"context"
 	"encoding"
 	"encoding/json"
@@ -20,12 +20,38 @@ import (
 )
 
 type memoryEntry struct {
-	data      []byte
-	raw       any // non-nil for same-type zero-JSON fast path (immutable scalar, cloned []byte, or pure-value struct)
-	expiresAt time.Time
-	lru       *list.Element
-	heapIndex int
-	accessed  atomic.Bool
+	key        string
+	data       []byte
+	raw        any // non-nil for same-type zero-JSON fast path (immutable scalar, cloned []byte, or pure-value struct)
+	expiresAt  time.Time
+	heapIndex  int
+	lruIndex   int
+	heapSeq    uint64
+	lastAccess atomic.Uint64
+}
+
+type lruMinHeap []*memoryEntry
+
+func (h lruMinHeap) Len() int           { return len(h) }
+func (h lruMinHeap) Less(i, j int) bool { return h[i].heapSeq < h[j].heapSeq }
+func (h lruMinHeap) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].lruIndex = i
+	h[j].lruIndex = j
+}
+func (h *lruMinHeap) Push(x any) {
+	e := x.(*memoryEntry)
+	e.lruIndex = len(*h)
+	*h = append(*h, e)
+}
+func (h *lruMinHeap) Pop() any {
+	old := *h
+	n := len(old)
+	e := old[n-1]
+	old[n-1] = nil
+	e.lruIndex = -1
+	*h = old[:n-1]
+	return e
 }
 
 func (e *memoryEntry) isExpired() bool {
@@ -42,13 +68,14 @@ func (e *memoryEntry) Slot() *int          { return &e.heapIndex }
 // MemoryCache is an in-memory Cache implementation backed by a map with
 // read-write mutex for thread safety.
 type MemoryCache struct {
-	mu       sync.RWMutex
-	items    map[string]*memoryEntry
-	cfg      config
-	stopCh   chan struct{}
-	stopOnce sync.Once
-	lruList  *list.List
-	expiries expiryheap.Heap[*memoryEntry]
+	mu        sync.RWMutex
+	items     map[string]*memoryEntry
+	cfg       config
+	stopCh    chan struct{}
+	stopOnce  sync.Once
+	accessSeq atomic.Uint64
+	lruHeap   lruMinHeap
+	expiries  expiryheap.Heap[*memoryEntry]
 
 	expiryChecks *int
 }
@@ -64,9 +91,6 @@ func NewMemoryCache(opts ...Option) *MemoryCache {
 		items:  make(map[string]*memoryEntry),
 		cfg:    cfg,
 		stopCh: make(chan struct{}),
-	}
-	if cfg.maxEntries > 0 {
-		mc.lruList = list.New()
 	}
 	if cfg.cleanupInterval > 0 {
 		go mc.cleanupLoop()
@@ -101,14 +125,14 @@ func (mc *MemoryCache) evictExpired() {
 }
 
 func (mc *MemoryCache) evictExpiredLocked() {
-	if mc.lruList != nil {
+	if mc.cfg.maxEntries > 0 {
 		if mc.expiries.Len() == 0 {
 			return
 		}
 		now := time.Now()
 		mc.expiries.Drain(
 			func(entry *memoryEntry) bool { return mc.checkExpiry(entry, now) },
-			func(entry *memoryEntry) { mc.removeLocked(entry.lru.Value.(string), entry) },
+			func(entry *memoryEntry) { mc.removeLocked(entry.key, entry) },
 		)
 		return
 	}
@@ -144,10 +168,11 @@ func (mc *MemoryCache) Len() int {
 
 func (mc *MemoryCache) removeLocked(key string, entry *memoryEntry) {
 	delete(mc.items, key)
-	if mc.lruList != nil && entry != nil && entry.lru != nil {
+	if mc.cfg.maxEntries > 0 && entry != nil {
 		mc.removeExpiryLocked(entry)
-		mc.lruList.Remove(entry.lru)
-		entry.lru = nil
+		if entry.lruIndex >= 0 {
+			heap.Remove(&mc.lruHeap, entry.lruIndex)
+		}
 	}
 }
 
@@ -163,15 +188,26 @@ func (mc *MemoryCache) replaceExpiryLocked(old, entry *memoryEntry) {
 	}
 }
 
+func (mc *MemoryCache) touchEntry(entry *memoryEntry) {
+	seq := mc.accessSeq.Add(1)
+	for {
+		cur := entry.lastAccess.Load()
+		if cur >= seq || entry.lastAccess.CompareAndSwap(cur, seq) {
+			return
+		}
+	}
+}
+
 func (mc *MemoryCache) evictOneLRULocked() {
-	for oldest := mc.lruList.Back(); oldest != nil; oldest = mc.lruList.Back() {
-		key := oldest.Value.(string)
-		entry := mc.items[key]
-		if entry != nil && entry.accessed.Swap(false) {
-			mc.lruList.MoveToFront(oldest)
+	for len(mc.lruHeap) > 0 {
+		oldest := mc.lruHeap[0]
+		actual := oldest.lastAccess.Load()
+		if actual > oldest.heapSeq {
+			oldest.heapSeq = actual
+			heap.Fix(&mc.lruHeap, 0)
 			continue
 		}
-		mc.removeLocked(key, entry)
+		mc.removeLocked(oldest.key, oldest)
 		return
 	}
 }
@@ -195,8 +231,8 @@ func (mc *MemoryCache) Get(_ context.Context, key string, dest any) error {
 		mc.mu.Unlock()
 		return ErrCacheMiss
 	}
-	if mc.lruList != nil && !entry.accessed.Load() {
-		entry.accessed.Store(true)
+	if mc.cfg.maxEntries > 0 {
+		mc.touchEntry(entry)
 	}
 	raw, data := entry.raw, entry.data
 	mc.mu.RUnlock()
@@ -242,16 +278,18 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 	}
 
 	entry := &memoryEntry{
+		key:       k,
 		data:      data,
 		raw:       raw,
 		heapIndex: -1,
+		lruIndex:  -1,
 	}
 	if effectiveTTL > 0 {
 		entry.expiresAt = time.Now().Add(effectiveTTL)
 	}
 
 	mc.mu.Lock()
-	if mc.lruList != nil {
+	if mc.cfg.maxEntries > 0 {
 		mc.insertLRULocked(k, entry)
 	}
 	mc.items[k] = entry
@@ -260,13 +298,18 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 }
 
 func (mc *MemoryCache) insertLRULocked(k string, entry *memoryEntry) {
+	seq := mc.accessSeq.Add(1)
+	entry.heapSeq = seq
+	entry.lastAccess.Store(seq)
 	if existing, ok := mc.items[k]; ok {
-		entry.lru = existing.lru
-		existing.lru = nil
-		if entry.lru != nil {
-			mc.lruList.MoveToFront(entry.lru)
+		if existing.lruIndex >= 0 {
+			idx := existing.lruIndex
+			mc.lruHeap[idx] = entry
+			entry.lruIndex = idx
+			existing.lruIndex = -1
+			heap.Fix(&mc.lruHeap, idx)
 		} else {
-			entry.lru = mc.lruList.PushFront(k)
+			heap.Push(&mc.lruHeap, entry)
 		}
 		mc.replaceExpiryLocked(existing, entry)
 	} else {
@@ -276,7 +319,7 @@ func (mc *MemoryCache) insertLRULocked(k string, entry *memoryEntry) {
 				mc.evictOneLRULocked()
 			}
 		}
-		entry.lru = mc.lruList.PushFront(k)
+		heap.Push(&mc.lruHeap, entry)
 	}
 	if !entry.expiresAt.IsZero() && entry.heapIndex < 0 {
 		mc.expiries.Push(entry)
@@ -442,8 +485,8 @@ func (mc *MemoryCache) Exists(_ context.Context, key string) (bool, error) {
 func (mc *MemoryCache) Clear(_ context.Context) error {
 	mc.mu.Lock()
 	mc.items = make(map[string]*memoryEntry)
-	if mc.lruList != nil {
-		mc.lruList.Init()
+	if mc.cfg.maxEntries > 0 {
+		mc.lruHeap = nil
 		mc.expiries.Reset()
 	}
 	mc.mu.Unlock()

@@ -1889,6 +1889,19 @@ func TestMemoryIndexCompactionAndTopK(t *testing.T) {
 	if len(rem) != 20 {
 		t.Fatalf("after compaction got %d docs, want 20", len(rem))
 	}
+	if len(m.slots) > 26 {
+		t.Fatalf("after compaction len(m.slots) = %d, want <= 26", len(m.slots))
+	}
+	// Repeatedly re-indexing one document must reclaim dead slots on compaction.
+	mReclaim := NewMemory()
+	defer mReclaim.Close()
+	for i := range 200 {
+		mustIndex(t, mReclaim, Document{ID: "only", Type: "doc", Text: fmt.Sprintf("alpha rev%d", i)})
+	}
+	if len(mReclaim.slots) > 65 {
+		t.Fatalf("Memory slots not reclaimed after 200 replacements: len=%d", len(mReclaim.slots))
+	}
+	assertSingleID(t, mReclaim, Query{Text: "alpha"}, "only")
 	// Multi-term query where second term is rarer + missing term + equal-score tie-break.
 	if rare := mustSearch(t, m, Query{Text: "common pref10", Limit: 2}); len(rare) == 0 {
 		t.Fatalf("expected hits for common pref10")
@@ -1926,4 +1939,20 @@ func TestSQLiteFTSIDsBackfill(t *testing.T) {
 	}
 	assertSingleID(t, reopened, Query{Text: "beta"}, "b")
 	assertZeroHits(t, reopened, Query{Text: "alpha"})
+
+	// Simulate an older binary deleting "b" and inserting "c" directly in the
+	// main FTS table while leaving backfill_docs_ids untouched (same row count!).
+	if _, err := db.Exec(`DELETE FROM backfill_docs WHERE id = 'b'`); err != nil {
+		t.Fatalf("stale delete: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO backfill_docs (id, type, fields, owner, text) VALUES ('c', '', '{}', '', 'gamma')`); err != nil {
+		t.Fatalf("stale insert: %v", err)
+	}
+	resynced := openSQLiteFTSTable(t, db, "backfill_docs")
+	mustIndex(t, resynced, Document{ID: "c", Text: "gamma updated"})
+	assertSingleID(t, resynced, Query{Text: "gamma"}, "c")
+	if err := resynced.Delete(context.Background(), "c"); err != nil {
+		t.Fatalf("delete after stale resync: %v", err)
+	}
+	assertZeroHits(t, resynced, Query{Text: "gamma"})
 }

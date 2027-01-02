@@ -362,13 +362,15 @@ func (s *PgVectorStore) Candidates(ctx context.Context, qv []float32, filter Fil
 
 	// Stored embeddings and q are unit-normalized (or all-zero), so
 	// 1 + (embedding <#> $1::vector) equals cosine distance (1 - dot) and
-	// evaluates to 1 rather than NaN on zero vectors, while ORDER BY stays
-	// a bare pgvector operator that HNSW/IVFFlat vector_ip_ops indexes use.
+	// evaluates to 1 rather than NaN on zero vectors. Keeping the bare
+	// pgvector operator as the primary sort key lets HNSW/IVFFlat
+	// vector_ip_ops indexes drive the scan, while id ASC resolves ties
+	// deterministically before LIMIT.
 	stmt := fmt.Sprintf(`SELECT %s,
 		1 + (embedding <#> $1::vector) AS distance
 	FROM %s
 	WHERE %s
-	ORDER BY embedding <#> $1::vector ASC
+	ORDER BY embedding <#> $1::vector ASC, id ASC
 	LIMIT $%d`, pgChunkColumns, s.quotedTable, where.String(), limitIdx)
 
 	rows, err := s.db.QueryContext(ctx, stmt, args...)

@@ -2,6 +2,7 @@ package semantic
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -87,20 +88,52 @@ func (m *MemoryKeyword) maybeCompactLocked() {
 	if m.deadOps < 64 || m.deadOps <= len(m.docByID) {
 		return
 	}
+	remap, newIDs, newLens, newTerms := m.compactSlotsLocked()
+	m.compactPostingsLocked(remap)
+	m.docIDs = newIDs
+	m.docLens = newLens
+	m.docTerms = newTerms
+	m.deadOps = 0
+}
+
+func (m *MemoryKeyword) compactSlotsLocked() ([]uint32, []string, []int, [][]string) {
+	live := len(m.docByID)
+	remap := make([]uint32, len(m.docIDs))
+	newIDs := make([]string, 0, live)
+	newLens := make([]int, 0, live)
+	newTerms := make([][]string, 0, live)
+	for oldSlot, id := range m.docIDs {
+		if id == "" {
+			continue
+		}
+		ns := uint32(len(newIDs))
+		remap[oldSlot] = ns
+		newIDs = append(newIDs, id)
+		newLens = append(newLens, m.docLens[oldSlot])
+		newTerms = append(newTerms, m.docTerms[oldSlot])
+		m.docByID[id] = ns
+	}
+	return remap, newIDs, newLens, newTerms
+}
+
+func (m *MemoryKeyword) compactPostingsLocked(remap []uint32) {
 	for term, plist := range m.postings {
 		kept := plist[:0]
 		for _, p := range plist {
 			if m.docIDs[p.slot] != "" {
+				p.slot = remap[p.slot]
 				kept = append(kept, p)
 			}
 		}
 		if len(kept) == 0 {
 			delete(m.postings, term)
-		} else {
-			m.postings[term] = kept
+			continue
 		}
+		if cap(kept) > len(kept)*2 {
+			kept = slices.Clone(kept)
+		}
+		m.postings[term] = kept
 	}
-	m.deadOps = 0
 }
 
 // Index implements KeywordBackend; re-indexing an id replaces its entry.

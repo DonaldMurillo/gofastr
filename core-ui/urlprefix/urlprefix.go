@@ -3,7 +3,6 @@ package urlprefix
 
 import (
 	"bytes"
-	stdhtml "html"
 	"net/http"
 	"net/url"
 	"slices"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/internal/mediatype"
+	xhtml "golang.org/x/net/html"
 )
 
 // Rule says how to prefix a URL.
@@ -538,11 +538,35 @@ func attrValString(page []byte, a scannedAttr) string {
 		return ""
 	}
 	raw := page[a.valStart:a.valEnd]
-	s := string(raw)
-	if bytes.IndexByte(raw, '&') >= 0 {
-		return stdhtml.UnescapeString(s)
+	if bytes.IndexByte(raw, '&') < 0 {
+		return string(raw)
 	}
-	return s
+	return unescapeAttrBytes(raw, a.quoted)
+}
+
+// unescapeAttrBytes decodes character references using HTML attribute-value
+// rules (leaving ambiguous ampersands like "&notin=2" intact).
+func unescapeAttrBytes(raw []byte, quote byte) string {
+	var buf bytes.Buffer
+	buf.Grow(len(raw) + 8)
+	buf.WriteString("<a v=")
+	if quote == '"' || quote == '\'' {
+		buf.WriteByte(quote)
+		buf.Write(raw)
+		buf.WriteByte(quote)
+		buf.WriteByte('>')
+	} else {
+		// Unquoted attribute values contain no HTML whitespace or '>'.
+		// A trailing space avoids misreading a final '/' as self-closing.
+		buf.Write(raw)
+		buf.WriteString(" >")
+	}
+	z := xhtml.NewTokenizer(&buf)
+	if z.Next() == xhtml.StartTagToken {
+		_, val, _ := z.TagAttr()
+		return string(val)
+	}
+	return string(raw)
 }
 
 func appendHTMLEscaped[S ~string | ~[]byte](dst []byte, s S) []byte {

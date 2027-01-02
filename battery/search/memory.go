@@ -87,21 +87,47 @@ func (m *Memory) maybeCompactLocked() {
 	if m.deadOps < 64 || m.deadOps <= len(m.docs) {
 		return
 	}
+	remap, newSlots := m.compactSlotsLocked()
+	m.compactPostingsLocked(remap)
+	m.slots = newSlots
+	m.deadOps = 0
+}
+
+func (m *Memory) compactSlotsLocked() ([]uint32, []memSlot) {
+	remap := make([]uint32, len(m.slots))
+	newSlots := make([]memSlot, 0, len(m.docs))
+	for oldSlot := range m.slots {
+		if !m.slots[oldSlot].live {
+			continue
+		}
+		ns := uint32(len(newSlots))
+		remap[oldSlot] = ns
+		s := m.slots[oldSlot]
+		newSlots = append(newSlots, s)
+		m.docs[s.doc.ID] = ns
+	}
+	return remap, newSlots
+}
+
+func (m *Memory) compactPostingsLocked(remap []uint32) {
 	for term, plist := range m.postings {
 		kept := plist[:0]
 		for _, p := range plist {
 			if m.slots[p.slot].live {
+				p.slot = remap[p.slot]
 				kept = append(kept, p)
 			}
 		}
 		if len(kept) == 0 {
 			delete(m.postings, term)
 			m.vocabDirty = true
-		} else {
-			m.postings[term] = kept
+			continue
 		}
+		if cap(kept) > len(kept)*2 {
+			kept = slices.Clone(kept)
+		}
+		m.postings[term] = kept
 	}
-	m.deadOps = 0
 }
 
 func (m *Memory) rebuildVocabLocked() {

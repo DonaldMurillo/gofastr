@@ -739,3 +739,21 @@ func TestHTMLScannerEdgeCases(t *testing.T) {
 		t.Fatalf("Unwrap=%v want %v", rw.Unwrap(), rec)
 	}
 }
+
+func TestHTMLPreservesAmbiguousAttrEntities(t *testing.T) {
+	es := Rule{Prefix: "/es", Locales: []string{"en", "es"}}
+	cases := []struct{ in, want string }{
+		{`<a href="/search?a=1&notin=2">x</a>`, `<a href="/es/search?a=1&amp;notin=2">x</a>`},
+		{`<a href="/search?a=1&copy=2">x</a>`, `<a href="/es/search?a=1&amp;copy=2">x</a>`},
+		{`<a href="/search?a=1&amp;b=2">x</a>`, `<a href="/es/search?a=1&amp;b=2">x</a>`},
+		{`<a href="/search?a=1&notvalid;">x</a>`, `<a href="/es/search?a=1&amp;notvalid;">x</a>`},
+		{`<a href='/search?a=1&notin=2'>x</a>`, `<a href="/es/search?a=1&amp;notin=2">x</a>`},
+		{`<a href=/search?a=1&notin=2>x</a>`, `<a href="/es/search?a=1&amp;notin=2">x</a>`},
+		{`<a href="/search?a=1&copy">x</a>`, `<a href="/es/search?a=1©">x</a>`},
+	}
+	for _, c := range cases {
+		if got := string(HTML([]byte(c.in), es)); got != c.want {
+			t.Errorf("HTML(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

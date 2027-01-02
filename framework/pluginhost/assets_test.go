@@ -1457,16 +1457,21 @@ func TestAssetServerPreGzipAndETag(t *testing.T) {
 	body := []byte(strings.Repeat("console.log('gofastr plugin asset');\n", 40))
 	pngBody := bytes.Repeat([]byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03}, 90)
 	rt := router.New()
+	htmlBody := []byte(strings.Repeat(`<a href="/pricing">Pricing</a>`, 40))
 	srv := NewAssetServer(fstest.MapFS{
-		"app.js":    {Data: body},
-		"data.json": {Data: bytes.Repeat([]byte(`{"k":"value"}`), 50)},
-		"icon.svg":  {Data: bytes.Repeat([]byte(`<svg><path d="M0 0"/></svg>`), 30)},
-		"img.png":   {Data: pngBody},
+		"app.js":      {Data: body},
+		"data.json":   {Data: bytes.Repeat([]byte(`{"k":"value"}`), 50)},
+		"icon.svg":    {Data: bytes.Repeat([]byte(`<svg><path d="M0 0"/></svg>`), 30)},
+		"img.png":     {Data: pngBody},
+		"editor.html": {Data: htmlBody},
+		"page.xhtml":  {Data: htmlBody},
 	}, "/__p", []AssetSpec{
 		{Name: "app.js"},
 		{Name: "data.json", ContentType: "application/json"},
 		{Name: "icon.svg", ContentType: "image/svg+xml"},
 		{Name: "img.png", ContentType: "image/png"},
+		{Name: "editor.html", Framed: true, ContentType: "text/html; charset=utf-8"},
+		{Name: "page.xhtml", ContentType: "application/xhtml+xml"},
 	})
 	srv.AddBytes("/__p/extra.js", "text/javascript; charset=utf-8", false, body)
 	srv.Register(rt)
@@ -1474,10 +1479,10 @@ func TestAssetServerPreGzipAndETag(t *testing.T) {
 	for _, path := range []string{"/__p/app.js", "/__p/extra.js"} {
 		assertPreGzipAndETag(t, rt, path, body)
 	}
-	assertExtraGzipCases(t, rt, pngBody)
+	assertExtraGzipCases(t, rt, pngBody, htmlBody)
 }
 
-func assertExtraGzipCases(t *testing.T, rt *router.Router, pngBody []byte) {
+func assertExtraGzipCases(t *testing.T, rt *router.Router, pngBody, htmlBody []byte) {
 	t.Helper()
 	for _, path := range []string{"/__p/data.json", "/__p/icon.svg"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -1509,6 +1514,15 @@ func assertExtraGzipCases(t *testing.T, rt *router.Router, pngBody []byte) {
 	rt.ServeHTTP(recPNG, reqPNG)
 	if recPNG.Code != http.StatusOK || recPNG.Header().Get("Content-Encoding") != "" || !bytes.Equal(recPNG.Body.Bytes(), pngBody) {
 		t.Fatalf("png should not be gzipped: code=%d ce=%q", recPNG.Code, recPNG.Header().Get("Content-Encoding"))
+	}
+	for _, path := range []string{"/__p/editor.html", "/__p/page.xhtml"} {
+		reqHTML := httptest.NewRequest(http.MethodGet, path, nil)
+		reqHTML.Header.Set("Accept-Encoding", "gzip")
+		recHTML := httptest.NewRecorder()
+		rt.ServeHTTP(recHTML, reqHTML)
+		if recHTML.Code != http.StatusOK || recHTML.Header().Get("Content-Encoding") != "" || !bytes.Equal(recHTML.Body.Bytes(), htmlBody) {
+			t.Fatalf("%s should not be pre-gzipped: code=%d ce=%q", path, recHTML.Code, recHTML.Header().Get("Content-Encoding"))
+		}
 	}
 }
 
