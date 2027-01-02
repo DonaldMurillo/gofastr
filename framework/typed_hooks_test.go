@@ -5,6 +5,7 @@ package framework
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -3755,3 +3756,592 @@ type initFlagPlugin struct{ onInit func() }
 
 func (*initFlagPlugin) Name() string      { return "init-flag-plugin" }
 func (p *initFlagPlugin) Init(*App) error { p.onInit(); return nil }
+
+type weirdKey int
+
+type cloneShape struct {
+	Tags []string `json:"tags"`
+}
+
+func ardEntryWith(mut func(*ARDEntry)) func() {
+	e := ARDEntry{Identifier: "urn:air:acme.example:a", Type: ARDTypeMCPServerCard, URL: "/a", Version: "1.0.0"}
+	mut(&e)
+	return func() { WithARD(ARDConfig{Entries: []ARDEntry{e}}) }
+}
+
+func ardTrustWith(mut func(*ARDTrustManifest)) func() {
+	return ardEntryWith(func(e *ARDEntry) {
+		tm := ARDTrustManifest{Contributor: "did:web:acme.example"}
+		mut(&tm)
+		e.TrustManifests = []ARDTrustManifest{tm}
+	})
+}
+
+func ardSignatureWith(mut func(*ARDSignature)) func() {
+	return ardTrustWith(func(tm *ARDTrustManifest) {
+		tm.Subject = &ARDTrustSubject{Identifier: "urn:air:acme.example:a", Type: ARDTypeMCPServerCard, Digest: "sha256:ab"}
+		tm.Signature = &ARDSignature{Signer: tm.Contributor, Profile: "jws", IssuedAt: "2026-12-01T00:00:00Z", JWS: "a..b"}
+		mut(tm.Signature)
+	})
+}
+
+func ardSubjectWith(mut func(*ARDTrustSubject)) func() {
+	return ardTrustWith(func(tm *ARDTrustManifest) {
+		tm.Subject = &ARDTrustSubject{Identifier: "urn:air:acme.example:a", Type: ARDTypeMCPServerCard, Digest: "sha256:ab"}
+		mut(tm.Subject)
+	})
+}
+
+func ardReferralWith(mut func(*ARDReferral)) func() {
+	r := ARDReferral{Identifier: "urn:air:p.example:r", DisplayName: "P", URL: "https://p.example/ard"}
+	mut(&r)
+	return func() { WithARD(ARDConfig{Referrals: []ARDReferral{r}}) }
+}
+
+func pluginWith(mut func(*AgentPluginConfig)) func() {
+	cfg := AgentPluginConfig{Name: "acme"}
+	mut(&cfg)
+	return func() { WithAgentPlugin(cfg) }
+}
+
+func pluginServer(name string, srv AgentPluginMCPServer) func() {
+	return pluginWith(func(c *AgentPluginConfig) { c.MCPServers = map[string]AgentPluginMCPServer{name: srv} })
+}
+
+func rslWith(mut func(*RSLConfig, *RSLContent, *RSLPayment)) func() {
+	cfg, c, p := RSLConfig{}, RSLContent{URL: "/"}, RSLPayment{}
+	c.Licenses = []RSLLicense{{Payment: &p}}
+	mut(&cfg, &c, &p)
+	cfg.Contents = []RSLContent{c}
+	return func() { WithRSL(cfg) }
+}
+
+func TestDiscoveryConfigRefusals(t *testing.T) {
+	bad := string([]byte{0xff})
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	wantNoErr(t, err)
+	remote := func(mut func(*AgentPluginMCPServer)) func() {
+		s := AgentPluginMCPServer{Type: "sse", URL: "https://acme.example/sse"}
+		mut(&s)
+		return pluginServer("s", s)
+	}
+	stdio := func(mut func(*AgentPluginMCPServer)) func() {
+		s := AgentPluginMCPServer{Type: "stdio", Command: "run"}
+		mut(&s)
+		return pluginServer("s", s)
+	}
+	didKey := func(k DIDWebKey) func() { return func() { WithDIDWeb(DIDWebConfig{Keys: []DIDWebKey{k}}) } }
+	signing := func(base string, k ARDSigningKey) func() {
+		return func() {
+			_, _ = NewApp(WithConfig(AppConfig{BaseURL: base}), WithARD(ARDConfig{SigningKey: &k})).Prepare(t.Context())
+		}
+	}
+	for _, tc := range []struct {
+		want string
+		fn   func()
+	}{
+		{"Publisher must be a valid DNS", func() { WithARD(ARDConfig{Publisher: "localhost"}) }},
+		{"Publisher must be a valid DNS", func() { WithARD(ARDConfig{Publisher: "-bad.example"}) }},
+		{"Publisher must be a valid DNS", func() { WithARD(ARDConfig{Publisher: "a_b.example"}) }},
+		{"Publisher must be a valid DNS", func() { WithARD(ARDConfig{Publisher: strings.Repeat("a.", 130) + "example"}) }},
+		{"Host.DisplayName must be valid UTF-8", func() { WithARD(ARDConfig{Host: &ARDHost{DisplayName: "A" + bad}}) }},
+		{"RegistryPath contains disallowed", func() { WithARD(ARDConfig{RegistryPath: "/ard?x"}) }},
+		{"Referrals[0].Identifier", ardReferralWith(func(r *ARDReferral) { r.Identifier = "nope" })},
+		{"Referrals[0].DisplayName", ardReferralWith(func(r *ARDReferral) { r.DisplayName = " " })},
+		{"Referrals[0].Type", ardReferralWith(func(r *ARDReferral) { r.Type = "text/html" })},
+		{"Referrals[0].URL is required", ardReferralWith(func(r *ARDReferral) { r.URL = "" })},
+		{"must be valid UTF-8", ardEntryWith(func(e *ARDEntry) { e.Description = bad })},
+		{"Tags: invalid UTF-8", ardEntryWith(func(e *ARDEntry) { e.Tags = []string{bad} })},
+
+		{"Subject: Identifier and Type are required", ardSubjectWith(func(s *ARDTrustSubject) { s.Type = "" })},
+		{"must match the parent entry", ardSubjectWith(func(s *ARDTrustSubject) { s.Identifier = "urn:air:acme.example:b" })},
+		{"Subject.URL", ardSubjectWith(func(s *ARDTrustSubject) { s.URL = "ftp://x" })},
+		{"Subject.Version", ardSubjectWith(func(s *ARDTrustSubject) { s.Version = "2.0.0" })},
+		{"Signer: must equal Contributor", ardSignatureWith(func(s *ARDSignature) { s.Signer = "did:web:other.example" })},
+		{"Profile, IssuedAt, and JWS are required", ardSignatureWith(func(s *ARDSignature) { s.JWS = "" })},
+		{"Signature.IssuedAt", ardSignatureWith(func(s *ARDSignature) { s.IssuedAt = "yesterday" })},
+		{"Signature.ExpiresAt", ardSignatureWith(func(s *ARDSignature) { s.ExpiresAt = "2026-12-01T00:00:00" })},
+		{"TrustSchema: Identifier and Version", ardTrustWith(func(m *ARDTrustManifest) { m.TrustSchema = &ARDTrustSchema{Identifier: "x"} })},
+		{"AdditionalSignatures", ardTrustWith(func(m *ARDTrustManifest) { m.AdditionalSignatures = math.Inf(1) })},
+		{"Attestations[0]: Type and absolute URI", ardTrustWith(func(m *ARDTrustManifest) { m.Attestations = []ARDAttestation{{Type: "SOC2"}} })},
+		{"Attestations[0]: Size", ardTrustWith(func(m *ARDTrustManifest) {
+			n := int64(-1)
+			m.Attestations = []ARDAttestation{{Type: "SOC2", URI: "https://a.example/s", Size: &n}}
+		})},
+		{"Provenance[0]", ardTrustWith(func(m *ARDTrustManifest) { m.Provenance = []ARDProvenance{{Relation: "built"}} })},
+		{`Extensions["x"]`, ardTrustWith(func(m *ARDTrustManifest) { m.Extensions = map[string]any{"x": math.NaN()} })},
+
+		{"must not contain a fragment", remote(func(s *AgentPluginMCPServer) { s.URL += "#x" })},
+		{"must not contain userinfo", remote(func(s *AgentPluginMCPServer) { s.URL = "https://u:p@acme.example/" })},
+		{"must use https", remote(func(s *AgentPluginMCPServer) { s.URL = "http://acme.example/" })},
+		{"URL is required", remote(func(s *AgentPluginMCPServer) { s.URL = " " })},
+		{"stdio fields not permitted", remote(func(s *AgentPluginMCPServer) { s.Command = "run" })},
+		{"invalid HTTP header name", remote(func(s *AgentPluginMCPServer) { s.Headers = map[string]string{"": "v"} })},
+		{"invalid HTTP header name", remote(func(s *AgentPluginMCPServer) { s.Headers = map[string]string{"a b": "v"} })},
+		{"invalid HTTP header value", remote(func(s *AgentPluginMCPServer) { s.Headers = map[string]string{"X-A": "v\r\nX-B: w"} })},
+		{"case-insensitive duplicate", remote(func(s *AgentPluginMCPServer) { s.Headers = map[string]string{"X-A": "v", "x-a": "w"} })},
+		{"Extensions namespace cannot be empty", remote(func(s *AgentPluginMCPServer) { s.Extensions = map[string]any{"": map[string]any{}} })},
+		{"must be a JSON object", remote(func(s *AgentPluginMCPServer) { s.Extensions = map[string]any{"com.x": 1} })},
+		{"Type must be streamable-http", remote(func(s *AgentPluginMCPServer) { s.Type = "grpc" })},
+		{"MCPServers key cannot be empty", pluginServer(" ", AgentPluginMCPServer{Type: "stdio", Command: "run"})},
+		{"URL/Headers not permitted", stdio(func(s *AgentPluginMCPServer) { s.URL = "https://a.example" })},
+		{"Command must be a bare", stdio(func(s *AgentPluginMCPServer) { s.Command = "" })},
+		{"Command must be a bare", stdio(func(s *AgentPluginMCPServer) { s.Command = "/bin/sh" })},
+		{"Command must be a bare", stdio(func(s *AgentPluginMCPServer) { s.Command = "C:run" })},
+		{"Command must be a bare", stdio(func(s *AgentPluginMCPServer) { s.Command = "./../run" })},
+		{"Command must be a bare", stdio(func(s *AgentPluginMCPServer) { s.Command = `bin\run` })},
+		{"Cwd must start with", stdio(func(s *AgentPluginMCPServer) { s.Cwd = "${PLUGIN_ROOT}/a/../../b" })},
+		{"Cwd must start with", stdio(func(s *AgentPluginMCPServer) { s.Cwd = `./a\b` })},
+		{"Cwd must start with", stdio(func(s *AgentPluginMCPServer) { s.Cwd = "./a\x00" })},
+		{"invalid Name", func() { WithAgentPlugin(AgentPluginConfig{Name: "a_b"}) }},
+		{"Author.URL", pluginWith(func(c *AgentPluginConfig) { c.Author = &AgentPluginAuthor{URL: "ftp://x"} })},
+		{"Extensions namespace", pluginWith(func(c *AgentPluginConfig) { c.Extensions = map[string]map[string]any{" ": {}} })},
+		{"non-nil JSON object", pluginWith(func(c *AgentPluginConfig) { c.Extensions = map[string]map[string]any{"com.x": nil} })},
+		{"Skills[0].Name", pluginWith(func(c *AgentPluginConfig) { c.Skills = []AgentPluginSkill{{Name: "../x", Content: "c"}} })},
+		{"duplicate skill", pluginWith(func(c *AgentPluginConfig) {
+			c.Skills = []AgentPluginSkill{{Name: "x", Content: "c"}, {Name: "x", Content: "d"}}
+		})},
+		{"Content is required", pluginWith(func(c *AgentPluginConfig) { c.Skills = []AgentPluginSkill{{Name: "x"}} })},
+
+		{"MaxAgeDays", rslWith(func(c *RSLConfig, _ *RSLContent, _ *RSLPayment) { c.MaxAgeDays = -1 })},
+		{"Contents[0].URL is required", rslWith(func(_ *RSLConfig, c *RSLContent, _ *RSLPayment) { c.URL = " " })},
+		{"Contents[0].LastMod", rslWith(func(_ *RSLConfig, c *RSLContent, _ *RSLPayment) { c.LastMod = "2026-12-01" })},
+		{"at least one License", rslWith(func(_ *RSLConfig, c *RSLContent, _ *RSLPayment) { c.Licenses = nil })},
+		{"Payment.Type", rslWith(func(_ *RSLConfig, _ *RSLContent, p *RSLPayment) { p.Type = "barter" })},
+		{"Payment.Type is required", rslWith(func(_ *RSLConfig, _ *RSLContent, p *RSLPayment) { p.Amount = "1" })},
+		{"Payment.Amount", rslWith(func(_ *RSLConfig, _ *RSLContent, p *RSLPayment) { p.Type, p.Amount = "use", "1." })},
+		{"Payment.Amount", rslWith(func(_ *RSLConfig, _ *RSLContent, p *RSLPayment) { p.Type, p.Amount = "use", "-1" })},
+		{"Currency requires Amount", rslWith(func(_ *RSLConfig, _ *RSLContent, p *RSLPayment) { p.Currency = "USD" })},
+
+		{"PublicKey is nil", didKey(DIDWebKey{})},
+		{"Keys[0]", didKey(DIDWebKey{PublicKey: "not a key"})},
+		{"Keys[0]: KeyID", didKey(DIDWebKey{PublicKey: key.Public(), KeyID: "a#b"})},
+		{"unsupported purpose", didKey(DIDWebKey{PublicKey: key.Public(), Purposes: []string{"world-domination"}})},
+		{"duplicate KeyID", func() {
+			WithDIDWeb(DIDWebConfig{Keys: []DIDWebKey{{PublicKey: key.Public(), KeyID: "k"}, {PublicKey: key.Public(), KeyID: "k"}}})
+		}},
+		{"Domain must be a valid", func() { WithDIDWeb(DIDWebConfig{Domain: "acme.example:99999"}) }},
+		{"Domain must be a valid", func() { WithDIDWeb(DIDWebConfig{Domain: "acme.example:080"}) }},
+		{"AlsoKnownAs[0]", func() { WithDIDWeb(DIDWebConfig{AlsoKnownAs: []string{"https://a b.example"}}) }},
+		{"AlsoKnownAs[0]", func() { WithDIDWeb(DIDWebConfig{AlsoKnownAs: []string{"/about"}}) }},
+		{"Type and ServiceEndpoint are required", func() { WithDIDWeb(DIDWebConfig{Services: []DIDWebService{{ID: "#s", Type: "T"}}}) }},
+		{"Services[0].ServiceEndpoint", func() {
+			WithDIDWeb(DIDWebConfig{Services: []DIDWebService{{ID: "#s", Type: "T", ServiceEndpoint: []any{math.NaN()}}}})
+		}},
+		{"Payment.Amount", rslWith(func(_ *RSLConfig, _ *RSLContent, p *RSLPayment) { p.Type, p.Currency, p.Amount = "use", "USD", ".5" })},
+		{"root-relative path or http(s) URL", remote(func(s *AgentPluginMCPServer) { s.URL = "https://[::1" })},
+		{"SigningKey.Signer is nil", signing("https://acme.example", ARDSigningKey{})},
+		{"SigningKey.KeyID", signing("https://acme.example", ARDSigningKey{Signer: key, KeyID: "a/b"})},
+		{"whitespace or control", signing("https://acme.example/\x01", ARDSigningKey{Signer: key})},
+		{"valid http(s) URL", signing("ftp://acme.example", ARDSigningKey{Signer: key})},
+		{"valid DNS domain", signing("https://203.0.113.7", ARDSigningKey{Signer: key})},
+	} {
+		t.Run(tc.want, func(t *testing.T) { mustPanicContains(t, tc.want, tc.fn) })
+	}
+}
+
+func TestDiscoveryConfigAccepts(t *testing.T) {
+	for _, cwd := range []string{"${PLUGIN_ROOT}", "${PLUGIN_DATA}/cache", "./sub"} {
+		pluginServer("s", AgentPluginMCPServer{Type: "stdio", Command: "./bin/run", Cwd: cwd})()
+	}
+	pluginServer("s", AgentPluginMCPServer{
+		Type: "sse", URL: "http://localhost:9/sse", Headers: map[string]string{"X-A": "a\tb"}, Extensions: map[string]any{"com.x": map[string]any{"n": 1}},
+	})()
+	ardSignatureWith(func(s *ARDSignature) { s.ExpiresAt = "2027-12-01T00:00:00+02:00" })()
+	ardSubjectWith(func(s *ARDTrustSubject) { s.URL, s.Version = "/a", "1.0.0" })()
+	rslWith(func(_ *RSLConfig, c *RSLContent, p *RSLPayment) {
+		c.LastMod, p.Type, p.Amount, p.Currency = "2026-12-01T00:00:00Z", "use", "0.25", "EUR"
+	})()
+}
+
+func TestARDExtensionValuesAreJCSSafe(t *testing.T) {
+	bad := string([]byte{0xff})
+	big := int64(1) << 53
+	num := 3
+	type namedMap map[string]int
+	type namedList []string
+	for _, v := range []any{
+		nil, true, "ok", 7, int64(-7), uint(7), uint64(7), float32(1.5), 2.5, json.Number("12"), json.Number("1.5e3"), &num, (*int)(nil),
+		[]string{"a"}, [2]int{1, 2}, map[string]string{"a": "b"}, namedMap{"a": 1}, namedList{"a"}, []any{1, "a"}, json.RawMessage(`{"a":1}`), cloneShape{Tags: []string{"x"}},
+	} {
+		ardEntryWith(func(e *ARDEntry) { e.Extensions = map[string]any{"okf:v": v} })()
+	}
+	for _, v := range []any{
+		bad, math.NaN(), float32(math.Inf(1)), int(big), -big, uint(big), uint64(big), json.Number(""), json.Number("9007199254740993"), json.Number("x"),
+		[]string{bad}, map[string]string{"a": bad}, map[string]any{bad: 1}, map[weirdKey]int{1: 1}, json.RawMessage(`{"a":`), json.RawMessage(`{"a":1,"a":2}`),
+		func() {}, make(chan int), complex(1, 2), struct{ F func() }{func() {}}, []any{[]any{math.NaN()}}, [1]float64{math.NaN()}, map[string]float64{"a": math.NaN()},
+	} {
+		t.Run(fmt.Sprintf("%T", v), func(t *testing.T) {
+			mustPanicContains(t, "okf:v", ardEntryWith(func(e *ARDEntry) { e.Extensions = map[string]any{"okf:v": v} }))
+		})
+	}
+	for v, ok := range map[any]bool{
+		uint(7): true, uint64(7): true, float32(1): true, 1.5: true, json.Number("2"): true, nil: true,
+		uint(big): false, uint64(big): false, math.Inf(1): false, float32(math.Inf(1)): false, json.Number("-"): false, bad: false,
+	} {
+		wantEq(t, isValidARDMetadataScalar(v), ok, fmt.Sprintf("metadata %T %v", v, v))
+	}
+}
+
+func TestDiscoveryConfigIsDetachedFromTheCaller(t *testing.T) {
+	size, tags := int64(9), []string{"kept"}
+	type namedMap map[string][]string
+	ext := map[string]any{
+		"okf:bytes": []byte("kept"), "okf:strings": tags, "okf:map": map[string]string{"k": "kept"}, "okf:named": namedMap{"k": tags},
+		"okf:ptr": &cloneShape{Tags: tags}, "okf:struct": cloneShape{Tags: tags}, "okf:list": []map[string]any{{"k": tags}},
+		"okf:nilmap": map[string]any(nil), "okf:nillist": []any(nil), "okf:nilbytes": []byte(nil), "okf:nilptr": (*cloneShape)(nil), "okf:nilnamed": namedMap(nil),
+		"okf:at": time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+	}
+	methods := []string{"kept"}
+	trust := ARDTrustManifest{
+		Contributor: "did:web:acme.example", TrustSchema: &ARDTrustSchema{Identifier: "x", Version: "1", VerificationMethods: methods},
+		Subject:      &ARDTrustSubject{Identifier: "urn:air:acme.example:a", Type: ARDTypeMCPServerCard, URL: "/a"},
+		Attestations: []ARDAttestation{{Type: "SOC2", URI: "https://a.example/s", Size: &size}},
+		Provenance:   []ARDProvenance{{Relation: "built", SourceID: "git"}}, Extensions: map[string]any{"okf:x": tags}, AdditionalSignatures: []any{"s"},
+	}
+	author := &AgentPluginAuthor{Name: "kept", URL: "/team"}
+	words := []string{"kept"}
+	plugin := AgentPluginConfig{
+		Name: "acme", Version: "3.1.4", Author: author, Repository: "/src", PrivacyPolicyURL: "/privacy", TermsOfServiceURL: "https://acme.example/tos",
+		Keywords: words, ArchivePath: "/acme.zip", MCPServers: map[string]AgentPluginMCPServer{"s": {Type: "sse", URL: "/sse"}},
+	}
+	a := startedApp(t, NewApp(
+		WithConfig(AppConfig{Name: "Acme Co./x!", BaseURL: "https://acme.example"}),
+		WithAgentPlugin(plugin),
+		WithAgentSkills([]AgentSkillEntry{{Name: "Zip It", URL: "/zip.zip", Type: "archive"}, {Name: "no url"}}),
+		WithARD(ARDConfig{
+			RegistryPath: "/ard", Host: &ARDHost{DisplayName: "Acme Host", LogoURL: "/logo.png"},
+			Entries: []ARDEntry{
+				{Identifier: "urn:air:acme.example:a", Type: ARDTypeMCPServerCard, URL: "/a", Extensions: ext, TrustManifests: []ARDTrustManifest{trust}, Publisher: &ARDPublisher{Identifier: "did:web:acme.example", DisplayName: "Acme"}},
+				{Identifier: "urn:air:acme.example:zip", Type: ARDTypeAgentPluginsZip, URL: "/acme.zip"},
+			},
+		}),
+	))
+	before := getOK(t, a, ARDManifestPath).Body.String()
+	pluginBefore := getOK(t, a, AgentPluginManifestPath).Body.String()
+	tags[0], methods[0], words[0], size, author.Name = "changed", "changed", "changed", 1, "changed"
+	copy(ext["okf:bytes"].([]byte), "gone")
+	ext["okf:map"].(map[string]string)["k"] = "changed"
+	trust.Subject.URL, trust.Provenance[0].SourceID = "/changed", "changed"
+	wantEq(t, getOK(t, a, ARDManifestPath).Body.String(), before)
+	wantEq(t, getOK(t, a, AgentPluginManifestPath).Body.String(), pluginBefore)
+
+	entries := map[string]map[string]any{}
+	for _, raw := range unmarshalJSON[map[string]any](t, []byte(before))["entries"].([]any) {
+		e := raw.(map[string]any)
+		entries[e["identifier"].(string)] = e
+	}
+	manifest := entries["urn:air:acme.example:a"]["trustManifests"].([]any)[0].(map[string]any)
+	checkAnyEq(t, manifest["subject"].(map[string]any)["url"], "https://acme.example/a")
+	checkAnyEq(t, entries["urn:air:acme.example:a"]["publisher"].(map[string]any)["displayName"], "Acme")
+	checkAnyEq(t, entries["urn:air:acme.example:zip"]["version"], "3.1.4")
+	checkContains(t, entries["urn:air:acme.example:zip"]["digest"].(string), "sha256:")
+	checkAnyEq(t, entries["urn:air:acme.example:skill/zip-it"]["type"], ARDTypeAgentSkillsZip)
+	checkAnyEq(t, entries["urn:air:acme.example:registry/acme-co--x"]["displayName"], "Acme Host ARD Registry")
+	wantEq(t, len(entries), 4)
+
+	doc := unmarshalJSON[map[string]any](t, []byte(pluginBefore))
+	checkAnyEq(t, doc["author"].(map[string]any)["url"], "https://acme.example/team")
+	checkAnyEq(t, doc["repository"], "https://acme.example/src")
+	checkAnyEq(t, doc["privacyPolicyUrl"], "https://acme.example/privacy")
+	checkAnyEq(t, doc["termsOfServiceUrl"], "https://acme.example/tos")
+	checkAnyEq(t, doc["keywords"].([]any)[0], "kept")
+	srv := getOKJSON(t, a, AgentPluginMCPPath)["mcpServers"].(map[string]any)["s"].(map[string]any)
+	checkAnyEq(t, srv["url"], "https://acme.example/sse")
+}
+
+func TestARDSignedRegistryKeepsOneSnapshot(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	wantNoErr(t, err)
+	other, _, err := ed25519.GenerateKey(rand.Reader)
+	wantNoErr(t, err)
+	ours := ARDTrustManifest{Contributor: "did:web:acme.example"}
+	a := startedApp(t, NewApp(
+		WithConfig(AppConfig{BaseURL: "https://acme.example"}),
+		WithDIDWeb(DIDWebConfig{Keys: []DIDWebKey{{PublicKey: other, Purposes: []string{"authentication"}}}, AlsoKnownAs: []string{"https://acme.example/about"}}),
+		WithARD(ARDConfig{
+			RegistryPath: "/ard", DisableAutoEntries: true, Host: &ARDHost{DisplayName: "Acme"}, SigningKey: &ARDSigningKey{Signer: key},
+			Entries: []ARDEntry{
+				{Identifier: "urn:air:acme.example:signed", Type: "t", URL: "/a"},
+				{Identifier: "urn:air:acme.example:inline", Type: "t", Data: map[string]any{"a": 1}},
+				{Identifier: "urn:air:other.example:foreign", Type: "t", URL: "/b"},
+				{Identifier: "urn:air:acme.example:already", Type: "t", URL: "/c", TrustManifests: []ARDTrustManifest{ours}},
+			},
+		}),
+	))
+	first := getOK(t, a, ARDManifestPath).Body.String()
+	wantEq(t, getOK(t, a, ARDCatalogPath).Body.String(), first)
+	doc := unmarshalJSON[map[string]any](t, []byte(first))
+	checkAnyEq(t, doc["host"].(map[string]any)["identifier"], "did:web:acme.example")
+	want := map[string]int{"signed": 1, "inline": 0, "foreign": 0, "already": 0}
+	items := getOKJSON(t, a, "/ard/agents")["items"].([]any)
+	wantEq(t, len(items), len(want))
+	for _, raw := range items {
+		e, got := raw.(map[string]any), 0
+		manifests, _ := e["trustManifests"].([]any)
+		for _, m := range manifests {
+			if m.(map[string]any)["signature"] != nil {
+				got++
+			}
+		}
+		id := e["identifier"].(string)
+		wantEq(t, got, want[id[strings.LastIndexByte(id, ':')+1:]], id)
+	}
+	did := getOKJSON(t, a, DIDWebPath)
+	checkAnyEq(t, did["alsoKnownAs"].([]any)[0], "https://acme.example/about")
+	wantEq(t, len(did["verificationMethod"].([]any)), 2)
+	wantEq(t, len(did["authentication"].([]any)), 1)
+}
+
+func TestDiscoveryWithoutABaseURL(t *testing.T) {
+	a := startedApp(t, NewApp(
+		WithMCP(), WithAgentPlugin(AgentPluginConfig{Name: "acme"}),
+		WithDIDWeb(DIDWebConfig{Domain: "Acme.example:8443", Services: []DIDWebService{{ID: "https://acme.example/svc", Type: "T", ServiceEndpoint: map[string]any{"uri": "https://acme.example/x"}}}}),
+		WithNLWeb(NLWebConfig{Query: func(context.Context, NLWebRequest) ([]NLWebResult, error) { return []NLWebResult{{URL: "/a"}}, nil }}),
+		WithARD(ARDConfig{
+			Referrals: []ARDReferral{{Identifier: "urn:air:p.example:r", DisplayName: "P", URL: "https://p.example"}},
+			Entries:   []ARDEntry{{Identifier: "urn:air:acme.example:card", Type: ARDTypeMCPServerCard, URL: "/.well-known/mcp/server-card.json"}},
+		}),
+	))
+	cards := 0
+	for _, raw := range getOKJSON(t, a, ARDManifestPath)["entries"].([]any) {
+		if raw.(map[string]any)["type"] == ARDTypeMCPServerCard {
+			cards++
+		}
+	}
+	wantEq(t, cards, 1)
+	did := getOKJSON(t, a, DIDWebPath)
+	checkAnyEq(t, did["id"], "did:web:acme.example%3A8443")
+	checkAnyEq(t, did["service"].([]any)[0].(map[string]any)["id"], "https://acme.example/svc")
+	result := getOKJSON(t, a, "/ask?query=x", withHost("tenant.example:81"))["results"].([]any)[0].(map[string]any)
+	checkAnyEq(t, result["site"], "tenant.example")
+	checkAnyEq(t, result["url"], "http://tenant.example:81/a")
+	for i := range 3 * maxAgentPluginArchiveCacheEntries {
+		getOK(t, a, "/.well-known/agent-plugins/acme.zip", withHost(fmt.Sprintf("h%d.example", i)))
+	}
+	wantTrue(t, len(a.agentPluginCache.entries) <= maxAgentPluginArchiveCacheEntries, "one cached archive per Host header")
+}
+
+func TestDiscoveryHandlersAnswer404WhenOff(t *testing.T) {
+	a := NewApp()
+	for _, h := range []http.HandlerFunc{
+		a.handleARDManifest, a.handleARDSearch, a.handleARDExplore, a.handleARDAgents, a.handleAgentPluginManifest, a.handleAgentPluginMCP, a.handleAgentPluginArchive,
+		a.handleDIDWeb, a.handleNLWeb, a.handleRSL,
+	} {
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		checkStatus(t, rec, http.StatusNotFound)
+	}
+}
+
+func TestARDRegistryRefusals(t *testing.T) {
+	a := startedApp(t, NewApp(WithARD(ARDConfig{RegistryPath: "/ard", Referrals: []ARDReferral{{Identifier: "urn:air:p.example:r", DisplayName: "P", URL: "https://p.example"}}})))
+	long := strings.Repeat("x", maxARDQueryTextBytes+1)
+	many := func(n int, format string) string {
+		parts := make([]string, n)
+		for i := range parts {
+			parts[i] = fmt.Sprintf(format, i)
+		}
+		return strings.Join(parts, ",")
+	}
+	search := func(query string) string { return `{"query":{"text":"x",` + query + `}}` }
+	explore := func(facets string) string { return `{"resultType":{"facets":[` + facets + `]}}` }
+	for _, tc := range []struct{ path, body, want string }{
+		{"/ard/search", ` `, "could not be decoded"},
+		{"/ard/search", `{`, "body ends before"},
+		{"/ard/search", `{"query":{"text":"` + long + `"}}`, "query.text exceeds"},
+		{"/ard/search", `{"query":{"text":"x"},"pageToken":"***"}`, "invalid pageToken"},
+		{"/ard/search", `{"query":{"text":"x"},"pageToken":"` + strings.Repeat("A", 65) + `"}`, "invalid pageToken"},
+		{"/ard/search", `{"query":{"text":"x"},"pageToken":"` + encodeARDPageToken(-1) + `"}`, "invalid pageToken"},
+		{"/ard/search", search(`"filter":{"type":null}`), "cannot be null"},
+		{"/ard/search", search(`"filter":{"type":{"a":1}}`), "scalar or array"},
+		{"/ard/search", search(`"filter":{"type":[["a"]]}`), "array elements"},
+		{"/ard/search", search(`"filter":{"":"a"}`), "cannot be empty"},
+		{"/ard/search", search(`"filter":{` + many(maxARDFilterClauses+1, `"k%d":"a"`) + `}`), "too many filter clauses"},
+		{"/ard/search", search(`"filter":{"type":[` + many(maxARDFilterValues+1, `"%d"`) + `]}`), "exceeds maximum of"},
+		{"/ard/search", search(`"@context":{` + many(maxARDContextPrefixes+1, `"p%d":"u"`) + `}`), "@context exceeds"},
+		{"/ard/search", search(`"@context":[{` + many(maxARDContextPrefixes, `"p%d":"u"`) + `},"` + ARDBaseContext + `"]`), "@context exceeds"},
+		{"/ard/search", search(`"@context":` + strings.Repeat("[", 10) + strings.Repeat("]", 10)), "nesting too deep"},
+		{"/ard/explore", `{}`, "resultType.facets is required"},
+		{"/ard/explore", explore(``), "resultType.facets is required"},
+		{"/ard/explore", explore(many(maxARDFacets+1, `{"field":"f%d"}`)), "too many facets"},
+		{"/ard/explore", explore(`{"field":" "}`), "facet field is required"},
+		{"/ard/explore", explore(`{"field":"type","limit":-1}`), "non-negative"},
+		{"/ard/explore", `{"query":{"text":"` + long + `"},` + explore(`{"field":"type"}`)[1:], "query.text exceeds"},
+		{"/ard/explore", `{"query":{"filter":{"$":"a"}},` + explore(`{"field":"type"}`)[1:], "must start with $"},
+	} {
+		rec := serveReq(t, a.router, http.MethodPost, tc.path, tc.body, withJSON())
+		checkStatus(t, rec, http.StatusBadRequest)
+		checkContains(t, decodeJSON[map[string]any](t, rec)["message"].(string), tc.want)
+	}
+	for _, q := range []string{"pageSize=0", "pageSize=x", "pageSize=101", "pageToken=***"} {
+		checkStatus(t, serveReq(t, a.router, http.MethodGet, "/ard/agents?"+q, nil), http.StatusBadRequest)
+	}
+	checkStatus(t, serveReq(t, a.router, http.MethodPost, "/ard/search", "x", withHeader("Content-Type", "text/plain")), http.StatusUnsupportedMediaType)
+}
+
+func TestARDRegistryFiltersAndRanks(t *testing.T) {
+	entry := func(id, name, desc string, mut func(*ARDEntry)) ARDEntry {
+		e := ARDEntry{Identifier: id, DisplayName: name, Description: desc, Type: "t/" + name, URL: "/" + name}
+		mut(&e)
+		return e
+	}
+	a := startedApp(t, NewApp(WithARD(ARDConfig{DisableAutoEntries: true, RegistryPath: "/ard", Entries: []ARDEntry{
+		entry("urn:air:a.example:one", "alpha", "translates whale song", func(e *ARDEntry) {
+			e.Context = []any{map[string]string{"ex": "https://ex.example/ns#"}, ARDBaseContext}
+			e.Tags, e.RepresentativeQueries = []string{"sea", "audio"}, []string{"decode whales"}
+			e.Metadata, e.Extensions = map[string]any{"rank": 7, "live": true, "zone": "eu"}, map[string]any{"ex:kind": "marine"}
+		}),
+		entry("urn:air:b.example:two", "beta", "whale tracker", func(e *ARDEntry) {
+			e.Tags, e.Metadata = []string{"sea", "maps"}, map[string]any{"rank": 7.5, "zone": "us"}
+		}),
+		entry("https://c.example/three", "gamma", "maps of roads", func(e *ARDEntry) { e.Tags = []string{"maps"} }),
+		entry("urn:air:v.example:old", "zeta1", "versioned", func(e *ARDEntry) { e.Version, e.UpdatedAt = "r1", "2026-12-02T00:00:00Z" }),
+		entry("urn:air:v.example:old", "zeta2", "versioned", func(e *ARDEntry) { e.Version, e.UpdatedAt = "r2", "2026-12-01T00:00:00Z" }),
+		entry("urn:air:v.example:undated", "eta1", "undated", func(e *ARDEntry) { e.Version = "r1" }),
+		entry("urn:air:v.example:undated", "eta2", "undated", func(e *ARDEntry) { e.Version = "r2" }),
+	}})))
+	post := func(path, body string) map[string]any {
+		t.Helper()
+		rec := serveReq(t, a.router, http.MethodPost, path, body, withJSON())
+		wantEq(t, rec.Code, http.StatusOK, body+rec.Body.String())
+		return decodeJSON[map[string]any](t, rec)
+	}
+	for _, tc := range []struct{ query, want string }{
+		{`"text":"decode whales"`, "alpha beta"},
+		{`"text":"whale tracker"`, "beta alpha"},
+		{`"text":"!!!"`, ""},
+		{`"text":"` + strings.Repeat("zz ", maxARDQueryTokens) + `whale"`, ""},
+		{`"text":"decode whales","filter":{"tags":["sea","sea"]}`, "alpha beta"},
+		{`"text":"whale","filter":{"publisher":"a.example"}`, "alpha"},
+		{`"text":"roads","filter":{"publisher":"c.example"}`, ""},
+		{`"text":"whale","filter":{"$.metadata.rank":7}`, "alpha"},
+		{`"text":"whale","filter":{"$.metadata.rank":"7"}`, ""},
+		{`"text":"whale","filter":{"$.metadata.live":true}`, "alpha"},
+		{`"text":"whale","filter":{"$.metadata.*":"us"}`, "beta"},
+		{`"text":"whale","filter":{"$.metadata.zone.deeper.still":"us"}`, ""},
+		{`"text":"whale","filter":{"tags":["audio"]}`, "alpha"},
+		{`"text":"whale","filter":{"tags":[]}`, ""},
+		{`"text":"whale","filter":{"https://ex.example/ns#kind":"marine"}`, "alpha"},
+		{`"@context":["` + ARDBaseContext + `"],"text":"whale","filter":{"ard:tags":"audio"}`, "alpha"},
+		{`"text":"versioned"`, "zeta1"},
+		{`"text":"undated"`, "eta1"},
+	} {
+		var names []string
+		for _, r := range post("/ard/search", `{"query":{`+tc.query+`}}`)["results"].([]any) {
+			names = append(names, r.(map[string]any)["displayName"].(string))
+		}
+		checkEq(t, strings.Join(names, " "), tc.want, tc.query)
+	}
+
+	page := post("/ard/search", `{"query":{"text":"whale"},"pageSize":1}`)
+	rest := post("/ard/search", `{"query":{"text":"whale"},"pageSize":1,"pageToken":"`+page["pageToken"].(string)+`"}`)
+	_, more := rest["pageToken"]
+	wantFalse(t, more, "the last page must have no pageToken")
+	wantTrue(t, page["results"].([]any)[0].(map[string]any)["identifier"] != rest["results"].([]any)[0].(map[string]any)["identifier"], "both pages hold the same entry")
+
+	facets := post("/ard/explore", `{"query":{"text":"whale maps"},"resultType":{"facets":[{"field":"tags","limit":1},{"field":"$.tags[*]","minCount":3},{"field":"$.metadata.zone"}]}}`)["facets"].(map[string]any)
+	got, err := json.Marshal(facets)
+	wantNoErr(t, err)
+	wantEq(t, string(got), `{"$.metadata.zone":{"buckets":[{"count":1,"value":"eu"},{"count":1,"value":"us"}],"otherCount":0},"$.tags[*]":{"buckets":[],"otherCount":0},"tags":{"buckets":[{"count":2,"value":"maps"}],"otherCount":3}}`)
+}
+
+func TestARDPathProfile(t *testing.T) {
+	for path, want := range map[string]string{
+		`$.a.b_1`: "a|b_1", `$.a[*].*`: "a|*|*", `$["a b"]['it\'s']`: "a b|it's", `$['\\\/\b\f\n\r\t']`: "\\/\b\f\n\r\t",
+		`$['\u00e9\ud83d\ude00']`: "é😀", `$.é`: "é",
+	} {
+		segs, err := parseARDPathProfile(path)
+		wantNoErr(t, err, path)
+		var names []string
+		for _, s := range segs {
+			if s.wildcard {
+				s.name = "*"
+			}
+			names = append(names, s.name)
+		}
+		checkEq(t, strings.Join(names, "|"), want, path)
+	}
+	for path, want := range map[string]string{
+		`$`: "must start with $", `$a`: "unexpected character", `$.`: "trailing dot", `$.1a`: "invalid shorthand", `$[0]`: "wildcard or quoted", `$[`: "wildcard or quoted",
+		`$['a'`: "expected ']'", `$['a`: "unterminated", `$['a\`: "trailing escape", `$['\x']`: "unsupported escape", `$['\u12`: "truncated", `$['\uzzzz']`: "hex digits",
+		`$['\ud83d']`: "unpaired", `$['\ude00\ude00']`: "unpaired", `$['\ud83d\u0041']`: "low surrogate", `$` + strings.Repeat(".a", maxARDPathSegments+1): "exceeds maximum",
+	} {
+		_, err := parseARDPathProfile(path)
+		wantTrue(t, err != nil, "accepted "+path)
+		checkContains(t, err.Error(), want, path)
+	}
+}
+
+func TestARDSemverOrder(t *testing.T) {
+	ordered := []string{
+		"1.0.0-1", "1.0.0-2", "1.0.0-10", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0", "1.0.1", "1.2.0", "1.10.0+build.01", "2.0.0",
+	}
+	for i, x := range ordered {
+		for j, y := range ordered {
+			vx, okX := parseARDSemver(x)
+			vy, okY := parseARDSemver(y)
+			wantTrue(t, okX && okY, x+" or "+y+" did not parse")
+			checkEq(t, compareARDSemver(vx, vy), cmp.Compare(i, j), x+" against "+y)
+		}
+	}
+	for _, s := range []string{"", "1", "1.0", "01.0.0", "1.x.0", "1.0.99999999999999999999", "1.0.0-", "1.0.0-01", "1.0.0-a..b", "1.0.0-a_b", "1.0.0+", "1.0.0+a_b"} {
+		_, ok := parseARDSemver(s)
+		wantFalse(t, ok, "accepted "+s)
+	}
+}
+
+func TestNLWebRequestRulesAndResultURLs(t *testing.T) {
+	var seen NLWebRequest
+	fail := false
+	a := startedApp(t, NewApp(
+		WithConfig(AppConfig{BaseURL: "https://acme.example/docs"}),
+		WithRSL(RSLConfig{Path: "/rsl.xml", Contents: []RSLContent{{URL: "/", Licenses: []RSLLicense{{}}}, {URL: "https://cdn.example/", Licenses: []RSLLicense{{}}}}}),
+		WithNLWeb(NLWebConfig{Site: "acme", Query: func(_ context.Context, req NLWebRequest) ([]NLWebResult, error) {
+			if seen = req; fail {
+				return nil, errors.New("secret detail")
+			}
+			return []NLWebResult{{}, {URL: "/a", Score: -4}, {URL: "https://x.example/b", Score: 400}, {URL: "javascript:alert(1)"}, {URL: "//x.example"}, {URL: "/a b"}}, nil
+		}}),
+	))
+	rsl := getOK(t, a, "/rsl.xml").Body.String()
+	checkContains(t, rsl, `url="/docs/"`)
+	checkContains(t, rsl, `url="https://cdn.example/"`)
+	long := strings.Repeat("x", maxNLWebQueryBytes+1)
+	post := func(body string) *httptest.ResponseRecorder {
+		return serveReq(t, a.router, http.MethodPost, "/ask", body, withJSON())
+	}
+	for _, tc := range []struct{ body, want string }{
+		{`{"query":"` + long + `"}`, "query exceeds"},
+		{`{"query":"x","decontextualized_query":"` + long + `"}`, "decontextualized_query exceeds"},
+		{`{"query":"x","prev":["` + long + `"]}`, "prev item exceeds"},
+		{`{"query":"x","prev":[` + strings.Repeat(`"a",`, maxNLWebPrevItems) + `"a"]}`, "maximum item count"},
+		{`{"query":"x","prev":7}`, "prev must be"},
+		{`{"query":"x","query_id":"` + strings.Repeat("q", maxNLWebQueryIDBytes+1) + `"}`, "invalid query_id"},
+		{`{"query":`, "body ends before"},
+	} {
+		rec := post(tc.body)
+		checkStatus(t, rec, http.StatusBadRequest)
+		checkContains(t, decodeJSON[map[string]any](t, rec)["message"].(string), tc.want)
+	}
+	checkStatus(t, post(`{"query":"`+strings.Repeat("x", 1<<20)+`"}`), http.StatusRequestEntityTooLarge)
+	checkStatus(t, serveReq(t, a.router, http.MethodPost, "/ask", "x", withHeader("Content-Type", "text/plain")), http.StatusUnsupportedMediaType)
+	checkStatus(t, serveReq(t, a.router, http.MethodGet, "/ask?query=x&streaming=maybe", nil), http.StatusBadRequest)
+
+	for req, want := range map[string]string{`"a, b"`: "a|b", `["a","b"]`: "a|b", `"[\"a\",\"b, c\"]"`: "a|b, c", `null`: "", `" "`: ""} {
+		checkStatus(t, post(`{"query":"x","prev":`+req+`}`), http.StatusOK)
+		checkEq(t, strings.Join(seen.Prev, "|"), want, req)
+	}
+	got := ""
+	for _, raw := range decodeJSON[map[string]any](t, post(`{"query":"x"}`))["results"].([]any) {
+		r := raw.(map[string]any)
+		checkAnyEq(t, r["site"], "acme")
+		got += fmt.Sprintf("%v %v\n", r["url"], r["score"])
+	}
+	wantEq(t, got, " 0\nhttps://acme.example/docs/a 0\nhttps://x.example/b 100\n 0\n 0\n 0\n")
+
+	fail = true
+	rec := post(`{"query":"x"}`)
+	checkStatus(t, rec, http.StatusInternalServerError)
+	wantFalse(t, strings.Contains(rec.Body.String(), "secret"), "the query error reached the caller")
+}

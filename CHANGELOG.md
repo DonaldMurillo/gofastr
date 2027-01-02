@@ -26,6 +26,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Agent discovery documents** ([#1409](https://github.com/DonaldMurillo/gofastr/pull/1409)). `framework.WithARD`, `WithDIDWeb`, `WithAgentPlugin`, `WithRSL` and `WithNLWeb` publish an agent catalog, a did:web document, an Agent Plugins package, license terms and an `/ask` endpoint. See [Agent-ready endpoints](framework/docs/content/agent-ready.md). With `WithARD` and `WithMCP` on and `AppConfig.BaseURL` set, call `App.InitPlugins` before `App.ExportStatic`, which otherwise returns an error; `gofastr export` already does.
+
 ### Changed
 
 - **Shared progressive hydration engine across all runtime bundles** ([#1360](https://github.com/DonaldMurillo/gofastr/issues/1360), [#1400](https://github.com/DonaldMurillo/gofastr/issues/1400)). Extracted marker discovery, scanner activation, `_detach` callbacks, and the single `MutationObserver` into `core-ui/runtime/frag/hydrate.js`, shared verbatim by `runtime.js`, `static`, `embed-runtime.js`, `hydration.js`, and `hydration-root.js`, and moved the scoped module allowlist check to the top of `loadModule` in `frag/loader.js` before the cache lookup. Scoped containers now rescan emptied signal elements, document bundles skip nodes removed in the same mutation batch, and explicit out-of-scope loads reject before consulting the cache.
