@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -42,6 +43,9 @@ func (f *FixedWindow) Chunk(doc Document) ([]Chunk, error) {
 		return nil, nil
 	}
 	step := f.Size - min(max(f.Overlap, 0), f.Size-1)
+	if utf8.RuneCountInString(text) == len(text) {
+		return chunkByteWindows(doc, text, f.Size, step)
+	}
 	byteStart, byteEnd := 0, advanceRunes(text, 0, f.Size)
 	if byteEnd == len(text) {
 		return []Chunk{newChunk(doc, 0, len(text), text)}, nil
@@ -58,6 +62,22 @@ func (f *FixedWindow) Chunk(doc Document) ([]Chunk, error) {
 		}
 		byteEnd = advanceRunes(text, byteEnd, step)
 	}
+}
+
+func chunkByteWindows(doc Document, text string, size, step int) ([]Chunk, error) {
+	n := len(text)
+	if n <= size {
+		return []Chunk{newChunk(doc, 0, n, text)}, nil
+	}
+	chunks := make([]Chunk, 0, (n-1)/step+1)
+	for start := 0; start < n; start += step {
+		end := min(start+size, n)
+		chunks = append(chunks, newChunk(doc, start, end, text[start:end]))
+		if end == n {
+			return chunks, nil
+		}
+	}
+	return chunks, nil
 }
 
 func advanceRunes(s string, i, n int) int {
@@ -86,6 +106,12 @@ func newChunk(doc Document, byteStart, byteEnd int, text string) Chunk {
 }
 
 func chunkID(docID string, start, end int) string {
-	h := sha1.Sum([]byte(fmt.Sprintf("%s:%d:%d", docID, start, end)))
+	b := make([]byte, 0, len(docID)+24)
+	b = append(b, docID...)
+	b = append(b, ':')
+	b = strconv.AppendInt(b, int64(start), 10)
+	b = append(b, ':')
+	b = strconv.AppendInt(b, int64(end), 10)
+	h := sha1.Sum(b)
 	return hex.EncodeToString(h[:8])
 }
