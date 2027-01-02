@@ -28,6 +28,17 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Changed
 
+- **SQLite files switch to WAL when first opened**
+  ([#1407](https://github.com/DonaldMurillo/gofastr/pull/1407)). Applies to
+  writable database files whose DSN does not set `journal_mode`; see
+  [the driver's defaults](framework/docs/content/sqlite-driver.md#default-parameters-added-by-the-dsn-rewrite).
+  - Recent writes can sit in the `-wal` file, so a backup that copies only
+    the `.db` file can miss them.
+  - If another process holds a read open for more than 5 seconds during that
+    first switch, the first query fails with `database is locked`. Retry once
+    the reader finishes.
+  - Code that runs `PRAGMA journal_mode=DELETE` on an open connection should
+    also run `PRAGMA synchronous=FULL`.
 - **Shared progressive hydration engine across all runtime bundles** ([#1360](https://github.com/DonaldMurillo/gofastr/issues/1360), [#1400](https://github.com/DonaldMurillo/gofastr/issues/1400)). Extracted marker discovery, scanner activation, `_detach` callbacks, and the single `MutationObserver` into `core-ui/runtime/frag/hydrate.js`, shared verbatim by `runtime.js`, `static`, `embed-runtime.js`, `hydration.js`, and `hydration-root.js`, and moved the scoped module allowlist check to the top of `loadModule` in `frag/loader.js` before the cache lookup. Scoped containers now rescan emptied signal elements, document bundles skip nodes removed in the same mutation batch, and explicit out-of-scope loads reject before consulting the cache.
 
 ### Fixed

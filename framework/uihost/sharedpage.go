@@ -178,8 +178,12 @@ func sharedQuery(scr *app.Screen, q url.Values) string {
 func (ds *UIHost) sharedKey(r *http.Request, scr *app.Screen) string {
 	ctx := r.Context()
 	scheme, _ := clientip.Scheme(r, ds.trustedFor(r))
+	q := ""
+	if len(scr.Shared.Query) > 0 && r.URL.RawQuery != "" {
+		q = sharedQuery(scr, r.URL.Query())
+	}
 	return strings.Join([]string{
-		scheme, r.Host, r.URL.EscapedPath(), sharedQuery(scr, r.URL.Query()),
+		scheme, r.Host, r.URL.EscapedPath(), q,
 		i18n.PathPrefix(ctx), i18n.FromContext(ctx).Tag, fmt.Sprint(i18n.HourCycleFor(ctx)),
 	}, "\x00")
 }
@@ -219,6 +223,9 @@ func (ds *UIHost) sharedCopy(outer http.Header, r *http.Request, path string) (*
 
 // opensWidget reports whether r's query opens a deep-linked widget, which its page inlines.
 func opensWidget(r *http.Request) bool {
+	if r.URL.RawQuery == "" {
+		return false
+	}
 	q := r.URL.Query()
 	return slices.ContainsFunc(widget.AvailableOn(r.URL.Path), func(d *widget.Definition) bool {
 		return d.DeepLinkKey != "" && d.DeepLinkValue != "" && q.Get(d.DeepLinkKey) == d.DeepLinkValue

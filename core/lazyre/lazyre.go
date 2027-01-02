@@ -4,7 +4,34 @@ package lazyre
 import (
 	"regexp"
 	"sync"
+	"sync/atomic"
 )
+
+const compileCacheMax = 1024
+
+var (
+	compileCache     sync.Map // string -> *regexp.Regexp
+	compileCacheSize atomic.Int64
+)
+
+// Compile returns a compiled regular expression, reusing a bounded in-memory
+// cache for repeated dynamic patterns (such as schema Field.Pattern checks).
+// Invalid expressions are never cached.
+func Compile(expr string) (*regexp.Regexp, error) {
+	if v, ok := compileCache.Load(expr); ok {
+		return v.(*regexp.Regexp), nil
+	}
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		return nil, err
+	}
+	if compileCacheSize.Load() < compileCacheMax {
+		if _, loaded := compileCache.LoadOrStore(expr, re); !loaded {
+			compileCacheSize.Add(1)
+		}
+	}
+	return re, nil
+}
 
 // Pattern is a regular expression compiled once, on its first use. Declare it
 // as a package variable with Expr set; an invalid Expr panics on that first use.

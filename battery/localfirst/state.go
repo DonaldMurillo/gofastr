@@ -37,6 +37,8 @@ type session struct {
 	LogOutID string `json:"logOutId,omitempty"`
 	// ForgetDue says Config.Forget has yet to delete the last person's data.
 	ForgetDue bool `json:"forgetDue,omitempty"`
+	// TruncateDue says the WAL file has yet to be truncated after emptying the copy.
+	TruncateDue bool `json:"truncateDue,omitempty"`
 	// Expired says the server knows nobody by this browser's session.
 	Expired bool `json:"expired,omitempty"`
 	// Other is who the server knows while User's unsent changes are here: no
@@ -156,6 +158,9 @@ func (d *device) start(ctx context.Context) error {
 	}
 	if err := d.quiet(ctx, d.setUp); err != nil {
 		return fmt.Errorf("localfirst: take over what an earlier build left: %w", err)
+	}
+	if err := d.finishTruncate(ctx); err != nil {
+		return err
 	}
 	return d.loadPages(ctx)
 }
@@ -353,7 +358,7 @@ func (d *device) empty(ctx context.Context, tx *sql.Tx, edit func(*session)) err
 		return err
 	}
 	return d.save(ctx, tx, func(s *session) {
-		*s = session{Copy: rand.Text(), Passed: s.Passed, Unsure: s.Unsure, Turns: s.Turns, ForgetDue: s.ForgetDue}
+		*s = session{Copy: rand.Text(), Passed: s.Passed, Unsure: s.Unsure, Turns: s.Turns, ForgetDue: s.ForgetDue, TruncateDue: s.TruncateDue}
 		edit(s)
 	})
 }
@@ -411,14 +416,34 @@ func (d *device) forget(ctx context.Context, discard string, edit func(*session)
 			}
 			return d.empty(ctx, tx, func(s *session) {
 				s.ForgetDue = d.cfg.Forget != nil
+				s.TruncateDue = true
 				edit(s)
 			})
 		})
 	})
 	if err == nil {
 		d.pages.Clear()
+		return d.finishTruncate(ctx)
 	}
 	return err
+}
+
+// finishTruncate flushes and zeroes the SQLite WAL file when an earlier wipe
+// left truncation due, clearing TruncateDue only after an unbusy checkpoint.
+func (d *device) finishTruncate(ctx context.Context) error {
+	if !d.now().TruncateDue {
+		return nil
+	}
+	// In WAL mode, frames written before secure_delete remain in the -wal
+	// file until a truncating checkpoint flushes and zeroes it.
+	var busy, logFrames, checkpointed int
+	if err := d.app.DB.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+		return fmt.Errorf("localfirst: truncate wal: %w", err)
+	}
+	if busy != 0 {
+		return fmt.Errorf("localfirst: truncate wal: checkpoint busy (%d/%d frames)", checkpointed, logFrames)
+	}
+	return d.change(ctx, func(s *session) { s.TruncateDue = false })
 }
 
 // inPeace is quietly while no work that outlives its request runs SQL.

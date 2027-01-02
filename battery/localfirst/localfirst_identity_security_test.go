@@ -897,6 +897,49 @@ func TestSecurity_NobodyGetsTheCopyBeforeForgetWorked(t *testing.T) {
 	chk(t, b.do(logout).status == http.StatusSeeOther && calls == 3, "logout/Forget mismatch: calls=%d", calls)
 }
 
+func holdWALReader(t *testing.T, db *sql.DB) func() {
+	t.Helper()
+	ctx := t.Context()
+	c, err := db.Conn(ctx)
+	noErr(t, err)
+	_, err = c.ExecContext(ctx, "BEGIN DEFERRED")
+	noErr(t, err)
+	var n int
+	noErr(t, c.QueryRowContext(ctx, "SELECT count(*) FROM _localfirst_state").Scan(&n))
+	return func() {
+		_, _ = c.ExecContext(ctx, "ROLLBACK")
+		_ = c.Close()
+	}
+}
+
+func TestSecurity_BusyCheckpointRetriesUntilTruncated(t *testing.T) {
+	t.Run("next person sync", func(t *testing.T) {
+		_, b := pAnaBen(t)
+		b.addSync("tasks", "title", "a secret")
+		release := holdWALReader(t, b.copy.db)
+		b.signIn(ben)
+		chk(t, b.syncErr() != nil && b.copy.b.device.now().TruncateDue, "expected busy checkpoint to keep TruncateDue")
+		chk(t, b.syncErr() != nil, "sync must keep failing while reader blocks truncation")
+		release()
+		noErr(t, b.syncErr())
+		chk(t, !b.copy.b.device.now().TruncateDue && !b.onDisk("a secret"), "secret still on disk after retry sync")
+	})
+
+	t.Run("sign out retry", func(t *testing.T) {
+		_, b := pAnaBen(t)
+		b.addSync("tasks", "title", "a secret")
+		release := holdWALReader(t, b.copy.db)
+		first := b.do(logout)
+		chk(t, first.status == http.StatusInternalServerError && b.copy.b.device.now().TruncateDue, "first logout = %d, want 500 with TruncateDue", first.status)
+		blocked := b.do(logout)
+		chk(t, blocked.status != http.StatusSeeOther && b.copy.b.device.now().TruncateDue, "second logout succeeded while checkpoint busy: %d", blocked.status)
+		release()
+		second := b.do(logout)
+		chk(t, second.status == http.StatusSeeOther, "retry logout = %d, want 303", second.status)
+		chk(t, !b.copy.b.device.now().TruncateDue && !b.onDisk("a secret"), "secret still on disk after retry logout")
+	})
+}
+
 func TestSignOutOnItsWayIsNotTheNextPersons(t *testing.T) {
 	_, b := pAnaBen(t)
 	token := b.serverToken()
