@@ -884,4 +884,8 @@ func TestLimiterDeadlineAndScopeCoverage(t *testing.T) {
 	if rl.totalKeys.Load() != 0 {
 		t.Fatalf("totalKeys after expired sweep = %d, want 0", rl.totalKeys.Load())
 	}
+	rl.Allow("k2")
+	rl.lockAllShards()
+	rl.evictAllLocked(time.Now().Add(2 * time.Minute))
+	rl.unlockAllShards()
 }

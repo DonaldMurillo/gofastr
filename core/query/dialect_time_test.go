@@ -1653,9 +1653,9 @@ func TestSQLiteNonCanonicalTimePredicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := []struct {
-		id, val       string
-		wantSQLite    bool
-		wantRFC3339   bool
+		id, val     string
+		wantSQLite  bool
+		wantRFC3339 bool
 	}{
 		{"canon_s", "2026-01-02 03:04:05+00:00", false, true},
 		{"canon_f", "2026-01-02 03:04:05.123456+00:00", false, true},
