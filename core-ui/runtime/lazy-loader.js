@@ -294,7 +294,7 @@
       const s = cl(n, RC) || cl(n, 'button,input');
       return s && { f: s.type === 'submit' || mt(s, ACT), fv: [...fs(s.form || s)].filter(([c]) => c.type !== n.type || c.name !== n.name || !/^(checkbox|radio)$/.test(n.type)) };
     };
-    const cap = (e, item, np) => { if (!np) e.preventDefault(); e.stopImmediatePropagation(); q.push({ ...item, k: e.type, c: e.constructor, i: Object.fromEntries([['view', W], ...KI.map((k) => [k, e[k]])]) }); load(); };
+    const cap = (ev, item, np) => { if (!np) ev.preventDefault(); ev.stopImmediatePropagation(); q.push({ ...item, k: ev.type, c: ev.constructor, i: Object.fromEntries([['view', W], ...KI.map((k) => [k, ev[k]])]) }); load(); };
     on('click', (e, t) => {
       if (e.defaultPrevented) return;
       let m = hit(e);
@@ -314,11 +314,12 @@
       // Alt, Ctrl or Meta with a moving or typing key is the browser's (Back).
       const fd = mt(t, IN + ',[contenteditable]'), mod = md(e) && !/^( |Enter)$/.test(k);
       const f = k === 'Enter' && !e.shiftKey && mt(t, 'textarea') && cl(t, 'form[data-cui-submit-on-enter]');
-      if (f || (k === 'Escape' && (t.value && mt(t, '[role=combobox],[data-cui-clear-on-esc]') || cl(t, 'details[data-hui-disclosure][open]'))) ||
+      const dd = k === 'Escape' && !rid && (qs('[data-cui-dropdown-wrap][data-cui-dropdown-open]') || cl(q.find((it) => it.k === 'click' && cl(it.t, '[data-cui-dropdown]'))?.t, '[data-cui-dropdown-wrap]'));
+      if (f || dd || (k === 'Escape' && (t.value && mt(t, '[role=combobox],[data-cui-clear-on-esc]') || cl(t, 'details[data-hui-disclosure][open]'))) ||
         (k === 'Backspace' && !t.value && mt(t, TAG)) ||
         ((gr || mt(t, '[data-hui-sortable-item]')) && (k === ' ' || (gr && k === 'Enter') || (q.length && !mod && /^(Arrow|Esc)/.test(k)))) ||
         KT.some(([s, r, x]) => r.test(k) && isB(cl(t, s)) && (x === 1 || !(fd || mod || (x && e.shiftKey))))) {
-        cap(e, { t, ...(f ? { f, fv: fs(f) } : sav(t)) });
+        cap(e, { t, ...(dd && { m: dd }), ...(f ? { f, fv: fs(f) } : sav(t)) });
       }
     });
     on('keypress', (e) => {

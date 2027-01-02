@@ -3642,6 +3642,8 @@ func checkLazyRegisteredKeyAndInputHelpers(t *testing.T) {
 		`<form id="ask" action="#sent" method="get"><input id="field" name="q"></form>` +
 		`<textarea id="draft" data-cui-persist-storage="lazy-draft"></textarea>` +
 		`<textarea id="grow" data-cui-autogrow></textarea>` +
+		`<div id="dd-open" data-cui-dropdown-wrap data-cui-dropdown-open><button id="dd-open-btn" type="button" data-cui-dropdown aria-expanded="true">Open</button><div id="dd-open-panel" data-cui-dropdown-panel>Menu</div></div>` +
+		`<div id="dd-closed" data-cui-dropdown-wrap><button id="dd-closed-btn" type="button" data-cui-dropdown aria-expanded="false">Closed</button><div id="dd-closed-panel" data-cui-dropdown-panel hidden>Menu</div></div>` +
 		`</main>` + tag + `</body></html>`
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -3689,4 +3691,12 @@ func checkLazyRegisteredKeyAndInputHelpers(t *testing.T) {
 	reload("autogrow page never loaded")
 	mustEval(t, ctx, `(() => { const g = document.getElementById('grow'); g.value = 'line1\nline2\nline3'; g.dispatchEvent(new InputEvent('input', {bubbles:true})); })()`)
 	mustPoll(t, ctx, `window.__gofastr?.loadedModules?.textarea === true`, "standalone data-cui-autogrow textarea did not hydrate textarea module")
+
+	reload("open dropdown page never loaded")
+	mustEval(t, ctx, `document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}))`)
+	mustPoll(t, ctx, `window.__gofastr?.loadedModules?.dropdown === true && !document.getElementById('dd-open').hasAttribute('data-cui-dropdown-open') && document.getElementById('dd-open-panel').hidden === true`, "Escape on cold page did not hydrate dropdown and close initially open dropdown")
+
+	reload("queued dropdown page never loaded")
+	mustEval(t, ctx, `(() => { document.getElementById('dd-open').removeAttribute('data-cui-dropdown-open'); const c = document.getElementById('dd-closed'); window.__ddStates = []; new MutationObserver((recs) => recs.forEach((r) => window.__ddStates.push(r.oldValue === null))).observe(c, {attributes:true, attributeOldValue:true, attributeFilter:['data-cui-dropdown-open']}); document.getElementById('dd-closed-btn').click(); document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true})); })()`)
+	mustPoll(t, ctx, `window.__gofastr?.loadedModules?.dropdown === true && JSON.stringify(window.__ddStates) === '[true,false]' && !document.getElementById('dd-closed').hasAttribute('data-cui-dropdown-open') && document.getElementById('dd-closed-panel').hidden === true`, "queued dropdown click followed by Escape did not open and dismiss dropdown")
 }
