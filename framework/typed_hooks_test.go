@@ -3694,10 +3694,13 @@ func testARDOrderingAliasesEscapesAndAgents(t *testing.T) {
 		checkContains(t, rec.Body.String(), `"INVALID_ARGUMENT"`)
 	}
 
-	// Direct @context term alias (including overriding a core field name).
+	// Direct @context term alias (including overriding a core field name and compact-IRI bindings).
 	aliasRec := post("/ard/search", `{"query":{"@context":{"region":"https://acme.example/ns#region","displayName":"https://acme.example/ns#alias"},"text":"Mixed","filter":{"region":"us","displayName":"hit"}}}`)
 	checkStatus(t, aliasRec, http.StatusOK)
 	wantEq(t, len(decodeJSON[map[string]any](t, aliasRec)["results"].([]any)), 1)
+	compactRec := post("/ard/search", `{"query":{"@context":{"acme":"https://acme.example/ns#","region":"acme:region"},"text":"Mixed","filter":{"region":"us"}}}`)
+	checkStatus(t, compactRec, http.StatusOK)
+	wantEq(t, len(decodeJSON[map[string]any](t, compactRec)["results"].([]any)), 1)
 
 	// RFC 9535 escapes: \u0061, \n, and UTF-16 surrogate pair \uD83D\uDE00; invalid escape and bare "$" return 400.
 	escRec := post("/ard/search", `{"query":{"text":"Line","filter":{"$['displ\\u0061yName']":"Line\nTab\t😀","$['metadata']['a\\nb']":"ok","$['metadata']['emoji\\uD83D\\uDE00']":"yes"}}}`)
@@ -3799,18 +3802,43 @@ func testARDExportAgentCardHeadersAndGate(t *testing.T) {
 	checkContains(t, string(headersBytes), "Content-Type: application/ai-catalog+json")
 	checkContains(t, string(headersBytes), "Access-Control-Allow-Origin: *")
 
-	// A later InitPlugins after ExportStatic must still run newly added MCP registrars.
-	expApp.mcpRegistrars = append(expApp.mcpRegistrars, func(s *mcp.Server) error {
-		return s.RegisterTool("late_plugin_tool", "registered after export", nil, func(context.Context, map[string]any) (any, error) { return "ok", nil })
-	})
-	wantNoErr(t, expApp.InitPlugins())
-	foundLate := false
-	for _, tool := range expApp.MCP.ListTools() {
-		if tool.Name == "late_plugin_tool" {
-			foundLate = true
-		}
-	}
-	wantTrue(t, foundLate, "InitPlugins after ExportStatic must register newly added MCP tools")
+	// Pre-boot ExportStatic must NOT consume WithMCPTools registrars before InitPlugins runs.
+	pluginReady := false
+	lateApp := NewApp(
+		WithConfig(AppConfig{BaseURL: "https://hdr.example"}),
+		WithMCP(),
+		WithMCPTools(func(s *mcp.Server) error {
+			if !pluginReady {
+				return nil
+			}
+			return s.RegisterTool("ready_after_plugin", "needs plugin init", nil, func(context.Context, map[string]any) (any, error) { return "ok", nil })
+		}),
+		WithARD(ARDConfig{}),
+	)
+	lateApp.Plugins.Register(&initFlagPlugin{onInit: func() { pluginReady = true }})
+	lateSite := app.NewApp("late-reg-test")
+	lateSite.Register("/", &staticTestScreen{}, nil)
+	lateApp.Mount(uihost.New(lateSite))
+	wantNoErr(t, lateApp.ExportStatic(t.Context(), t.TempDir(), ""))
+	wantFalse(t, lateApp.mcpRegistrarsRan, "pre-boot ExportStatic must not mark mcpRegistrarsRan")
+	wantEq(t, len(lateApp.MCP.ListTools()), 0)
+	wantNoErr(t, lateApp.InitPlugins())
+	wantTrue(t, lateApp.MCP.HasTool("ready_after_plugin"), "InitPlugins after ExportStatic must run WithMCPTools after plugin Init")
+
+	// Signed UIHost AgentCard static export to non-empty basePath must fail because /.well-known/jwks.json resolves at origin root.
+	signedCardApp := NewApp(WithConfig(AppConfig{BaseURL: "https://hdr.example"}), WithARD(ARDConfig{}))
+	signedSite := app.NewApp("signed-card-subpath")
+	signedSite.Register("/", &staticTestScreen{}, nil)
+	signedCardApp.Mount(uihost.New(signedSite, uihost.WithAgentReady(uihost.AgentReadyConfig{
+		BaseURL: "https://hdr.example",
+		AgentCard: &uihost.AgentCardConfig{
+			Name:        "SignedCard",
+			MCPEndpoint: "/mcp",
+			SigningKeys: []uihost.AgentCardSigningKey{{KeyID: "card-k1", Signer: k}},
+		},
+	})))
+	cardSubErr := signedCardApp.ExportStatic(t.Context(), t.TempDir(), "/project")
+	wantTrue(t, cardSubErr != nil && strings.Contains(cardSubErr.Error(), "jwks.json"), "expected signed AgentCard subpath error, got:", cardSubErr)
 
 	// Middleware returning 401 on catalog paths must block BOTH signed and unsigned exports.
 	for _, signed := range []bool{true, false} {
@@ -3818,3 +3846,8 @@ func testARDExportAgentCardHeadersAndGate(t *testing.T) {
 		wantTrue(t, err != nil && strings.Contains(err.Error(), "401"), "expected 401 export failure for signed=", signed, "got:", err)
 	}
 }
+
+type initFlagPlugin struct{ onInit func() }
+
+func (*initFlagPlugin) Name() string      { return "init-flag-plugin" }
+func (p *initFlagPlugin) Init(*App) error { p.onInit(); return nil }

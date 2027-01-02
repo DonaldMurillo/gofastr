@@ -39,6 +39,10 @@ func noCtxSection(fn func() map[string]any) func(context.Context) map[string]any
 }
 
 func (a *App) registerBuiltinTools(kind string, tools []mcpToolSpec, opts ...mcp.ToolOption) error {
+	return a.registerBuiltinToolsOn(a.MCP, kind, tools, opts...)
+}
+
+func (a *App) registerBuiltinToolsOn(srv *mcp.Server, kind string, tools []mcpToolSpec, opts ...mcp.ToolOption) error {
 	for _, t := range tools {
 		if a.devInspect.adds(t.name) || a.skipDevEntityMCPCollision(t.name) {
 			continue
@@ -47,7 +51,7 @@ func (a *App) registerBuiltinTools(kind string, tools []mcpToolSpec, opts ...mcp
 		if t.hints != nil {
 			toolOpts = append(slices.Clip(opts), t.hints)
 		}
-		if err := a.MCP.RegisterTool(t.name, t.description, t.schema, t.handler, toolOpts...); err != nil {
+		if err := srv.RegisterTool(t.name, t.description, t.schema, t.handler, toolOpts...); err != nil {
 			return fmt.Errorf("framework: register MCP %s %q: %w", kind, t.name, err)
 		}
 	}
@@ -63,6 +67,10 @@ func (a *App) introspectionToolOptions() []mcp.ToolOption {
 }
 
 func (a *App) registerIntrospectionTools() error {
+	return a.registerIntrospectionToolsOn(a.MCP)
+}
+
+func (a *App) registerIntrospectionToolsOn(srv *mcp.Server) error {
 	obj := func() map[string]any { return map[string]any{"type": "object"} }
 	tools := []mcpToolSpec{
 		{
@@ -120,7 +128,7 @@ func (a *App) registerIntrospectionTools() error {
 			handler:     snapshotTool(a.unmountedSnapshot),
 		},
 	}
-	return a.registerBuiltinTools("tool", tools, a.introspectionToolOptions()...)
+	return a.registerBuiltinToolsOn(srv, "tool", tools, a.introspectionToolOptions()...)
 }
 
 func (a *App) routesSnapshot() map[string]any {
@@ -340,69 +348,67 @@ func (a *App) probeRoutineLiveness(ctx context.Context, name string, dialect mig
 }
 
 func (a *App) runMCPRegistrars() error {
-	for a.mcpRegistrarsRan < len(a.mcpRegistrars) {
-		if err := a.mcpRegistrars[a.mcpRegistrarsRan](a.MCP); err != nil {
+	if a.mcpRegistrarsRan {
+		return nil
+	}
+	for _, register := range a.mcpRegistrars {
+		if err := register(a.MCP); err != nil {
 			return fmt.Errorf("register MCP tools: %w", err)
 		}
-		a.mcpRegistrarsRan++
 	}
+	a.mcpRegistrarsRan = true
 	return nil
+}
+
+// scratchMCPServerForDiscovery builds a throwaway *mcp.Server populated from
+// configured registrars, MCP apps, and explicit introspection tools so a
+// pre-boot ExportStatic can inspect anonymous capabilities without mutating
+// a.MCP or consuming mcpRegistrarsRan before InitPlugins runs.
+func (a *App) scratchMCPServerForDiscovery() *mcp.Server {
+	scratch := mcp.NewServer()
+	if a.mcpGate != nil {
+		scratch.SetGate(a.mcpGate)
+	}
+	for _, register := range a.mcpRegistrars {
+		_ = register(scratch)
+	}
+	for _, appCfg := range a.mcpApps {
+		_ = scratch.RegisterApp(appCfg)
+	}
+	if a.mcpIntrospection && !a.mcpIntrospectionDevImplied {
+		_ = a.registerIntrospectionToolsOn(scratch)
+		_ = a.registerContractToolsOn(scratch)
+	}
+	return scratch
 }
 
 func (a *App) initMCPTools() error {
 	if err := a.runMCPRegistrars(); err != nil {
 		return err
 	}
-	liveRegistered, err := a.initMCPBuiltins()
-	if err != nil {
+	if err := a.registerAddedDevTools(); err != nil {
 		return err
 	}
-	if err := a.registerPendingMCPApps(); err != nil {
-		if liveRegistered {
-			a.MCP.UnregisterTool(LiveAdminIntrospectionToolName)
-			a.mcpLiveAdminInited = false
-		}
+	if err := a.initMCPIntrospection(); err != nil {
 		return err
 	}
-	return nil
-}
-
-func (a *App) initMCPBuiltins() (bool, error) {
-	if !a.mcpDevToolsInited {
-		if err := a.registerAddedDevTools(); err != nil {
-			return false, err
-		}
-		a.mcpDevToolsInited = true
+	if err := a.initMCPControl(); err != nil {
+		return err
 	}
-	if !a.mcpIntrospectionInited {
-		if err := a.initMCPIntrospection(); err != nil {
-			return false, err
-		}
-		a.mcpIntrospectionInited = true
-	}
-	if !a.mcpControlInited {
-		if err := a.initMCPControl(); err != nil {
-			return false, err
-		}
-		a.mcpControlInited = true
-	}
-	if a.liveAdminIntrospection != nil && !a.mcpLiveAdminInited {
+	liveRegistered := false
+	if a.liveAdminIntrospection != nil {
 		if err := a.registerLiveAdminIntrospection(); err != nil {
-			return false, err
+			return err
 		}
-		a.mcpLiveAdminInited = true
-		return true, nil
+		liveRegistered = true
 	}
-	return false, nil
-}
-
-func (a *App) registerPendingMCPApps() error {
-	for a.mcpAppsRegistered < len(a.mcpApps) {
-		appCfg := a.mcpApps[a.mcpAppsRegistered]
+	for _, appCfg := range a.mcpApps {
 		if err := a.MCP.RegisterApp(appCfg); err != nil {
+			if liveRegistered {
+				a.MCP.UnregisterTool(LiveAdminIntrospectionToolName)
+			}
 			return fmt.Errorf("framework: register MCP app %q: %w", appCfg.Name, err)
 		}
-		a.mcpAppsRegistered++
 	}
 	return nil
 }

@@ -11,6 +11,10 @@ import (
 )
 
 func (a *App) registerContractTools() error {
+	return a.registerContractToolsOn(a.MCP)
+}
+
+func (a *App) registerContractToolsOn(srv *mcp.Server) error {
 	tools := []mcpToolSpec{
 		{
 			name: "contracts_list",
@@ -42,7 +46,7 @@ func (a *App) registerContractTools() error {
 			handler: a.toolContractsCapabilities,
 		},
 	}
-	return a.registerBuiltinTools("tool", tools, a.introspectionToolOptions()...)
+	return a.registerBuiltinToolsOn(srv, "tool", tools, a.introspectionToolOptions()...)
 }
 
 func contractRefusal(format string, args ...any) error {

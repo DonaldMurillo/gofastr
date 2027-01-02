@@ -335,13 +335,8 @@ type App struct {
 	liveAdminHTTPMounted       atomic.Bool
 	localRunInfo               LocalRunInfo
 	mcpRegistrars              []func(*mcp.Server) error
-	mcpRegistrarsRan           int
-	mcpDevToolsInited          bool
-	mcpIntrospectionInited     bool
-	mcpControlInited           bool
-	mcpLiveAdminInited         bool
+	mcpRegistrarsRan           bool
 	mcpApps                    []mcp.AppConfig
-	mcpAppsRegistered          int
 	mcpMountDevImplied         bool
 	mcpIntrospectionDevImplied bool
 	devEntityMCPTools          sync.Map
@@ -2950,10 +2945,7 @@ func (a *App) mountWellKnownRoutes(hasAPI bool) {
 	a.mountOptionalWellKnownRoutes()
 }
 
-func (a *App) mountStaticExportDiscovery() error {
-	if err := a.initMCPTools(); err != nil {
-		return err
-	}
+func (a *App) mountStaticExportDiscovery() {
 	a.routesFinalizedMu.Lock()
 	defer a.routesFinalizedMu.Unlock()
 	if (len(a.apiCatalog) > 0 || len(a.Registry.All()) > 0) && !a.apiCatalogMounted {
@@ -2975,7 +2967,6 @@ func (a *App) mountStaticExportDiscovery() error {
 	a.mountDIDWeb()
 	a.mountAgentPlugin()
 	a.mountRSL()
-	return nil
 }
 
 func (a *App) mountMCPWellKnownDiscovery() {

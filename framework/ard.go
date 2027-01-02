@@ -29,6 +29,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/jcs"
+	"github.com/DonaldMurillo/gofastr/core/mcp"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
@@ -1288,22 +1289,34 @@ func (a *App) appendAutoMCPARDEntry(col *ardEntryCollector, base, pub, slug stri
 	})
 }
 
+func appendAnonymousToolNames(seen map[string]bool, srv *mcp.Server, anonCtx context.Context) {
+	if srv == nil {
+		return
+	}
+	anonymous, err := srv.ListToolsFor(anonCtx)
+	if err != nil {
+		return
+	}
+	for _, t := range anonymous {
+		if !t.DevImplied() {
+			seen[t.Name] = true
+		}
+	}
+}
+
 func (a *App) anonymousMCPToolNames() []string {
 	// Attach an empty RolePolicy so CRUD MCP tool gates do not fail open
 	// when evaluated outside an HTTP access.Middleware request context.
 	anonCtx := access.WithPolicy(context.Background(), access.NewRolePolicy())
-	anonymous, err := a.MCP.ListToolsFor(anonCtx)
-	if err != nil {
+	seen := map[string]bool{}
+	appendAnonymousToolNames(seen, a.MCP, anonCtx)
+	if !a.initialized.Load() {
+		appendAnonymousToolNames(seen, a.scratchMCPServerForDiscovery(), anonCtx)
+	}
+	if len(seen) == 0 {
 		return nil
 	}
-	var caps []string
-	for _, t := range anonymous {
-		if !t.DevImplied() {
-			caps = append(caps, t.Name)
-		}
-	}
-	slices.Sort(caps)
-	return caps
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func (a *App) appendAutoAgentSkillARDEntries(col *ardEntryCollector, base, pub string) {
@@ -2232,16 +2245,21 @@ func resolveEntryMember(entryMap map[string]any, entryPrefixes map[string]string
 }
 
 func expandARDTerm(term string, prefixes map[string]string) string {
-	if pfx, local, ok := strings.Cut(term, ":"); ok {
-		if ns, found := prefixes[pfx]; found {
-			return ns + local
+	cur := term
+	for range 8 {
+		if pfx, local, ok := strings.Cut(cur, ":"); ok {
+			if ns, found := prefixes[pfx]; found {
+				return ns + local
+			}
+			return cur
 		}
-		return term
+		target, found := prefixes[cur]
+		if !found || target == cur {
+			break
+		}
+		cur = target
 	}
-	if iri, found := prefixes[term]; found {
-		return iri
-	}
-	return "https://agenticresourcediscovery.org/ns#" + term
+	return "https://agenticresourcediscovery.org/ns#" + cur
 }
 
 func extractARDContextPrefixes(ctx any) (map[string]string, error) {
