@@ -1,8 +1,6 @@
-//gofastr:test-reads framework/docs/content/runtime-contract.md
 //gofastr:test-reads /README.md
-//gofastr:test-reads framework/docs/content/
-//gofastr:test-reads /framework/headless/
-//gofastr:test-reads /framework/docs/content/runtime-contract.md
+//gofastr:test-reads /framework/docs/content/*.md
+//gofastr:test-reads /framework/headless/*.js
 
 package runtime
 

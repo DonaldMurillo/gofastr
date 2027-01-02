@@ -27,21 +27,22 @@ import (
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
 
-// testInFlight is the integration-test handle for the simulated
-// in_flight bit consumed by the AgentStateFn passed to MountPanel.
-// Tests flip it via Store/Reset to drive the in-flight indicator
-// without needing a real agent subprocess.
-var testInFlight atomic.Bool
+// testAgentState holds per-server simulated agent state for integration tests
+// so parallel browser tests never race on shared globals.
+type testAgentState struct {
+	inFlight            atomic.Bool
+	currentAgent        atomic.Value // string
+	noAdaptersInstalled atomic.Bool
+}
 
-// testCurrentAgent is the simulated current-adapter name consumed
-// by the test AgentStateFn so tests that assert the header chip
-// updates can flip it and notify "agent_changed".
-var testCurrentAgent atomic.Value // string
-
-// testNoAdaptersInstalled forces the simulated "available" adapters
-// to report installed=false (for tests that exercise the
-// "no agent CLIs detected" install hint).
-var testNoAdaptersInstalled atomic.Bool
+// kilnBrowserCtx marks the test parallel under chromedptest's bounded gate and
+// checks out a warm reusable Chrome window.
+func kilnBrowserCtx(t *testing.T, opts ...chromedptest.Option) context.Context {
+	t.Helper()
+	chromedptest.Parallel(t)
+	all := append([]chromedptest.Option{chromedptest.Reusable()}, opts...)
+	return chromedptest.Context(t, all...)
+}
 
 // stand a live kiln server up on httptest. Same wiring as cmd/kiln.
 func startKiln(t *testing.T) (string, *protocol.Tools) {
@@ -69,21 +70,22 @@ func addHeadingPage(t *testing.T, tools *protocol.Tools, path, title, heading, t
 }
 
 // startKilnExt is startKiln + the *live.Live pointer so tests can drive
-// synthetic SSE events (l.Notify) and a flippable in_flight callback so
-// tests can simulate an agent turn.
+// synthetic SSE events (l.Notify).
 func startKilnExt(t *testing.T) (string, *live.Live, *protocol.Tools) {
+	t.Helper()
+	u, l, tools, _ := startKilnWithState(t)
+	return u, l, tools
+}
+
+// startKilnWithState is startKilnExt + an isolated per-server testAgentState
+// handle so tests can simulate agent turns and adapter changes in parallel.
+func startKilnWithState(t *testing.T) (string, *live.Live, *protocol.Tools, *testAgentState) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("browser e2e: -short (chromedp; same convention as examples/site)")
 	}
-	testInFlight.Store(false)
-	testCurrentAgent.Store("none")
-	testNoAdaptersInstalled.Store(false)
-	t.Cleanup(func() {
-		testInFlight.Store(false)
-		testCurrentAgent.Store("none")
-		testNoAdaptersInstalled.Store(false)
-	})
+	state := &testAgentState{}
+	state.currentAgent.Store("none")
 	d, cleanup, err := db.EphemeralSQLite("kiln-browser")
 	if err != nil {
 		t.Fatal(err)
@@ -101,13 +103,13 @@ func startKilnExt(t *testing.T) (string, *live.Live, *protocol.Tools) {
 	chat.MountPanel(l.Aux(), l, tools, func() any {
 		// Stub agent state for the integration tests, at least one
 		// installed adapter so the modal list isn't empty. Reads
-		// in_flight + current from package-level test atomics so
-		// tests can simulate turns and adapter switches.
-		curName, _ := testCurrentAgent.Load().(string)
+		// in_flight + current from this server's isolated state so
+		// tests can simulate turns and adapter switches in parallel.
+		curName, _ := state.currentAgent.Load().(string)
 		if curName == "" {
 			curName = "none"
 		}
-		ccInstalled := !testNoAdaptersInstalled.Load()
+		ccInstalled := !state.noAdaptersInstalled.Load()
 		return map[string]any{
 			"current": map[string]any{"name": curName, "display": "(stub: " + curName + ")"},
 			"available": []map[string]any{
@@ -115,7 +117,7 @@ func startKilnExt(t *testing.T) (string, *live.Live, *protocol.Tools) {
 				{"name": "pi", "display": "pi", "installed": false},
 				{"name": "codex", "display": "OpenAI Codex CLI", "installed": false},
 			},
-			"in_flight": testInFlight.Load(),
+			"in_flight": state.inFlight.Load(),
 		}
 	})
 	l.SetFallbackFunc(chat.HostHTMLForLive(l))
@@ -130,7 +132,7 @@ func startKilnExt(t *testing.T) (string, *live.Live, *protocol.Tools) {
 	// Stub /kiln/agent/cancel so the panel stop-button works in tests.
 	// Real handler is in cmd/kiln/agent_http.go.
 	l.Aux().Post("/kiln/agent/cancel", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		testInFlight.Store(false)
+		state.inFlight.Store(false)
 		l.Notify("agent_turn_ended", "")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true,"cancelled":true}`))
@@ -144,7 +146,7 @@ func startKilnExt(t *testing.T) (string, *live.Live, *protocol.Tools) {
 
 	srv := httptest.NewServer(l)
 	t.Cleanup(srv.Close)
-	return srv.URL, l, tools
+	return srv.URL, l, tools, state
 }
 
 // --- (1) widget loads on host fallback -------------------------------
@@ -152,7 +154,7 @@ func startKilnExt(t *testing.T) (string, *live.Live, *protocol.Tools) {
 func TestBrowser_HostShowsWidget(t *testing.T) {
 	t.Parallel()
 	urlBase, _ := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	var html string
 	if err := chromedp.Do(ctx,
@@ -175,7 +177,7 @@ func TestBrowser_HostShowsWidget(t *testing.T) {
 func TestBrowser_SendMessageFromWidget(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -203,7 +205,7 @@ func TestBrowser_SendMessageFromWidget(t *testing.T) {
 func TestBrowser_ExternalAddEntityShowsInWidget(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -267,7 +269,7 @@ func TestBrowser_ExternalAddEntityShowsInWidget(t *testing.T) {
 func TestBrowser_AgentAddedPageRenders(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	addHeadingPage(t, tools, "/dashboard", "Dashboard", "Dashboard", "agent built me")
 
@@ -295,7 +297,7 @@ func TestBrowser_AgentAddedPageRenders(t *testing.T) {
 func TestBrowser_PrepopulatedWorldHydratesWithoutErasingScreen(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if res := tools.SetAppConfig(t.Context(), protocol.SetAppConfigArgs{Config: world.AppConfig{
 		Name: "Live Forge", Module: "example.com/live-forge", APIPrefix: "api",
@@ -356,7 +358,7 @@ func TestBrowser_PrepopulatedWorldHydratesWithoutErasingScreen(t *testing.T) {
 func TestBrowser_ButtonToolCallFires(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Build a page with a button that, when clicked, fires `chat`.
 	args := map[string]any{"role": "user", "text": "fired from button"}
@@ -405,7 +407,7 @@ func TestBrowser_ButtonToolCallFires(t *testing.T) {
 func TestBrowser_FormSubmitCreatesRow(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if r := tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: &world.Entity{
 		Name: "notes",
@@ -484,7 +486,7 @@ func newHTTPClient(t *testing.T) *http.Client {
 func TestBrowser_OpenAPIServed(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if r := tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: &world.Entity{
 		Name:   "posts",
@@ -513,7 +515,7 @@ func TestBrowser_OpenAPIServed(t *testing.T) {
 func TestBrowser_SeedRowsVisibleAfterAddSeed(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if r := tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: &world.Entity{
 		Name:   "tasks",
@@ -552,7 +554,7 @@ func TestBrowser_SeedRowsVisibleAfterAddSeed(t *testing.T) {
 func TestBrowser_BuildBannerFlashesAndToolRowSummary(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Land on the host page and wait for SSE to be live.
 	if err := chromedp.Do(ctx,
@@ -695,7 +697,7 @@ func waitBuildBannerCleared(t *testing.T, ctx context.Context) {
 func TestBrowser_ApprovePlanButton(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Seed: an entity to delete + an agent-proposed plan covering it.
 	seedTrashPlan(t, tools)
@@ -824,7 +826,7 @@ func waitPlanStatusApproved(t *testing.T, ctx context.Context) {
 func TestBrowser_HTTPDispatchJournalsToolCallAndResult(t *testing.T) {
 	t.Parallel()
 	urlBase, _ := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -884,7 +886,7 @@ func containsAny(haystack []string, needle string) bool {
 func TestBrowser_ResetSessionButton(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Seed: an entity that should disappear after reset.
 	if r := tools.AddEntity(t.Context(), protocol.AddEntityArgs{Entity: &world.Entity{
@@ -933,9 +935,10 @@ func TestBrowser_ResetSessionButton(t *testing.T) {
 // /kiln/agent is in cmd/kiln tests. This catches the click-handler →
 // modal-render → buttons-present chain.
 func TestBrowser_AgentConfigModalOpens(t *testing.T) {
-	urlBase, _ := startKiln(t)
-	testInFlight.Store(true)
-	ctx := chromedptest.Context(t)
+	chromedptest.Parallel(t)
+	urlBase, _, _, state := startKilnWithState(t)
+	state.inFlight.Store(true)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1075,7 +1078,7 @@ func startKilnWithNewPanel(t *testing.T) (string, *protocol.Tools) {
 func TestBrowser_EmptySendDoesNotPoisonLog(t *testing.T) {
 	t.Parallel()
 	urlBase, _ := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1107,7 +1110,7 @@ func TestBrowser_EmptySendDoesNotPoisonLog(t *testing.T) {
 func TestBrowser_SendMessageUpdatesLogViaSSE(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1147,7 +1150,7 @@ func TestBrowser_SendMessageUpdatesLogViaSSE(t *testing.T) {
 func TestBrowser_GearOpenedModalIsActuallyVisible(t *testing.T) {
 	t.Parallel()
 	urlBase, _ := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1195,7 +1198,7 @@ func TestBrowser_GearOpenedModalIsActuallyVisible(t *testing.T) {
 func TestBrowser_GearOpensAgentSettingsModal(t *testing.T) {
 	t.Parallel()
 	urlBase, _ := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Modal should NOT be visible before the click.
 	var presentBefore bool
@@ -1241,7 +1244,7 @@ func TestBrowser_GearOpensAgentSettingsModal(t *testing.T) {
 func TestBrowser_GearOpenedModalListsAgents(t *testing.T) {
 	t.Parallel()
 	urlBase, _ := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1286,7 +1289,7 @@ func TestBrowser_GearOpenedModalListsAgents(t *testing.T) {
 func TestBrowser_ApplyAgentActuallyPosts(t *testing.T) {
 	t.Parallel()
 	urlBase, _ := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Stub /kiln/agent to capture the POST body without going through
 	// the real adapter store.
@@ -1339,7 +1342,7 @@ func TestBrowser_ApplyAgentActuallyPosts(t *testing.T) {
 func TestBrowser_ApplyAgentClosesModal(t *testing.T) {
 	t.Parallel()
 	urlBase, _ := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1375,7 +1378,7 @@ func TestBrowser_ApplyAgentClosesModal(t *testing.T) {
 func TestBrowser_SendClearsInput(t *testing.T) {
 	t.Parallel()
 	urlBase, _ := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1410,8 +1413,9 @@ func TestBrowser_SendClearsInput(t *testing.T) {
 // uses in production) so the test exercises the same path without
 // spawning a real agent subprocess.
 func TestBrowser_AgentTurnInFlightShowsStatus(t *testing.T) {
-	urlBase, l, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	chromedptest.Parallel(t)
+	urlBase, l, _, state := startKilnWithState(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1440,7 +1444,7 @@ func TestBrowser_AgentTurnInFlightShowsStatus(t *testing.T) {
 	}
 
 	// Simulate a turn starting.
-	testInFlight.Store(true)
+	state.inFlight.Store(true)
 	l.Notify("agent_turn_started", "pi")
 
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
@@ -1459,7 +1463,7 @@ func TestBrowser_AgentTurnInFlightShowsStatus(t *testing.T) {
 	}
 
 	// Simulate the turn ending.
-	testInFlight.Store(false)
+	state.inFlight.Store(false)
 	l.Notify("agent_turn_ended", "pi")
 
 	deadline = time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
@@ -1483,7 +1487,7 @@ func TestBrowser_AgentTurnInFlightShowsStatus(t *testing.T) {
 func TestBrowser_ResetClearsPanelImmediately(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Seed a chat message so the log isn't empty before reset.
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "seeded prompt"})
@@ -1552,7 +1556,7 @@ func TestBrowser_LandingPageCurlUsesActualHost(t *testing.T) {
 func TestBrowser_RuntimeScrollBottomOnUpdate(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1652,7 +1656,7 @@ func TestKilnPanelOptsIntoAutoScroll(t *testing.T) {
 func TestBrowser_WorldSnapshotPillReflectsLiveWorldChanges(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1712,7 +1716,7 @@ func TestBrowser_WorldSnapshotPillReflectsLiveWorldChanges(t *testing.T) {
 func TestBrowser_ResetButtonAsksForConfirmation(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Seed a chat message, should survive a Cancel and disappear on Confirm.
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "do not lose me"})
@@ -1779,7 +1783,7 @@ func TestBrowser_ResetButtonAsksForConfirmation(t *testing.T) {
 func TestBrowser_SendButtonDisabledWhileInputEmpty(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1842,7 +1846,7 @@ func TestBrowser_SendButtonDisabledWhileInputEmpty(t *testing.T) {
 func TestBrowser_EscClosesModals(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1905,7 +1909,7 @@ func TestBrowser_EscClosesModals(t *testing.T) {
 func TestBrowser_ToolCallShowsElapsedTimeAndResultEchosName(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -1963,7 +1967,7 @@ func toolRowsShowElapsedAndNameEcho(rows []string) bool {
 func TestBrowser_EnterSubmitsChat(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2009,8 +2013,9 @@ func TestBrowser_EnterSubmitsChat(t *testing.T) {
 // as the agent dispatches tools: 'agent thinking · 1 tool', '… · 3
 // tools'. Counted from the most-recent chat_user message.
 func TestBrowser_InFlightCountsToolCalls(t *testing.T) {
-	urlBase, l, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	chromedptest.Parallel(t)
+	urlBase, l, tools, state := startKilnWithState(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2033,7 +2038,7 @@ func TestBrowser_InFlightCountsToolCalls(t *testing.T) {
 
 	// Simulate a turn in flight + journal a user msg + dispatch tools.
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "build something"})
-	testInFlight.Store(true)
+	state.inFlight.Store(true)
 	l.Notify("agent_turn_started", "pi")
 
 	// Two tool dispatches via the chat HTTP path so tool_call SSE fires.
@@ -2070,7 +2075,7 @@ func TestBrowser_InFlightCountsToolCalls(t *testing.T) {
 func TestBrowser_FailedToolDispatchSurfacesDistinctRow(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2165,7 +2170,7 @@ func firstN(s string, n int) string {
 func TestBrowser_TextareaAutoGrowsWithContent(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2212,7 +2217,7 @@ func TestBrowser_TextareaAutoGrowsWithContent(t *testing.T) {
 func TestBrowser_PagePrefixRendersAsChip(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "[page=/dashboard] add a status field"})
 
@@ -2244,8 +2249,9 @@ func TestBrowser_PagePrefixRendersAsChip(t *testing.T) {
 // when the user (or the API) switches via /kiln/agent, driven by
 // the agent_changed SSE Notify.
 func TestBrowser_AgentHeaderChipReflectsCurrentAndUpdates(t *testing.T) {
-	urlBase, l, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	chromedptest.Parallel(t)
+	urlBase, l, _, state := startKilnWithState(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2274,7 +2280,7 @@ func TestBrowser_AgentHeaderChipReflectsCurrentAndUpdates(t *testing.T) {
 		time.Sleep(80 * time.Millisecond)
 	}
 
-	testCurrentAgent.Store("claude-code")
+	state.currentAgent.Store("claude-code")
 	l.Notify("agent_changed", "claude-code")
 
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
@@ -2297,7 +2303,7 @@ func TestBrowser_AgentHeaderChipReflectsCurrentAndUpdates(t *testing.T) {
 func TestBrowser_PendingToolRowTicksElapsedTime(t *testing.T) {
 	t.Parallel()
 	urlBase, l, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Inject a tool_call directly into the journal WITHOUT a result so
 	// the panel renders the pending state. Use a kind/op the journal
@@ -2355,8 +2361,9 @@ func mustJSON(v any) []byte {
 // since the last user message: 'agent thinking · 1.2s · 0 tools'.
 // Verifies the data-cui-tick-elapsed plumbing reaches this surface.
 func TestBrowser_InFlightHeaderShowsLiveElapsedTime(t *testing.T) {
-	urlBase, l, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	chromedptest.Parallel(t)
+	urlBase, l, tools, state := startKilnWithState(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2378,7 +2385,7 @@ func TestBrowser_InFlightHeaderShowsLiveElapsedTime(t *testing.T) {
 	}
 
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "go build it"})
-	testInFlight.Store(true)
+	state.inFlight.Store(true)
 	l.Notify("agent_turn_started", "pi")
 
 	// Wait for the ticker to land in the status indicator. The panel
@@ -2412,7 +2419,7 @@ func TestBrowser_InFlightHeaderShowsLiveElapsedTime(t *testing.T) {
 func TestBrowser_ConnectionStatusDotReflectsSSEState(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2462,7 +2469,7 @@ func TestBrowser_ConnectionStatusDotReflectsSSEState(t *testing.T) {
 func TestBrowser_CmdKFocusesChatInput(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2511,7 +2518,7 @@ func TestBrowser_CmdKFocusesChatInput(t *testing.T) {
 func TestBrowser_TurnDividersBetweenTurns(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Two-turn shape: user → tool → user → tool → user (3 turns).
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "first"})
@@ -2550,7 +2557,7 @@ func TestBrowser_TurnDividersBetweenTurns(t *testing.T) {
 func TestBrowser_NoAgentChipOpensSettings(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2579,7 +2586,7 @@ func TestBrowser_SnapshotPillLinksToWorld(t *testing.T) {
 // values of sel's named attributes, in order.
 func attrValues(t *testing.T, urlBase, sel string, attrs ...string) []string {
 	t.Helper()
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
 		chromedp.WaitVisible(chromedp.CSS(sel)),
@@ -2599,8 +2606,9 @@ func attrValues(t *testing.T, urlBase, sel string, attrs ...string) []string {
 // users can tell whether the agent is making progress (calls > done)
 // vs stuck waiting on a single slow tool.
 func TestBrowser_InFlightShowsDoneAndRunningSplit(t *testing.T) {
-	urlBase, l, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	chromedptest.Parallel(t)
+	urlBase, l, tools, state := startKilnWithState(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2623,7 +2631,7 @@ func TestBrowser_InFlightShowsDoneAndRunningSplit(t *testing.T) {
 
 	// Start a turn with one resolved + one pending tool.
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "do work"})
-	testInFlight.Store(true)
+	state.inFlight.Store(true)
 	l.Notify("agent_turn_started", "pi")
 
 	// Resolved tool: hit /kiln/tool, journals call + result.
@@ -2667,7 +2675,7 @@ func TestBrowser_InFlightShowsDoneAndRunningSplit(t *testing.T) {
 func TestBrowser_QuickstartTrayOnEmptyPanel(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2719,7 +2727,7 @@ func TestBrowser_QuickstartTrayOnEmptyPanel(t *testing.T) {
 func TestBrowser_PlanCardHighlightsDestructiveTargets(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Seed an entity so delete_entity is a valid target.
 	tools.AddEntity(context.Background(), protocol.AddEntityArgs{Entity: &world.Entity{
@@ -2762,7 +2770,7 @@ func TestBrowser_PlanCardHighlightsDestructiveTargets(t *testing.T) {
 func TestBrowser_ChatRowsHaveTimestampTitle(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "ping"})
 
@@ -2789,7 +2797,7 @@ func TestBrowser_ChatRowsHaveTimestampTitle(t *testing.T) {
 func TestBrowser_FlashOnUpdateSignals(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2831,8 +2839,9 @@ func TestBrowser_FlashOnUpdateSignals(t *testing.T) {
 // Cancel-turn button is only visible while in-flight, and clicking
 // it stops the run (panel reflects no-longer-busy state).
 func TestBrowser_StopButtonCancelsInFlightTurn(t *testing.T) {
-	urlBase, l, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	chromedptest.Parallel(t)
+	urlBase, l, _, state := startKilnWithState(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2851,7 +2860,7 @@ func TestBrowser_StopButtonCancelsInFlightTurn(t *testing.T) {
 	}
 
 	// Start a turn → button appears.
-	testInFlight.Store(true)
+	state.inFlight.Store(true)
 	l.Notify("agent_turn_started", "pi")
 	deadline := time.Now().Add(5 * time.Second) // 2s±10% poll cadence needs headroom
 	for time.Now().Before(deadline) {
@@ -2895,7 +2904,7 @@ func TestBrowser_StopButtonCancelsInFlightTurn(t *testing.T) {
 func TestBrowser_PlanCardModifyPrefillsInput(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	tools.ProposePlan(context.Background(), protocol.ProposePlanArgs{
 		PlanID:  "p-tweak",
@@ -2945,7 +2954,7 @@ func TestBrowser_ChatLogIsAriaLive(t *testing.T) {
 func TestBrowser_ResetModalMentionsFreezeDiff(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -2984,7 +2993,7 @@ func TestBrowser_WorldEndpointReturnsIndentedJSON(t *testing.T) {
 func TestBrowser_EscClearsChatInput(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -3015,7 +3024,7 @@ func TestBrowser_EscClearsChatInput(t *testing.T) {
 func TestBrowser_ErrorRowsIncludeHint(t *testing.T) {
 	t.Parallel()
 	urlBase, l, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Synth a tool_call + tool_result with a Hint in the result.
 	if err := l.Apply(journal.Entry{
@@ -3056,7 +3065,7 @@ func TestBrowser_ErrorRowsIncludeHint(t *testing.T) {
 func TestBrowser_SnapshotPillNamesEntitiesWhenFew(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	tools.AddEntity(context.Background(), protocol.AddEntityArgs{Entity: &world.Entity{
 		Name: "notes", Fields: []world.Field{{Name: "x", Type: "string"}}}})
@@ -3088,7 +3097,7 @@ func TestBrowser_SnapshotPillNamesEntitiesWhenFew(t *testing.T) {
 func TestBrowser_ToolRowCategoryColorsApply(t *testing.T) {
 	t.Parallel()
 	urlBase, l, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	for _, e := range []struct {
 		callID, name string
@@ -3134,7 +3143,7 @@ func TestBrowser_ToolRowCategoryColorsApply(t *testing.T) {
 func TestBrowser_QuickstartAdaptsToExistingWorld(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	tools.AddEntity(context.Background(), protocol.AddEntityArgs{Entity: &world.Entity{
 		Name: "widgets", Fields: []world.Field{{Name: "label", Type: "string"}}}})
@@ -3160,7 +3169,7 @@ func TestBrowser_QuickstartAdaptsToExistingWorld(t *testing.T) {
 func TestBrowser_PlanCardShowsRelativeProposeTime(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	tools.ProposePlan(context.Background(), protocol.ProposePlanArgs{
 		PlanID: "p-when",
@@ -3183,10 +3192,11 @@ func TestBrowser_PlanCardShowsRelativeProposeTime(t *testing.T) {
 // detected, otherwise the modal looks like a list of broken
 // options with no obvious next step.
 func TestBrowser_GearModalShowsInstallHintWhenNoAdaptersInstalled(t *testing.T) {
-	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	chromedptest.Parallel(t)
+	urlBase, _, _, state := startKilnWithState(t)
+	ctx := kilnBrowserCtx(t)
 
-	testNoAdaptersInstalled.Store(true)
+	state.noAdaptersInstalled.Store(true)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -3210,7 +3220,7 @@ func TestBrowser_GearModalShowsInstallHintWhenNoAdaptersInstalled(t *testing.T) 
 func TestBrowser_PlanCardYNApprovesAndRejects(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	tools.ProposePlan(context.Background(), protocol.ProposePlanArgs{
 		PlanID: "p-y", Steps: []string{"do work"},
@@ -3250,7 +3260,7 @@ func TestBrowser_PlanCardYNApprovesAndRejects(t *testing.T) {
 func TestBrowser_ApprovedPlansCollapse(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	tools.ProposePlan(context.Background(), protocol.ProposePlanArgs{
 		PlanID: "p-collapse", Steps: []string{"step a", "step b", "step c"},
@@ -3281,7 +3291,7 @@ func TestBrowser_ApprovedPlansCollapse(t *testing.T) {
 func TestBrowser_InputCharCounterUpdatesLive(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -3309,7 +3319,7 @@ func TestBrowser_InputCharCounterUpdatesLive(t *testing.T) {
 func TestBrowser_DraftPromptPersistsAcrossReload(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -3358,7 +3368,7 @@ func TestBrowser_DraftPromptPersistsAcrossReload(t *testing.T) {
 func TestBrowser_CopyTranscriptButtonFlashesCopied(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	tools.Chat(context.Background(), protocol.ChatArgs{Role: "user", Text: "trace this"})
 
@@ -3405,7 +3415,7 @@ func TestBrowser_CopyTranscriptButtonFlashesCopied(t *testing.T) {
 func TestBrowser_FailedToolRowOffersRetry(t *testing.T) {
 	t.Parallel()
 	urlBase, l, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := l.Apply(journal.Entry{
 		ID: "ret-call", Timestamp: time.Now(), Kind: journal.KindToolCall,
@@ -3451,7 +3461,7 @@ func TestBrowser_FailedToolRowOffersRetry(t *testing.T) {
 func TestBrowser_HelpButtonOpensShortcutsModal(t *testing.T) {
 	t.Parallel()
 	urlBase, _, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(urlBase+"/"),
@@ -3487,7 +3497,7 @@ func TestBrowser_HelpButtonOpensShortcutsModal(t *testing.T) {
 func TestBrowser_LongChatLogScrollsInsidePanel(t *testing.T) {
 	t.Parallel()
 	urlBase, _, tools := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Seed enough content to exceed the panel's max-height.
 	for i := range 60 {

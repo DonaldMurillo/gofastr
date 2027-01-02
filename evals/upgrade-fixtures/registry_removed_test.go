@@ -110,6 +110,9 @@ func TestRemovedExportsHaveNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("GOFASTR_UPGRADE_FAST_TAGS") == "1" && len(pairs) > 1 {
+		pairs = pairs[len(pairs)-1:]
+	}
 	apis, err := loadExportedAPIs(root, pairs)
 	if err != nil {
 		t.Fatal(err)

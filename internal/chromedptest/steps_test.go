@@ -5,7 +5,9 @@ import (
 	"fmt"
 	goruntime "runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/runtime"
@@ -140,5 +142,34 @@ func TestPressEnterObeysACancelledKeydown(t *testing.T) {
 	)
 	if left != 1 || cancelled != 1 {
 		t.Errorf("the form was sent %d times, and %d after the cancelled one, want 1 and 1", left, cancelled)
+	}
+}
+
+func TestWorkerWindowAndPool(t *testing.T) {
+	base := Context(t)
+	bcID, dispose, err := NewBrowserContext(base, 10*time.Second, 5*time.Second)
+	if err != nil {
+		t.Fatalf("NewBrowserContext: %v", err)
+	}
+	defer dispose()
+	tab, closeWin, err := OpenWorkerWindow(base, bcID, 800, 600, 10*time.Second, 5*time.Second, "window.__preloaded = 42;")
+	if err != nil {
+		t.Fatalf("OpenWorkerWindow: %v", err)
+	}
+	defer closeWin()
+	var got int
+	MustDo(t, tab, chromedp.Navigate("about:blank"), EvalInto(`window.__preloaded || 0`, &got))
+	if got != 42 {
+		t.Errorf("preloaded value = %d, want 42", got)
+	}
+	var sum atomic.Int64
+	RunPool(0, 2, func(jobs <-chan int) { sum.Add(100) })
+	RunPool(4, 2, func(jobs <-chan int) {
+		for i := range jobs {
+			sum.Add(int64(i + 1))
+		}
+	})
+	if sum.Load() != 10 {
+		t.Errorf("RunPool sum = %d, want 10", sum.Load())
 	}
 }

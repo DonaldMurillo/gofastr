@@ -63,6 +63,7 @@ type options struct {
 	files        []string // change set override (repo-relative); nil = ask git
 	allIfChanged []string // extra prefixes that widen to everything
 	direct       bool     // keep only packages holding a changed file
+	buildable    bool     // keep only packages with non-test Go/Cgo source files (for go build)
 	differFrom   []string // KEY=VALUE environment; keep packages whose Go files differ under it
 	differing    map[string]bool
 	exclude      *regexp.Regexp
@@ -103,19 +104,20 @@ func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 
 func main() {
 	var (
-		base     = flag.String("base", "", "base ref (default: $GOFASTR_AFFECTED_BASE, origin/main, main)")
-		diffBase = flag.Bool("diff-base", false, "diff against -base directly instead of merge-base(HEAD, base)")
-		tags     = flag.String("tags", "", "build tags handed to go list")
-		all      = flag.Bool("all", false, "list every package (also $GOFASTR_TEST_ALL=1)")
-		files    = flag.String("files", "", "comma-separated change set instead of asking git ('-' reads newline-separated paths from stdin)")
-		exclude  = flag.String("exclude", "", "drop import paths matching this regexp from the output")
-		match    = flag.String("match", "", "keep only import paths matching this regexp")
-		format   = flag.String("format", "import", "output form: import (import paths) or dir (./relative dirs)")
-		covDir   = flag.Bool("coverage-dir", false, "print the coverage-manifest directory a wrapped command gets, then exit")
-		direct   = flag.Bool("direct", false, "keep only the packages that hold a changed file: no importers, no test-reads, and no file widens to every package")
-		differ   = flag.String("files-differ-from", "", "keep only packages whose Go files differ from those built under this space-separated KEY=VALUE environment, e.g. 'GOOS=linux CGO_ENABLED=1'")
-		maxLine  = flag.Int("max-line", defaultMaxLine(), "longest command line, in characters, that may hold import paths; a longer one gets ./relative/dir paths (0: no limit)")
-		allIf    stringList
+		base      = flag.String("base", "", "base ref (default: $GOFASTR_AFFECTED_BASE, origin/main, main)")
+		diffBase  = flag.Bool("diff-base", false, "diff against -base directly instead of merge-base(HEAD, base)")
+		tags      = flag.String("tags", "", "build tags handed to go list")
+		all       = flag.Bool("all", false, "list every package (also $GOFASTR_TEST_ALL=1)")
+		files     = flag.String("files", "", "comma-separated change set instead of asking git ('-' reads newline-separated paths from stdin)")
+		exclude   = flag.String("exclude", "", "drop import paths matching this regexp from the output")
+		match     = flag.String("match", "", "keep only import paths matching this regexp")
+		format    = flag.String("format", "import", "output form: import (import paths) or dir (./relative dirs)")
+		covDir    = flag.Bool("coverage-dir", false, "print the coverage-manifest directory a wrapped command gets, then exit")
+		direct    = flag.Bool("direct", false, "keep only the packages that hold a changed file: no importers, no test-reads, and no file widens to every package")
+		buildable = flag.Bool("buildable", false, "keep only packages with non-test Go or Cgo source files under the current build context (for go build)")
+		differ    = flag.String("files-differ-from", "", "keep only packages whose Go files differ from those built under this space-separated KEY=VALUE environment, e.g. 'GOOS=linux CGO_ENABLED=1'")
+		maxLine   = flag.Int("max-line", defaultMaxLine(), "longest command line, in characters, that may hold import paths; a longer one gets ./relative/dir paths (0: no limit)")
+		allIf     stringList
 	)
 	flag.Var(&allIf, "all-if-changed", "repo-relative file or dir/ prefix whose change widens to every package (repeatable)")
 	flag.Parse()
@@ -127,6 +129,7 @@ func main() {
 		all:          *all || testscope.All(),
 		allIfChanged: allIf,
 		direct:       *direct,
+		buildable:    *buildable,
 		format:       *format,
 		stderr:       os.Stderr,
 		exclude:      regexpFlag("exclude", *exclude),
@@ -543,6 +546,7 @@ func closure(all []pkg, dirs map[string]bool, extra []string) map[string]bool {
 func keep(o options, all []pkg, set map[string]bool) []pkg {
 	return slices.DeleteFunc(all, func(p pkg) bool {
 		return set != nil && !set[p.ImportPath] ||
+			o.buildable && len(p.GoFiles) == 0 && len(p.CgoFiles) == 0 ||
 			o.exclude != nil && o.exclude.MatchString(p.ImportPath) ||
 			o.match != nil && !o.match.MatchString(p.ImportPath) ||
 			o.differing != nil && !o.differing[p.ImportPath]
