@@ -97,6 +97,10 @@ invariants:
       - test: framework/crud.TestStreamDirectWithHooksRefuses
       - test: framework/crud.TestReadPagesAreNoStore
       - test: framework/crud.TestStreamTrashedGateReadsRequestUser
+  - id: stream-flush-schedule
+    rule: On a writer that can flush, a stream flushes after its first row, then after every 64 rows or once 16 KiB were written since the last flush, and a failed write ends it without another flush.
+    enforced_by:
+      - test: framework/crud.TestStreamFlushSchedule
   - id: stream-envelope
     rule: A stream honours an explicit ?offset= over the page and reports the page the offset implies, takes a zero limit without dividing by it, and leaves the envelope unclosed when the rows fail partway.
     enforced_by:

@@ -404,11 +404,41 @@ func marshalStructToRow(src any) (map[string]any, error) {
 
 // Exists reports whether at least one row matches the query.
 func (q *TypedQuery[T]) Exists(ctx context.Context) (bool, error) {
-	n, err := q.Count(ctx)
+	if err := q.requireTenantCtx(ctx); err != nil {
+		return false, err
+	}
+	if err := q.requireOwnerCtx(ctx); err != nil {
+		return false, err
+	}
+	if err := q.handler.refuseLegacyTimestampConditions(ctx, q.wheres); err != nil {
+		return false, err
+	}
+	qb := query.Select("1").From(q.handler.Entity.GetTable())
+	if err := q.applyWheres(ctx, func(sql string, args ...any) { qb.Where(sql, args...) }); err != nil {
+		return false, err
+	}
+	req := syntheticRequest(ctx, "GET", "/")
+	q.handler.ApplyTenantScope(qb, req)
+	q.handler.ApplyOwnerScope(qb, req)
+	q.handler.ApplyReadScope(qb, req)
+	applySoftDelete(q.handler, qb, nil, ctx)
+	hookWheres, err := q.handler.runBeforeList(ctx, req)
 	if err != nil {
 		return false, err
 	}
-	return n > 0, nil
+	for _, c := range hookWheres {
+		qb.Where(c.SQL, c.Args...)
+	}
+	qb.Limit(1)
+	sqlStr, args := qb.Build()
+	var one int
+	if err := q.exec(ctx).QueryRowContext(ctx, sqlStr, args...).Scan(&one); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // UpdateAll sets fields on every live row the query matches, under the

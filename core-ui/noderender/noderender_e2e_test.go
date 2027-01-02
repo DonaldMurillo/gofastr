@@ -11,6 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core-ui/node"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/chromedp"
 )
@@ -171,6 +172,11 @@ func TestRenderNodeUnknownKindLeavesTrace(t *testing.T) {
 func TestButtonNodeWithoutLabelDegrades(t *testing.T) {
 	assertContainsAll(t, string(RenderNode(node.Node{Kind: "button"})), "<button", `aria-label="button"`)
 	assertContainsAll(t, string(RenderNode(node.Node{Kind: "button", Props: map[string]any{"aria-label": "Close"}})), `aria-label="Close"`)
+	// A browser keeps the first of two attributes whose names differ by case.
+	mixed := string(RenderNode(node.Node{Kind: "button", Props: map[string]any{"ARIA-LABEL": "Close"}}))
+	if at := strings.Index(strings.ToLower(mixed), "aria-label="); at < 0 || !strings.HasPrefix(mixed[at:], `ARIA-LABEL="Close"`) {
+		t.Errorf("mixed-case label lost: %s", mixed)
+	}
 }
 
 func TestRenderNodeEscapesText(t *testing.T) {
@@ -411,5 +417,71 @@ func TestRenderNodeStripsActionAttrsCaseInsensitive(t *testing.T) {
 				t.Errorf("SECURITY: case trick leaked %q in %s", key, got)
 			}
 		})
+	}
+}
+
+func BenchmarkRenderNode(b *testing.B) {
+	rows := make([]node.Node, 30)
+	for i := range rows {
+		rows[i] = node.Node{Kind: "tr", Children: []node.Node{
+			{Kind: "td", Props: map[string]any{"class": "cell", "text": "Widget"}},
+			{Kind: "td", Props: map[string]any{"class": "cell"}, Children: []node.Node{
+				{Kind: "link", Props: map[string]any{"href": "/items/1", "text": "Open"}},
+			}},
+			{Kind: "td", Props: map[string]any{"class": "cell"}, Children: []node.Node{
+				{Kind: "button", Props: map[string]any{"label": "Edit", "class": "btn"}},
+			}},
+		}}
+	}
+	tree := node.Node{Kind: "main", Props: map[string]any{"class": "page"}, Children: []node.Node{
+		{Kind: "heading", Props: map[string]any{"level": 1, "text": "Inventory"}},
+		{Kind: "section", Props: map[string]any{"label": "Items"}, Children: []node.Node{
+			{Kind: "table", Props: map[string]any{"class": "tbl"}, Children: []node.Node{
+				{Kind: "tbody", Children: rows},
+			}},
+		}},
+	}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_ = RenderNode(tree)
+	}
+}
+
+func TestRenderNodeListTextFragmentChildren(t *testing.T) {
+	tree := node.Node{
+		Kind: "ul",
+		Children: []node.Node{
+			{
+				Kind: "text",
+				Children: []node.Node{
+					{Kind: "li", Children: []node.Node{{Kind: "text", Props: map[string]any{"text": "a"}}}},
+					{Kind: "li", Children: []node.Node{{Kind: "text", Props: map[string]any{"text": "b"}}}},
+				},
+			},
+			{
+				Kind: "text",
+				Children: []node.Node{
+					{Kind: "span", Props: map[string]any{"text": "c"}},
+				},
+			},
+		},
+	}
+	got := string(RenderNode(tree))
+	want := `<ul role="list"><li>a</li><li>b</li><li><span>c</span></li></ul>`
+	if got != want {
+		t.Fatalf("RenderNode(ul/text) = %q, want %q", got, want)
+	}
+	if got := string(RenderKind("ul", nil, []render.HTML{"<li>x</li>", "<span>y</span>"})); got != `<ul role="list"><li>x</li><li><span>y</span></li></ul>` {
+		t.Fatalf("RenderKind(ul) = %q", got)
+	}
+	if got := string(RenderKind("div", nil, []render.HTML{"<span>z</span>"})); got != `<div><span>z</span></div>` {
+		t.Fatalf("RenderKind(div) = %q", got)
+	}
+	if got := string(RenderNode(node.Node{Kind: "heading", Props: map[string]any{"level": 2, "id": "custom", "text": "Hi"}})); got != `<h2 id="custom">Hi</h2>` {
+		t.Fatalf("RenderNode(heading with id) = %q", got)
+	}
+	if got := string(RenderNode(node.Node{Kind: "option", Props: map[string]any{"text": "A", "selected": true}})); got != `<option selected="selected" value="A">A</option>` {
+		t.Fatalf("RenderNode(selected option) = %q", got)
 	}
 }

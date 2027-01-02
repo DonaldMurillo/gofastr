@@ -879,3 +879,89 @@ func TestHTMLBuildersDropJSSchemes(t *testing.T) {
 		t.Run(s.name, func(t *testing.T) { checkURLSurface(t, s.name, s.anchor, s.render) })
 	}
 }
+
+func TestAttrListMatchesBuilders(t *testing.T) {
+	const js = "javascript:alert(1)"
+	cases := []struct {
+		name    string
+		builder func(Attrs) render.HTML
+		apply   func(*AttrList)
+	}{
+		{"main", func(x Attrs) render.HTML { return Main(MainConfig{ExtraAttrs: x}) }, ApplyMainAttrs},
+		{"nav", func(x Attrs) render.HTML { return Nav(NavConfig{Label: "L", ExtraAttrs: x}) },
+			func(a *AttrList) { ApplyLandmarkAttrs(a, RoleNavigation, "L", "") }},
+		{"nav", func(x Attrs) render.HTML { return Nav(NavConfig{LabelledBy: "h", ExtraAttrs: x}) },
+			func(a *AttrList) { ApplyLandmarkAttrs(a, RoleNavigation, "", "h") }},
+		{"button", func(x Attrs) render.HTML { return Button(ButtonConfig{Label: "L", ExtraAttrs: x}) },
+			func(a *AttrList) { ApplyButtonAttrs(a, "", "L", "") }},
+		{"button", func(x Attrs) render.HTML {
+			return Button(ButtonConfig{Label: "L", AriaLabel: "A", Type: "submit", ExtraAttrs: x})
+		}, func(a *AttrList) { ApplyButtonAttrs(a, "submit", "L", "A") }},
+		{"img", func(x Attrs) render.HTML { return Image(ImageConfig{Src: "/a.png", ExtraAttrs: x}) },
+			func(a *AttrList) { ApplyImageAttrs(a, "/a.png", "") }},
+		{"img", func(x Attrs) render.HTML { return Image(ImageConfig{Src: js, Alt: "A", ExtraAttrs: x}) },
+			func(a *AttrList) { ApplyImageAttrs(a, js, "A") }},
+		{"th", func(x Attrs) render.HTML { return TH(THConfig{ExtraAttrs: x}) }, func(a *AttrList) { ApplyTHAttrs(a, "") }},
+		{"th", func(x Attrs) render.HTML { return TH(THConfig{Scope: "ROW", ExtraAttrs: x}) }, func(a *AttrList) { ApplyTHAttrs(a, "ROW") }},
+		{"td", func(x Attrs) render.HTML { return TD(TDConfig{ExtraAttrs: x}) }, ApplyTDAttrs},
+		{"ul", func(x Attrs) render.HTML { return UnorderedList(ListConfig{ExtraAttrs: x}) }, ApplyListAttrs},
+		{"table", func(x Attrs) render.HTML { return Table(TableConfig{ExtraAttrs: x}) }, ApplyTableAttrs},
+		{"tbody", func(x Attrs) render.HTML { return Tbody(TableSectionConfig{ExtraAttrs: x}) }, ApplyTableSectionAttrs},
+		{"tr", func(x Attrs) render.HTML { return TableRow(TableRowConfig{ExtraAttrs: x}) }, ApplyTableRowAttrs},
+		{"a", func(x Attrs) render.HTML { return Link(LinkConfig{Href: "/x", Text: "T", ExtraAttrs: x}) },
+			func(a *AttrList) { ApplyLinkAttrs(a, "/x") }},
+		{"a", func(x Attrs) render.HTML { return Link(LinkConfig{Href: js, Text: "T", ExtraAttrs: x}) },
+			func(a *AttrList) { ApplyLinkAttrs(a, js) }},
+		{"form", func(x Attrs) render.HTML { return Form(FormConfig{Method: "post", Action: "/x", ExtraAttrs: x}) },
+			func(a *AttrList) { ApplyFormAttrs(a, "post", "/x") }},
+		{"form", func(x Attrs) render.HTML { return Form(FormConfig{Method: "post", ExtraAttrs: x}) },
+			func(a *AttrList) { ApplyFormAttrs(a, "post", "") }},
+	}
+	extras := []Attrs{
+		nil,
+		{"class": "c", "data-x": `"<&`},
+		{"id": "i", "tabindex": "0", "role": "x", "type": "x", "scope": "x", "alt": "x", "src": "/y", "href": "/y", "method": "x", "action": "/y", "aria-label": "x"},
+		{"ID": "i", "TabIndex": "0", "ROLE": "x", "TYPE": "x", "Scope": "x", "ALT": "x", "Src": "/y", "HREF": "/y", "Method": "x", "ACTION": "/y", "Aria-Label": "x"},
+		{"role": " ", "Role": "x", "href": js, "Href": js},
+	}
+	var list AttrList
+	for _, tc := range cases {
+		for _, extra := range extras {
+			list.Reset()
+			for k, v := range extra {
+				list.Append(k, v)
+			}
+			tc.apply(&list)
+			if got, want := openTag(tc.name, &list), string(tc.builder(extra)); !strings.HasPrefix(want, got) {
+				t.Errorf("%s with %v:\n list    %s\n builder %s", tc.name, extra, got, want)
+			}
+		}
+	}
+}
+
+func TestAttrListLookups(t *testing.T) {
+	var list AttrList
+	list.Reset()
+	if got := openTag("p", &list); got != "<p>" {
+		t.Errorf("empty list wrote %q", got)
+	}
+	list.SetExact("Id", "a")
+	list.SetExact("Id", "b")
+	if got := openTag("p", &list); got != `<p Id="b">` {
+		t.Errorf("SetExact wrote %q", got)
+	}
+	if list.HasExact("id") || !list.HasExact("Id") || !list.HasFold("ID") || list.HasFold("x") {
+		t.Error("HasExact is case-sensitive and HasFold is not")
+	}
+	if list.GetExact("Id") != "b" || list.GetExact("id") != "" {
+		t.Error("GetExact matched another spelling")
+	}
+}
+
+func openTag(tag string, list *AttrList) string {
+	var b render.Buf
+	b.WriteString("<" + tag)
+	list.WriteTo(&b)
+	b.WriteString(">")
+	return string(b.Bytes())
+}

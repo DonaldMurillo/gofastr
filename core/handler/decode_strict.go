@@ -98,6 +98,37 @@ func CheckUTF8(data []byte) error {
 // FoldJSONKey folds key as encoding/json matches it to a field: ASCII by
 // case, any other rune to the smallest member of its Unicode fold set.
 func FoldJSONKey(key string) string {
+	hasLower := false
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if c >= utf8.RuneSelf {
+			return foldJSONKeyUnicode(key)
+		}
+		if 'a' <= c && c <= 'z' {
+			hasLower = true
+		}
+	}
+	if !hasLower {
+		return key
+	}
+	var stack [64]byte
+	buf := stack[:0]
+	if len(key) <= len(stack) {
+		buf = stack[:len(key)]
+	} else {
+		buf = make([]byte, len(key))
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if 'a' <= c && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	return string(buf)
+}
+
+func foldJSONKeyUnicode(key string) string {
 	var b strings.Builder
 	b.Grow(len(key))
 	for _, r := range key {

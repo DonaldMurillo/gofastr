@@ -432,7 +432,6 @@
 19 core-ui/check/trustedtypes.go skipOperand
 16 core-ui/island/presence_fanout.go (*Manager).mergeRemotePresence
 16 core-ui/localdb/localdb.go addIndex
-66 core-ui/noderender/node.go renderKind
 32 core-ui/ownstyle/check.go (*checker).checkMediaWidths
 26 core-ui/ownstyle/check.go (*checker).checkSelector
 34 core-ui/ownstyle/check.go (*checker).checkVarRefs
