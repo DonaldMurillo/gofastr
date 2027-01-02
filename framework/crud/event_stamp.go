@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -19,8 +20,9 @@ type stampKey struct{ table, id string }
 type rowStamp struct{ owner, tenant any }
 
 type eventStamps struct {
-	mu   sync.Mutex
-	rows map[stampKey]rowStamp
+	mu     sync.Mutex
+	rows   map[stampKey]rowStamp
+	stored map[stampKey]map[string]any
 }
 
 func withEventStamps(ctx context.Context) context.Context {
@@ -28,6 +30,44 @@ func withEventStamps(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, eventStampsKey{}, &eventStamps{rows: map[stampKey]rowStamp{}})
+}
+
+func (ch *CrudHandler) recordStoredRow(ctx context.Context, row map[string]any) {
+	st, ok := ctx.Value(eventStampsKey{}).(*eventStamps)
+	if !ok || row == nil {
+		return
+	}
+	id, ok := ch.rowID(row)
+	if !ok {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.stored == nil {
+		st.stored = map[stampKey]map[string]any{}
+	}
+	st.stored[stampKey{ch.Entity.GetTable(), id}] = maps.Clone(row)
+}
+
+func (ch *CrudHandler) storedRowFor(ctx context.Context, record any) any {
+	st, ok := ctx.Value(eventStampsKey{}).(*eventStamps)
+	if !ok {
+		return record
+	}
+	rec, ok := record.(map[string]any)
+	if !ok {
+		return record
+	}
+	id, ok := ch.rowID(rec)
+	if !ok {
+		return record
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if row, ok := st.stored[stampKey{ch.Entity.GetTable(), id}]; ok {
+		return row
+	}
+	return record
 }
 
 func (ch *CrudHandler) stampColumns() (ownerCol, tenantCol string) {

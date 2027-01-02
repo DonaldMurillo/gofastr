@@ -59,6 +59,9 @@ func (ch *CrudHandler) doCreate(ctx context.Context, r *http.Request, body map[s
 
 func (ch *CrudHandler) finishRowWrite(ctx context.Context, afterHook hook.HookType, hookLabel, eventType string, result map[string]any) error {
 	if ch.Hooks != nil {
+		if afterHook == hook.AfterUpdate && len(ch.Hooks.HooksFor(hook.AfterUpdate)) > 0 {
+			ch.recordStoredRow(ctx, result)
+		}
 		if err := ch.afterRow(ctx, afterHook, result); err != nil {
 			return fmt.Errorf("%s: %w", hookLabel, err)
 		}

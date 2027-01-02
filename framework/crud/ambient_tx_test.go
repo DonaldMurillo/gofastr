@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -145,6 +146,111 @@ func TestAmbientNullUpdateCommitEmits(t *testing.T) {
 	waitChan(t, got, time.Second, "no EntityUpdated for a committed NULL-only edit")
 }
 
+func TestAmbientUpdateWithTimestampsAndJSONFollowsCommit(t *testing.T) {
+	ch, dbc := newTestHandler(t, entity.EntityConfig{
+		Name: "ts_notes", Table: "ts_notes",
+		Fields: []schema.Field{
+			strField("title", true),
+			{Name: "meta", Type: schema.JSON},
+		},
+	}.WithTimestamps(true), `CREATE TABLE ts_notes (id TEXT PRIMARY KEY, title TEXT, meta TEXT, created_at DATETIME, updated_at DATETIME)`)
+	created := mustVal(ch.CreateOne(context.Background(), map[string]any{"title": "v1", "meta": 42}))(t)
+	id := fmt.Sprint(created[ch.convertKey(ch.PrimaryKey[0])])
+
+	t.Run("rollback", func(t *testing.T) {
+		got, tx := subscribeBusEvent(t, ch, event.EntityUpdated), mustBeginTx(t, dbc)
+		mustVal(ch.UpdateOne(db.WithTx(context.Background(), tx), id, map[string]any{"title": "rolled", "meta": true}))(t)
+		mustNoErr(t, tx.Rollback())
+		wantQuiet(t, got, 400*time.Millisecond, "rolled-back timestamped update announced")
+	})
+	t.Run("commit", func(t *testing.T) {
+		got, tx := subscribeBusEvent(t, ch, event.EntityUpdated), mustBeginTx(t, dbc)
+		mustVal(ch.UpdateOne(db.WithTx(context.Background(), tx), id, map[string]any{"title": "v2", "meta": true}))(t)
+		mustNoErr(t, tx.Commit())
+		waitChan(t, got, time.Second, "no EntityUpdated for committed timestamped/JSON update")
+	})
+}
+
+func TestAmbientUpdateAfterHookRedactionFollowsCommit(t *testing.T) {
+	ch, dbc := covNotesHandler(t)
+	ch.Hooks = hook.NewHookRegistry()
+	ch.Hooks.RegisterHook(hook.AfterUpdate, func(_ context.Context, data any) error {
+		if row, ok := data.(map[string]any); ok {
+			row["title"] = "REDACTED"
+		}
+		return nil
+	})
+	created := mustVal(ch.CreateOne(context.Background(), map[string]any{"title": "secret"}))(t)
+	id := fmt.Sprint(created[ch.convertKey(ch.PrimaryKey[0])])
+
+	t.Run("rollback", func(t *testing.T) {
+		got, tx := subscribeBusEvent(t, ch, event.EntityUpdated), mustBeginTx(t, dbc)
+		mustVal(ch.UpdateOne(db.WithTx(context.Background(), tx), id, map[string]any{"title": "phantom"}))(t)
+		mustNoErr(t, tx.Rollback())
+		wantQuiet(t, got, 400*time.Millisecond, "rolled-back redacted update announced")
+	})
+	t.Run("commit", func(t *testing.T) {
+		got, tx := subscribeBusEvent(t, ch, event.EntityUpdated), mustBeginTx(t, dbc)
+		mustVal(ch.UpdateOne(db.WithTx(context.Background(), tx), id, map[string]any{"title": "updated"}))(t)
+		mustNoErr(t, tx.Commit())
+		waitChan(t, got, time.Second, "no EntityUpdated for committed update mutated by AfterUpdate")
+	})
+}
+
+func TestAmbientRestoreFollowsCommit(t *testing.T) {
+	setup := func(t *testing.T) (*CrudHandler, *sql.DB, string) {
+		ch, conn := covNotesHandler(t)
+		ch.Entity.Config.Scope.SoftDelete = true
+		mustExec(t, conn, `ALTER TABLE notes ADD COLUMN deleted_at TIMESTAMP`)
+		mustExec(t, conn, `INSERT INTO notes (id, title, deleted_at) VALUES ('n1', 'test', '2027-01-01T00:00:00.000000Z')`)
+		return ch, conn, "n1"
+	}
+	t.Run("rollback", func(t *testing.T) {
+		ch, conn, id := setup(t)
+		got, tx := subscribeBusEvent(t, ch, event.EntityUpdated), mustBeginTx(t, conn)
+		mustNoErr(t, ch.RestoreOne(db.WithTx(WithServerWrites(context.Background()), tx), id))
+		mustNoErr(t, tx.Rollback())
+		wantQuiet(t, got, 400*time.Millisecond, "rolled-back restore announced")
+	})
+	t.Run("commit", func(t *testing.T) {
+		ch, conn, id := setup(t)
+		got, tx := subscribeBusEvent(t, ch, event.EntityUpdated), mustBeginTx(t, conn)
+		mustNoErr(t, ch.RestoreOne(db.WithTx(WithServerWrites(context.Background()), tx), id))
+		mustNoErr(t, tx.Commit())
+		waitChan(t, got, time.Second, "committed restore not announced")
+	})
+}
+
+func TestAmbientOverwriteBeforeProbeLogsDrop(t *testing.T) {
+	prevOut := log.Writer()
+	var logs syncBuffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+
+	ch, dbc := covNotesHandler(t)
+	created := mustVal(ch.CreateOne(context.Background(), map[string]any{"title": "v0"}))(t)
+	id := fmt.Sprint(created[ch.convertKey(ch.PrimaryKey[0])])
+
+	got, tx := subscribeBusEvent(t, ch, event.EntityUpdated), mustBeginTx(t, dbc)
+	ctx := db.WithTx(context.Background(), tx)
+	mustVal(ch.UpdateOne(ctx, id, map[string]any{"title": "v1"}))(t)
+	mustVal(ch.UpdateOne(ctx, id, map[string]any{"title": "v2"}))(t)
+	mustNoErr(t, tx.Commit())
+
+	ev := waitChan(t, got, time.Second, "latest committed update was not announced")
+	rec := ev.Data.(map[string]any)[eventKeyRecord].(map[string]any)
+	mustEq(t, "announced title", rec["title"], any("v2"))
+
+	deadline := time.After(time.Second)
+	for !strings.Contains(logs.String(), "row did not match") {
+		select {
+		case <-deadline:
+			t.Fatalf("superseded ambient update dropped silently with no log; log=%q", logs.String())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 func TestReadsInTxSeeOwnWrites(t *testing.T) {
 	booksCfg := scopedEntity("books", "user_id", false, false, strField("author_id"), intField("pages"))
 	booksCfg.Relations = []entity.Relation{entity.BelongsTo("author", "authors", "author_id")}
@@ -258,6 +364,31 @@ func TestLandedHonoursDeadline(t *testing.T) {
 		done <- errOnly(landed(ctx, conn, event.EntityCreated, "notes", []string{"id"}, []any{"x"}, nil, false))
 	}()
 	mustErr(t, waitChan(t, done, 2*time.Second, "landed ignored its deadline"))
+}
+
+func TestLandedRetriesSQLiteBusy(t *testing.T) {
+	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "busy.db")) + "?_journal_mode=DELETE&_busy_timeout=1"
+	db1 := mustVal(sql.Open("sqlite3", dsn))(t)
+	t.Cleanup(func() { _ = db1.Close() })
+	db2 := mustVal(sql.Open("sqlite3", dsn))(t)
+	t.Cleanup(func() { _ = db2.Close() })
+	mustExec(t, db1, `CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT)`)
+	mustExec(t, db1, `INSERT INTO notes (id, title) VALUES ('n1', 'ok')`)
+
+	conn, err := db2.Conn(context.Background())
+	mustNoErr(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	mustNoErr(t, errOnly(conn.ExecContext(context.Background(), "BEGIN EXCLUSIVE")))
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ok, err := landed(ctx, db1, event.EntityCreated, "notes", []string{"id"}, []any{"n1"}, nil, false)
+	mustNoErr(t, err)
+	mustEq(t, "landed after busy clears", ok, true)
 }
 
 type refLog struct {

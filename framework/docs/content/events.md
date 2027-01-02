@@ -17,7 +17,7 @@ defer unsub()
 ```
 
 Delivery semantics:
-- **Post-commit only:** events fire only after the database write commits. A rolled-back transaction emits nothing.
+- **Post-commit only:** events fire only after the database write commits. A rolled-back transaction emits nothing. For a caller-owned `*sql.Tx`, attach a commit queue with `db.WithTxQueue` and drain it after `Commit`; without one, the probe drops and logs an event whenever the row no longer matches after the transaction ends (see [Transactions & `App.InTx`](hooks-and-transactions.md#transactions--appintx)).
 - **Non-blocking:** subscribers receive committed notifications without holding open the SQL transaction. Their `ctx` has the values of the writer's, such as its user and tenant, but not its transaction, deadline or cancellation, and none of the marks the writer set for its own calls, such as `crud.WithServerWrites`, `crud.WithElevation`, `crud.WithReadHooks` or `owner.AllowCrossOwner`. A subscriber that needs one sets it itself. Keep handlers fast or hand off heavy work to `battery/queue`.
 - **Multi-replica & durable delivery:** by default the event bus is in-process. Attach `framework.WithFanout(...)` to broadcast live events across replicas, or `framework.WithOutbox(...)` + `framework.WithOutboxConsumer(...)` for transactional, restart-safe delivery (see [Scaling](scaling.md), [Queue](queue.md), and [Webhooks](webhooks.md)).
 - **Panic and error scrubbing:** `EmitStrict` scrubs recovered subscriber panics through `textsafe.Recovered`; durable outbox consumers log panics via `textsafe.LogRecovered`, record a type-only error in `last_error` without the panic payload, and scrub control and invisible codepoints from stored delivery errors.
