@@ -52,12 +52,60 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/evals/internal/proctree"
 	"github.com/DonaldMurillo/gofastr/internal/upgrade"
 )
+
+var (
+	gofastrCLIOnce sync.Once
+	gofastrCLIDir  string
+	gofastrCLIPath string
+	gofastrCLIErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if gofastrCLIDir != "" {
+		_ = os.RemoveAll(gofastrCLIDir)
+	}
+	cleanupSharedTypedTrees()
+	os.Exit(code)
+}
+
+func builtGofastrCLI(t *testing.T, root string) string {
+	t.Helper()
+	gofastrCLIOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "gofastr-upgrade-cli-*")
+		if err != nil {
+			gofastrCLIErr = err
+			return
+		}
+		gofastrCLIDir = dir
+		name := "gofastr-cli"
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		cli := filepath.Join(dir, name)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "go", "build", "-o", cli, "./cmd/gofastr")
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=-mod=mod")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			gofastrCLIErr = fmt.Errorf("build gofastr CLI: %w\n%s", err, firstLines(string(out), 30))
+			return
+		}
+		gofastrCLIPath = cli
+	})
+	if gofastrCLIErr != nil {
+		t.Fatal(gofastrCLIErr)
+	}
+	return gofastrCLIPath
+}
 
 // fixturesRoot is this package's directory (evals/upgrade-fixtures/).
 func fixturesRoot(t *testing.T) string {
@@ -702,8 +750,7 @@ func repoGoDirective(t *testing.T, repoRoot string) string {
 // line; every other failure is still fatal.
 func cliUpgradeSmokeRun(t *testing.T, root, appDir string) {
 	t.Helper()
-	cli := filepath.Join(t.TempDir(), "gofastr-cli")
-	run(t, root, "build gofastr CLI", "go", "build", "-o", cli, "./cmd/gofastr")
+	cli := builtGofastrCLI(t, root)
 
 	target := latestRegistryVersion(t, root)
 	cmd := exec.CommandContext(ctxWithTimeout(t, 2*time.Minute), cli, "upgrade", appDir, "--to", target)

@@ -447,3 +447,26 @@ func TestSweepPreparePrefersTheSchemeBootstrap(t *testing.T) {
 		t.Errorf("__gofastr_colorScheme.set called %d times, want 1", calls)
 	}
 }
+
+func TestCoverageBatchAndPreloadScript(t *testing.T) {
+	if !strings.Contains(PreloadScript(), "__axetestEngine = window.axe") {
+		t.Fatal("PreloadScript missing __axetestEngine marker")
+	}
+	dir := t.TempDir()
+	batch := NewCoverageBatch(dir)
+	batch.Record("http://127.0.0.1:8080/docs?x=1", "dark")
+	batch.Record("http://127.0.0.1:8080/docs", "light")
+	if _, err := axecov.Read(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("manifest written before Flush: %v", err)
+	}
+	if err := batch.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	m, err := axecov.Read(dir)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if got := m.Pages["/docs"]; len(got) != 2 || got[0] != "dark" || got[1] != "light" {
+		t.Fatalf("flushed /docs schemes = %v, want [dark light]", got)
+	}
+}

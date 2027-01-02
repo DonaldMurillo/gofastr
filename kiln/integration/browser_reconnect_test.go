@@ -100,7 +100,7 @@ func TestBrowser_ReconnectReloadsShell(t *testing.T) {
 func TestBrowser_PageEditRefreshesScreen(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if res := tools.AddPage(t.Context(), protocol.AddPageArgs{Page: &world.Page{
 		Path: "/dashboard", Title: "Dashboard",
@@ -180,7 +180,7 @@ func waitJS(t *testing.T, ctx context.Context, expr, msg string) {
 func TestBrowser_ShellEditRefreshesDocument(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if res := tools.AddPage(t.Context(), protocol.AddPageArgs{Page: &world.Page{
 		Path: "/dashboard", Title: "Dashboard",
@@ -309,7 +309,7 @@ func saveShot(t *testing.T, name string, buf []byte) string {
 func TestVisual_HostEmptyState(t *testing.T) {
 	t.Parallel()
 	urlBase, _ := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
@@ -337,8 +337,9 @@ func TestVisual_HostEmptyState(t *testing.T) {
 
 // (2) Agent-turn state is visibly delivered by the current SSE signal path.
 func TestVisual_StatusFeedbackDuringTurn(t *testing.T) {
-	urlBase, l, _ := startKilnExt(t)
-	ctx := chromedptest.Context(t)
+	chromedptest.Parallel(t)
+	urlBase, l, _, state := startKilnWithState(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
@@ -348,7 +349,7 @@ func TestVisual_StatusFeedbackDuringTurn(t *testing.T) {
 		t.Fatalf("setup: %v", err)
 	}
 	waitForPanelPoll(t, ctx)
-	testInFlight.Store(true)
+	state.inFlight.Store(true)
 	l.Notify("agent_turn_started", "omp")
 
 	var statusVisibleText string
@@ -365,7 +366,7 @@ func TestVisual_StatusFeedbackDuringTurn(t *testing.T) {
 		t.Errorf("expected thinking status, got %q", statusVisibleText)
 	}
 
-	testInFlight.Store(false)
+	state.inFlight.Store(false)
 	l.Notify("agent_turn_ended", "omp")
 	deadline := time.Now().Add(3 * time.Second)
 	present := true
@@ -391,7 +392,7 @@ func TestVisual_StatusFeedbackDuringTurn(t *testing.T) {
 func TestVisual_WorldEditSystemRow(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
@@ -444,7 +445,7 @@ func TestVisual_WorldEditSystemRow(t *testing.T) {
 func TestVisual_RapidEditsAccumulate(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(1280, 800),
@@ -502,7 +503,7 @@ func TestVisual_RapidEditsAccumulate(t *testing.T) {
 func TestVisual_LivePageHotReload(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	// Initial: page with heading "Version One"
 	addHeadingPage(t, tools, "/draft", "Draft", "Version One", "first cut")
@@ -587,7 +588,7 @@ func TestVisual_LivePageHotReload(t *testing.T) {
 func TestVisual_PanelChromeStyling(t *testing.T) {
 	t.Parallel()
 	urlBase, _ := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	var panelOpen bool
 	if err := chromedp.Do(ctx,
@@ -631,7 +632,7 @@ func waitForPanelPoll(t *testing.T, ctx context.Context) {
 func TestVisual_DeletePageShowsFallback(t *testing.T) {
 	t.Parallel()
 	urlBase, tools := startKiln(t)
-	ctx := chromedptest.Context(t)
+	ctx := kilnBrowserCtx(t)
 
 	add := tools.AddPage(t.Context(), protocol.AddPageArgs{Page: &world.Page{
 		Path:  "/doomed",

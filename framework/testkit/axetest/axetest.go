@@ -256,8 +256,15 @@ type ScanOption func(*scanConfig)
 
 type scanConfig struct {
 	coverageDir   string
+	coverageBatch *CoverageBatch
 	disabledRules []string
 	enabledRules  []string
+}
+
+// PreloadScript returns the vendored axe-core source with the engine marker so
+// multi-page harnesses can install it once per tab via Page.addScriptToEvaluateOnNewDocument.
+func PreloadScript() string {
+	return ";" + axeMinJS() + ";window.__axetestEngine = window.axe;void 0"
 }
 
 // WithDisabledRules turns the given axe rules off.
@@ -268,6 +275,53 @@ func WithDisabledRules(rules ...string) ScanOption {
 // WithEnabledRules turns on axe rules that are off by default.
 func WithEnabledRules(rules ...string) ScanOption {
 	return func(c *scanConfig) { c.enabledRules = append(c.enabledRules, rules...) }
+}
+
+// CoverageBatch buffers scanned (path, scheme) pairs in memory and merges them
+// into the axe-coverage manifest in one locked write on Flush.
+type CoverageBatch struct {
+	dir   string
+	mu    sync.Mutex
+	pages map[string][]string
+}
+
+// NewCoverageBatch returns a CoverageBatch targeting dir (or axecov.DefaultDir
+// when dir is empty).
+func NewCoverageBatch(dir string) *CoverageBatch {
+	return &CoverageBatch{dir: dir, pages: map[string][]string{}}
+}
+
+// Record queues one scanned page and scheme into the batch.
+func (b *CoverageBatch) Record(path, scheme string) {
+	p := axecov.NormalizePath(path)
+	b.mu.Lock()
+	b.pages[p] = append(b.pages[p], scheme)
+	b.mu.Unlock()
+}
+
+// Flush writes every buffered entry into the manifest in one RecordBatch call.
+func (b *CoverageBatch) Flush() error {
+	if os.Getenv("GOFASTR_AXE_COVERAGE") == "0" {
+		return nil
+	}
+	b.mu.Lock()
+	entries := b.pages
+	b.pages = map[string][]string{}
+	b.mu.Unlock()
+	if len(entries) == 0 {
+		return nil
+	}
+	dir := b.dir
+	if dir == "" {
+		dir = axecov.DefaultDir()
+	}
+	return axecov.RecordBatch(dir, entries)
+}
+
+// WithCoverageBatch buffers coverage writes from Scan into b instead of
+// rewriting the manifest on disk after every page.
+func WithCoverageBatch(b *CoverageBatch) ScanOption {
+	return func(c *scanConfig) { c.coverageBatch = b }
 }
 
 // Scan runs axe on the current DOM and returns the violations whose rule
@@ -293,7 +347,7 @@ func Scan(ctx context.Context, scheme string, ruleAllowlist map[string]string, o
 		return nil, fmt.Errorf("axe scan (%s scheme): probe engine: %w", scheme, err)
 	}
 	if !injected {
-		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](";"+axeMinJS()+";window.__axetestEngine = window.axe;void 0")); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Evaluate[chromedp.Void](PreloadScript())); err != nil {
 			return nil, fmt.Errorf("axe scan (%s scheme): inject engine: %w", scheme, err)
 		}
 	}
@@ -338,20 +392,24 @@ func Scan(ctx context.Context, scheme string, ruleAllowlist map[string]string, o
 		v.Scheme = scheme
 		kept = append(kept, v)
 	}
-	recordCoverage(ctx, scheme, cfg.coverageDir)
+	recordCoverage(ctx, scheme, cfg.coverageDir, cfg.coverageBatch)
 	return kept, nil
 }
 
 // WithCoverageDir records coverage for one app inside a larger Go module.
 func WithCoverageDir(dir string) ScanOption { return func(c *scanConfig) { c.coverageDir = dir } }
 
-func recordCoverage(ctx context.Context, scheme, dir string) {
+func recordCoverage(ctx context.Context, scheme, dir string, batch *CoverageBatch) {
 	if os.Getenv("GOFASTR_AXE_COVERAGE") == "0" {
 		return
 	}
 	loc, err := chromedp.Run(ctx, chromedp.Location())
 	if err != nil {
 		log.Printf("axetest: coverage: read page location: %v", err)
+		return
+	}
+	if batch != nil {
+		batch.Record(loc, scheme)
 		return
 	}
 	if dir == "" {
