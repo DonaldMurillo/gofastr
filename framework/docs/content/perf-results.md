@@ -9,11 +9,11 @@ what each benchmark defends: see [`benchmarks.md`](benchmarks.md).
 Environment: `linux/amd64`, Intel Xeon Platinum 8581C @ 2.10 GHz (`GOMAXPROCS=4`), Go 1.27.5, SQLite in memory (and file-backed where noted). Postgres was not measured in this round. Medians of three runs (`-benchtime=500ms -count=3`, cold start `-benchtime=1x -count=5`):
 
 ```bash
-BENCH_SKIP_PG=1 go test ./framework/ -run='^$' -bench=<pattern> \
+BENCH_SKIP_PG=1 go test <pkg> -run='^$' -bench=<pattern> \
     -benchmem -benchtime=500ms -count=3
 ```
 
-Because this snapshot was captured on a different CPU architecture (`linux/amd64` Xeon vs. `darwin/arm64` Apple M4 Pro below), compare allocation counts directly across snapshots and re-run on the same host for absolute latency comparisons.
+Pass `./framework/` for the tiered tables below, or the package listed in the **Package** column of the hot-path witnesses table. Because this snapshot was captured on a different CPU architecture (`linux/amd64` Xeon vs. `darwin/arm64` Apple M4 Pro below), compare allocation counts directly across snapshots and re-run on the same host for absolute latency comparisons.
 
 ### Framework against hand-rolled net/http
 
