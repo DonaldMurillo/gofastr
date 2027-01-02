@@ -550,7 +550,8 @@ jobs:
             mapfile -t mains < <(grep -Fxf "$out/untagged.txt" "$out/untested-mains.txt" || true)
           fi
           [ "${#mains[@]}" -gt 0 ] || exit 0
-          GOFLAGS="-buildvcs=false" go build -cover "${mains[@]}"
+          mkdir -p "$RUNNER_TEMP/untested-mains"
+          GOFLAGS="-buildvcs=false" go build -cover -o "$RUNNER_TEMP/untested-mains/" "${mains[@]}"
 
       - name: Vet (affected packages, sharded)
         if: steps.scope.outputs.run_shard == 'true'

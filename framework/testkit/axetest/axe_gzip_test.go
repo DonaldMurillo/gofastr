@@ -449,6 +449,7 @@ func TestSweepPreparePrefersTheSchemeBootstrap(t *testing.T) {
 }
 
 func TestCoverageBatchAndPreloadScript(t *testing.T) {
+	t.Setenv("GOFASTR_AXE_COVERAGE", "1")
 	if !strings.Contains(PreloadScript(), "__axetestEngine = window.axe") {
 		t.Fatal("PreloadScript missing __axetestEngine marker")
 	}

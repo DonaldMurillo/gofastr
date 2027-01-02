@@ -112,6 +112,11 @@ serving `app.Router()` through `httptest`. Each full run collects fresh
 evidence and publishes it after the tests pass. When several apps
 share a module, `axetest.WithCoverageDir(dir)` sends a browser scan's
 coverage to the selected app. Verification sets this automatically.
+Multi-page sweeps can instead pass `axetest.WithCoverageBatch(axetest.NewCoverageBatch(dir))`
+and call `Flush()` once at the end (using the batch's `dir` instead of
+`WithCoverageDir`, writing once via `axecov.RecordBatch`, and returning any
+manifest write error); harnesses reusing tabs can register
+`axetest.PreloadScript()` on new documents (see [Accessibility](accessibility.md)).
 
 In a Go workspace, ordinary tests and dev servers keep sharing the
 workspace manifest. Full verification writes an app-specific snapshot

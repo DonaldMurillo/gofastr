@@ -469,6 +469,42 @@ func filterUntaggedReleases(reg *upgrade.Registry, src *symbolSource) *upgrade.R
 	return &out
 }
 
+func TestFilterUntaggedReleases(t *testing.T) {
+	reg := &upgrade.Registry{
+		MarkerSinks: upgrade.MarkerSinks{AttrKeys: []string{"data-cui-test"}},
+		Releases: []upgrade.Release{
+			{Version: "v0.10.0"},
+			{Version: "v0.11.0"},
+			{Version: "v0.12.0"},
+		},
+	}
+	for _, tc := range []struct {
+		name string
+		tags []string
+		want []string
+	}{
+		{"excludes equal and older tags, keeps newer", []string{"v0.10.0", "v0.11.0"}, []string{"v0.12.0"}},
+		{"no tags returns empty releases", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := filterUntaggedReleases(reg, &symbolSource{tags: tc.tags})
+			var vers []string
+			for _, r := range got.Releases {
+				vers = append(vers, r.Version)
+			}
+			if !slices.Equal(vers, tc.want) {
+				t.Errorf("releases = %v, want %v", vers, tc.want)
+			}
+			if !slices.Equal(got.MarkerSinks.AttrKeys, []string{"data-cui-test"}) {
+				t.Errorf("MarkerSinks = %+v, want preserved", got.MarkerSinks)
+			}
+			if len(reg.Releases) != 3 {
+				t.Errorf("original registry mutated: len=%d, want 3", len(reg.Releases))
+			}
+		})
+	}
+}
+
 // newSymbolSource lists the clone's semver tags. It fails — with how to
 // fetch them — when there are none: the gate reads source at each
 // release's prior tag, and a tagless clone cannot, so it must never pass

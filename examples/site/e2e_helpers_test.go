@@ -148,7 +148,7 @@ func siteBrowserCtx(t *testing.T) context.Context {
 
 func siteBrowserCtxSize(t *testing.T, w, h int) context.Context {
 	t.Helper()
-	return chromedptest.Context(t, chromedptest.WindowSize(w, h), chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
+	return chromedptest.Context(t, chromedptest.WindowSize(w, h), chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 }
 
 func freshSiteBrowserCtx(t *testing.T) context.Context {

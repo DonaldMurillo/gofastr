@@ -76,7 +76,10 @@ func TestExampleAppSpecsBoot(t *testing.T) {
 	if testing.Short() {
 		t.Skip("generates, compiles, and boots every example app spec; skipped under -short")
 	}
-	shardIdx, shardCount := parseAppSpecShard(t, os.Getenv("GOFASTR_APPSPEC_SHARD"))
+	shardIdx, shardCount, err := parseAppSpecShard(os.Getenv("GOFASTR_APPSPEC_SHARD"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	specs := clitest.ExampleAppSpecs(t)
 	slices.Sort(specs)
 	for i, path := range specs {
@@ -103,21 +106,43 @@ func TestExampleAppSpecsBoot(t *testing.T) {
 	}
 }
 
-func parseAppSpecShard(t *testing.T, raw string) (int, int) {
-	t.Helper()
+func parseAppSpecShard(raw string) (int, int, error) {
 	if raw == "" {
-		return 0, 1
+		return 0, 1, nil
 	}
 	kStr, nStr, ok := strings.Cut(raw, "/")
 	if !ok {
-		t.Fatalf("GOFASTR_APPSPEC_SHARD: want K/N, got %q", raw)
+		return 0, 0, fmt.Errorf("GOFASTR_APPSPEC_SHARD: want K/N, got %q", raw)
 	}
 	k, errK := strconv.Atoi(kStr)
 	n, errN := strconv.Atoi(nStr)
 	if errK != nil || errN != nil || n < 1 || k < 0 || k >= n {
-		t.Fatalf("GOFASTR_APPSPEC_SHARD: want 0 <= K < N, got %q", raw)
+		return 0, 0, fmt.Errorf("GOFASTR_APPSPEC_SHARD: want 0 <= K < N, got %q", raw)
 	}
-	return k, n
+	return k, n, nil
+}
+
+func TestParseAppSpecShard(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		wantK   int
+		wantN   int
+		wantErr bool
+	}{
+		{"", 0, 1, false},
+		{"0/1", 0, 1, false},
+		{"2/4", 2, 4, false},
+		{"bad", 0, 0, true},
+		{"0/0", 0, 0, true},
+		{"-1/2", 0, 0, true},
+		{"4/4", 0, 0, true},
+		{"a/4", 0, 0, true},
+	} {
+		k, n, err := parseAppSpecShard(tc.raw)
+		if (err != nil) != tc.wantErr || k != tc.wantK || n != tc.wantN {
+			t.Errorf("parseAppSpecShard(%q) = (%d, %d, %v), want (%d, %d, err=%v)", tc.raw, k, n, err, tc.wantK, tc.wantN, tc.wantErr)
+		}
+	}
 }
 
 // exerciseGeneratedApp is the rung above "it booted". The boot probe accepts

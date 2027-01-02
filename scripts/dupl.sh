@@ -44,8 +44,10 @@ trap 'rm -rf "$tmp"' EXIT
 # Built apart from the run, so go's own messages (a module download on a
 # cold cache) are not read as dupl failing to read a file.
 if [ -n "${GOFASTR_TOOLS_DIR:-}" ]; then
+  mkdir -p "$GOFASTR_TOOLS_DIR"
+  tools_dir=$(cd "$GOFASTR_TOOLS_DIR" && pwd)
   go_ver=$(go env GOVERSION)
-  tool_dir="$GOFASTR_TOOLS_DIR/dupl-${DUPL_VERSION}-${go_ver}"
+  tool_dir="$tools_dir/dupl-${DUPL_VERSION}-${go_ver}"
   if [ ! -x "$tool_dir/dupl" ]; then
     stage="$tmp/stage"
     mkdir -p "$stage"
@@ -54,7 +56,6 @@ if [ -n "${GOFASTR_TOOLS_DIR:-}" ]; then
       cat "$tmp/build.log" >&2
       exit 1
     fi
-    mkdir -p "$GOFASTR_TOOLS_DIR"
     mv "$stage" "$tool_dir.$$"
     mv -n "$tool_dir.$$" "$tool_dir" 2>/dev/null || rm -rf "$tool_dir.$$"
   fi
