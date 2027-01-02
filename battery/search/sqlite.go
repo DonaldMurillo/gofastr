@@ -304,9 +304,33 @@ func (s *SQLiteFTS) deleteTx(ctx context.Context, tx *sql.Tx, id string) error {
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedPrefix), rowid); err != nil {
 			return err
 		}
+	} else if err := s.deleteByExactIDTx(ctx, tx, id); err != nil {
+		return err
 	}
 	_, err = tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = ?`, s.quotedIDs), id)
 	return err
+}
+
+func (s *SQLiteFTS) deleteByExactIDTx(ctx context.Context, tx *sql.Tx, id string) error {
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT rowid FROM %s WHERE id = ?`, s.quotedTable), id)
+	if err != nil {
+		return err
+	}
+	var rowids []int64
+	for rows.Next() {
+		var rid int64
+		if err := rows.Scan(&rid); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		rowids = append(rowids, rid)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	return s.deleteRowIDsTx(ctx, tx, rowids)
 }
 
 func (s *SQLiteFTS) dropDuplicateFTSRowsTx(ctx context.Context, tx *sql.Tx) error {
@@ -331,12 +355,19 @@ func (s *SQLiteFTS) dropDuplicateFTSRowsTx(ctx context.Context, tx *sql.Tx) erro
 		return fmt.Errorf("search: iterate duplicate fts rows: %w", err)
 	}
 	_ = rows.Close()
+	if err := s.deleteRowIDsTx(ctx, tx, rowids); err != nil {
+		return fmt.Errorf("search: delete duplicate fts row: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLiteFTS) deleteRowIDsTx(ctx context.Context, tx *sql.Tx, rowids []int64) error {
 	for _, rid := range rowids {
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedPrefix), rid); err != nil {
-			return fmt.Errorf("search: delete duplicate prefix row: %w", err)
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedTable), rid); err != nil {
-			return fmt.Errorf("search: delete duplicate fts row: %w", err)
+			return err
 		}
 	}
 	return nil

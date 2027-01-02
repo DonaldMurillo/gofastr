@@ -1978,12 +1978,7 @@ func TestSQLiteFTSIDsBackfill(t *testing.T) {
 		t.Fatalf("delete with stale _ids rowid: %v", err)
 	}
 	assertSingleID(t, stale, Query{Text: "protected"}, "victim")
-	repaired := openSQLiteFTSTable(t, db, "stale_rowid_docs")
-	if err := repaired.Delete(context.Background(), "target"); err != nil {
-		t.Fatalf("delete after ids rebuild: %v", err)
-	}
-	assertSingleID(t, repaired, Query{Text: "protected"}, "victim")
-	assertZeroHits(t, repaired, Query{Text: "removable"})
+	assertZeroHits(t, stale, Query{Text: "removable"})
 
 	// Mixed-version overlap: an older binary indexes without writing _ids.
 	// EnsureSchema backfills the map; Delete and Index then use the rowid path.
