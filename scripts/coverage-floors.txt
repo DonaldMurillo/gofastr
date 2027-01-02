@@ -488,5 +488,5 @@
 ./kiln/world/ 94.9
 ./primitives/ 99.5
 ./sqlite/guard/ 99.5
-./sqlite/stdlib/ 93.8
+./sqlite/stdlib/ 97.6
 ./stability/ 93.6
