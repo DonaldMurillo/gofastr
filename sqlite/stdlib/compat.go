@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -89,22 +90,44 @@ func stripPragmaMainSchema(value string) string {
 	return value
 }
 
-// hasPragmaAssignment recognizes the assignment forms accepted by SQLite,
-// including main-schema-qualified pragmas such as main.synchronous(FULL).
-func hasPragmaAssignment(values url.Values, name string) bool {
-	for _, value := range values["_pragma"] {
-		value = stripPragmaMainSchema(strings.ToLower(strings.TrimSpace(value)))
-		for _, spelling := range []string{name, `"` + name + `"`, "'" + name + "'", "`" + name + "`", "[" + name + "]"} {
-			rest, ok := strings.CutPrefix(value, spelling)
-			if ok {
-				rest = strings.TrimSpace(rest)
-				if strings.HasPrefix(rest, "(") || strings.HasPrefix(rest, "=") {
-					return true
-				}
+func pragmaAssignmentValue(values url.Values, name string) (string, bool) {
+	for _, raw := range values["_pragma"] {
+		value := stripPragmaMainSchema(strings.ToLower(strings.TrimSpace(raw)))
+		if rest, ok := trimPragmaName(value, name); ok {
+			return unwrapPragmaArg(rest), true
+		}
+	}
+	return "", false
+}
+
+func trimPragmaName(value, name string) (string, bool) {
+	for _, spelling := range []string{name, `"` + name + `"`, "'" + name + "'", "`" + name + "`", "[" + name + "]"} {
+		if rest, ok := strings.CutPrefix(value, spelling); ok {
+			rest = strings.TrimSpace(rest)
+			if strings.HasPrefix(rest, "(") || strings.HasPrefix(rest, "=") {
+				return rest, true
 			}
 		}
 	}
-	return false
+	return "", false
+}
+
+func unwrapPragmaArg(rest string) string {
+	if inner, ok := strings.CutPrefix(rest, "="); ok {
+		return strings.Trim(strings.TrimSpace(inner), `"'`)
+	}
+	inner := strings.TrimPrefix(rest, "(")
+	if idx := strings.IndexByte(inner, ')'); idx >= 0 {
+		inner = inner[:idx]
+	}
+	return strings.Trim(strings.TrimSpace(inner), `"'`)
+}
+
+// hasPragmaAssignment recognizes the assignment forms accepted by SQLite,
+// including main-schema-qualified pragmas such as main.synchronous(FULL).
+func hasPragmaAssignment(values url.Values, name string) bool {
+	_, ok := pragmaAssignmentValue(values, name)
+	return ok
 }
 
 func isTruthySwitch(v string) bool {
@@ -113,6 +136,19 @@ func isTruthySwitch(v string) bool {
 		return true
 	}
 	return false
+}
+
+func isReadOnlyFileOnDisk(trimmed string) bool {
+	fsPath := trimmed
+	if bare, isURI := strings.CutPrefix(trimmed, "file:"); isURI {
+		if unescaped, err := url.PathUnescape(bare); err == nil {
+			fsPath = unescaped
+		} else {
+			fsPath = bare
+		}
+	}
+	fi, err := os.Stat(fsPath)
+	return err == nil && !fi.IsDir() && fi.Mode().Perm()&0o222 == 0
 }
 
 func isFileBackedWritableDSN(path string, values url.Values) bool {
@@ -132,7 +168,7 @@ func isFileBackedWritableDSN(path string, values url.Values) bool {
 	if isTruthySwitch(values.Get("immutable")) || isTruthySwitch(values.Get("_query_only")) || hasPragmaAssignment(values, "query_only") {
 		return false
 	}
-	return true
+	return !isReadOnlyFileOnDisk(trimmed)
 }
 
 func hasForeignKeysChoice(values url.Values) bool {
@@ -140,9 +176,22 @@ func hasForeignKeysChoice(values url.Values) bool {
 		values.Get("_foreign_keys") != "" || values.Get("_fk") != ""
 }
 
+func explicitJournalMode(values url.Values) (string, bool) {
+	if v, ok := pragmaAssignmentValue(values, "journal_mode"); ok {
+		return v, true
+	}
+	if v := strings.TrimSpace(values.Get("_journal_mode")); v != "" {
+		return v, true
+	}
+	if v := strings.TrimSpace(values.Get("_journal")); v != "" {
+		return v, true
+	}
+	return "", false
+}
+
 func hasJournalModeChoice(values url.Values) bool {
-	return hasPragmaAssignment(values, "journal_mode") ||
-		values.Get("_journal_mode") != "" || values.Get("_journal") != ""
+	_, ok := explicitJournalMode(values)
+	return ok
 }
 
 func hasSynchronousChoice(values url.Values) bool {
@@ -165,21 +214,33 @@ type filePragmaDefault struct {
 	fallback  string
 	param     string
 	enabled   bool
+	needWAL   bool
 }
 
 var fileBackedPragmaDefaults = []filePragmaDefault{
-	{hasJournalModeChoice, "journal", journalModeParam, true},
-	{hasSynchronousChoice, "sync", synchronousParam, true},
-	{hasTempStoreChoice, "temp_store", tempStoreParam, true},
-	{hasCacheSizeChoice, "cache_size", cacheSizeParam, includeCacheSizeDefault},
+	{hasJournalModeChoice, "journal", journalModeParam, true, false},
+	{hasSynchronousChoice, "sync", synchronousParam, true, true},
+	{hasTempStoreChoice, "temp_store", tempStoreParam, true, false},
+	{hasCacheSizeChoice, "cache_size", cacheSizeParam, includeCacheSizeDefault, false},
+}
+
+func walModeEffective(values url.Values, queryErr error, lowerQuery string) bool {
+	if mode, ok := explicitJournalMode(values); ok {
+		return strings.EqualFold(mode, "wal")
+	}
+	return queryErr == nil || !strings.Contains(lowerQuery, "journal")
 }
 
 func appendFileBackedDefaults(path string, values url.Values, queryErr error, lowerQuery string, add func(string)) {
 	if !isFileBackedWritableDSN(path, values) {
 		return
 	}
+	wal := walModeEffective(values, queryErr, lowerQuery)
 	for _, d := range fileBackedPragmaDefaults {
-		if d.enabled && !d.hasChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, d.fallback)) {
+		if !d.enabled || (d.needWAL && !wal) {
+			continue
+		}
+		if !d.hasChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, d.fallback)) {
 			add(d.param)
 		}
 	}

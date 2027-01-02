@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -573,6 +574,41 @@ func TestFileBackedDefaultsApplyAndRespectOverrides(t *testing.T) {
 	_, syncMode, _, _ = readFileSQLitePragmas(t, qualifiedPath+"?_pragma=main.synchronous(FULL)")
 	if syncMode != 2 {
 		t.Fatalf("schema-qualified main.synchronous(FULL) resulted in synchronous=%d, want 2 (FULL)", syncMode)
+	}
+
+	deletePath := filepath.Join(t.TempDir(), "delete.db")
+	journal, syncMode, _, _ = readFileSQLitePragmas(t, deletePath+"?_pragma=journal_mode(DELETE)")
+	if !strings.EqualFold(journal, "delete") || syncMode != 2 {
+		t.Fatalf("explicit journal_mode(DELETE) resulted in journal=%q synchronous=%d, want delete/2 (FULL)", journal, syncMode)
+	}
+}
+
+func TestReadOnlyFileBackedSQLiteOpensCleanly(t *testing.T) {
+	if !includeCacheSizeDefault {
+		t.Skip("read-only chmod check applies to native filesystem builds")
+	}
+	roPath := filepath.Join(t.TempDir(), "readonly.db")
+	seedDB, err := sql.Open("sqlite3", roPath+"?_pragma=journal_mode(DELETE)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seedDB.Exec(`CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);`); err != nil {
+		_ = seedDB.Close()
+		t.Fatal(err)
+	}
+	_ = seedDB.Close()
+	if err := os.Chmod(roPath, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(roPath, 0o644)
+	roDB, err := sql.Open("sqlite3", roPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer roDB.Close()
+	var v int
+	if err := roDB.QueryRow(`SELECT id FROM t`).Scan(&v); err != nil || v != 1 {
+		t.Fatalf("read-only file query = (%d, %v), want (1, nil)", v, err)
 	}
 }
 
