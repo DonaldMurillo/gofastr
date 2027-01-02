@@ -333,9 +333,22 @@ func TestLangAwareEmptyCodeLanguageFallsBackToExtension(t *testing.T) {
 	mustIf(t, len(chunks) != 2, "got %d chunks, want 2", len(chunks))
 }
 
+func TestFixedWindowAllocatesWhatItEmits(t *testing.T) {
+	for _, shape := range []struct{ runes, size, overlap int }{
+		{10, 10, 9}, {11, 10, 9}, {11, 10, 0}, {20, 10, 0}, {21, 10, 0}, {100, 7, 3}, {100, 99, 98}, {1 << 20, 1<<20 - 1, 1<<20 - 2},
+	} {
+		for _, letter := range []string{"a", "é"} {
+			got := must(NewFixedWindow(shape.size, shape.overlap).Chunk(doc("d", strings.Repeat(letter, shape.runes))))(t)
+			mustLogIf(t, cap(got) != len(got), "%+v of %q: %d chunks in a buffer of %d", shape, letter, len(got), cap(got))
+		}
+	}
+}
+
 func TestFixedWindowNegativeOverlapDoesNotSkipText(t *testing.T) {
 	chunks := mustChunk(t, &FixedWindow{Size: 3, Overlap: -1}, doc("example", "abcdef"))
 	mustIf(t, len(chunks) != 2 || chunks[0].Text != "abc" || chunks[1].Text != "def", "got %+v", chunks)
+	odd := mustChunk(t, NewFixedWindow(3, 0), doc("odd", "abcdefg"))
+	mustIf(t, len(odd) != 3 || odd[0].Text != "abc" || odd[1].Text != "def" || odd[2].Text != "g", "got %+v", odd)
 }
 
 func TestFixedWindowRejectsInvalidUTF8Offsets(t *testing.T) {
@@ -957,7 +970,7 @@ func TestMMRBoundsItsArgumentsAndPrefersUnlikeHits(t *testing.T) {
 }
 
 func TestMetaMatchComparesJSONValues(t *testing.T) {
-	c := &Chunk{Metadata: map[string]any{"tags": []string{"a", "b"}, "size": map[string]int{"w": 2, "h": 3}, "n": "3", "kind": metaKind("doc")}}
+	c := &Chunk{Metadata: map[string]any{"tags": []string{"a", "b"}, "size": map[string]int{"w": 2, "h": 3}, "n": "3", "kind": metaKind("doc"), "one": 1, "bad": json.Number("01")}}
 	for name, tc := range map[string]struct {
 		want  map[string]any
 		match bool
@@ -974,6 +987,8 @@ func TestMetaMatchComparesJSONValues(t *testing.T) {
 		"another string":      {map[string]any{"n": "4"}, false},
 		"named string":        {map[string]any{"kind": "doc"}, true},
 		"no JSON form":        {map[string]any{"n": make(chan int)}, false},
+		"invalid number":      {map[string]any{"one": json.Number("01")}, false},
+		"on an invalid one":   {map[string]any{"bad": 1}, false},
 		"absent key":          {map[string]any{"missing": nil}, false},
 	} {
 		mustLogIf(t, newFilterMatcher(Filter{MetaMatch: tc.want}).matches(c) != tc.match, "%s: match != %v", name, tc.match)

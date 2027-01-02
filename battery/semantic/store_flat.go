@@ -8,7 +8,6 @@ import (
 	"math"
 	"reflect"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +21,8 @@ type FlatStore struct {
 	model  string
 	chunks []Chunk
 	byDoc  map[string][]int
+	byID   map[string]int
+	docAt  []int
 }
 
 // NewFlatStore returns an empty store sized for vectors of dimension dim.
@@ -31,6 +32,7 @@ func NewFlatStore(dim int, model string) *FlatStore {
 		dim:   dim,
 		model: model,
 		byDoc: make(map[string][]int),
+		byID:  make(map[string]int),
 	}
 }
 
@@ -56,18 +58,34 @@ func (s *FlatStore) Add(_ context.Context, chunks []Chunk) error {
 			return err
 		}
 	}
+	if s.byDoc == nil {
+		s.byDoc = make(map[string][]int)
+	}
+	if s.byID == nil {
+		s.byID = make(map[string]int)
+	}
 	s.dim = dim
 	for _, c := range chunks {
 		c = cloneChunk(c)
 		normalize(c.Vec)
-		idx := len(s.chunks)
-		s.chunks = append(s.chunks, c)
-		s.byDoc[c.DocID] = append(s.byDoc[c.DocID], idx)
+		s.appendChunkLocked(c)
 	}
 	return nil
 }
 
-// RemoveDoc deletes every chunk of docID, keeping the others' order.
+func (s *FlatStore) appendChunkLocked(c Chunk) {
+	idx := len(s.chunks)
+	s.chunks = append(s.chunks, c)
+	s.byDoc[c.DocID] = append(s.byDoc[c.DocID], idx)
+	s.docAt = append(s.docAt, len(s.byDoc[c.DocID])-1)
+	if _, exists := s.byID[c.ID]; !exists {
+		s.byID[c.ID] = idx
+	}
+}
+
+// RemoveDoc deletes every chunk of docID in O(k) swap-remove operations. While
+// any two chunks share an ID it keeps the chunks' order instead, so ChunkByID
+// goes on returning the one stored first.
 func (s *FlatStore) RemoveDoc(_ context.Context, docID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -75,25 +93,100 @@ func (s *FlatStore) RemoveDoc(_ context.Context, docID string) error {
 	if !ok || len(positions) == 0 {
 		return nil
 	}
+	if len(s.byID) < len(s.chunks) {
+		s.removeDocInOrderLocked(docID)
+		return nil
+	}
 	delete(s.byDoc, docID)
-	doomed := make(map[int]struct{}, len(positions))
-	for _, p := range positions {
-		doomed[p] = struct{}{}
+	slices.Sort(positions)
+	for i := len(positions) - 1; i >= 0; i-- {
+		s.swapRemoveChunkLocked(positions[i])
 	}
-	kept := s.chunks[:0]
-	newByDoc := make(map[string][]int, len(s.byDoc))
-	for old, c := range s.chunks {
-		if _, gone := doomed[old]; gone {
-			continue
-		}
-		newIdx := len(kept)
-		kept = append(kept, c)
-		newByDoc[c.DocID] = append(newByDoc[c.DocID], newIdx)
-	}
-	clear(s.chunks[len(kept):])
-	s.chunks = kept
-	s.byDoc = newByDoc
 	return nil
+}
+
+func (s *FlatStore) removeDocInOrderLocked(docID string) {
+	all := s.chunks
+	s.chunks, s.docAt = all[:0], s.docAt[:0]
+	clear(s.byDoc)
+	clear(s.byID)
+	for _, c := range all {
+		if c.DocID != docID {
+			s.appendChunkLocked(c)
+		}
+	}
+	clear(all[len(s.chunks):])
+}
+
+func (s *FlatStore) swapRemoveChunkLocked(p int) {
+	delete(s.byID, s.chunks[p].ID)
+	last := len(s.chunks) - 1
+	if p != last {
+		s.relocateTailChunkLocked(last, p)
+	}
+	s.chunks[last] = Chunk{}
+	s.chunks = s.chunks[:last]
+	if len(s.docAt) > last {
+		s.docAt = s.docAt[:last]
+	}
+}
+
+func (s *FlatStore) relocateTailChunkLocked(last, dst int) {
+	moved := s.chunks[last]
+	s.chunks[dst] = moved
+	if last < len(s.docAt) {
+		j := s.docAt[last]
+		if pos := s.byDoc[moved.DocID]; j >= 0 && j < len(pos) && pos[j] == last {
+			pos[j] = dst
+		}
+		s.docAt[dst] = j
+	}
+	if idx, exists := s.byID[moved.ID]; exists && idx == last {
+		s.byID[moved.ID] = dst
+	}
+}
+
+type scoredIdx struct {
+	idx   int
+	score float64
+	id    string
+}
+
+func worseHit(a, b scoredIdx) bool {
+	if a.score != b.score {
+		return a.score < b.score
+	}
+	return a.id > b.id
+}
+
+func siftUpWorst(h []scoredIdx, i int) {
+	for i > 0 {
+		p := (i - 1) / 2
+		if !worseHit(h[i], h[p]) {
+			return
+		}
+		h[i], h[p] = h[p], h[i]
+		i = p
+	}
+}
+
+func siftDownWorst(h []scoredIdx, i int) {
+	n := len(h)
+	for {
+		l := 2*i + 1
+		if l >= n {
+			return
+		}
+		worst := l
+		if r := l + 1; r < n && worseHit(h[r], h[l]) {
+			worst = r
+		}
+		if !worseHit(h[worst], h[i]) {
+			return
+		}
+		h[i], h[worst] = h[worst], h[i]
+		i = worst
+	}
 }
 
 // Candidates returns up to top chunks by cosine similarity to qv inside
@@ -108,42 +201,73 @@ func (s *FlatStore) Candidates(ctx context.Context, qv []float32, filter Filter,
 		return nil, errVecDim(s.dim, len(qv))
 	}
 	top = defaultTop(top)
-	q := make([]float32, len(qv))
+	var qStack [256]float32
+	q := qStack[:0]
+	if len(qv) <= len(qStack) {
+		q = qStack[:len(qv)]
+	} else {
+		q = make([]float32, len(qv))
+	}
 	copy(q, qv)
 	normalize(q)
 
-	capHint := top * 2
-	if capHint > len(s.chunks) || capHint < 0 {
-		capHint = len(s.chunks)
+	var hStack [64]scoredIdx
+	heap, err := s.scanCandidatesLocked(ctx, q, newFilterMatcher(filter), top, hStack[:0])
+	if err != nil {
+		return nil, err
 	}
-	hits := make([]Hit, 0, capHint)
-	match := newFilterMatcher(filter)
+	return s.drainTopKHitsLocked(heap), nil
+}
+
+func (s *FlatStore) scanCandidatesLocked(ctx context.Context, q []float32, match *filterMatcher, top int, hStack []scoredIdx) ([]scoredIdx, error) {
+	k := min(top, len(s.chunks))
+	heap := hStack
+	if k > cap(hStack) {
+		heap = make([]scoredIdx, 0, k)
+	}
 	for i := range s.chunks {
-		if i&1023 == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
+		if i&1023 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 		c := &s.chunks[i]
 		if !match.matches(c) {
 			continue
 		}
-		score := dot(q, c.Vec)
-		hits = append(hits, Hit{Chunk: *c, Score: float64(score), Reason: "vec"})
+		heap = pushTopKCandidate(heap, top, scoredIdx{idx: i, score: float64(dot(q, c.Vec)), id: c.ID})
 	}
-	sort.Slice(hits, func(i, j int) bool {
-		if hits[i].Score == hits[j].Score {
-			return hits[i].Chunk.ID < hits[j].Chunk.ID
+	return heap, nil
+}
+
+func pushTopKCandidate(heap []scoredIdx, top int, cand scoredIdx) []scoredIdx {
+	if len(heap) < top {
+		heap = append(heap, cand)
+		siftUpWorst(heap, len(heap)-1)
+		return heap
+	}
+	if worseHit(heap[0], cand) {
+		heap[0] = cand
+		siftDownWorst(heap, 0)
+	}
+	return heap
+}
+
+func (s *FlatStore) drainTopKHitsLocked(heap []scoredIdx) []Hit {
+	hits := make([]Hit, len(heap))
+	for i := len(heap) - 1; i >= 0; i-- {
+		worst := heap[0]
+		hits[i] = Hit{
+			Chunk:  cloneChunk(s.chunks[worst.idx]),
+			Score:  worst.score,
+			Reason: "vec",
 		}
-		return hits[i].Score > hits[j].Score
-	})
-	if len(hits) > top {
-		hits = hits[:top]
+		last := len(heap) - 1
+		heap[0] = heap[last]
+		heap = heap[:last]
+		if len(heap) > 0 {
+			siftDownWorst(heap, 0)
+		}
 	}
-	for i := range hits {
-		hits[i].Chunk = cloneChunk(hits[i].Chunk)
-	}
-	return hits, nil
+	return hits
 }
 
 // Stats returns a snapshot of store state.
@@ -170,14 +294,12 @@ func (s *FlatStore) ChunkIDsForDoc(docID string) ([]string, error) {
 	return out, nil
 }
 
-// ChunkByID returns the chunk with the given ID.
+// ChunkByID returns the chunk with the given ID in O(1).
 func (s *FlatStore) ChunkByID(id string) (Chunk, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for i := range s.chunks {
-		if s.chunks[i].ID == id {
-			return cloneChunk(s.chunks[i]), true
-		}
+	if idx, ok := s.byID[id]; ok && idx < len(s.chunks) && s.chunks[idx].ID == id {
+		return cloneChunk(s.chunks[idx]), true
 	}
 	return Chunk{}, false
 }
@@ -199,18 +321,29 @@ type filterMatcher struct {
 }
 
 type metaWant struct {
-	key  string
-	raw  any
-	json any
-	ok   bool
+	key   string
+	raw   any
+	json  any
+	num   canonNumber
+	isNum bool
+	ok    bool
 }
 
 func newFilterMatcher(f Filter) *filterMatcher {
 	m := &filterMatcher{source: f.Source, kind: f.Kind}
+	if len(f.MetaMatch) == 0 {
+		return m
+	}
+	m.wants = make([]metaWant, 0, len(f.MetaMatch))
 	for k, want := range f.MetaMatch {
 		w := metaWant{key: k, raw: want}
-		if v, ok := asJSONValue(want); ok {
+		if cn, ok := canonFromAny(want); ok {
+			w.num, w.isNum, w.json, w.ok = cn, true, cn, true
+		} else if v, ok := asJSONValue(want); ok {
 			w.json, w.ok = canonJSON(v), true
+			if cn, isCN := w.json.(canonNumber); isCN && cn.ok {
+				w.num, w.isNum = cn, true
+			}
 		}
 		m.wants = append(m.wants, w)
 	}
@@ -237,18 +370,97 @@ func (m *filterMatcher) matches(c *Chunk) bool {
 	return true
 }
 
+func scalarEquals(want, got any) (equal, decided bool) {
+	switch wv := want.(type) {
+	case string:
+		if gv, ok := got.(string); ok {
+			return gv == wv, true
+		}
+		return false, plainScalar(got)
+	case bool:
+		if gv, ok := got.(bool); ok {
+			return gv == wv, true
+		}
+		return false, plainScalar(got)
+	case nil:
+		return got == nil, got == nil || plainScalar(got)
+	}
+	return false, false
+}
+
 func (w *metaWant) equals(got any) bool {
+	if eq, decided := scalarEquals(w.raw, got); decided {
+		return eq
+	}
+	if w.isNum {
+		if gn, ok := canonFromAny(got); ok {
+			return gn == w.num
+		}
+		if plainScalar(got) {
+			return false
+		}
+	}
 	if reflect.DeepEqual(got, w.raw) {
 		return true
 	}
-	if plainScalar(got) && plainScalar(w.raw) {
-		return false
-	}
-	if !w.ok {
+	if !w.ok || (plainScalar(got) && plainScalar(w.raw)) {
 		return false
 	}
 	g, ok := asJSONValue(got)
 	return ok && jsonValueEqual(g, w.json)
+}
+
+func canonFromAny(v any) (canonNumber, bool) {
+	var buf [32]byte
+	switch x := v.(type) {
+	case int:
+		return canonOf(json.Number(strconv.AppendInt(buf[:0], int64(x), 10))), true
+	case int8:
+		return canonOf(json.Number(strconv.AppendInt(buf[:0], int64(x), 10))), true
+	case int16:
+		return canonOf(json.Number(strconv.AppendInt(buf[:0], int64(x), 10))), true
+	case int32:
+		return canonOf(json.Number(strconv.AppendInt(buf[:0], int64(x), 10))), true
+	case int64:
+		return canonOf(json.Number(strconv.AppendInt(buf[:0], x, 10))), true
+	case uint:
+		return canonOf(json.Number(strconv.AppendUint(buf[:0], uint64(x), 10))), true
+	case uint8:
+		return canonOf(json.Number(strconv.AppendUint(buf[:0], uint64(x), 10))), true
+	case uint16:
+		return canonOf(json.Number(strconv.AppendUint(buf[:0], uint64(x), 10))), true
+	case uint32:
+		return canonOf(json.Number(strconv.AppendUint(buf[:0], uint64(x), 10))), true
+	case uint64:
+		return canonOf(json.Number(strconv.AppendUint(buf[:0], x, 10))), true
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return canonNumber{}, false
+		}
+		return canonOf(json.Number(strconv.AppendFloat(buf[:0], x, 'g', -1, 64))), true
+	case float32:
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return canonNumber{}, false
+		}
+		return canonOf(json.Number(strconv.AppendFloat(buf[:0], f, 'g', -1, 32))), true
+	case json.Number:
+		if !validJSONNumber(string(x)) {
+			return canonNumber{}, false
+		}
+		c := canonOf(x)
+		return c, c.ok
+	}
+	return canonNumber{}, false
+}
+
+// validJSONNumber reports whether json.Marshal takes s as a json.Number; it
+// writes an empty one as 0.
+func validJSONNumber(s string) bool {
+	if s == "" {
+		return true
+	}
+	return (s[0] == '-' || '0' <= s[0] && s[0] <= '9') && json.Valid([]byte(s))
 }
 
 func asJSONValue(v any) (any, bool) {

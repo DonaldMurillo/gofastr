@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
@@ -11,6 +12,69 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/style"
 	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
+
+var (
+	kitLayerHeadOnce sync.Once
+	kitLayerHeadStr  string
+)
+
+func kitLayerHead() string {
+	kitLayerHeadOnce.Do(func() {
+		kitLayerHeadStr = minify.CSS(registry.CSSLayerOrder + "@layer gofastr-kit{")
+	})
+	return kitLayerHeadStr
+}
+
+type shortSheet struct {
+	version string
+	css     string
+	kitBody string // inner body without head/trailing '}' when isKit is true
+	isKit   bool
+}
+
+func shortenSingleSheet(css string, tokens map[string]bool) shortSheet {
+	short := dropFallbacks(css, tokens)
+	head := kitLayerHead()
+	if strings.HasPrefix(short, head) && strings.HasSuffix(short, "}}") {
+		if end, ok := matchBrace(short, len(head)-1); ok && end == len(short)-1 {
+			return shortSheet{css: short, kitBody: short[len(head):end], isKit: true}
+		}
+	}
+	return shortSheet{css: short}
+}
+
+func joinShortSheets(sheets []shortSheet) string {
+	head := kitLayerHead()
+	b := borrowBuilder()
+	defer returnBuilder(b)
+	total := 0
+	for i := range sheets {
+		total += len(sheets[i].css) + 1
+	}
+	b.Grow(total)
+	open := false
+	for i := range sheets {
+		s := &sheets[i]
+		switch {
+		case s.isKit && open:
+			b.WriteString(s.kitBody)
+		case s.isKit:
+			b.WriteString(head)
+			b.WriteString(s.kitBody)
+		default:
+			if open {
+				b.WriteString("}\n")
+			}
+			b.WriteString(s.css)
+			b.WriteByte('\n')
+		}
+		open = s.isKit
+	}
+	if open {
+		b.WriteByte('}')
+	}
+	return b.String()
+}
 
 // shortenSheets joins served sheets for a page that also carries the app sheet
 // giving tokens their values. Unless they are minified it only joins them.
@@ -22,7 +86,7 @@ func shortenSheets(sheets []string, tokens map[string]bool, minified bool) strin
 }
 
 func joinKitLayers(sheets []string) string {
-	head := minify.CSS(registry.CSSLayerOrder + "@layer gofastr-kit{")
+	head := kitLayerHead()
 	b := borrowBuilder()
 	defer returnBuilder(b)
 	open := false

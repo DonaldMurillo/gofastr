@@ -28,13 +28,28 @@ invariants:
     rule: The reap drops only buckets that have refilled to capacity, never one that still owes tokens however long its key was quiet.
     enforced_by:
       - test: core/middleware.TestReapKeepsExhaustedBucket
+      - test: core/middleware.TestReapDropsFullBucket
   - id: bucket-store-bounded
     rule: The store holds at most MaxKeys buckets (100_000 by default), shedding those with the most tokens left first, so a flood of fresh keys sheds itself before an exhausted key.
     enforced_by:
       - test: core/middleware.TestRateLimitBucketStoreCapped
       - test: core/middleware.TestEvictKeepsExhaustedBucket
       - test: core/middleware.TestEvictKeepsExhaustedBucketDefaultRefill
+  - id: nothing-shed-up-to-the-cap
+    rule: No bucket is shed while the whole store holds at most MaxKeys, and a shed ranks every bucket in the store, so a client that picks its keys cannot push out its own spent bucket early.
+    enforced_by:
+      - test: core/middleware.TestBucketsAreRankedStoreWide
 decisions:
+  - id: one-map-one-lock
+    date: 2027-01-02
+    status: accepted
+    decision: The store is one map under one lock, with an expiry heap that finds the refilled buckets to reap.
+    rejected:
+      - option: 64 shards picked by a hash of the key, each shedding at its share of MaxKeys.
+        why: A shard overflows long before the store does. About 1,560 keys that hash to one shard, out of a cap of 100,000, were enough to drop a spent bucket and get a fresh budget.
+      - option: Scan the map for refilled buckets on every 64th new key.
+        why: At the default cap a flood of new keys then costs over 100 microseconds per key under the lock.
+    upholds: [nothing-shed-up-to-the-cap, bucket-store-bounded]
   - id: rank-eviction-by-tokens-left
     date: 2026-11-18
     status: accepted
