@@ -335,6 +335,7 @@ type App struct {
 	liveAdminHTTPMounted       atomic.Bool
 	localRunInfo               LocalRunInfo
 	mcpRegistrars              []func(*mcp.Server) error
+	mcpInitDone                map[string]bool
 	mcpApps                    []mcp.AppConfig
 	mcpMountDevImplied         bool
 	mcpIntrospectionDevImplied bool
@@ -358,6 +359,23 @@ type App struct {
 	webBotAuthVerifier         interface{ MaxValidity() time.Duration }
 	ucp                        *UCPConfig
 	acp                        *ACPConfig
+	ard                        *ARDConfig
+	ardSigner                  *resolvedARDSigner
+	ardSigned                  ardSignedCache
+	ardMounted                 bool
+	didWeb                     *resolvedDIDWeb
+	didWebMounted              bool
+	agentPlugin                *AgentPluginConfig
+	agentPluginCache           agentPluginArchiveCache
+	agentPluginMounted         bool
+	rsl                        *RSLConfig
+	rslMounted                 bool
+	nlweb                      *NLWebConfig
+	nlwebMounted               bool
+	apiCatalogMounted          bool
+	authMDMounted              bool
+	mcpDiscoveryMounted        bool
+	agentSkillsMounted         bool
 
 	startupOutput io.Writer
 
@@ -584,7 +602,7 @@ func (a *App) Router() *router.Router { return a.router }
 // WithMCPServer sets a custom MCP server.
 func WithMCPServer(s *mcp.Server) AppOption { return func(a *App) { a.MCP = s } }
 
-// WithMCPTools runs register on the MCP server during InitPlugins, before the introspection tools; an error fails the boot, nil panics.
+// WithMCPTools runs register on the MCP server during InitPlugins, before the introspection tools; an error fails the boot, and only then does a later InitPlugins run it again. Nil panics.
 func WithMCPTools(register func(*mcp.Server) error) AppOption {
 	if register == nil {
 		panic("framework.WithMCPTools: nil registrar")
@@ -945,12 +963,36 @@ func (a *App) Mount(m Mountable) *App {
 			pl.SetPathLocales(a.pathLocales)
 		}
 	}
+	a.wireMountDiscovery(m)
 	m.Mount(a.router)
 	a.wireMountFanout(m)
 	a.wireMountSessionKeys(m)
 	a.wireMountEmbedHost(m)
 	a.wireMountSharedPages(m)
 	return a
+}
+
+func (a *App) wireMountDiscovery(m Mountable) {
+	if a.Config.BaseURL != "" {
+		if discovery, ok := m.(interface{ SetAppBaseURL(string) }); ok {
+			discovery.SetAppBaseURL(a.Config.BaseURL)
+		}
+	}
+	if a.mcpAutoMount && !a.mcpMountDevImplied {
+		if discovery, ok := m.(interface{ SetMCPManifestPath(string) }); ok {
+			discovery.SetMCPManifestPath("/.well-known/mcp.json")
+		}
+	}
+	if a.ard != nil {
+		if discovery, ok := m.(interface{ SetARDManifestPaths(string, string) }); ok {
+			discovery.SetARDManifestPaths(ARDCatalogPath, ARDManifestPath)
+		}
+	}
+	if a.rsl != nil {
+		if discovery, ok := m.(interface{ SetRSLPath(string) }); ok {
+			discovery.SetRSLPath(a.rsl.routePath())
+		}
+	}
 }
 
 func (a *App) checkMountEntityCollisions(m Mountable) {
@@ -2112,8 +2154,9 @@ func (a *App) RegisterBattery(b Battery, deps ...string) *App {
 }
 
 // InitPlugins runs Init on every plugin, in registration order, then on
-// every battery, in dependency order. After a successful call, later
-// calls return nil and run nothing.
+// every battery, in dependency order, then registers the MCP tools. After a
+// successful call, later calls return nil and run nothing. After a failed
+// call, a later one runs only the steps that have not succeeded.
 func (a *App) InitPlugins() (err error) {
 	if !a.initialized.CompareAndSwap(false, true) {
 		return nil
@@ -2884,17 +2927,54 @@ func (a *App) mountWellKnownRoutes(hasAPI bool) {
 			a.router.Get(p, http.HandlerFunc(a.handleOAuthProtectedResource))
 		}
 	}
-	if hasAPI || len(a.apiCatalog) > 0 {
+	if (hasAPI || len(a.apiCatalog) > 0) && !a.apiCatalogMounted {
+		a.apiCatalogMounted = true
 		a.router.Get("/.well-known/api-catalog", http.HandlerFunc(a.handleAPICatalog))
 	}
 	if a.mcpAutoMount {
 		a.mountMCPWellKnownDiscovery()
 	}
-	a.router.Get("/.well-known/agent-skills/index.json", http.HandlerFunc(a.handleAgentSkillsIndex))
+	if !a.agentSkillsMounted {
+		a.agentSkillsMounted = true
+		a.router.Get("/.well-known/agent-skills/index.json", http.HandlerFunc(a.handleAgentSkillsIndex))
+	}
+	a.mountARD()
+	a.mountDIDWeb()
+	a.mountAgentPlugin()
+	a.mountRSL()
+	a.mountNLWeb()
 	a.mountOptionalWellKnownRoutes()
 }
 
+func (a *App) mountStaticExportDiscovery() {
+	a.routesFinalizedMu.Lock()
+	defer a.routesFinalizedMu.Unlock()
+	if (len(a.apiCatalog) > 0 || len(a.Registry.All()) > 0) && !a.apiCatalogMounted {
+		a.apiCatalogMounted = true
+		a.router.Get("/.well-known/api-catalog", http.HandlerFunc(a.handleAPICatalog))
+	}
+	if a.authMD != nil && !a.authMDMounted {
+		a.authMDMounted = true
+		a.router.Get("/auth.md", http.HandlerFunc(a.handleAuthMD))
+	}
+	if a.mcpAutoMount && !a.mcpMountDevImplied {
+		a.mountMCPWellKnownDiscovery()
+	}
+	if !a.agentSkillsMounted {
+		a.agentSkillsMounted = true
+		a.router.Get("/.well-known/agent-skills/index.json", http.HandlerFunc(a.handleAgentSkillsIndex))
+	}
+	a.mountARD()
+	a.mountDIDWeb()
+	a.mountAgentPlugin()
+	a.mountRSL()
+}
+
 func (a *App) mountMCPWellKnownDiscovery() {
+	if a.mcpDiscoveryMounted {
+		return
+	}
+	a.mcpDiscoveryMounted = true
 	a.router.Get("/.well-known/mcp/server-card.json", http.HandlerFunc(a.handleMCPServerCard))
 	a.router.Get("/.well-known/mcp.json", http.HandlerFunc(a.handleMCPManifest))
 	for _, mountable := range a.mountables {
@@ -2912,12 +2992,15 @@ func (a *App) mountOptionalWellKnownRoutes() {
 	}{
 		{a.openAIAppsChallenge != "", "/.well-known/openai-apps-challenge", a.handleOpenAIAppsChallenge},
 		{a.oauthAuthServer != nil, "/.well-known/oauth-authorization-server", a.handleOAuthAuthorizationServer},
-		{a.authMD != nil, "/auth.md", a.handleAuthMD},
+		{a.authMD != nil && !a.authMDMounted, "/auth.md", a.handleAuthMD},
 		{a.webBotAuth != nil, "/.well-known/http-message-signatures-directory", a.handleWebBotAuthDirectory},
 		{a.ucp != nil, "/.well-known/ucp", a.handleUCP},
 		{a.acp != nil, "/.well-known/acp.json", a.handleACP},
 	} {
 		if r.on {
+			if r.path == "/auth.md" {
+				a.authMDMounted = true
+			}
 			a.router.Get(r.path, r.h)
 		}
 	}

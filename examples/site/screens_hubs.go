@@ -270,11 +270,11 @@ func frameworkHub() *TeachHubScreen {
 	comp.RefHref, comp.RefText = "/components", "/components →"
 	return &TeachHubScreen{
 		Name: "Framework", Title: "Building an application",
-		Desc: "Screens, themes, auth, access control, migrations and entities.",
-		Lede: "Build screens, apply your theme and control access.",
+		Desc: "Screens, themes, auth, access, migrations and entities.",
+		Lede: "Build screens, theme them and control access.",
 		Concepts: []hubConcept{
 			comp,
-			goConcept("Theming", "Primary colors every component, light and dark.",
+			goConcept("Theming", "Primary colors every component.",
 				"theme.go", `t := theme.Default(theme.Overrides{
     Primary: "oklch(0.82 0.155 78)",
     Dark:    &theme.Overrides{Primary: "oklch(0.82 0.155 78)"},
@@ -288,9 +288,7 @@ site.WithTheme(t)`, "theming"),
     SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 })
 authMgr.Use(auth.NewCorePlugin())
-if err := authMgr.Init(app); err != nil {
-    log.Fatal(err)
-}
+if err := authMgr.Init(app); err != nil { log.Fatal(err) }
 app.Use(auth.SessionMiddleware(authMgr))`, "auth"),
 			goConcept("Access control", "Limit access by role and owner.",
 				"entities.go", `app.Entity("notes", framework.EntityConfig{
@@ -302,21 +300,17 @@ app.Use(auth.SessionMiddleware(authMgr))`, "auth"),
         },
     },
 })`, "access-control"),
-			goConcept("Migrations", "Auto-migrate in dev, ordered files in prod.",
-				"main.go", `if err := framework.AutoMigrate(db, app.Registry); err != nil {
-    log.Fatal(err)
-}`, "migrations"),
-			goConcept("Entities", "One declaration makes the table, routes, validation, OpenAPI and MCP tools.",
+			goConcept("Migrations", "Auto-migrate in dev; SQL files in prod.",
+				"main.go", `if err := framework.AutoMigrate(db, app.Registry); err != nil { log.Fatal(err) }`, "migrations"),
+			goConcept("Entities", "One declaration builds table, API and MCP.",
 				"main.go", `app.Entity("posts", framework.EntityConfig{
     Exposure: &framework.ExposureConfig{Public: true},
-    Fields: []schema.Field{
-        {Name: "title", Type: schema.String, Required: true},
-    },
+    Fields:   []schema.Field{{Name: "title", Type: schema.String, Required: true}},
 })`, "entity-declarations"),
 		},
 		Next: []hubNextLink{
-			{"Agents", "/agents", "MCP tools and discovery endpoints."},
-			{"Interactivity", "/interactivity", "Islands, signals, and forms."},
+			{"Agents", "/agents", "MCP tools and discovery."},
+			{"Interactivity", "/interactivity", "Islands, signals and forms."},
 		},
 	}
 }
@@ -356,7 +350,7 @@ gofastr dev`,
 			{
 				Title: "Discovery endpoints", RefSlug: "agent-ready",
 				Body: []render.HTML{hubP("Turn on the agent-ready host options and your app serves the files agent scanners look for, an llms.txt and the .well-known endpoints, so an agent can find what your app does.")},
-				Code: "GET /llms.txt\nGET /.well-known/agent-card.json",
+				Code: "GET /llms.txt\nGET /.well-known/agent-card.json\nGET /.well-known/ai-catalog.json\nGET /.well-known/ard.json",
 			},
 			goConcept("Local semantic search", "battery/semantic indexes a corpus locally and answers similarity queries. No external API key, works offline.",
 				"search.go", `idx, _ := semantic.Open(semantic.Options{

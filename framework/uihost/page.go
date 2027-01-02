@@ -923,6 +923,7 @@ func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builde
 		headParts = append(headParts, ds.pwaOps.manifestLink(ctx))
 	}
 	headParts = append(headParts, ds.headTags...)
+	headParts = append(headParts, ds.ardHeadLinks()...)
 	if ld := ds.organizationJSONLD(); ld != "" {
 		headParts = append(headParts, ld)
 	}

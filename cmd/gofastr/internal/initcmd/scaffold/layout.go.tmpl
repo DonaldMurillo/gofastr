@@ -9,16 +9,28 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/ui"
 )
 
-// appLayout keeps navigation mounted across client-side navigations while
-// GoFastr swaps only layout.Primary().
-func appLayout(_ context.Context, layout *app.LayoutTree) render.HTML {
+// Starter shell: replace with `gofastr generate package siteheader` (+ `sitefooter`)
+// or `ui.ContentRow` + `ui.Sidebar` (`gofastr docs ui-composition-recipes`).
+func appLayout(ctx context.Context, layout *app.LayoutTree) render.HTML {
 	nav := html.Nav(html.NavConfig{Label: "Main"},
-		ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD},
+		ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD, Align: ui.AlignCenter},
 			ui.Link(ui.LinkConfig{Href: "/", Text: "Home"}),
 			ui.Link(ui.LinkConfig{Href: "/interactive", Text: "Interactive"}),%[1]s
 		),
 	)
-	return ui.Container(ui.ContainerConfig{Width: ui.ContainerNarrow},
-		ui.Stack(ui.StackConfig{Gap: ui.GapXL}, nav, layout.Primary()),
+	header := html.Header(html.HeaderConfig{},
+		ui.Container(ui.ContainerConfig{Width: ui.ContainerPage},
+			ui.Cluster(ui.ClusterConfig{Gap: ui.GapMD, Justify: ui.JustifyBetween, Align: ui.AlignCenter},
+				nav,
+				ui.ThemeToggle(ui.ThemeToggleConfig{Ctx: ctx, Variant: ui.ThemeToggleIcon}),
+			),
+		),
+	)
+	return ui.Stack(ui.StackConfig{Gap: ui.GapNone},
+		header,
+		ui.Divider(ui.DividerConfig{}),
+		ui.Container(ui.ContainerConfig{Width: ui.ContainerPage, Pad: ui.ContainerPadPage},
+			layout.Primary(),
+		),
 	)
 }

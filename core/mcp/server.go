@@ -71,6 +71,9 @@ func WithDevImplied() ToolOption {
 	return func(t *Tool) { t.devImplied = true }
 }
 
+// DevImplied reports whether the tool was registered with WithDevImplied.
+func (t Tool) DevImplied() bool { return t.devImplied }
+
 // WithToolGate attaches a per-caller gate that hides the tool from tools/list and refuses tools/call before argument validation. It panics on a nil gate.
 func WithToolGate(gate func(ctx context.Context) error) ToolOption {
 	if gate == nil {

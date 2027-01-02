@@ -71,7 +71,12 @@ type UIHost struct {
 	pathLocales           *i18n.PathLocales
 	robotsConfig          *RobotsConfig
 	agentReady            *agentReadyConfig
+	discoveryMu           sync.RWMutex
+	appBaseURL            string
 	mcpManifestPath       string
+	ardCatalogPath        string
+	ardPath               string
+	rslPath               string
 	pwaConfig             *PWAConfig
 	pwaSWOnce             sync.Once
 	pwaSW                 string

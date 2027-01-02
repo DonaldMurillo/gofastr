@@ -411,6 +411,51 @@ func TestContributorRefusesHostRules(t *testing.T) {
 	}
 }
 
+type headerContributor struct {
+	fileContributor
+	rules []HeaderRule
+}
+
+func (c headerContributor) ExportHeaders() []HeaderRule { return c.rules }
+
+func TestContributorHeadersKeepTheRootRules(t *testing.T) {
+	a := coreapp.NewApp("t")
+	a.Register("/", &homeScreen{}, nil)
+	ok := [][2]string{{"Content-Type", "application/json"}}
+	out := t.TempDir()
+	b := &Builder{Host: uihost.New(a), OutDir: out, BasePath: "/docs/", Contributors: []Contributor{
+		fileContributor{"/plain.txt"},
+		headerContributor{fileContributor{"/card.json"}, []HeaderRule{
+			{Path: "/card.json", Headers: [][2]string{
+				ok[0],
+				{"content-security-policy", "default-src *"},
+				{"X-Split", "a\n/*"},
+				{"X-Bad\r", "b"},
+				{"", "c"},
+				{"X-Blank", " "},
+			}},
+			{Path: "/*", Headers: ok},
+			{Path: "relative.json", Headers: ok},
+			{Path: "/a\n/*", Headers: ok},
+			{Path: "/empty.json"},
+		}},
+	}}
+	if _, err := b.Build(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(out, "_headers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, added, _ := strings.Cut(string(got), "\n\n")
+	if !strings.HasPrefix(root, "/*\n  Content-Security-Policy: ") {
+		t.Errorf("the root rules are not first:\n%s", got)
+	}
+	if want := "/docs/card.json\n  Content-Type: application/json\n"; added != want {
+		t.Errorf("contributed headers = %q, want %q", added, want)
+	}
+}
+
 // respell renames only an entry that is the build's file under another
 // name. On a case-sensitive disk a stale _REDIRECTS is another file and
 // stays as it is, and so does anything reached through a symlink.

@@ -4,6 +4,11 @@ code:
   - framework/a2a.go
   - framework/agents.go
   - framework/agent_extras.go
+  - framework/agentplugins.go
+  - framework/ard.go
+  - framework/didweb.go
+  - framework/nlweb.go
+  - framework/rsl.go
   - framework/wellknown.go
   - framework/authmd.go
   - framework/oauth_resource.go
@@ -125,6 +130,34 @@ invariants:
     enforced_by:
       - test: framework.TestWellKnownSetsNoSniff
       - test: framework/uihost.TestAgentCardAndJWKSSetNoSniffThemselves
+  - id: ard-served-identically-at-both-paths
+    rule: WithARD serves byte-identical JCS-valid application/ai-catalog+json documents with Access-Control-Allow-Origin * at both /.well-known/ai-catalog.json and /.well-known/ard.json, validating mutual exclusivity of url/data, (identifier, version) uniqueness, and trustManifests contributor/signer equality at option time, and auto-deriving MCP capabilities only from anonymous ListToolsFor.
+    enforced_by:
+      - test: framework.TestARD_ManifestServedIdenticallyAndJCSValid
+      - test: framework.TestARD_RejectsInvalidConfigs
+      - test: framework.TestARD_AutoEntriesRespectGatesAndExplicitOverride
+  - id: ard-export-needs-registered-tools
+    rule: ExportStatic with a pinned BaseURL returns an error before it writes anything when the ARD catalog would list the WithMCP tools and InitPlugins has not succeeded, and it never calls a WithMCPTools registrar itself.
+    enforced_by:
+      - test: framework.TestARD_CodeRabbitRegressions
+      - test: framework.TestARD_SwarmRegressions
+  - id: discovery-config-clone-encodes-the-same
+    rule: The copy WithARD, WithDIDWeb and WithAgentPlugin keep of a configured JSON value shares nothing with the caller and encodes to the JSON encoding/json writes for the original, custom encoders (pointer-receiver ones on addressable elements included) and named byte slices too.
+    enforced_by:
+      - test: framework.TestARDCloneEncodesLikeTheOriginal
+      - test: framework.TestDiscoveryConfigIsDetachedFromTheCaller
+  - id: ard-registry-api-conforms
+    rule: When ARDConfig.RegistryPath is set, POST /search, POST /explore and GET /agents enforce query.text, filter expressions (term keys, derived publisher, ARD Filter Path Profile JSONPath), SemVer/updatedAt latest-version selection unless version is filtered, referrals mode, and Appendix B error responses.
+    enforced_by:
+      - test: framework.TestARD_RegistrySearchExploreAndList
+  - id: didweb-and-ard-signing-verify
+    rule: WithDIDWeb serves a W3C did:web DID Document at /.well-known/did.json with public JWKs only; ARDConfig.SigningKey requires a pinned AppConfig.BaseURL and ECDSA P-256 key, publishes the key under assertionMethod in /.well-known/did.json, and produces byte-identical ai-catalog.json and ard.json documents whose detached ES256 JWS signatures verify under AI Catalog did-web-v1 (typ ai-catalog+jws and ai-catalog-trust-manifest+jws).
+    enforced_by:
+      - test: framework.TestDIDWebAndARDSigning
+  - id: agent-plugin-rsl-nlweb-conform
+    rule: WithAgentPlugin serves schema-valid Agent Plugins 1.1.0 /plugin.json, /mcp.json and a deterministic ZIP archive with matching ARD digest; WithRSL serves valid RSL 1.0 XML as application/rsl+xml; WithNLWeb answers GET and POST /ask in JSON mode and rejects streaming=true with 400.
+    enforced_by:
+      - test: framework.TestAgentPluginRSLAndNLWeb
 decisions:
   - id: a2a-through-app-router
     date: 2026-11-16
@@ -212,3 +245,33 @@ decisions:
       - option: Serve the token as given.
         why: A newline or control byte in a value from the environment would corrupt the plain-text answer the portal compares.
     upholds: [openai-challenge-is-plain-and-checked]
+  - id: ard-dual-wellknown-paths
+    date: 2027-01-01
+    status: accepted
+    decision: WithARD serves the identical application/ai-catalog+json document at both /.well-known/ai-catalog.json and /.well-known/ard.json and emits both rel="ai-catalog" and rel="ard" discovery links.
+    rejected:
+      - option: Serve only /.well-known/ard.json.
+        why: ARD v1.0 §5.1 recommends serving /.well-known/ai-catalog.json while tools such as Lighthouse probe /.well-known/ard.json; serving byte-identical documents at both satisfies both ecosystems without divergence warnings.
+    upholds: [ard-served-identically-at-both-paths]
+  - id: ard-export-after-init-plugins
+    date: 2027-01-02
+    status: accepted
+    decision: A static export that publishes the MCP tool list requires App.InitPlugins to have run; the host calls it, and App.Start already has.
+    rejected:
+      - option: Run the WithMCPTools registrars on a temporary server before boot.
+        why: A registrar may work only once (sync.Once) or need a plugin's Init, so the temporary server can take a tool from the live one and still list too few.
+      - option: Register on the live server during the export.
+        why: A registrar that needs a plugin's Init would run too early and never run again.
+      - option: Call InitPlugins from ExportStatic.
+        why: Plugins and batteries would initialise before migrations and seeds, and a later Start would skip them.
+      - option: Export the tools known so far.
+        why: The catalog would silently miss tools the live server has.
+    upholds: [ard-export-needs-registered-tools]
+  - id: ard-appendix-b-error-envelope
+    date: 2027-01-01
+    status: accepted
+    decision: ARD Registry REST endpoints (/search, /explore, /agents) emit the ARD v1.0 Appendix B error JSON shape ({"errorCode":"...","message":"..."}) rather than the framework's default http/one-json-error-envelope shape.
+    rejected:
+      - option: Emit the framework default error envelope on ARD Registry routes.
+        why: ARD v1.0 Appendix B mandates the {"errorCode","message"} contract and the official conformance suite validates those exact fields.
+    upholds: [ard-registry-api-conforms]
