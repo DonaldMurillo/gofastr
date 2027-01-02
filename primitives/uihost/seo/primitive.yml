@@ -106,14 +106,17 @@ invariants:
       - test: framework/uihost.TestSitemapFilesKeepPerLocale
       - test: framework/static.TestSitemapListsOnlyExportedPages
   - id: mount-path-added-once
-    rule: A static export's mount path is added to the BaseURL once, even when the BaseURL's path already ends in it, in the pages' documents and in the framework's discovery documents alike, and a host name that ends in it does not count.
+    rule: A static export's mount path is added to the BaseURL once, even when the BaseURL already ends in it.
     enforced_by:
       - test: framework/uihost.TestSweepSeoJoinBaseURLAddsMountOnce
+      - test: framework/static.TestBuildSitemapRobotsBasePath
+  - id: discovery-documents-share-the-mount-path
+    rule: The framework's discovery documents in a static export add the mount path to AppConfig.BaseURL through the same function as the pages' documents, and that function looks only at the URL's path, so a host name that ends in the mount path does not count as having it.
+    enforced_by:
       - test: internal/redirecturl.TestJoinBaseAddsTheMountOnce
       - test: framework.TestARD_SwarmRegressions
-      - test: framework/static.TestBuildSitemapRobotsBasePath
   - id: robots-rules-as-authored
-    rule: robots.txt writes Allow and Disallow prefixes as authored, repeats each under every prefixed locale except "/", and lets basePath change only the derived Sitemap URL.
+    rule: robots.txt writes Allow and Disallow prefixes as authored, repeats each under every prefixed locale except "/", and lets basePath change only the derived Sitemap, Agentmap and License URLs.
     enforced_by:
       - test: framework/uihost.TestRobotsRulesCoverPrefixes
       - test: framework/uihost.TestSweepSeoRobotsRootRuleNotPrefixed

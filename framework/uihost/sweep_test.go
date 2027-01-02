@@ -1294,9 +1294,39 @@ func TestSweepSeoJoinBaseURLAddsMountOnce(t *testing.T) {
 }
 
 func TestSweepSeoRobotsBasePathOnlyMovesSitemap(t *testing.T) {
-	doc, _ := sweepHost(nil, WithSitemap(SitemapConfig{BaseURL: "https://x.test"}), WithRobots(RobotsConfig{Disallow: []string{"/app"}})).RobotsTXT("/docs")
-	wantContains(t, doc, "Disallow: /app\n", "Sitemap: https://x.test/docs/sitemap.xml\n")
-	wantAbsent(t, doc, "/docs/app")
+	ds := sweepHost(nil,
+		WithSitemap(SitemapConfig{BaseURL: "https://x.test"}),
+		WithRobots(RobotsConfig{Allow: []string{"/pub"}, Disallow: []string{"/app"}}),
+	)
+	ds.SetARDManifestPaths("/.well-known/ai-catalog.json", "/.well-known/ard.json")
+	ds.SetRSLPath("/license.xml")
+	doc, _ := ds.RobotsTXT("/docs")
+	wantContains(t, doc,
+		"Allow: /pub\n",
+		"Disallow: /app\n",
+		"Sitemap: https://x.test/docs/sitemap.xml\n",
+		"Agentmap: https://x.test/docs/.well-known/ai-catalog.json\n",
+		"License: https://x.test/docs/license.xml\n",
+	)
+	wantAbsent(t, doc, "/docs/pub", "/docs/app")
+
+	explicit := sweepHost(nil,
+		WithSitemap(SitemapConfig{BaseURL: "https://x.test"}),
+		WithRobots(RobotsConfig{
+			SitemapURL:  "https://cdn.x.test/sitemap.xml",
+			AgentmapURL: "https://cdn.x.test/ai-catalog.json",
+			LicenseURL:  "https://cdn.x.test/license.xml",
+		}),
+	)
+	explicit.SetARDManifestPaths("/.well-known/ai-catalog.json", "/.well-known/ard.json")
+	explicit.SetRSLPath("/license.xml")
+	explicitDoc, _ := explicit.RobotsTXT("/docs")
+	wantContains(t, explicitDoc,
+		"Sitemap: https://cdn.x.test/sitemap.xml\n",
+		"Agentmap: https://cdn.x.test/ai-catalog.json\n",
+		"License: https://cdn.x.test/license.xml\n",
+	)
+	wantAbsent(t, explicitDoc, "/docs/")
 }
 
 func TestSweepSeoRobotsRootRuleNotPrefixed(t *testing.T) {
