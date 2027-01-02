@@ -126,6 +126,8 @@ func TestEmptyCalloutDroppedOnNormalize(t *testing.T) {
 		"variant and blank": {Type: content.Callout, Props: props("variant", "warning", "title", "")},
 		"empty paragraphs":  {Type: content.Callout, Blocks: []content.Block{para(text("   ")), {Type: content.Paragraph}}},
 		"nested empty":      {Type: content.Callout, Blocks: []content.Block{{Type: content.Callout, Props: props("title", " "), Blocks: []content.Block{para()}}}},
+		"unknown nil":       {Type: content.Callout, Props: map[string]any{"extra": nil}},
+		"whitespace text":   {Type: content.Callout, Text: []content.Span{text("  ")}},
 	} {
 		t.Run("drop/"+name, func(t *testing.T) {
 			if !(content.Document{Blocks: []content.Block{b}}).Empty() {
@@ -144,9 +146,8 @@ func TestEmptyCalloutDroppedOnNormalize(t *testing.T) {
 		"divider":       {Type: content.Callout, Blocks: []content.Block{{Type: content.Divider}}},
 		"bad variant":   {Type: content.Callout, Props: props("variant", "bogus")},
 		"unknown prop":  {Type: content.Callout, Props: props("extra", "x")},
-		"unknown nil":   {Type: content.Callout, Props: map[string]any{"extra": nil}},
 		"numeric title": {Type: content.Callout, Props: props("title", 42.0)},
-		"direct text":   {Type: content.Callout, Text: []content.Span{text("  ")}},
+		"direct text":   {Type: content.Callout, Text: []content.Span{text("hi")}},
 	} {
 		t.Run("keep/"+name, func(t *testing.T) {
 			got := (content.Document{Blocks: []content.Block{b}}).Normalize()
@@ -190,6 +191,25 @@ func TestNormalizeIsStable(t *testing.T) {
 		b, _ := once.Normalize().MarshalJSON()
 		if string(a) != string(b) {
 			t.Fatalf("seed %d:\n%.900s\n%.900s", seed, a, b)
+		}
+	}
+	for name, b := range map[string]content.Block{
+		"unknown nil prop":         {Type: content.Callout, Props: map[string]any{"extra": nil}},
+		"whitespace direct text":   {Type: content.Callout, Text: []content.Span{text("  \t\n ")}},
+		"nested unknown nil prop":  {Type: content.Callout, Blocks: []content.Block{{Type: content.Callout, Props: map[string]any{"extra": nil}}}},
+		"nested whitespace text":   {Type: content.Callout, Blocks: []content.Block{{Type: content.Callout, Text: []content.Span{text("   ")}}}},
+		"nested bad variant":       {Type: content.Callout, Blocks: []content.Block{{Type: content.Callout, Props: props("variant", "bogus")}}},
+		"nested real unknown prop": {Type: content.Callout, Blocks: []content.Block{{Type: content.Callout, Props: props("extra", "x")}}},
+		"nested real direct text":  {Type: content.Callout, Blocks: []content.Block{{Type: content.Callout, Text: []content.Span{text("hi")}}}},
+		"nested numeric title":     {Type: content.Callout, Blocks: []content.Block{{Type: content.Callout, Props: props("title", 42.0)}}},
+		"nested invalid child":     {Type: content.Callout, Blocks: []content.Block{{Type: content.Callout, Blocks: []content.Block{{Type: "product_card"}}}}},
+	} {
+		d := content.Document{Blocks: []content.Block{b}}
+		once := d.Normalize()
+		a, _ := once.MarshalJSON()
+		twice, _ := once.Normalize().MarshalJSON()
+		if string(a) != string(twice) || !d.Equal(once) {
+			t.Errorf("%s: not stable:\n once: %s\ntwice: %s", name, a, twice)
 		}
 	}
 }

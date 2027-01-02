@@ -275,14 +275,16 @@ func TestCalloutKeepsRealAndRefusesInvalidAcrossPaths(t *testing.T) {
 		v    any
 		want string
 	}{
-		"json bad variant":    {json.RawMessage(`{"blocks":[{"type":"callout","props":{"variant":"bogus"}}]}`), "variant must be one of"},
-		"json unknown prop":   {json.RawMessage(`{"blocks":[{"type":"callout","props":{"extra":"x"}}]}`), `has a property \"extra\" it does not know`},
-		"json direct text":    {json.RawMessage(`{"blocks":[{"type":"callout","text":[{"text":"hi"}]}]}`), "holds text, which it has no place for"},
-		"json invalid child":  {json.RawMessage(`{"blocks":[{"type":"callout","blocks":[{"type":"product_card"}]}]}`), "sku is required"},
-		"html bad variant":    {map[string]any{"format": "html", "value": `<aside data-callout="bogus"></aside>`}, "variant must be one of"},
-		"md bad variant":      {"```content-block\n{\"type\":\"callout\",\"props\":{\"variant\":\"bogus\"}}\n```", "variant must be one of"},
-		"tiptap bad variant":  {map[string]any{"format": "tiptap", "value": json.RawMessage(`{"type":"doc","content":[{"type":"callout","attrs":{"variant":"bogus"}}]}`)}, "variant must be one of"},
-		"lexical bad variant": {map[string]any{"format": "lexical", "value": json.RawMessage(`{"root":{"type":"root","children":[{"type":"callout","variant":"bogus","children":[]}]}}`)}, "variant must be one of"},
+		"json bad variant":     {json.RawMessage(`{"blocks":[{"type":"callout","props":{"variant":"bogus"}}]}`), "variant must be one of"},
+		"json unknown prop":    {json.RawMessage(`{"blocks":[{"type":"callout","props":{"extra":"x"}}]}`), `has a property \"extra\" it does not know`},
+		"json unknown nil":     {json.RawMessage(`{"blocks":[{"type":"callout","props":{"extra":null}}]}`), `has a property \"extra\" it does not know`},
+		"json direct text":     {json.RawMessage(`{"blocks":[{"type":"callout","text":[{"text":"hi"}]}]}`), "holds text, which it has no place for"},
+		"json whitespace text": {json.RawMessage(`{"blocks":[{"type":"callout","text":[{"text":"  "}]}]}`), "holds text, which it has no place for"},
+		"json invalid child":   {json.RawMessage(`{"blocks":[{"type":"callout","blocks":[{"type":"product_card"}]}]}`), "sku is required"},
+		"html bad variant":     {map[string]any{"format": "html", "value": `<aside data-callout="bogus"></aside>`}, "variant must be one of"},
+		"md bad variant":       {"```content-block\n{\"type\":\"callout\",\"props\":{\"variant\":\"bogus\"}}\n```", "variant must be one of"},
+		"tiptap bad variant":   {map[string]any{"format": "tiptap", "value": json.RawMessage(`{"type":"doc","content":[{"type":"callout","attrs":{"variant":"bogus"}}]}`)}, "variant must be one of"},
+		"lexical bad variant":  {map[string]any{"format": "lexical", "value": json.RawMessage(`{"root":{"type":"root","children":[{"type":"callout","variant":"bogus","children":[]}]}}`)}, "variant must be one of"},
 	} {
 		if code, body := b.send("POST", "/posts", map[string]any{"title": name, "mainText": tc.v}); code != http.StatusBadRequest || !strings.Contains(body, tc.want) {
 			t.Errorf("refuse %s: %d %s (want %q)", name, code, body, tc.want)

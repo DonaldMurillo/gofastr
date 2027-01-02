@@ -41,7 +41,7 @@ func normalizeBlocks(blocks []Block) []Block {
 		if len(b.Blocks) == 0 && (n.Type == Paragraph || n.Type == Heading) && strings.TrimSpace(n.PlainText()) == "" {
 			continue
 		}
-		if isEmptyCallout(b, n) {
+		if isEmptyCallout(n) {
 			continue
 		}
 		out = append(out, n)
@@ -49,11 +49,11 @@ func normalizeBlocks(blocks []Block) []Block {
 	return out
 }
 
-func isEmptyCallout(orig, norm Block) bool {
-	if norm.Type != Callout || len(orig.Text) > 0 || len(norm.Blocks) > 0 {
+func isEmptyCallout(n Block) bool {
+	if n.Type != Callout || len(n.Text) > 0 || len(n.Blocks) > 0 {
 		return false
 	}
-	for name, v := range orig.Props {
+	for name, v := range n.Props {
 		if !emptyCalloutProp(name, v) {
 			return false
 		}
@@ -65,10 +65,7 @@ func emptyCalloutProp(name string, v any) bool {
 	if name != "title" && name != "variant" {
 		return false
 	}
-	if v == nil {
-		return true
-	}
-	s, ok := plain(v).(string)
+	s, ok := v.(string)
 	if !ok {
 		return false
 	}
