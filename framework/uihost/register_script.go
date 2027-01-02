@@ -9,8 +9,9 @@ import (
 )
 
 type externalScript struct {
-	src   string
-	scope func(path string) bool
+	src        string
+	scope      func(path string) bool
+	standalone bool
 }
 
 // RegisterExternalScript adds a same-origin <script defer src> to every

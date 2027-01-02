@@ -717,6 +717,14 @@ func (ds *UIHost) effectiveLazyJS(page, pagePath string, inline *inlineHead) (mo
 	if mode == "" {
 		return "", false
 	}
+	if src, ok := ds.hasRuntimeExtraScripts(pagePath); ok {
+		scopeKey := ds.extraScriptScopeKey(pagePath)
+		if _, seen := ds.lazyExtraScriptWarned.LoadOrStore(scopeKey, struct{}{}); !seen {
+			slog.Warn("uihost: screen LazyJS disabled because registered external/document scripts require eager runtime ordering",
+				"path", pagePath, "lazy_js", mode, "script", src)
+		}
+		return "", false
+	}
 	if hasOfflineFormMarkers(page) || (inline != nil && hasOfflineFormMarkers(inline.markup)) {
 		return app.LazyIdle, true
 	}
@@ -936,16 +944,36 @@ func (ds *UIHost) writeLazyChromeScripts(ctx context.Context, scripts *strings.B
 		lazySrc, stdhtml.EscapeString(lazyMode), stdhtml.EscapeString(strings.Join(deferred, " ")))
 }
 
+func (ds *UIHost) extraScriptScopeKey(pagePath string) string {
+	if ds.App != nil && ds.App.Router != nil {
+		if screen, _, ok := ds.App.Router.Resolve(pagePath); ok && screen != nil {
+			return screen.Path
+		}
+	}
+	return pagePath
+}
+
+func (ds *UIHost) hasRuntimeExtraScripts(pagePath string) (string, bool) {
+	if len(ds.extraScripts) == 0 {
+		return "", false
+	}
+	scopeKey := ds.extraScriptScopeKey(pagePath)
+	for _, s := range ds.extraScripts {
+		if s.standalone {
+			continue
+		}
+		if s.scope == nil || s.scope(scopeKey) {
+			return s.src, true
+		}
+	}
+	return "", false
+}
+
 func (ds *UIHost) writeExtraScriptTags(scripts *strings.Builder, pagePath string) {
 	if len(ds.extraScripts) == 0 {
 		return
 	}
-	scopeKey := pagePath
-	if ds.App != nil && ds.App.Router != nil {
-		if screen, _, ok := ds.App.Router.Resolve(pagePath); ok && screen != nil {
-			scopeKey = screen.Path
-		}
-	}
+	scopeKey := ds.extraScriptScopeKey(pagePath)
 	for _, s := range ds.extraScripts {
 		if s.scope != nil && !s.scope(scopeKey) {
 			continue // document-lifetime script out of scope on this page

@@ -204,16 +204,20 @@
       if (m) cap(e, { k: 'click', t: asEl(e.target) || m, i: mkInit(e, 'detail button buttons clientX clientY') });
     }, true);
     on('keydown', (e) => {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !KEYS.includes(e.key)) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const m = cl(e.target, KSEL), tgt = asEl(e.target) || m;
-      if (!inSc(sc, m) || (e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'button'))) return;
+      if (!inSc(sc, m)) return;
+      const ta = e.key.length === 1 && e.key !== ' ' && !(e.ctrlKey || e.metaKey || e.altKey) && mt(tgt, '[role="treeitem"],[role="menuitem"]');
+      if (!ta && !KEYS.includes(e.key)) return;
+      if ((e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'button'))) return;
       if (mt(tgt, 'input,textarea') && (NKEYS.has(e.key) || (e.shiftKey && (e.key.startsWith('Arrow') || (e.key === 'Enter' && mt(tgt, 'textarea')))))) {
         if (hasHUI(m, sc) || inSc(sc, cl(m, ex))) load();
         return;
       }
-      if (mt(m, HKEY) ? (e.key === 'Escape' || e.key === 'Enter') : (hasHUI(m, sc) || inSc(sc, cl(m, ex)))) {
-        cap(e, { k: 'keydown', t: tgt, i: mkInit(e, 'key code location repeat') });
-      }
+      const want = mt(m, HKEY)
+        ? (e.key === 'Escape' && mt(tgt, '[data-cui-clear-on-esc]')) || (e.key === 'Enter' && !e.shiftKey && mt(tgt, 'textarea') && inSc(sc, cl(tgt, 'form[data-cui-submit-on-enter]')))
+        : (hasHUI(m, sc) || inSc(sc, cl(m, ex)));
+      if (want) cap(e, { k: 'keydown', t: tgt, i: mkInit(e, 'key code location repeat') });
     }, true);
     on('submit', (e) => {
       if (e.defaultPrevented) return;

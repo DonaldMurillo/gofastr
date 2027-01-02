@@ -2505,4 +2505,35 @@ func TestLazyJSScreenChrome(t *testing.T) {
 	rec := get(r, "/__gofastr/lazy.js?v="+widget.LazyHash())
 	wantStatus(t, rec, http.StatusOK)
 	wantHeaderContains(t, rec, "Cache-Control", "immutable")
+
+	// Active external/document scripts require runtime.js before them, while out-of-scope routes stay lazy.
+	aDoc := app.NewApp("lazy-doc")
+	aDoc.Register("/lazy", tabBody, nil, app.LazyJS(app.LazyInteraction))
+	aDoc.Register("/admin", tabBody, nil, app.LazyJS(app.LazyInteraction))
+	aDoc.Register("/never", tabBody, nil, app.LazyJS(app.LazyNever))
+	dsDoc := New(aDoc)
+	if err := dsDoc.RegisterDocumentScript("/admin-only.js", func(p string) bool { return p == "/admin" }); err != nil {
+		t.Fatal(err)
+	}
+	rDoc := router.New()
+	dsDoc.Mount(rDoc)
+	wantContains(t, getOK(t, rDoc, "/lazy"), `data-cui-lazy="interaction"`)
+	adminBody := getOK(t, rDoc, "/admin")
+	wantContains(t, adminBody, `<script defer src="/__gofastr/runtime.js`, `<script defer src="/admin-only.js" data-cui-doc>`)
+	wantAbsent(t, adminBody, `data-cui-lazy=`)
+	if strings.Index(adminBody, `/__gofastr/runtime.js`) > strings.Index(adminBody, `/admin-only.js`) {
+		t.Fatal("document script appeared before runtime.js")
+	}
+
+	aExt := app.NewApp("lazy-ext")
+	aExt.Register("/never", tabBody, nil, app.LazyJS(app.LazyNever))
+	dsExt := New(aExt)
+	if err := dsExt.RegisterExternalScript("/desktop-bridge.js"); err != nil {
+		t.Fatal(err)
+	}
+	rExt := router.New()
+	dsExt.Mount(rExt)
+	extBody := getOK(t, rExt, "/never")
+	wantContains(t, extBody, `<script defer src="/__gofastr/runtime.js`, `<script defer src="/desktop-bridge.js">`)
+	wantAbsent(t, extBody, `data-cui-lazy=`)
 }

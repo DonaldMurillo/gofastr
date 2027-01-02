@@ -2769,10 +2769,11 @@ func checkLazyMountActionFiresOnce(t *testing.T) {
 }
 
 func checkLazyTreeSliderAndKeys(t *testing.T) {
-	// 1. Cold headless.Tree keyboard expansion (ArrowRight on [role="treeitem"]).
-	treeHTML := string(Tree(TreeProps{ID: "t", Label: "Files", Nodes: []TreeNode{{
-		ID: "dir", Label: "src", Children: []TreeNode{{ID: "f1", Label: "main.go"}},
-	}}}, nil))
+	// 1. Cold headless.Tree keyboard expansion (ArrowRight) and printable typeahead on [role="treeitem"].
+	treeHTML := string(Tree(TreeProps{ID: "t", Label: "Files", Nodes: []TreeNode{
+		{ID: "dir", Label: "src", Children: []TreeNode{{ID: "f1", Label: "main.go"}}},
+		{ID: "z", Label: "zebra"},
+	}}, nil))
 	var treeHits sync.Map
 	treeSrv := lazyHydrationServer(t, `<main>`+treeHTML+`</main>`+widget.HydrationTagLazy("interaction"), &treeHits)
 	tctx := behaviorBrowserCtx(t)
@@ -2781,6 +2782,13 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	mustFocus(t, tctx, `[role="treeitem"]`)
 	dispatchKey(t, tctx, "", "ArrowRight")
 	mustPoll(t, tctx, `document.querySelector('[role="treeitem"]').getAttribute('aria-expanded') === 'true'`, "cold Tree ArrowRight did not hydrate and expand")
+
+	taCtx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, taCtx, chromedp.Navigate(treeSrv.URL))
+	mustPoll(t, taCtx, `document.readyState === 'complete'`, "tree typeahead page never loaded")
+	mustFocus(t, taCtx, `[role="treeitem"]`)
+	dispatchKey(t, taCtx, "", "z")
+	mustPoll(t, taCtx, `document.activeElement?.textContent?.trim() === 'zebra'`, "cold Tree printable typeahead did not hydrate and move focus")
 
 	// 2. Cold headless.Slider input triggers hydration and updates sibling output.
 	sliderHTML := string(Slider(SliderProps{ID: "vol", Name: "vol", Label: "Volume", Min: 0, Max: 100, Value: 40, ShowValue: true}, nil))
@@ -2792,12 +2800,15 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	mustEval(t, sctx, `const el = document.getElementById('vol'); el.value = '75'; el.dispatchEvent(new Event('input', {bubbles:true}));`)
 	mustPoll(t, sctx, `document.querySelector('[data-hui-slider-output]')?.textContent === '75'`, "cold Slider input did not hydrate and sync output")
 
-	// 3. IME composition, ArrowLeft caret movement, and Space in cold combobox input are not swallowed.
+	// 3. IME composition, ArrowLeft caret movement, Space in cold combobox, and Enter in textarea[data-cui-clear-on-esc].
 	var cHits sync.Map
-	cSrv := lazyHydrationServer(t, `<main><div data-hui-combobox><input id="cb" role="combobox" data-hui-combobox-input value="abc"></div></main>`+widget.HydrationTagLazy("interaction"), &cHits)
+	cSrv := lazyHydrationServer(t, `<main><div data-hui-combobox><input id="cb" role="combobox" data-hui-combobox-input value="abc"></div><textarea id="cl-ta" data-cui-clear-on-esc>hi</textarea></main>`+widget.HydrationTagLazy("interaction"), &cHits)
 	cctx := behaviorBrowserCtx(t)
 	chromedptest.MustDo(t, cctx, chromedp.Navigate(cSrv.URL))
 	mustPoll(t, cctx, `document.readyState === 'complete'`, "combobox page never loaded")
+	if !evalBool(t, cctx, `(() => { const ta = document.getElementById('cl-ta'); ta.focus(); return ta.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true})); })()`) {
+		t.Fatal("Enter in textarea[data-cui-clear-on-esc] was cancelled by lazy keydown capture")
+	}
 	if !evalBool(t, cctx, `(() => { const cb = document.getElementById('cb'); cb.focus(); return cb.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', isComposing:true, bubbles:true, cancelable:true})); })()`) {
 		t.Fatal("IME composing keydown was cancelled by lazy keydown capture")
 	}
