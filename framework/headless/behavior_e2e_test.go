@@ -2888,6 +2888,10 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 		t.Fatal("cold DatePicker Shift+PageUp was not prevented by lazy keydown capture")
 	}
 	mustPoll(t, dpCtx, `window.__dpNav.includes('prev-year')`, "cold DatePicker Shift+PageUp did not trigger prev-year navigation")
+	chromedptest.MustDo(t, dpCtx, chromedp.Navigate(dpSrv.URL))
+	mustPoll(t, dpCtx, `document.readyState === 'complete' && window.__gofastr === undefined`, "datepicker third reload did not reset lazy state")
+	mustEval(t, dpCtx, `(() => { const d = document.querySelector('[data-hui-date="2026-11-10"]'); d.focus(); d.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true, cancelable:true})); d.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true, cancelable:true})); })()`)
+	mustPoll(t, dpCtx, `document.activeElement?.dataset?.huiDate === '2026-11-12'`, "cold DatePicker double ArrowRight did not retarget focus to 2026-11-12")
 
 	// 6. IME composition, ArrowLeft caret movement, Space in cold combobox, and Enter in textarea[data-cui-clear-on-esc].
 	var cHits sync.Map
@@ -3021,6 +3025,13 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 	mustEval(t, ctx7, `(() => { document.getElementById('warm-sig').click(); document.getElementById('tsave-btn').click(); document.getElementById('fill-after').click(); })()`)
 	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "deferred submit must send BEFORE, not post-submit AFTER")
 	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'AFTER'`, "post-submit fill-input click did not resume after deferred submit")
+
+	// 7h. A live click arriving during the deferred-submit timer gap is queued behind the pending submit.
+	savedTags.Store("")
+	reload("page7 reload h failed")
+	mustEval(t, ctx7, `(() => { document.getElementById('warm-sig').addEventListener('click', () => queueMicrotask(() => document.getElementById('fill-after').click()), {once:true}); document.getElementById('warm-sig').click(); document.getElementById('tsave-btn').click(); })()`)
+	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "live click during deferred-submit gap jumped ahead of submit")
+	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'AFTER'`, "live click queued during deferred-submit gap did not drain after submit")
 }
 
 func checkLazyFailClosedGuards(t *testing.T) {
