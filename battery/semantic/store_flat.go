@@ -188,7 +188,7 @@ func (s *FlatStore) Candidates(ctx context.Context, qv []float32, filter Filter,
 
 	var hStack [64]scoredIdx
 	heap, err := s.scanCandidatesLocked(ctx, q, newFilterMatcher(filter), top, hStack[:0])
-	if err != nil || len(heap) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	return s.drainTopKHitsLocked(heap), nil

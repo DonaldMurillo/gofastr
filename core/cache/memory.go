@@ -332,7 +332,8 @@ func computePureValueStruct(t reflect.Type) bool {
 		return false
 	}
 	for i := range t.NumField() {
-		if !isPureStructField(t.Field(i)) {
+		f := t.Field(i)
+		if f.Anonymous || !isPureStructField(f) {
 			return false
 		}
 	}

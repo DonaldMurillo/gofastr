@@ -362,11 +362,11 @@ func writePreparedAsset(w http.ResponseWriter, r *http.Request, p preparedPayloa
 	if len(p.gz) > 0 {
 		h.Add("Vary", "Accept-Encoding")
 	}
-	if p.etag != "" && etagMatches(r.Header.Get("If-None-Match"), p.etag) {
+	if p.etag != "" && etagMatches(r.Header.Values("If-None-Match"), p.etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	if len(p.gz) > 0 && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+	if len(p.gz) > 0 && acceptsGzip(r.Header.Values("Accept-Encoding")) {
 		h.Set("Content-Encoding", "gzip")
 		h.Set("Content-Length", strconv.Itoa(len(p.gz)))
 		w.WriteHeader(http.StatusOK)
@@ -386,29 +386,27 @@ func writeAsset(w http.ResponseWriter, r *http.Request, b []byte, contentType st
 	_, _ = w.Write(b)
 }
 
-func etagMatches(header, etag string) bool {
-	if header == "" {
-		return false
-	}
-	for _, part := range strings.Split(header, ",") {
-		part = strings.TrimSpace(part)
-		if part == "*" || part == etag || strings.TrimPrefix(part, "W/") == etag {
-			return true
+func etagMatches(headers []string, etag string) bool {
+	for _, header := range headers {
+		for _, part := range strings.Split(header, ",") {
+			part = strings.TrimSpace(part)
+			if part == "*" || part == etag || strings.TrimPrefix(part, "W/") == etag {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func acceptsGzip(header string) bool {
-	if header == "" {
-		return false
-	}
-	for _, part := range strings.Split(header, ",") {
-		name, params, hasParams := strings.Cut(part, ";")
-		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
-			continue
+func acceptsGzip(headers []string) bool {
+	for _, header := range headers {
+		for _, part := range strings.Split(header, ",") {
+			name, params, hasParams := strings.Cut(part, ";")
+			if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+				continue
+			}
+			return !hasParams || encodingQuality(params) > 0
 		}
-		return !hasParams || encodingQuality(params) > 0
 	}
 	return false
 }
