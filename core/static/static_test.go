@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/router"
@@ -636,6 +637,11 @@ func TestLargeDiskFileETagLandsAfterQuickAnswers(t *testing.T) {
 	f.Close()
 	want, _ := hashETag(io.LimitReader(zeroReader{}, size))
 
+	info, err := os.Stat(filepath.Join(dir, "big.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	for _, tc := range []struct {
 		name, method string
 		headers      map[string]string
@@ -645,12 +651,19 @@ func TestLargeDiskFileETagLandsAfterQuickAnswers(t *testing.T) {
 		{"range", http.MethodGet, map[string]string{"Range": "bytes=0-9"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := Handler(Config{FS: os.DirFS(dir)})
-			serveWith(h, tc.method, "/big.bin", tc.headers)
-			time.Sleep(2 * time.Second)
-			if etag := serveWith(h, http.MethodHead, "/big.bin", nil).Header().Get("ETag"); etag != want {
-				t.Fatalf("ETag after %s: %q, want %s", tc.name, etag, want)
-			}
+			// The bubble's clock only moves while every goroutine sleeps, and Wait returns once the hash is done.
+			synctest.Test(t, func(t *testing.T) {
+				time.Sleep(time.Until(info.ModTime()) + time.Millisecond)
+				h := Handler(Config{FS: os.DirFS(dir)})
+				if etag := serveWith(h, tc.method, "/big.bin", tc.headers).Header().Get("ETag"); etag != "" {
+					t.Fatalf("%s waited for the hash: ETag %q", tc.name, etag)
+				}
+				time.Sleep(2 * time.Second)
+				synctest.Wait()
+				if etag := serveWith(h, http.MethodHead, "/big.bin", nil).Header().Get("ETag"); etag != want {
+					t.Fatalf("ETag after %s: %q, want %s", tc.name, etag, want)
+				}
+			})
 		})
 	}
 }
