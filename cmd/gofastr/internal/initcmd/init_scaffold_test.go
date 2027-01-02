@@ -1108,6 +1108,10 @@ func assertQualitySettings(t *testing.T, root string) {
 }
 
 func TestInitScaffoldIncludesAndPassesQualityContracts(t *testing.T) {
+	// CI points these at the manifest the other packages' tests write, and the
+	// coverage rules would hold the scaffold to routes those tests reached.
+	t.Setenv("GOFASTR_AXE_COVERAGE_DIR", "")
+	t.Setenv("GOFASTR_SEMANTIC_COVERAGE_DIR", "")
 	for _, tmpl := range []string{"fullstack", "ui", "minimal", "barebones"} {
 		t.Run(tmpl, func(t *testing.T) {
 			root := scaffoldApp(t, "qapp", "--template="+tmpl)

@@ -153,18 +153,99 @@ func isDescriptionMeta(attrs []xhtml.Attribute) bool {
 	return false
 }
 
+type socialTag struct {
+	html string
+	keys []string
+}
+
+type parsedHostHead struct {
+	rest           string
+	siteDescTag    string
+	siteDescText   string
+	siteSocial     []socialTag
+	siteSocialKeys map[string]bool
+	hasOG          bool
+	hasTwitter     bool
+}
+
+func (ds *UIHost) parsedHost() *parsedHostHead {
+	ds.headCacheOnce.Do(func() {
+		ds.headCache = buildParsedHostHead(ds.headHTML, ds.siteDescription, ds.socialTags)
+	})
+	return &ds.headCache
+}
+
+func buildParsedHostHead(headHTML, siteDescription string, configuredSocial []string) parsedHostHead {
+	scrubbed := stripInlineScripts(headHTML)
+	rest, hostDescTag := scanDescriptions(scrubbed, 0)
+	rest, hostSocialRaw := splitSocialTags(rest)
+
+	siteDescTag := hostDescTag
+	if siteDescTag == "" && siteDescription != "" {
+		siteDescTag = fmt.Sprintf(`<meta name="description" content="%s">`, stdhtml.EscapeString(siteDescription))
+	}
+	siteDescText := ""
+	if siteDescTag != "" {
+		siteDescText = metaContent(siteDescTag)
+	}
+	hostSocial, hostSocialKeys := parseSocialTags(hostSocialRaw)
+	siteSocial, siteSocialKeys := mergeSiteSocialTags(configuredSocial, hostSocial, hostSocialKeys)
+	return parsedHostHead{
+		rest:           rest,
+		siteDescTag:    siteDescTag,
+		siteDescText:   siteDescText,
+		siteSocial:     siteSocial,
+		siteSocialKeys: siteSocialKeys,
+		hasOG:          hasKind(siteSocialKeys, "og:"),
+		hasTwitter:     hasKind(siteSocialKeys, "twitter:"),
+	}
+}
+
+func parseSocialTags(raws []string) ([]socialTag, map[string]bool) {
+	allKeys := map[string]bool{}
+	tags := make([]socialTag, 0, len(raws))
+	for _, raw := range raws {
+		ks := socialKeys(raw)
+		keyList := make([]string, 0, len(ks))
+		for k := range ks {
+			allKeys[k] = true
+			keyList = append(keyList, k)
+		}
+		tags = append(tags, socialTag{html: raw, keys: keyList})
+	}
+	return tags, allKeys
+}
+
+func mergeSiteSocialTags(configured []string, hostSocial []socialTag, hostKeys map[string]bool) ([]socialTag, map[string]bool) {
+	siteSocial := make([]socialTag, 0, len(configured)+len(hostSocial))
+	siteKeys := map[string]bool{}
+	for _, raw := range configured {
+		ks := socialKeys(raw)
+		if len(hostKeys) > 0 && setsAny(hostKeys, ks) {
+			continue
+		}
+		keyList := make([]string, 0, len(ks))
+		for k := range ks {
+			siteKeys[k] = true
+			keyList = append(keyList, k)
+		}
+		siteSocial = append(siteSocial, socialTag{html: raw, keys: keyList})
+	}
+	for _, st := range hostSocial {
+		for _, k := range st.keys {
+			siteKeys[k] = true
+		}
+		siteSocial = append(siteSocial, st)
+	}
+	return siteSocial, siteKeys
+}
+
 func (ds *UIHost) siteDescriptionTag() string {
-	if _, tag := scanDescriptions(stripInlineScripts(ds.headHTML), 0); tag != "" {
-		return tag
-	}
-	if ds.siteDescription != "" {
-		return fmt.Sprintf(`<meta name="description" content="%s">`, stdhtml.EscapeString(ds.siteDescription))
-	}
-	return ""
+	return ds.parsedHost().siteDescTag
 }
 
 func (ds *UIHost) siteDescriptionText() string {
-	return metaContent(ds.siteDescriptionTag())
+	return ds.parsedHost().siteDescText
 }
 
 func metaContent(tag string) string {
@@ -180,25 +261,22 @@ func metaContent(tag string) string {
 	return ""
 }
 
-func (ds *UIHost) ogTitleFallback(ctx context.Context, pageHead string, site []string) (tag string, titled bool) {
-	title, _ := ctx.Value(pageTitleKey{}).(string)
-	titled = title != ds.appTitle()
-	keys, siteKeys := socialKeys(pageHead), socialKeys(strings.Join(site, "\n"))
-	return shareTag("title", title, titled, keys, siteKeys), titled
-}
-
 func (ds *UIHost) appTitle() string { return textsafe.StripInvisible(ds.appName()) }
 
-func shareTag(field, text string, own bool, page, site map[string]bool) string {
+func shareTagWithKey(field, text string, own bool, page, site map[string]bool, siteHasOG, siteHasTwitter bool) (tag, key string) {
 	attr, prefix := "property", "og:"
-	if !hasKind(page, prefix) && !hasKind(site, prefix) {
+	hasOG := siteHasOG || hasKind(page, "og:")
+	if !hasOG {
 		attr, prefix = "name", "twitter:"
+		if !siteHasTwitter && !hasKind(page, "twitter:") {
+			return "", ""
+		}
 	}
-	key := prefix + field
-	if text == "" || page[key] || !own && site[key] || !hasKind(page, prefix) && !hasKind(site, prefix) {
-		return ""
+	key = prefix + field
+	if text == "" || page[key] || !own && site[key] {
+		return "", ""
 	}
-	return fmt.Sprintf(`<meta %s="%s" content="%s">`, attr, key, stdhtml.EscapeString(text))
+	return fmt.Sprintf(`<meta %s="%s" content="%s">`, attr, key, stdhtml.EscapeString(text)), key
 }
 
 func hasKind(keys map[string]bool, prefix string) bool {
@@ -208,10 +286,6 @@ func hasKind(keys map[string]bool, prefix string) bool {
 		}
 	}
 	return false
-}
-
-func ogDescriptionFallback(own, siteDesc, pageHead string, site []string) string {
-	return shareTag("description", metaContent(own+siteDesc), own != "", socialKeys(pageHead), socialKeys(strings.Join(site, "\n")))
 }
 
 func resolveScreenSEOFor(ctx context.Context, screen *app.Screen, comp component.Component) SEO {
@@ -302,32 +376,55 @@ func appendMetaPairs(out []string, attr string, pairs [][2]string) []string {
 	return out
 }
 
-func ogTags(og OG) []string {
-	out := appendMetaPairs(nil, "property", [][2]string{{"og:title", og.Title}, {"og:description", og.Description}})
-	out = appendSafeMetaURL(out, "property", "og:image", og.Image)
-	out = appendSafeMetaURL(out, "property", "og:url", og.URL)
-	out = appendMetaPairs(out, "property", [][2]string{{"og:type", og.Type}, {"og:site_name", og.SiteName}, {"og:locale", og.Locale}})
-	if og.Article != nil {
-		out = append(out, ogArticleTags(og.Article)...)
+func appendSocialMeta(out []string, keys map[string]bool, attr, key, value string) []string {
+	if value == "" {
+		return out
+	}
+	if keys != nil {
+		keys[key] = true
+	}
+	return append(out, fmt.Sprintf(`<meta %s="%s" content="%s">`, attr, key, stdhtml.EscapeString(value)))
+}
+
+func appendSafeSocialURL(out []string, keys map[string]bool, attr, key, raw string) []string {
+	if raw == "" || !isSafeHeadURL(raw) {
+		return out
+	}
+	return appendSocialMeta(out, keys, attr, key, raw)
+}
+
+func appendSocialMetaPairs(out []string, keys map[string]bool, attr string, pairs [][2]string) []string {
+	for _, p := range pairs {
+		out = appendSocialMeta(out, keys, attr, p[0], p[1])
 	}
 	return out
 }
 
-func ogArticleTags(a *OGArticle) []string {
-	out := appendMetaPairs(nil, "property", [][2]string{
+func ogTags(og OG) []string {
+	return ogTagsWithKeys(og, nil)
+}
+
+func ogTagsWithKeys(og OG, keys map[string]bool) []string {
+	out := appendSocialMetaPairs(nil, keys, "property", [][2]string{{"og:title", og.Title}, {"og:description", og.Description}})
+	out = appendSafeSocialURL(out, keys, "property", "og:image", og.Image)
+	out = appendSafeSocialURL(out, keys, "property", "og:url", og.URL)
+	out = appendSocialMetaPairs(out, keys, "property", [][2]string{{"og:type", og.Type}, {"og:site_name", og.SiteName}, {"og:locale", og.Locale}})
+	if og.Article != nil {
+		out = append(out, ogArticleTagsWithKeys(og.Article, keys)...)
+	}
+	return out
+}
+
+func ogArticleTagsWithKeys(a *OGArticle, keys map[string]bool) []string {
+	out := appendSocialMetaPairs(nil, keys, "property", [][2]string{
 		{"article:published_time", a.PublishedTime},
 		{"article:modified_time", a.ModifiedTime},
 		{"article:author", a.Author},
 	})
 	for _, tag := range a.Tags {
-		out = appendMeta(out, "property", "article:tag", tag)
+		out = appendSocialMeta(out, keys, "property", "article:tag", tag)
 	}
 	return out
-}
-
-func (ds *UIHost) hostHead() (rest string, social []string) {
-	rest, _ = scanDescriptions(stripInlineScripts(ds.headHTML), 0)
-	return splitSocialTags(rest)
 }
 
 func splitSocialTags(head string) (rest string, social []string) {
@@ -354,6 +451,41 @@ func splitSocialTags(head string) (rest string, social []string) {
 			return strings.TrimSpace(b.String()), social
 		}
 	}
+}
+
+func pageOverridesKey(k string, pageKeys map[string]bool, extra1, extra2 string) bool {
+	if pageKeys[k] || (extra1 != "" && k == extra1) || (extra2 != "" && k == extra2) {
+		return true
+	}
+	switch k {
+	case "twitter:title":
+		return pageKeys["og:title"] || extra1 == "og:title" || extra2 == "og:title"
+	case "twitter:description":
+		return pageKeys["og:description"] || extra1 == "og:description" || extra2 == "og:description"
+	case "twitter:image":
+		return pageKeys["og:image"] || extra1 == "og:image" || extra2 == "og:image"
+	}
+	return false
+}
+
+func siteTagOverridden(tagKeys []string, pageKeys map[string]bool, extra1, extra2 string) bool {
+	if len(pageKeys) == 0 && extra1 == "" && extra2 == "" {
+		return false
+	}
+	for _, k := range tagKeys {
+		if pageOverridesKey(k, pageKeys, extra1, extra2) {
+			return true
+		}
+		if parts := strings.SplitN(k, ":", 3); len(parts) == 3 {
+			switch parts[1] {
+			case "image", "video", "audio":
+				if pageOverridesKey(parts[0]+":"+parts[1], pageKeys, extra1, extra2) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func siteTagsNotOverridden(tags []string, screenHead string) []string {
@@ -465,9 +597,13 @@ func setsAny(set, keys map[string]bool) bool {
 }
 
 func twitterTags(tc TwitterCard) []string {
-	out := appendMetaPairs(nil, "name", [][2]string{
+	return twitterTagsWithKeys(tc, nil)
+}
+
+func twitterTagsWithKeys(tc TwitterCard, keys map[string]bool) []string {
+	out := appendSocialMetaPairs(nil, keys, "name", [][2]string{
 		{"twitter:card", tc.Card}, {"twitter:title", tc.Title}, {"twitter:description", tc.Description},
 	})
-	out = appendSafeMetaURL(out, "name", "twitter:image", tc.Image)
-	return appendMeta(out, "name", "twitter:site", tc.Site)
+	out = appendSafeSocialURL(out, keys, "name", "twitter:image", tc.Image)
+	return appendSocialMeta(out, keys, "name", "twitter:site", tc.Site)
 }
