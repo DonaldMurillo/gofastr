@@ -18,7 +18,6 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 
@@ -49,35 +48,21 @@ func TestMain(m *testing.M) {
 func builtMeridianBinary(t *testing.T) string {
 	t.Helper()
 	meridianBinOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "meridian-e2e-bin-*")
-		if err != nil {
-			meridianBinErr = err
+		if meridianBinDir, meridianBinErr = os.MkdirTemp("", "meridian-e2e-bin-*"); meridianBinErr != nil {
 			return
 		}
-		meridianBinDir = dir
-		binName := "app"
-		if runtime.GOOS == "windows" {
-			binName += ".exe"
-		}
-		bin := filepath.Join(dir, binName)
+		bin := filepath.Join(meridianBinDir, map[bool]string{true: "app.exe", false: "app"}[runtime.GOOS == "windows"])
 		build := exec.Command("go", "build", "-o", bin, ".")
 		build.Stderr = os.Stderr
-		if err := build.Run(); err != nil {
-			meridianBinErr = err
-			return
+		if meridianBinErr = build.Run(); meridianBinErr == nil {
+			meridianBinPath = bin
 		}
-		meridianBinPath = bin
 	})
-	if meridianBinErr != nil {
-		t.Fatalf("build: %v", meridianBinErr)
-	}
+	mustOK(t, meridianBinErr)
 	return meridianBinPath
 }
 
-func e2eBootApp(t *testing.T) string {
-	t.Helper()
-	return e2eBootAppIn(t, nil)
-}
+func e2eBootApp(t *testing.T) string { t.Helper(); return e2eBootAppIn(t, nil) }
 
 func e2eBootAppIn(t *testing.T, prepare func(dir string)) string {
 	t.Helper()
@@ -402,10 +387,7 @@ func TestE2E_AdminPseudoLocaleOverflow(t *testing.T) {
 	}
 	cancel()
 
-	type overflowJob struct {
-		tag  string
-		path string
-	}
+	type overflowJob struct{ tag, path string }
 	type overflowResult struct {
 		job  overflowJob
 		size string
@@ -415,63 +397,38 @@ func TestE2E_AdminPseudoLocaleOverflow(t *testing.T) {
 	var allJobs []overflowJob
 	for _, loc := range locales {
 		for _, p := range paths {
-			allJobs = append(allJobs, overflowJob{tag: loc.tag, path: p})
+			allJobs = append(allJobs, overflowJob{loc.tag, p})
 		}
 	}
 	sizes := []struct {
 		name string
 		w, h int64
 	}{{"desktop", 1280, 800}, {"phone", 375, 812}}
-
 	results := make([][]overflowResult, len(allJobs))
-	jobCh := make(chan int, len(allJobs))
-	for i := range allJobs {
-		jobCh <- i
-	}
-	close(jobCh)
-
-	workers := meridianAxeWorkers(len(allJobs))
-	session := chromedp.FromContext(browser).Browser
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			tabCtx, cleanup, err := openMeridianWorkerTab(browser, session, base, true, 1280, 800)
-			if err != nil {
-				for idx := range jobCh {
-					results[idx] = []overflowResult{{job: allJobs[idx], fail: err.Error()}}
-				}
-				return
-			}
-			defer cleanup()
+	chromedptest.RunPool(len(allJobs), meridianAxeWorkers(len(allJobs)), func(jobCh <-chan int) {
+		tabCtx, cleanup, err := openMeridianWorkerTab(browser, base, true, 1280, 800, "")
+		if err != nil {
 			for idx := range jobCh {
-				j := allJobs[idx]
-				prefix := "/" + strings.ToLower(j.tag)
-				var out []overflowResult
-				for _, sz := range sizes {
-					var problems []string
-					stepCtx, stepCancel := context.WithTimeout(tabCtx, 30*time.Second)
-					err := chromedp.Do(stepCtx,
-						chromedp.EmulateViewport(sz.w, sz.h),
-						chromedp.Navigate(base+prefix+j.path),
-						chromedp.WaitVisible(chromedp.CSS(`main`)),
-						axetest.WaitReady(),
-						chromedptest.EvalInto(overflowProbe, &problems),
-					)
-					stepCancel()
-					r := overflowResult{job: j, size: sz.name, errs: problems}
-					if err != nil {
-						r.fail = fmt.Sprintf("%s %s %s: %v", j.tag, sz.name, j.path, err)
-					}
-					out = append(out, r)
-				}
-				results[idx] = out
+				results[idx] = []overflowResult{{job: allJobs[idx], fail: err.Error()}}
 			}
-		}()
-	}
-	wg.Wait()
-
+			return
+		}
+		defer cleanup()
+		for idx := range jobCh {
+			j, prefix := allJobs[idx], "/"+strings.ToLower(allJobs[idx].tag)
+			for _, sz := range sizes {
+				var problems []string
+				stepCtx, stepCancel := context.WithTimeout(tabCtx, 30*time.Second)
+				err := chromedp.Do(stepCtx, chromedp.EmulateViewport(sz.w, sz.h), chromedp.Navigate(base+prefix+j.path), chromedp.WaitVisible(chromedp.CSS(`main`)), axetest.WaitReady(), chromedptest.EvalInto(overflowProbe, &problems))
+				stepCancel()
+				r := overflowResult{job: j, size: sz.name, errs: problems}
+				if err != nil {
+					r.fail = fmt.Sprintf("%s %s %s: %v", j.tag, sz.name, j.path, err)
+				}
+				results[idx] = append(results[idx], r)
+			}
+		}
+	})
 	for _, resList := range results {
 		for _, r := range resList {
 			if r.fail != "" {
@@ -484,60 +441,17 @@ func TestE2E_AdminPseudoLocaleOverflow(t *testing.T) {
 	}
 }
 
-func attachTabWithin(tab context.Context, budget time.Duration) error {
-	done := make(chan error, 1)
-	go func() { done <- chromedp.Do(tab) }()
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(budget):
-		return fmt.Errorf("attach target: %w", context.DeadlineExceeded)
-	}
-}
-
-func openMeridianWorkerTab(browser context.Context, session *chromedp.Browser, base string, auth bool, w, h int64) (context.Context, func(), error) {
-	bcCtx, bcCancel := context.WithTimeout(browser, 30*time.Second)
-	bc, err := cdp.Call(bcCtx, session, target.CreateBrowserContext, target.CreateBrowserContextParams{})
-	bcCancel()
+func openMeridianWorkerTab(browser context.Context, base string, auth bool, w, h int64, preloadJS string) (context.Context, func(), error) {
+	bcID, dispose, err := chromedptest.NewBrowserContext(browser, 30*time.Second, 10*time.Second)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create browser context: %w", err)
-	}
-	dispose := func() {
-		disposeCtx, disposeCancel := context.WithTimeout(browser, 10*time.Second)
-		defer disposeCancel()
-		_, _ = cdp.Call(disposeCtx, session, target.DisposeBrowserContext, target.DisposeBrowserContextParams{
-			BrowserContextID: bc.BrowserContextID,
-		})
-	}
-	created, err := cdp.Call(browser, session, target.CreateTarget, target.CreateTargetParams{
-		URL:              "about:blank",
-		BrowserContextID: bc.BrowserContextID,
-		NewWindow:        new(true),
-		Focus:            new(false),
-		Width:            w,
-		Height:           h,
-	})
-	if err != nil {
-		dispose()
-		return nil, nil, fmt.Errorf("create target: %w", err)
-	}
-	tabCtx, tabCancel := chromedp.NewContext(browser, chromedp.WithTargetID(created.TargetID))
-	chromedp.FromContext(tabCtx).BrowserContextID = bc.BrowserContextID
-	cleanup := func() {
-		tabCancel()
-		if chromedp.FromContext(tabCtx).Target == nil {
-			closeCtx, closeCancel := context.WithTimeout(browser, 10*time.Second)
-			defer closeCancel()
-			_, _ = cdp.Call(closeCtx, session, target.CloseTarget, target.CloseTargetParams{TargetID: created.TargetID})
-		}
-		dispose()
-	}
-	// Attach on the long-lived tabCtx so canceling a child per-page timeout
-	// never stops Target.run for subsequent navigations on this worker tab.
-	if err := attachTabWithin(tabCtx, 30*time.Second); err != nil {
-		cleanup()
 		return nil, nil, err
 	}
+	tabCtx, closeTab, err := chromedptest.OpenWorkerWindow(browser, bcID, w, h, 30*time.Second, 10*time.Second, preloadJS)
+	if err != nil {
+		dispose()
+		return nil, nil, err
+	}
+	cleanup := func() { closeTab(); dispose() }
 	if auth {
 		loginCtx, loginCancel := context.WithTimeout(tabCtx, 30*time.Second)
 		loginErr := chromedp.Do(loginCtx,
@@ -569,18 +483,13 @@ type visualInkBandMetrics struct {
 	Paragraph  string `json:"paragraph"`
 }
 
-type meridianSurfaceSpec struct {
-	name string
-	path string
-}
+type meridianSurfaceSpec struct{ name, path string }
 
 type meridianCaptureResult struct {
-	surface string
-	vpName  string
-	scheme  string
-	metrics visualViewportMetrics
-	shot    []byte
-	err     error
+	surface, vpName, scheme string
+	metrics                 visualViewportMetrics
+	shot                    []byte
+	err                     error
 }
 
 var meridianVisualViewports = []struct {
@@ -594,68 +503,46 @@ func TestE2EVisualSurfaces(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	chromedptest.MustDof(t, browser, "chrome warm-up", chromedp.Navigate("about:blank"))
 
-	anonSurfaces := []meridianSurfaceSpec{
+	captureMeridianSurfacesParallel(t, browser, base, []meridianSurfaceSpec{
 		{"marketing", "/"}, {"auth", "/login"}, {"sdkdocs", "/docs/api"}, {"sdkdocs-entity", "/docs/api/entities/customers"},
-	}
-	captureMeridianSurfacesParallel(t, browser, base, anonSurfaces, false)
+	}, false)
 
 	loginCtx, cancel := axetest.NewTab(t, browser)
 	e2eLogin(t, loginCtx, base)
 	invoiceID := seedVisualRecords(t, loginCtx)
 	cancel()
 
-	authSurfaces := []meridianSurfaceSpec{
+	captureMeridianSurfacesParallel(t, browser, base, []meridianSurfaceSpec{
 		{"app", "/app"}, {"admin", "/admin"}, {"admin-list", "/admin/entities/customers"},
 		{"admin-form", "/admin/entities/plans/create"}, {"admin-trash", "/admin/entities/payments?view=deleted"},
 		{"admin-record", "/admin/entities/invoices/" + invoiceID},
 		{"admin-record-api", "/admin/entities/invoices/" + invoiceID + "?tab=api"},
 		{"admin-audit", "/admin/audit"},
-	}
-	captureMeridianSurfacesParallel(t, browser, base, authSurfaces, true)
+	}, true)
 }
 
 func captureMeridianSurfacesParallel(t *testing.T, browser context.Context, base string, surfaces []meridianSurfaceSpec, auth bool) {
 	t.Helper()
 	results := make([][]meridianCaptureResult, len(surfaces))
-	jobs := make(chan int, len(surfaces))
-	for i := range surfaces {
-		jobs <- i
-	}
-	close(jobs)
-
-	workers := meridianAxeWorkers(len(surfaces))
-	session := chromedp.FromContext(browser).Browser
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			tabCtx, cleanup, err := openMeridianWorkerTab(browser, session, base, auth, 1440, 1000)
-			if err != nil {
-				for idx := range jobs {
-					s := surfaces[idx]
-					results[idx] = []meridianCaptureResult{{surface: s.name, vpName: "setup", scheme: "all", err: err}}
-				}
-				return
-			}
-			defer cleanup()
+	chromedptest.RunPool(len(surfaces), meridianAxeWorkers(len(surfaces)), func(jobs <-chan int) {
+		tabCtx, cleanup, err := openMeridianWorkerTab(browser, base, auth, 1440, 1000, "")
+		if err != nil {
 			for idx := range jobs {
-				s := surfaces[idx]
-				var out []meridianCaptureResult
-				for _, vp := range meridianVisualViewports {
-					out = append(out, captureViewportSchemes(tabCtx, base, s.name, s.path, vp.name, vp.width, vp.height)...)
-				}
-				results[idx] = out
+				results[idx] = []meridianCaptureResult{{surface: surfaces[idx].name, vpName: "setup", scheme: "all", err: err}}
 			}
-		}()
-	}
-	wg.Wait()
-
+			return
+		}
+		defer cleanup()
+		for idx := range jobs {
+			s := surfaces[idx]
+			for _, vp := range meridianVisualViewports {
+				results[idx] = append(results[idx], captureViewportSchemes(tabCtx, base, s.name, s.path, vp.name, vp.width, vp.height)...)
+			}
+		}
+	})
 	for _, batch := range results {
 		for _, r := range batch {
-			t.Run(r.surface+"/"+r.vpName+"/"+r.scheme, func(t *testing.T) {
-				reportCaptureResult(t, r)
-			})
+			t.Run(r.surface+"/"+r.vpName+"/"+r.scheme, func(t *testing.T) { reportCaptureResult(t, r) })
 		}
 	}
 }
@@ -669,12 +556,8 @@ func reportCaptureResult(t *testing.T, r meridianCaptureResult) {
 		t.Errorf("horizontal overflow: document=%.1f viewport=%.1f", r.metrics.DocumentWidth, r.metrics.ViewportWidth)
 	}
 	if dir := os.Getenv("GOFASTR_VISUAL_DIR"); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("meridian-%s-%s-%s.png", r.surface, r.vpName, r.scheme)), r.shot, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		mustOK(t, os.MkdirAll(dir, 0o755))
+		mustOK(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("meridian-%s-%s-%s.png", r.surface, r.vpName, r.scheme)), r.shot, 0o644))
 	}
 }
 
@@ -707,9 +590,7 @@ func captureSchemeOnLoadedTab(ctx context.Context, surface, scheme string, extra
 	var metrics visualViewportMetrics
 	var inkBand visualInkBandMetrics
 	var shot []byte
-	actions := []chromedp.Action[chromedp.Void]{
-		axetest.Prepare(scheme),
-	}
+	actions := []chromedp.Action[chromedp.Void]{axetest.Prepare(scheme)}
 	if extraSettle > 0 {
 		actions = append(actions, chromedp.Sleep(extraSettle))
 	}
@@ -743,14 +624,10 @@ func captureViewportSchemes(tabCtx context.Context, base, surface, path, vpName 
 	var lastResults []meridianCaptureResult
 	for attempt := 1; attempt <= 6; attempt++ {
 		ctx, cancel := context.WithTimeout(tabCtx, 30*time.Second)
-		err := chromedp.Do(ctx,
-			chromedp.EmulateViewport(w, h),
-			chromedp.Navigate(base+path),
-			chromedp.WaitReady(chromedp.CSS("body")),
+		err := chromedp.Do(ctx, chromedp.EmulateViewport(w, h), chromedp.Navigate(base+path), chromedp.WaitReady(chromedp.CSS("body")),
 			chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 				return chromedp.Do(ctx, chromedptest.Send(page.BringToFront, cdp.Empty{}))
-			}),
-		)
+			}))
 		if err != nil {
 			cancel()
 			lastResults = make([]meridianCaptureResult, len(axetest.Schemes))
@@ -767,14 +644,7 @@ func captureViewportSchemes(tabCtx context.Context, base, surface, path, vpName 
 		allOK := true
 		for i, scheme := range axetest.Schemes {
 			metrics, shot, capErr := captureSchemeOnLoadedTab(ctx, surface, scheme, settle)
-			out[i] = meridianCaptureResult{
-				surface: surface,
-				vpName:  vpName,
-				scheme:  scheme,
-				metrics: metrics,
-				shot:    shot,
-				err:     capErr,
-			}
+			out[i] = meridianCaptureResult{surface: surface, vpName: vpName, scheme: scheme, metrics: metrics, shot: shot, err: capErr}
 			if capErr != nil {
 				allOK = false
 			}
@@ -790,16 +660,11 @@ func captureViewportSchemes(tabCtx context.Context, base, surface, path, vpName 
 
 func captureMeridianSurface(t *testing.T, browser context.Context, base, surface, path string) {
 	t.Helper()
-	tab, tabCancel := chromedp.NewContext(browser)
+	tab, tabCancel := axetest.NewTab(t, browser)
 	defer tabCancel()
-	if err := attachTabWithin(tab, 30*time.Second); err != nil {
-		t.Fatalf("attach tab for %s: %v", surface, err)
-	}
 	for _, vp := range meridianVisualViewports {
 		for _, r := range captureViewportSchemes(tab, base, surface, path, vp.name, vp.width, vp.height) {
-			t.Run(surface+"/"+vp.name+"/"+r.scheme, func(t *testing.T) {
-				reportCaptureResult(t, r)
-			})
+			t.Run(surface+"/"+vp.name+"/"+r.scheme, func(t *testing.T) { reportCaptureResult(t, r) })
 		}
 	}
 }

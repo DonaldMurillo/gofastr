@@ -26,7 +26,6 @@ var (
 	sharedSiteAppOnce sync.Once
 	sharedSiteAppInst *framework.App
 	sharedSiteAppErr  error
-
 	sharedSiteSrvOnce sync.Once
 	sharedSiteSrvInst *httptest.Server
 )
@@ -43,9 +42,7 @@ func TestMain(m *testing.M) {
 }
 
 func hasSiteServerOverride() bool {
-	return os.Getenv("SITE_ANALYTICS_FAKE") != "" ||
-		os.Getenv("GOFASTR_RADIO_BASE_URL") != "" ||
-		siteOrigin != ""
+	return os.Getenv("SITE_ANALYTICS_FAKE") != "" || os.Getenv("GOFASTR_RADIO_BASE_URL") != "" || siteOrigin != ""
 }
 
 func sharedSiteApp(t *testing.T) *framework.App {

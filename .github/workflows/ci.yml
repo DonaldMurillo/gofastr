@@ -401,6 +401,7 @@ jobs:
         if: needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true'
 
       - name: Restore shared Go module cache
+        id: go-mod-cache
         if: needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: *go-mod-cache
@@ -439,6 +440,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      - name: Populate Go module cache on miss
+        # Offline scaffold/generate tests run `GOPROXY=off go mod tidy` against
+        # GOMODCACHE; ensure every module in go.mod is downloaded on a cold key.
+        if: (needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true') && steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: go mod download
 
       - name: Coverage manifest directory
         if: needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true'
@@ -787,8 +794,7 @@ jobs:
         if: &save-mod github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'
         run: |
           go mod download
-          chmod -R u+w ~/go/pkg/mod/cache/download ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
-          find ~/go/pkg/mod/cache/download -name '*.zip' -delete 2>/dev/null || true
+          chmod -R u+w ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
           rm -rf ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
 
       - name: Save shared Go module cache (main only)
@@ -1071,13 +1077,13 @@ jobs:
             GOOS=js GOARCH=wasm go build ./framework ./framework/ui/... ./battery/... ./sqlite/... ./examples/teamwork ./examples/localfirst >"$logdir/js-wasm.log" 2>&1 &
             p_wasm=$!
           else
-            GOOS=windows /tmp/gofastr-affected -- go build >"$logdir/windows.log" 2>&1 &
+            GOOS=windows /tmp/gofastr-affected -buildable -- go build >"$logdir/windows.log" 2>&1 &
             p_win=$!
-            GOOS=darwin /tmp/gofastr-affected -- go build >"$logdir/darwin.log" 2>&1 &
+            GOOS=darwin /tmp/gofastr-affected -buildable -- go build >"$logdir/darwin.log" 2>&1 &
             p_dar=$!
-            GOOS=linux GOARCH=386 /tmp/gofastr-affected -- go build >"$logdir/linux-386.log" 2>&1 &
+            GOOS=linux GOARCH=386 /tmp/gofastr-affected -buildable -- go build >"$logdir/linux-386.log" 2>&1 &
             p_386=$!
-            GOOS=js GOARCH=wasm /tmp/gofastr-affected \
+            GOOS=js GOARCH=wasm /tmp/gofastr-affected -buildable \
               -match 'gofastr/(framework|framework/ui(/.*)?|battery(/.*)?|sqlite(/.*)?|examples/(teamwork|localfirst))$' \
               -- go build >"$logdir/js-wasm.log" 2>&1 &
             p_wasm=$!
@@ -1528,8 +1534,7 @@ jobs:
       - name: Slim macOS Go module cache (main only)
         if: &save-mod-macos github.ref == 'refs/heads/main' && runner.os == 'macOS' && steps.go-mod-cache.outputs.cache-hit != 'true'
         run: |
-          chmod -R u+w ~/go/pkg/mod/cache/download ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
-          find ~/go/pkg/mod/cache/download -name '*.zip' -delete 2>/dev/null || true
+          chmod -R u+w ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
           rm -rf ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
 
       - name: Save shared macOS Go module cache (main only)

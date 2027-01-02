@@ -11,14 +11,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
@@ -147,110 +144,26 @@ func axeWorkers(t *testing.T) int {
 	return n
 }
 
-// scanAxeItems audits selected pages across workers concurrent workers sharing
-// one headless Chrome. Each worker owns an isolated BrowserContext so dark/light
-// localStorage updates in colorscheme.js never cross-talk across tabs, and reuses
-// one preloaded window per worker (recreating it if any page errors).
 func scanAxeItems(t *testing.T, browser context.Context, base string, selected []pageResult, workers int) []pageResult {
 	t.Helper()
-	if workers > len(selected) {
-		workers = len(selected)
-	}
 	results := make([]pageResult, len(selected))
-	jobs := make(chan int, len(selected))
-	for i := range selected {
-		jobs <- i
-	}
-	close(jobs)
-
 	covBatch := axetest.NewCoverageBatch("")
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			runAxeWorker(t, browser, base, selected, covBatch, jobs, results)
-		}()
-	}
-	wg.Wait()
+	chromedptest.RunPool(len(selected), workers, func(jobs <-chan int) {
+		runAxeWorker(t, browser, base, selected, covBatch, jobs, results)
+	})
 	if err := covBatch.Flush(); err != nil {
 		t.Logf("axe: flush coverage batch: %v", err)
 	}
 	return results
 }
 
-func openSiteAxeWorkerTab(browser context.Context, session *chromedp.Browser, bcID cdp.BrowserContextID) (context.Context, func(), error) {
-	createCtx, createCancel := context.WithTimeout(browser, axePageTimeout)
-	created, err := cdp.Call(createCtx, session, target.CreateTarget, target.CreateTargetParams{
-		URL:              "about:blank",
-		BrowserContextID: bcID,
-		NewWindow:        new(true),
-		Focus:            new(false),
-		Width:            1280,
-		Height:           800,
-	})
-	createCancel()
-	if err != nil {
-		return nil, nil, fmt.Errorf("create window: %w", err)
-	}
-	tabCtx, tabCancel := chromedp.NewContext(browser, chromedp.WithTargetID(created.TargetID))
-	chromedp.FromContext(tabCtx).BrowserContextID = bcID
-	cleanup := func() {
-		tabCancel()
-		if chromedp.FromContext(tabCtx).Target == nil {
-			closeCtx, closeCancel := context.WithTimeout(browser, axeCleanupTimeout)
-			defer closeCancel()
-			_, _ = cdp.Call(closeCtx, session, target.CloseTarget, target.CloseTargetParams{TargetID: created.TargetID})
-		}
-	}
-	// Attach on the long-lived tabCtx so canceling a child timeout never stops
-	// Target.run for subsequent pages on this worker tab.
-	attached := make(chan error, 1)
-	go func() { attached <- chromedp.Do(tabCtx) }()
-	select {
-	case err := <-attached:
-		if err != nil {
-			cleanup()
-			return nil, nil, fmt.Errorf("attach window: %w", err)
-		}
-	case <-time.After(axePageTimeout):
-		cleanup()
-		return nil, nil, fmt.Errorf("attach window: %w", context.DeadlineExceeded)
-	}
-	initCtx, initCancel := context.WithTimeout(tabCtx, axePageTimeout)
-	err = chromedp.Do(initCtx,
-		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
-				Source: axetest.PreloadScript(),
-			})
-			return err
-		}),
-	)
-	initCancel()
-	if err != nil {
-		cleanup()
-		return nil, nil, fmt.Errorf("preload axe: %w", err)
-	}
-	return tabCtx, cleanup, nil
-}
-
 func runAxeWorker(t *testing.T, browser context.Context, base string, selected []pageResult, covBatch *axetest.CoverageBatch, jobs <-chan int, results []pageResult) {
-	session := chromedp.FromContext(browser).Browser
-	bcCtx, bcCancel := context.WithTimeout(browser, axePageTimeout)
-	bc, err := cdp.Call(bcCtx, session, target.CreateBrowserContext, target.CreateBrowserContextParams{})
-	bcCancel()
+	bcID, dispose, err := chromedptest.NewBrowserContext(browser, axePageTimeout, axeCleanupTimeout)
 	if err != nil {
-		t.Errorf("axe worker: create browser context: %v", err)
+		t.Errorf("axe worker: %v", err)
 		return
 	}
-	defer func() {
-		disposeCtx, disposeCancel := context.WithTimeout(browser, axeCleanupTimeout)
-		defer disposeCancel()
-		_, _ = cdp.Call(disposeCtx, session, target.DisposeBrowserContext, target.DisposeBrowserContextParams{
-			BrowserContextID: bc.BrowserContextID,
-		})
-	}()
-
+	defer dispose()
 	var tabCtx context.Context
 	var tabCleanup func()
 	defer func() {
@@ -258,12 +171,11 @@ func runAxeWorker(t *testing.T, browser context.Context, base string, selected [
 			tabCleanup()
 		}
 	}()
-
 	for idx := range jobs {
 		it := selected[idx]
 		if tabCtx == nil {
 			var openErr error
-			tabCtx, tabCleanup, openErr = openSiteAxeWorkerTab(browser, session, bc.BrowserContextID)
+			tabCtx, tabCleanup, openErr = chromedptest.OpenWorkerWindow(browser, bcID, 1280, 800, axePageTimeout, axeCleanupTimeout, axetest.PreloadScript())
 			if openErr != nil {
 				it.err = fmt.Sprintf("axe setup on %s (%s): %v", it.path, it.viewport, openErr)
 				results[idx] = it
@@ -273,8 +185,6 @@ func runAxeWorker(t *testing.T, browser context.Context, base string, selected [
 		vs, err := scanAxeItemOnTab(tabCtx, base, it, covBatch)
 		if err != nil {
 			it.err = err.Error()
-			// Reset the worker tab on error so a timed-out or broken page
-			// cannot affect subsequent items on this worker.
 			tabCleanup()
 			tabCtx, tabCleanup = nil, nil
 		}
@@ -290,11 +200,7 @@ func scanAxeItemOnTab(tabCtx context.Context, base string, it pageResult, covBat
 	}
 	ctx, cancel := context.WithTimeout(tabCtx, axeTimeoutFor(it.path))
 	defer cancel()
-	if err := chromedp.Do(ctx,
-		chromedp.EmulateViewport(w, h),
-		chromedp.Navigate(base+it.path),
-		axetest.WaitReady(),
-	); err != nil {
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(w, h), chromedp.Navigate(base+it.path), axetest.WaitReady()); err != nil {
 		return nil, fmt.Errorf("axe setup on %s (%s): %w", it.path, it.viewport, err)
 	}
 	opts := append(axeScanOptsFor(it.path), axetest.WithCoverageBatch(covBatch))
@@ -305,8 +211,8 @@ func scanAxeItemOnTab(tabCtx context.Context, base string, it pageResult, covBat
 	return vs, nil
 }
 
-func scanAxeItemInContext(browser context.Context, session *chromedp.Browser, bcID cdp.BrowserContextID, base string, it pageResult) ([]axetest.Violation, error) {
-	tabCtx, cleanup, err := openSiteAxeWorkerTab(browser, session, bcID)
+func scanAxeItemInContext(browser context.Context, _ *chromedp.Browser, bcID cdp.BrowserContextID, base string, it pageResult) ([]axetest.Violation, error) {
+	tabCtx, cleanup, err := chromedptest.OpenWorkerWindow(browser, bcID, 1280, 800, axePageTimeout, axeCleanupTimeout, axetest.PreloadScript())
 	if err != nil {
 		return nil, fmt.Errorf("axe setup on %s (%s): %w", it.path, it.viewport, err)
 	}
