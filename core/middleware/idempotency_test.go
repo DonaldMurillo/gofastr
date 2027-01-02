@@ -1795,7 +1795,7 @@ func TestRateLimitFullBucketRestartsClock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newBucketStore(tc.capacity, time.Minute, tc.refill)
 			s.take("k")
-			s.buckets["k"].lastSeen = time.Now().Add(-tc.quiet)
+			s.mutateBucket("k", func(b *bucket) { b.lastSeen = time.Now().Add(-tc.quiet) })
 			allowed := drainBucket(s, "k", tc.capacity)
 			time.Sleep(150 * time.Millisecond)
 			allowed += drainBucket(s, "k", tc.capacity)
@@ -1809,11 +1809,13 @@ func TestRateLimitFullBucketRestartsClock(t *testing.T) {
 func TestRateLimitPartialRefillKeepsClock(t *testing.T) {
 	s := newBucketStore(5, time.Minute, 1)
 	drainBucket(s, "k", 5)
-	s.buckets["k"].lastSeen = time.Now().Add(-90 * time.Second)
+	s.mutateBucket("k", func(b *bucket) { b.lastSeen = time.Now().Add(-90 * time.Second) })
 	if ok, _, _, _ := s.take("k"); !ok {
 		t.Fatal("landed tick token was refused")
 	}
-	if since := time.Since(s.buckets["k"].lastSeen); since < 29*time.Second || since > 31*time.Second {
+	var lastSeen time.Time
+	s.mutateBucket("k", func(b *bucket) { lastSeen = b.lastSeen })
+	if since := time.Since(lastSeen); since < 29*time.Second || since > 31*time.Second {
 		t.Fatalf("tick clock moved: %v into tick, want ~30s", since)
 	}
 }
@@ -1881,11 +1883,13 @@ func TestReapKeepsExhaustedBucket(t *testing.T) {
 	if ok, _, _, _ := s.take("attacker"); !ok {
 		t.Fatal("first request denied")
 	}
-	s.mu.Lock()
-	s.buckets["attacker"].lastSeen = time.Now().Add(-6 * time.Minute)
-	s.mu.Unlock()
-	for i := range 63 {
-		s.take(fmt.Sprintf("other-%d", i))
+	s.mutateBucket("attacker", func(b *bucket) { b.lastSeen = time.Now().Add(-6 * time.Minute) })
+	sh := s.shardFor("attacker")
+	for i := 0; sh.insertOps < 64; i++ {
+		k := fmt.Sprintf("other-%d", i)
+		if s.shardFor(k) == sh {
+			s.take(k)
+		}
 	}
 	if ok, _, _, _ := s.take("attacker"); ok {
 		t.Fatal("exhausted 1/hour bucket was reaped after 6m")
@@ -1895,16 +1899,15 @@ func TestReapKeepsExhaustedBucket(t *testing.T) {
 func TestReapDropsFullBucket(t *testing.T) {
 	s := newBucketStore(2, time.Minute, 1)
 	s.take("idle")
-	s.mu.Lock()
-	s.buckets["idle"].lastSeen = time.Now().Add(-2 * time.Minute)
-	s.mu.Unlock()
-	for i := range 63 {
-		s.take(fmt.Sprintf("other-%d", i))
+	s.mutateBucket("idle", func(b *bucket) { b.lastSeen = time.Now().Add(-2 * time.Minute) })
+	sh := s.shardFor("idle")
+	for i := 0; sh.insertOps < 64; i++ {
+		k := fmt.Sprintf("other-%d", i)
+		if s.shardFor(k) == sh {
+			s.take(k)
+		}
 	}
-	s.mu.Lock()
-	_, kept := s.buckets["idle"]
-	s.mu.Unlock()
-	if kept {
+	if s.hasBucket("idle") {
 		t.Fatal("full bucket survived reap")
 	}
 }
@@ -1952,14 +1955,9 @@ func TestEvictRanksRefilledTokens(t *testing.T) {
 	for i := range 10 {
 		s.take(fmt.Sprintf("k-%d", i))
 	}
-	s.mu.Lock()
-	s.buckets["k-0"].tokens, s.buckets["k-0"].lastSeen = 0, time.Now().Add(-10*time.Minute)
-	s.mu.Unlock()
+	s.mutateBucket("k-0", func(b *bucket) { b.tokens, b.lastSeen = 0, time.Now().Add(-10*time.Minute) })
 	s.take("k-10")
-	s.mu.Lock()
-	_, kept := s.buckets["k-0"]
-	s.mu.Unlock()
-	if kept {
+	if s.hasBucket("k-0") {
 		t.Fatal("shed kept refilled-full bucket and dropped live ones")
 	}
 }
@@ -1970,17 +1968,13 @@ func TestEvictShedsFullBucketsFirst(t *testing.T) {
 		s.take(fmt.Sprintf("k-%d", i))
 	}
 	now := time.Now()
-	s.mu.Lock()
-	s.buckets["k-0"].tokens, s.buckets["k-0"].lastSeen = 0, now.Add(-90*time.Second)
-	s.buckets["k-1"].tokens, s.buckets["k-1"].lastSeen = 0, now.Add(-80*time.Second)
-	s.buckets["k-2"].lastSeen = now.Add(-70 * time.Second)
-	s.mu.Unlock()
+	s.mutateBucket("k-0", func(b *bucket) { b.tokens, b.lastSeen = 0, now.Add(-90*time.Second) })
+	s.mutateBucket("k-1", func(b *bucket) { b.tokens, b.lastSeen = 0, now.Add(-80*time.Second) })
+	s.mutateBucket("k-2", func(b *bucket) { b.lastSeen = now.Add(-70 * time.Second) })
 	s.take("k-10")
 
-	s.mu.Lock()
-	_, kept := s.buckets["k-2"]
-	n := len(s.buckets)
-	s.mu.Unlock()
+	kept := s.hasBucket("k-2")
+	n := s.len()
 	if kept || n != 9 {
 		t.Fatalf("k-2 kept=%v resident=%d, want false and 9", kept, n)
 	}
@@ -2028,9 +2022,7 @@ func TestRateLimitBucketStoreCapped(t *testing.T) {
 	for i := range limit + 5_000 {
 		s.take(fmt.Sprintf("2001:db8::%x:%x", i>>16, i&0xffff))
 	}
-	s.mu.Lock()
-	got := len(s.buckets)
-	s.mu.Unlock()
+	got := s.len()
 	if got > limit {
 		t.Fatalf("resident buckets = %d, want <= %d", got, limit)
 	}
@@ -2042,7 +2034,7 @@ func TestBoundedMapsShedToLowWater(t *testing.T) {
 		for i := range limit + 1 {
 			buckets.take(fmt.Sprint("k", i))
 		}
-		if got, want := len(buckets.buckets), limit*9/10; got != want {
+		if got, want := buckets.len(), limit*9/10; got != want {
 			t.Errorf("rate limit cap %d: got %d, want %d", limit, got, want)
 		}
 		idem := NewMemoryIdempotencyStore(time.Hour, WithMemoryStoreMaxEntries(limit)).(*memoryIdempotencyStore)
@@ -2581,4 +2573,21 @@ type refusedHijack struct{ *httptest.ResponseRecorder }
 
 func (refusedHijack) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return nil, nil, io.ErrClosedPipe
+}
+
+func BenchmarkRateLimit_HighCardinalityParallel(b *testing.B) {
+	s := newBucketStore(60, time.Minute, 60)
+	keys := make([]string, 4096)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("2001:db8::%x", i)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		i := 0
+		for pb.Next() {
+			s.take(keys[i&(len(keys)-1)])
+			i++
+		}
+	})
 }

@@ -3,9 +3,15 @@ package cache
 import (
 	"container/list"
 	"context"
+	"encoding"
 	"encoding/json"
 	"log/slog"
+	"math"
+	"reflect"
+	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/deploy"
@@ -15,9 +21,11 @@ import (
 
 type memoryEntry struct {
 	data      []byte
+	raw       any // non-nil for same-type zero-JSON fast path (immutable scalar, cloned []byte, or pure-value struct)
 	expiresAt time.Time
 	lru       *list.Element
 	heapIndex int
+	accessed  atomic.Bool
 }
 
 func (e *memoryEntry) isExpired() bool {
@@ -155,9 +163,16 @@ func (mc *MemoryCache) replaceExpiryLocked(old, entry *memoryEntry) {
 	}
 }
 
-func (mc *MemoryCache) touchLocked(entry *memoryEntry) {
-	if mc.lruList != nil && entry.lru != nil {
-		mc.lruList.MoveToFront(entry.lru)
+func (mc *MemoryCache) evictOneLRULocked() {
+	for oldest := mc.lruList.Back(); oldest != nil; oldest = mc.lruList.Back() {
+		key := oldest.Value.(string)
+		entry := mc.items[key]
+		if entry != nil && entry.accessed.Swap(false) {
+			mc.lruList.MoveToFront(oldest)
+			continue
+		}
+		mc.removeLocked(key, entry)
+		return
 	}
 }
 
@@ -165,37 +180,39 @@ func (mc *MemoryCache) touchLocked(entry *memoryEntry) {
 func (mc *MemoryCache) Get(_ context.Context, key string, dest any) error {
 	k := mc.prefixedKey(key)
 
-	if mc.lruList != nil {
-		mc.mu.Lock()
-		entry, ok := mc.items[k]
-		if !ok || entry.isExpired() {
-			if ok {
-				mc.removeLocked(k, entry)
-			}
-			mc.mu.Unlock()
-			return ErrCacheMiss
-		}
-		mc.touchLocked(entry)
-		data := entry.data
-		mc.mu.Unlock()
-		return jsonexact.Unmarshal(data, dest)
-	}
-
 	mc.mu.RLock()
 	entry, ok := mc.items[k]
-	mc.mu.RUnlock()
-
-	if !ok || entry.isExpired() {
-		if ok && entry.isExpired() {
-			mc.mu.Lock()
-			if e, still := mc.items[k]; still && e.isExpired() {
-				delete(mc.items, k)
-			}
-			mc.mu.Unlock()
-		}
+	if !ok {
+		mc.mu.RUnlock()
 		return ErrCacheMiss
 	}
-	return jsonexact.Unmarshal(entry.data, dest)
+	if entry.isExpired() {
+		mc.mu.RUnlock()
+		mc.mu.Lock()
+		if e, still := mc.items[k]; still && e.isExpired() {
+			mc.removeLocked(k, e)
+		}
+		mc.mu.Unlock()
+		return ErrCacheMiss
+	}
+	if mc.lruList != nil && !entry.accessed.Load() {
+		entry.accessed.Store(true)
+	}
+	raw, data := entry.raw, entry.data
+	mc.mu.RUnlock()
+
+	if raw != nil {
+		if copySameType(raw, dest) {
+			return nil
+		}
+		// Fallback when dest has a different type (e.g. *any or *float64).
+		var err error
+		data, err = json.Marshal(raw)
+		if err != nil {
+			return err
+		}
+	}
+	return jsonexact.Unmarshal(data, dest)
 }
 
 // Set stores a value in the cache with the given TTL.
@@ -212,13 +229,21 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 		return nil
 	}
 
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
+	var raw any
+	var data []byte
+	if fast, ok := storeDirectValue(value); ok {
+		raw = fast
+	} else {
+		var err error
+		data, err = json.Marshal(value)
+		if err != nil {
+			return err
+		}
 	}
 
 	entry := &memoryEntry{
 		data:      data,
+		raw:       raw,
 		heapIndex: -1,
 	}
 	if effectiveTTL > 0 {
@@ -227,34 +252,159 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 
 	mc.mu.Lock()
 	if mc.lruList != nil {
-		if existing, ok := mc.items[k]; ok {
-			entry.lru = existing.lru
-			existing.lru = nil
-			if entry.lru != nil {
-				mc.lruList.MoveToFront(entry.lru)
-			} else {
-				entry.lru = mc.lruList.PushFront(k)
-			}
-			mc.replaceExpiryLocked(existing, entry)
-		} else {
-			if len(mc.items) >= mc.cfg.maxEntries {
-				mc.evictExpiredLocked()
-				if len(mc.items) >= mc.cfg.maxEntries {
-					if oldest := mc.lruList.Back(); oldest != nil {
-						key := oldest.Value.(string)
-						mc.removeLocked(key, mc.items[key])
-					}
-				}
-			}
-			entry.lru = mc.lruList.PushFront(k)
-		}
-		if !entry.expiresAt.IsZero() && entry.heapIndex < 0 {
-			mc.expiries.Push(entry)
-		}
+		mc.insertLRULocked(k, entry)
 	}
 	mc.items[k] = entry
 	mc.mu.Unlock()
 	return nil
+}
+
+func (mc *MemoryCache) insertLRULocked(k string, entry *memoryEntry) {
+	if existing, ok := mc.items[k]; ok {
+		entry.lru = existing.lru
+		existing.lru = nil
+		if entry.lru != nil {
+			mc.lruList.MoveToFront(entry.lru)
+		} else {
+			entry.lru = mc.lruList.PushFront(k)
+		}
+		mc.replaceExpiryLocked(existing, entry)
+	} else {
+		if len(mc.items) >= mc.cfg.maxEntries {
+			mc.evictExpiredLocked()
+			if len(mc.items) >= mc.cfg.maxEntries {
+				mc.evictOneLRULocked()
+			}
+		}
+		entry.lru = mc.lruList.PushFront(k)
+	}
+	if !entry.expiresAt.IsZero() && entry.heapIndex < 0 {
+		mc.expiries.Push(entry)
+	}
+}
+
+var (
+	jsonMarshalerType   = reflect.TypeFor[json.Marshaler]()
+	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+	textMarshalerType   = reflect.TypeFor[encoding.TextMarshaler]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+	pureValueTypeCache  sync.Map // reflect.Type -> bool (pure JSON-identical value struct with no float/pointer/slice/map/any)
+)
+
+func isPureValueStruct(t reflect.Type) bool {
+	if v, ok := pureValueTypeCache.Load(t); ok {
+		return v.(bool)
+	}
+	ok := computePureValueStruct(t)
+	pureValueTypeCache.Store(t, ok)
+	return ok
+}
+
+func hasCustomCodec(t reflect.Type) bool {
+	pt := reflect.PointerTo(t)
+	return t.Implements(jsonMarshalerType) || t.Implements(textMarshalerType) ||
+		pt.Implements(jsonMarshalerType) || pt.Implements(jsonUnmarshalerType) ||
+		pt.Implements(textMarshalerType) || pt.Implements(textUnmarshalerType)
+}
+
+func isPureStructField(f reflect.StructField) bool {
+	if !f.IsExported() {
+		return false
+	}
+	if tag := f.Tag.Get("json"); tag == "-" || strings.Contains(tag, ",string") {
+		return false
+	}
+	ft := f.Type
+	switch ft.Kind() {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return !hasCustomCodec(ft)
+	case reflect.Struct:
+		return isPureValueStruct(ft)
+	default:
+		return false
+	}
+}
+
+func computePureValueStruct(t reflect.Type) bool {
+	if t.Kind() != reflect.Struct || hasCustomCodec(t) {
+		return false
+	}
+	for i := range t.NumField() {
+		if !isPureStructField(t.Field(i)) {
+			return false
+		}
+	}
+	return true
+}
+
+func storeDirectValue(value any) (any, bool) {
+	switch v := value.(type) {
+	case string, bool,
+		int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64:
+		return v, true
+	case float64:
+		return v, !math.IsNaN(v) && !math.IsInf(v, 0)
+	case float32:
+		f := float64(v)
+		return v, !math.IsNaN(f) && !math.IsInf(f, 0)
+	case []byte:
+		return slices.Clone(v), true
+	case nil:
+		return nil, false
+	}
+	t := reflect.TypeOf(value)
+	if t != nil && t.Kind() == reflect.Struct && isPureValueStruct(t) {
+		return value, true
+	}
+	return nil, false
+}
+
+func copyVal[T any](v T, dest any) bool {
+	d, ok := dest.(*T)
+	if !ok || d == nil {
+		return false
+	}
+	*d = v
+	return true
+}
+
+func copySameType(raw, dest any) bool {
+	switch v := raw.(type) {
+	case string:
+		return copyVal(v, dest)
+	case bool:
+		return copyVal(v, dest)
+	case int:
+		return copyVal(v, dest)
+	case int64:
+		return copyVal(v, dest)
+	case float64:
+		return copyVal(v, dest)
+	case []byte:
+		d, ok := dest.(*[]byte)
+		if !ok || d == nil {
+			return false
+		}
+		*d = slices.Clone(v)
+		return true
+	}
+	return copySameTypeReflect(raw, dest)
+}
+
+func copySameTypeReflect(raw, dest any) bool {
+	dv := reflect.ValueOf(dest)
+	if dv.Kind() != reflect.Pointer || dv.IsNil() {
+		return false
+	}
+	rv := reflect.ValueOf(raw)
+	if dv.Elem().Type() != rv.Type() {
+		return false
+	}
+	dv.Elem().Set(rv)
+	return true
 }
 
 // Delete removes a key from the cache.

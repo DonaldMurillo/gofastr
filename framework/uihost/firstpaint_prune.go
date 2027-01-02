@@ -312,9 +312,29 @@ func (p *cssPrunePlan) prune(present []byte) string {
 			mask[i/64] |= 1 << uint(i%64)
 		}
 	}
-	var out strings.Builder
-	evalPruneNodes(p.roots, mask, &out)
-	return out.String()
+	b := borrowBuilder()
+	defer returnBuilder(b)
+	evalPruneNodes(p.roots, mask, b)
+	return b.String()
+}
+
+func anyPruneNodeMatches(nodes []cssRuleNode, mask []uint64) bool {
+	for i := range nodes {
+		n := &nodes[i]
+		if n.alwaysKeep {
+			return true
+		}
+		if n.prelude != "" {
+			if n.keepEmpty || anyPruneNodeMatches(n.children, mask) {
+				return true
+			}
+			continue
+		}
+		if selectorBitsetsMatch(n.branches, mask) {
+			return true
+		}
+	}
+	return false
 }
 
 func evalPruneNodes(nodes []cssRuleNode, mask []uint64, out *strings.Builder) {
@@ -325,12 +345,10 @@ func evalPruneNodes(nodes []cssRuleNode, mask []uint64, out *strings.Builder) {
 			continue
 		}
 		if n.prelude != "" {
-			var inner strings.Builder
-			evalPruneNodes(n.children, mask, &inner)
-			if inner.Len() > 0 || n.keepEmpty {
+			if n.keepEmpty || anyPruneNodeMatches(n.children, mask) {
 				out.WriteString(n.prelude)
 				out.WriteByte('{')
-				out.WriteString(inner.String())
+				evalPruneNodes(n.children, mask, out)
 				out.WriteByte('}')
 			}
 			continue
@@ -363,18 +381,43 @@ func (ds *UIHost) buildSubsetBlock(b bundleBlock, present []byte) bundleBlock {
 		return out
 	}
 	css := b.prunePlan.prune(present)
-	out.inlineBlock, out.ok = newInlineBlock(css)
-	if !out.ok {
+	blk, ok := newInlineBlockNoGzip(css)
+	if !ok {
 		return bundleBlock{}
 	}
-	out.fitsHead = ds.fullInlineHeadFits(out.inlineBlock)
-	if !out.fitsHead {
-		scheme, ok := colorSchemeBlock()
-		if !ok || out.gz+scheme.gz > firstPaintBudget {
-			return bundleBlock{}
-		}
+	tag, bodySub := buildCompStyleTag(out.names, out.href, blk.body)
+	blk.prepareStyle(tag, bodySub)
+	// Derive compressed size from the single deflate pass. tagFlate includes
+	// the small <style ...></style>\n wrapper (~len(tag)-len(bodySub) raw bytes),
+	// so estGZ is an upper bound on gzipLen(bodySub).
+	estGZ := gzipEnvelopeBytes + len(blk.tagFlate)
+	wrapperOverhead := len(tag) - len(bodySub) + 32
+
+	scheme, schemeOK := colorSchemeBlock()
+	app, appOK := ds.appCSSBlock()
+	if !schemeOK {
+		return bundleBlock{}
 	}
-	out.prepareStyle(buildCompStyleTag(out.names, out.href, out.body))
+	blk.gz = estGZ
+	if appOK && scheme.gz+estGZ+app.gz <= firstPaintBudget {
+		out.inlineBlock, out.ok, out.fitsHead = blk, true, true
+		return out
+	}
+	// If even the upper bound minus wrapper overhead exceeds budget with scheme
+	// alone, the subset cannot fit even with app.css linked separately.
+	if estGZ-wrapperOverhead+scheme.gz > firstPaintBudget {
+		return bundleBlock{}
+	}
+	// Near the boundary or when app.css might push over budget: compute exact gz
+	// only if the wrapper overhead could change the decision.
+	if estGZ+scheme.gz > firstPaintBudget || (appOK && scheme.gz+estGZ+app.gz > firstPaintBudget && scheme.gz+estGZ-wrapperOverhead+app.gz <= firstPaintBudget) {
+		blk.gz = gzipLen(blk.body)
+	}
+	out.inlineBlock, out.ok = blk, true
+	out.fitsHead = ds.fullInlineHeadFits(out.inlineBlock)
+	if !out.fitsHead && out.gz+scheme.gz > firstPaintBudget {
+		return bundleBlock{}
+	}
 	return out
 }
 

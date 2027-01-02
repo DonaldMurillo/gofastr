@@ -22,6 +22,9 @@ type SQLiteFTS struct {
 	quotedPrefix string
 	quotedVocab  string
 
+	idsTable  string
+	quotedIDs string
+
 	matchTable  string
 	matchPrefix string
 }
@@ -48,7 +51,7 @@ func NewSQLiteFTS(db *sql.DB, cfg SQLiteFTSConfig) (*SQLiteFTS, error) {
 	if err != nil {
 		return nil, fmt.Errorf("search: invalid table name %q: %w", table, err)
 	}
-	registerOwnerEraser(safe, safe+"_prefix")
+	registerOwnerEraser(safe, safe+"_prefix", safe+"_ids")
 	_, bare := sqliteSplit(safe)
 	return &SQLiteFTS{
 		matchTable:   query.QuoteFolded(bare),
@@ -59,6 +62,8 @@ func NewSQLiteFTS(db *sql.DB, cfg SQLiteFTSConfig) (*SQLiteFTS, error) {
 		prefixTable:  safe + "_prefix",
 		quotedPrefix: query.QuoteFolded(safe + "_prefix"),
 		quotedVocab:  query.QuoteFolded(safe + "_prefix_vocab"),
+		idsTable:     safe + "_ids",
+		quotedIDs:    query.QuoteFolded(safe + "_ids"),
 	}, nil
 }
 
@@ -82,7 +87,10 @@ func (s *SQLiteFTS) EnsureSchema(ctx context.Context) error {
 	if err := s.ensureOwnerColumn(ctx); err != nil {
 		return err
 	}
-	return s.ensurePrefixSchema(ctx)
+	if err := s.ensurePrefixSchema(ctx); err != nil {
+		return err
+	}
+	return s.ensureIDsSchema(ctx)
 }
 
 const sqliteMainColumns = `id UNINDEXED, type UNINDEXED, fields UNINDEXED, owner UNINDEXED, text`
@@ -192,6 +200,47 @@ func (s *SQLiteFTS) ensurePrefixSchema(ctx context.Context) error {
 	return nil
 }
 
+func (s *SQLiteFTS) ensureIDsSchema(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("search: begin ids schema: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck — safe after Commit
+	var existed int
+	_, bareIDs := sqliteSplit(s.idsTable)
+	if err := tx.QueryRowContext(ctx,
+		`SELECT count(*) FROM `+sqliteCatalog(s.idsTable)+` WHERE name = ? COLLATE NOCASE`, bareIDs,
+	).Scan(&existed); err != nil {
+		return fmt.Errorf("search: probe ids table: %w", err)
+	}
+	//gofastr:allow(GOFASTR1415) the ids lookup table maps document ids to FTS5 rowids for O(log N) deletes; NewSQLiteFTS registers its owner eraser beside the main and prefix tables
+	createIDs := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id TEXT PRIMARY KEY NOT NULL, doc_rowid INTEGER NOT NULL, owner TEXT NOT NULL DEFAULT '') WITHOUT ROWID`, s.quotedIDs)
+	if _, err := tx.ExecContext(ctx, createIDs); err != nil {
+		return fmt.Errorf("search: create ids index: %w", err)
+	}
+	needBackfill := existed == 0
+	if !needBackfill {
+		var mainCount, idsCount int
+		if err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM %s`, s.quotedTable)).Scan(&mainCount); err != nil {
+			return fmt.Errorf("search: count main rows: %w", err)
+		}
+		if err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM %s`, s.quotedIDs)).Scan(&idsCount); err != nil {
+			return fmt.Errorf("search: count ids rows: %w", err)
+		}
+		needBackfill = mainCount != idsCount
+	}
+	if needBackfill {
+		backfill := fmt.Sprintf(`INSERT OR REPLACE INTO %s (id, doc_rowid, owner) SELECT id, rowid, COALESCE(owner, '') FROM %s`, s.quotedIDs, s.quotedTable)
+		if _, err := tx.ExecContext(ctx, backfill); err != nil {
+			return fmt.Errorf("search: backfill ids index: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("search: commit ids schema: %w", err)
+	}
+	return nil
+}
+
 // Index inserts or replaces a document.
 func (s *SQLiteFTS) Index(ctx context.Context, doc Document) error {
 	fieldsJSON, err := marshalFields(doc.Fields)
@@ -222,6 +271,10 @@ func (s *SQLiteFTS) Index(ctx context.Context, doc Document) error {
 	if _, err := tx.ExecContext(ctx, prefixStmt, rowid, doc.Owner, doc.Text); err != nil {
 		return fmt.Errorf("search: prefix index %q: %w", doc.ID, err)
 	}
+	idsStmt := fmt.Sprintf(`INSERT OR REPLACE INTO %s (id, doc_rowid, owner) VALUES (?, ?, ?)`, s.quotedIDs)
+	if _, err := tx.ExecContext(ctx, idsStmt, doc.ID, rowid, doc.Owner); err != nil {
+		return fmt.Errorf("search: ids index %q: %w", doc.ID, err)
+	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("search: commit index %q: %w", doc.ID, err)
@@ -246,11 +299,21 @@ func (s *SQLiteFTS) Delete(ctx context.Context, id string) error {
 }
 
 func (s *SQLiteFTS) deleteTx(ctx context.Context, tx *sql.Tx, id string) error {
-	prefixStmt := fmt.Sprintf(`DELETE FROM %s WHERE rowid IN (SELECT rowid FROM %s WHERE id = ?)`, s.quotedPrefix, s.quotedTable)
-	if _, err := tx.ExecContext(ctx, prefixStmt, id); err != nil {
+	var rowid int64
+	err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT doc_rowid FROM %s WHERE id = ?`, s.quotedIDs), id).Scan(&rowid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = ?`, s.quotedTable), id)
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedPrefix), rowid); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedTable), rowid); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = ?`, s.quotedIDs), id)
 	return err
 }
 

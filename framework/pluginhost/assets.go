@@ -1,6 +1,10 @@
 package pluginhost
 
 import (
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"net/http"
 	"os"
@@ -91,6 +95,12 @@ type AssetServer struct {
 	csp    []string
 }
 
+type preparedPayload struct {
+	raw  []byte
+	gz   []byte
+	etag string
+}
+
 type loadedAsset struct {
 	path        string
 	contentType string
@@ -98,7 +108,49 @@ type loadedAsset struct {
 	worker      *WorkerCSP
 	inline      []string
 	cache       CacheProfile
-	bytes       []byte
+	payload     preparedPayload
+}
+
+const assetGzipThreshold = 512
+
+func preparePayload(b []byte, contentType string) preparedPayload {
+	sum := sha256.Sum256(b)
+	p := preparedPayload{
+		raw:  b,
+		etag: `"` + hex.EncodeToString(sum[:16]) + `"`,
+	}
+	if len(b) >= assetGzipThreshold && isCompressibleAsset(contentType) {
+		var buf bytes.Buffer
+		buf.Grow(len(b) / 2)
+		gw, err := gzip.NewWriterLevel(&buf, gzip.DefaultCompression)
+		if err == nil {
+			if _, werr := gw.Write(b); werr == nil && gw.Close() == nil && buf.Len() < len(b) {
+				p.gz = bytes.Clone(buf.Bytes())
+			}
+		}
+	}
+	return p
+}
+
+func isCompressibleAsset(contentType string) bool {
+	ct := contentType
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = ct[:i]
+	}
+	ct = strings.ToLower(strings.TrimSpace(ct))
+	if strings.HasPrefix(ct, "text/") {
+		return true
+	}
+	switch ct {
+	case "application/javascript",
+		"application/json",
+		"application/wasm",
+		"application/xml",
+		"application/xhtml+xml",
+		"image/svg+xml":
+		return true
+	}
+	return false
 }
 
 // NewAssetServer serves specs from fsys, which must confine reads, under prefix.
@@ -132,14 +184,15 @@ func (s *AssetServer) AddBytes(route, contentType string, framed bool, b []byte,
 	if !o.cache.valid() {
 		panic("pluginhost: unknown cache profile " + strconv.Itoa(int(o.cache)))
 	}
+	ct := resolveContentType(route, contentType)
 	s.extra = append(s.extra, loadedAsset{
 		path:        route,
-		contentType: resolveContentType(route, contentType),
+		contentType: ct,
 		framed:      framed,
 		worker:      o.worker,
 		inline:      o.inline,
 		cache:       o.cache,
-		bytes:       b,
+		payload:     preparePayload(b, ct),
 	})
 }
 
@@ -170,9 +223,35 @@ func joinPath(prefix, name string) string {
 	return prefix + "/" + strings.TrimPrefix(name, "/")
 }
 
+func isDiskBackedFS(orig, bound fs.FS) bool {
+	if _, ok := rootfs.DiskFS(orig); ok {
+		return true
+	}
+	f, err := bound.Open(".")
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	_, isOSFile := f.(*os.File)
+	return isOSFile
+}
+
 func (s *AssetServer) serveFS(spec AssetSpec) http.HandlerFunc {
 	contentType := resolveContentType(spec.Name, spec.ContentType)
 	assets, bindErr := confinedAssetFS(s.fsys)
+	policy := responsePolicy{framed: spec.Framed, csp: s.csp}
+
+	// Pre-read and pre-gzip immutable/embedded filesystems once at Register time
+	// while keeping disk-backed roots dynamically read through os.Root.
+	if bindErr == nil && !isDiskBackedFS(s.fsys, assets) {
+		if b, err := fs.ReadFile(assets, spec.Name); err == nil { //gofastr:allow(rootread) only runs on non-disk embedded/in-memory filesystems verified by isDiskBackedFS
+			prepared := preparePayload(b, contentType)
+			return func(w http.ResponseWriter, r *http.Request) {
+				writePreparedAsset(w, r, prepared, contentType, policy)
+			}
+		}
+	}
+
 	return func(w http.ResponseWriter, r *http.Request) {
 		if bindErr != nil {
 			http.NotFound(w, r)
@@ -183,7 +262,7 @@ func (s *AssetServer) serveFS(spec AssetSpec) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		writeAsset(w, r, b, contentType, responsePolicy{framed: spec.Framed, csp: s.csp})
+		writeAsset(w, r, b, contentType, policy)
 	}
 }
 
@@ -226,14 +305,15 @@ func resolveContentType(name, declared string) string {
 }
 
 func (s *AssetServer) serveBytes(a loadedAsset) http.HandlerFunc {
+	policy := responsePolicy{
+		framed: a.framed,
+		csp:    s.csp,
+		worker: a.worker,
+		inline: a.inline,
+		cache:  a.cache,
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		writeAsset(w, r, a.bytes, a.contentType, responsePolicy{
-			framed: a.framed,
-			csp:    s.csp,
-			worker: a.worker,
-			inline: a.inline,
-			cache:  a.cache,
-		})
+		writePreparedAsset(w, r, a.payload, a.contentType, policy)
 	}
 }
 
@@ -245,7 +325,7 @@ type responsePolicy struct {
 	cache  CacheProfile
 }
 
-func writeAsset(w http.ResponseWriter, r *http.Request, b []byte, contentType string, p responsePolicy) {
+func writeAssetHeaders(w http.ResponseWriter, r *http.Request, contentType string, p responsePolicy) bool {
 	h := w.Header()
 	var origin string
 	if p.framed {
@@ -253,7 +333,7 @@ func writeAsset(w http.ResponseWriter, r *http.Request, b []byte, contentType st
 		origin, ok = requestOrigin(r)
 		if !ok {
 			i18n.HTTPError(w, r, http.StatusBadRequest, i18n.ReasonOriginRefused)
-			return
+			return false
 		}
 	}
 	h.Set("Content-Type", contentType)
@@ -268,6 +348,81 @@ func writeAsset(w http.ResponseWriter, r *http.Request, b []byte, contentType st
 	if p.worker != nil {
 		h.Set("Content-Security-Policy", workerCSP(*p.worker))
 	}
+	return true
+}
+
+func writePreparedAsset(w http.ResponseWriter, r *http.Request, p preparedPayload, contentType string, policy responsePolicy) {
+	if !writeAssetHeaders(w, r, contentType, policy) {
+		return
+	}
+	h := w.Header()
+	if p.etag != "" {
+		h.Set("ETag", p.etag)
+	}
+	if len(p.gz) > 0 {
+		h.Add("Vary", "Accept-Encoding")
+	}
+	if p.etag != "" && etagMatches(r.Header.Get("If-None-Match"), p.etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if len(p.gz) > 0 && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		h.Set("Content-Encoding", "gzip")
+		h.Set("Content-Length", strconv.Itoa(len(p.gz)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(p.gz)
+		return
+	}
+	h.Set("Content-Length", strconv.Itoa(len(p.raw)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(p.raw)
+}
+
+func writeAsset(w http.ResponseWriter, r *http.Request, b []byte, contentType string, p responsePolicy) {
+	if !writeAssetHeaders(w, r, contentType, p) {
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(b)
+}
+
+func etagMatches(header, etag string) bool {
+	if header == "" {
+		return false
+	}
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "*" || part == etag || strings.TrimPrefix(part, "W/") == etag {
+			return true
+		}
+	}
+	return false
+}
+
+func acceptsGzip(header string) bool {
+	if header == "" {
+		return false
+	}
+	for _, part := range strings.Split(header, ",") {
+		name, params, hasParams := strings.Cut(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+			continue
+		}
+		return !hasParams || encodingQuality(params) > 0
+	}
+	return false
+}
+
+func encodingQuality(params string) float64 {
+	q := 1.0
+	for _, param := range strings.Split(params, ";") {
+		k, v, ok := strings.Cut(param, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") {
+			continue
+		}
+		if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+			q = parsed
+		}
+	}
+	return q
 }

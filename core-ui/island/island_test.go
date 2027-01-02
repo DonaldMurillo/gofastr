@@ -2267,3 +2267,20 @@ func TestSSESessionRedKeyBounded(t *testing.T) {
 		t.Errorf("positive control: 32B session got %d body %q", rec.Code, rec.Body.String())
 	}
 }
+
+func BenchmarkPresenceRoster_ManyTopics(b *testing.B) {
+	m := NewManager()
+	for i := range 2000 {
+		m.PresenceJoin(
+			fmt.Sprintf("sess-%d", i),
+			PresenceIdentity{UserID: fmt.Sprintf("u-%d", i), DisplayName: "User"},
+			[]string{fmt.Sprintf("room:%d", i/4)},
+		)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_ = m.PresenceRoster("room:42")
+		_ = m.PresenceSessions("room:42")
+	}
+}

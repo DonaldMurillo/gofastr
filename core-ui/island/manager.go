@@ -123,6 +123,7 @@ type Manager struct {
 	recheckSoon    time.Duration // liveRecheckSoon; tests shorten it
 
 	presenceConns  map[uint64]*presenceConn
+	topicConns     map[string]map[uint64]*presenceConn
 	nextPresenceID atomic.Uint64
 	nextSubID      uint64 // stream-subscriber id source; guarded by mu
 

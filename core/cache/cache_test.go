@@ -1440,3 +1440,52 @@ func TestRedisCacheClearFlushesOnlyWithoutAPrefix(t *testing.T) {
 		mustIf(t, !errors.Is(miss, ErrCacheMiss) || strings.Contains(miss.Error(), "redis get"), "a client's own miss = %v", miss)
 	}
 }
+
+func TestMemoryCacheFastPathIsolation(t *testing.T) {
+	type pureUser struct {
+		ID   int
+		Name string
+	}
+	c, ctx := newMemCache(t, WithMaxEntries(16)), context.Background()
+	raw := []byte("hello")
+	mustNoErr(t, c.Set(ctx, "b", raw, time.Minute))
+	raw[0] = 'X'
+	var gotBytes []byte
+	mustNoErr(t, c.Get(ctx, "b", &gotBytes))
+	mustIf(t, string(gotBytes) != "hello", "Set did not copy []byte: %q", gotBytes)
+	gotBytes[0] = 'Y'
+	var gotBytes2 []byte
+	mustNoErr(t, c.Get(ctx, "b", &gotBytes2))
+	mustIf(t, string(gotBytes2) != "hello", "Get did not copy []byte: %q", gotBytes2)
+
+	mustNoErr(t, c.Set(ctx, "u", pureUser{ID: 7, Name: "ada"}, time.Minute))
+	var u pureUser
+	mustNoErr(t, c.Get(ctx, "u", &u))
+	mustIf(t, u != (pureUser{ID: 7, Name: "ada"}), "pureUser = %+v", u)
+	var m map[string]any
+	mustNoErr(t, c.Get(ctx, "u", &m))
+	mustIf(t, m["Name"] != "ada", "fallback JSON decode = %+v", m)
+}
+
+func BenchmarkMemoryCache_GetParallel(b *testing.B) {
+	c := NewMemoryCache(WithMaxEntries(1024), WithTTL(time.Hour), WithCleanupInterval(0))
+	defer c.Close()
+	ctx := context.Background()
+	type item struct {
+		ID   int
+		Name string
+	}
+	for i := range 512 {
+		_ = c.Set(ctx, strconv.Itoa(i), item{ID: i, Name: "cached"}, time.Hour)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		var dst item
+		i := 0
+		for pb.Next() {
+			_ = c.Get(ctx, strconv.Itoa(i&511), &dst)
+			i++
+		}
+	})
+}

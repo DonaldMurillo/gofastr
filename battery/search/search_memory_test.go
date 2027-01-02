@@ -607,6 +607,34 @@ func BenchmarkMemory_Search(b *testing.B) {
 	}
 }
 
+func BenchmarkSQLiteFTS_BulkIndex(b *testing.B) {
+	ctx := context.Background()
+	b.ReportAllocs()
+	for range b.N {
+		b.StopTimer()
+		db, err := sql.Open("sqlite", ":memory:")
+		if err != nil {
+			b.Fatal(err)
+		}
+		db.SetMaxOpenConns(1)
+		s, err := NewSQLiteFTS(db, SQLiteFTSConfig{})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := s.EnsureSchema(ctx); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		for i := range 1000 {
+			if err := s.Index(ctx, Document{ID: fmt.Sprintf("doc-%d", i), Type: "posts", Text: synthText(i)}); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.StopTimer()
+		_ = db.Close()
+	}
+}
+
 func synthText(i int) string {
 	parts := []string{
 		"go", "framework", "release", "notes", "performance", "indexing",
