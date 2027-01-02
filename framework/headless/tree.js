@@ -50,15 +50,22 @@
 
   let buf = '', at = 0;
   on('keydown', (e) => {
-    if (e.isComposing || NS._modKey?.(e)) return;
+    if (e.isComposing) return;
     const it = cl(e.target, T), tr = cl(it, R);
     if (!tr) return;
     const rows = rowsOf(tr), idx = rows.indexOf(it);
     if (idx < 0) return;
     const exp = ga(it, A), k = e.key,
       go = (n) => n && (e.preventDefault(), foc(tr, n)),
-      flip = (v) => { e.preventDefault(); const g = qs(it, G); g ? g.click() : sa(it, A, v); },
-      to = { ArrowDown: idx + 1, ArrowUp: idx - 1, Home: 0, End: rows.length - 1 }[k];
+      flip = (v) => { e.preventDefault(); const g = qs(it, G); g ? g.click() : sa(it, A, v); };
+    if (k === 'Enter' || k === ' ') {
+      e.preventDefault();
+      const rl = qs(it, DW + '>a[href],' + S + 'a[href]');
+      if (k === 'Enter' && rl) return rl.click();
+      return exp ? flip(exp !== 'true') : qs(it, 'a,button')?.click();
+    }
+    if (NS._modKey?.(e)) return;
+    const to = { ArrowDown: idx + 1, ArrowUp: idx - 1, Home: 0, End: rows.length - 1 }[k];
     if (to !== undefined) return go(rows[Math.max(0, Math.min(rows.length - 1, to))]);
     if (k === 'ArrowRight' || k === 'ArrowLeft') {
       if ((k === 'ArrowRight') !== (getComputedStyle(it).direction === 'rtl')) {
@@ -67,12 +74,6 @@
         exp === 'true' ? flip(false) : go(cl(it.parentElement, T));
       }
       return;
-    }
-    if (k === 'Enter' || k === ' ') {
-      e.preventDefault();
-      const rl = qs(it, DW + '>a[href],' + S + 'a[href]');
-      if (k === 'Enter' && rl) return rl.click();
-      return exp ? flip(exp !== 'true') : qs(it, 'a,button')?.click();
     }
     if (k.length === 1) {
       const now = Date.now(), lo = k.toLowerCase();

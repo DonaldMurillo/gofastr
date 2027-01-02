@@ -2037,6 +2037,90 @@ func assertModsIgnored(t *testing.T, ctx context.Context, selector string, keys 
 	}
 }
 
+func assertComboboxModifiedKeys(t *testing.T) {
+	t.Helper()
+	box := `<form id="cf" action="/nowhere" method="post">` +
+		string(Combobox(ComboboxProps{ID: "mc", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Alpha"}, {Label: "Beta"}}}, nil)) +
+		`</form>`
+	ctx := openBehavior(t, box, ComboboxBehaviorName)
+	mustEval(t, ctx, `window.__sub = 0; document.getElementById('cf').addEventListener('submit', e => { e.preventDefault(); window.__sub++; });`)
+	mustClick(t, ctx, `#mc`)
+	mustPoll(t, ctx, `document.getElementById('mc').getAttribute('aria-expanded') === 'true'`, "combobox did not open")
+
+	// Alt+ArrowDown and Alt+ArrowUp open the listbox (ARIA Authoring Practices).
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Escape))
+	mustPoll(t, ctx, `document.getElementById('mc').getAttribute('aria-expanded') === 'false'`, "Escape did not close combobox")
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowDown, chromedp.KeyModifiers(chromedp.ModifierAlt)))
+	mustPoll(t, ctx, `document.getElementById('mc').getAttribute('aria-expanded') === 'true'`, "Alt+ArrowDown did not open combobox")
+	if got := evalString(t, ctx, `document.getElementById(document.getElementById('mc').getAttribute('aria-activedescendant') || '')?.textContent || ''`); got != "Alpha" {
+		t.Fatalf("Alt+ArrowDown active option = %q, want Alpha", got)
+	}
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Escape))
+	mustPoll(t, ctx, `document.getElementById('mc').getAttribute('aria-expanded') === 'false'`, "second Escape did not close combobox")
+	chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowUp, chromedp.KeyModifiers(chromedp.ModifierAlt)))
+	mustPoll(t, ctx, `document.getElementById('mc').getAttribute('aria-expanded') === 'true'`, "Alt+ArrowUp did not open combobox")
+	if got := evalString(t, ctx, `document.getElementById(document.getElementById('mc').getAttribute('aria-activedescendant') || '')?.textContent || ''`); got != "Beta" {
+		t.Fatalf("Alt+ArrowUp active option = %q, want Beta", got)
+	}
+
+	// Ctrl/Meta+ArrowUp/Down, Alt+Left/Right, and Alt/Ctrl/Meta+Home/End are ignored.
+	assertModsIgnored(t, ctx, `#mc`, "ArrowLeft", "ArrowRight", "Home", "End")
+	for _, mod := range []string{"ctrlKey", "metaKey"} {
+		for _, key := range []string{"ArrowDown", "ArrowUp"} {
+			if dispatchModKeyPrevented(t, ctx, `#mc`, key, mod) {
+				t.Errorf("combobox prevented %s+%s", mod, key)
+			}
+		}
+	}
+
+	// Ctrl+Enter and Meta+Enter pick the active option without submitting the form.
+	for _, tc := range []struct {
+		name string
+		mod  chromedp.Modifier
+		want string
+	}{
+		{"Ctrl+Enter", chromedp.ModifierCtrl, "Alpha"},
+		{"Meta+Enter", chromedp.ModifierMeta, "Beta"},
+	} {
+		mustEval(t, ctx, `(() => { const el = document.getElementById('mc'); el.value = ''; el.blur(); el.focus(); })()`)
+		mustPoll(t, ctx, `document.getElementById('mc').getAttribute('aria-expanded') === 'true'`, tc.name+": combobox not open")
+		chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowDown))
+		if tc.want == "Beta" {
+			chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.ArrowDown))
+		}
+		chromedptest.MustDo(t, ctx, chromedp.KeyEvent(kb.Enter, chromedp.KeyModifiers(tc.mod)))
+		if got, subs := evalString(t, ctx, `document.getElementById('mc').value`), evalInt(t, ctx, `window.__sub`); got != tc.want || subs != 0 {
+			t.Errorf("%s: value=%q submits=%d, want value=%q submits=0", tc.name, got, subs, tc.want)
+		}
+	}
+}
+
+func assertTagInputModifiedEnter(t *testing.T) {
+	t.Helper()
+	body := `<form id="tf" action="/nowhere" method="post">` +
+		string(TagInput(TagInputProps{Name: "tags", Label: "Tags"}, nil)) +
+		`</form>`
+	ctx := openBehavior(t, body, CollectionsBehaviorName)
+	mustEval(t, ctx, `window.__sub = 0; document.getElementById('tf').addEventListener('submit', e => { e.preventDefault(); window.__sub++; });`)
+	for _, tc := range []struct {
+		name, tag string
+		mod       chromedp.Modifier
+	}{
+		{"Ctrl+Enter", "alpha", chromedp.ModifierCtrl},
+		{"Meta+Enter", "beta", chromedp.ModifierMeta},
+	} {
+		chromedptest.MustDo(t, ctx,
+			chromedp.Focus(`[data-hui-tag-input-field]`),
+			chromedp.SendKeys(`[data-hui-tag-input-field]`, tc.tag),
+			chromedp.KeyEvent(kb.Enter, chromedp.KeyModifiers(tc.mod)),
+		)
+		got := evalString(t, ctx, `[...document.querySelectorAll('input[type="hidden"][name="tags"]')].map(i => i.value).join(',')`)
+		if subs := evalInt(t, ctx, `window.__sub`); !strings.Contains(got, tc.tag) || subs != 0 {
+			t.Errorf("%s: tags=%q submits=%d, want tag %q with submits=0", tc.name, got, subs, tc.tag)
+		}
+	}
+}
+
 func TestE2E_ModifiedArrowKeysIgnoredByControls(t *testing.T) {
 	t.Run("tabs", func(t *testing.T) {
 		ctx := openBehavior(t, string(tabsStrip("mod", "General", "Secrets", "Advanced")), TabsBehaviorName)
@@ -2057,6 +2141,13 @@ func TestE2E_ModifiedArrowKeysIgnoredByControls(t *testing.T) {
 		if got := evalString(t, ctx, `document.activeElement.id + ':' + document.getElementById('a').getAttribute('aria-expanded')`); got != "a:true" {
 			t.Fatalf("modified arrow changed tree state to %q", got)
 		}
+		// Non-navigation activation keys (Enter, Space) keep main behaviour under modifiers.
+		if !dispatchModKeyPrevented(t, ctx, "", "Enter", "ctrlKey") || evalString(t, ctx, `document.getElementById('a').getAttribute('aria-expanded')`) != "false" {
+			t.Fatalf("Ctrl+Enter did not toggle tree node")
+		}
+		if !dispatchModKeyPrevented(t, ctx, "", " ", "metaKey") || evalString(t, ctx, `document.getElementById('a').getAttribute('aria-expanded')`) != "true" {
+			t.Fatalf("Meta+Space did not toggle tree node")
+		}
 	})
 	t.Run("menu", func(t *testing.T) {
 		ctx := openBehavior(t, string(Menu(MenuProps{ID: "mm", Label: "Account", Items: menuE2EItems()}, nil)), MenuBehaviorName, DisclosureBehaviorName)
@@ -2066,6 +2157,13 @@ func TestE2E_ModifiedArrowKeysIgnoredByControls(t *testing.T) {
 		assertModsIgnored(t, ctx, "", "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Home", "End")
 		if !evalBool(t, ctx, `document.querySelector('details[data-hui-menu="mm-panel-sub-1"]').open`) || menuFocused(t, ctx) != "Light" {
 			t.Fatalf("modified arrow changed menu submenu state: focus=%q", menuFocused(t, ctx))
+		}
+		// Non-navigation Tab keeps main behaviour (closes menu chain without preventDefault).
+		if dispatchModKeyPrevented(t, ctx, "", "Tab", "ctrlKey") {
+			t.Fatalf("Ctrl+Tab should not preventDefault")
+		}
+		if evalBool(t, ctx, `document.querySelector('details[data-hui-menu="mm"]').open`) {
+			t.Fatalf("Ctrl+Tab did not close menu chain")
 		}
 	})
 	t.Run("resizable", func(t *testing.T) {
@@ -2095,16 +2193,8 @@ func TestE2E_ModifiedArrowKeysIgnoredByControls(t *testing.T) {
 			t.Fatalf("modified arrow reordered list to %q", got)
 		}
 	})
-	t.Run("combobox", func(t *testing.T) {
-		box := Combobox(ComboboxProps{ID: "mc", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Alpha"}, {Label: "Beta"}}}, nil)
-		ctx := openBehavior(t, string(box), ComboboxBehaviorName)
-		mustClick(t, ctx, `#mc`)
-		mustPoll(t, ctx, `document.getElementById('mc').getAttribute('aria-expanded') === 'true'`, "combobox did not open")
-		assertModsIgnored(t, ctx, `#mc`, "ArrowDown", "ArrowUp", "Home", "End")
-		if got := evalString(t, ctx, `document.getElementById('mc').getAttribute('aria-activedescendant') || ''`); got != "" {
-			t.Fatalf("modified arrow highlighted option %q", got)
-		}
-	})
+	t.Run("combobox", assertComboboxModifiedKeys)
+	t.Run("taginput", assertTagInputModifiedEnter)
 }
 
 func TestE2E_TabsArrowsSwapInRTL(t *testing.T) {

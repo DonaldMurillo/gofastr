@@ -56,10 +56,9 @@
   // Hydrate routes, catalog, locales, and signal seed from CSP-safe inline JSON blocks.
   const _json = (t) => { try { return JSON.parse(t || 'null'); } catch (_) { return null; } };
   const _readInlineJSON = (id) => _json(document.getElementById(id)?.textContent);
-  if (!window.__gofastr_routes) { const r = _readInlineJSON('gofastr-routes'); if (r) window.__gofastr_routes = r; }
-  if (!window.__gofastr_catalog) { const c = _readInlineJSON('gofastr-catalog'); if (c) window.__gofastr_catalog = c; }
-  if (!window.__gofastr_locales) { const l = _readInlineJSON('gofastr-locales'); if (l) window.__gofastr_locales = l; }
-  if (!window.__gofastr_signals_seed) { const sg = _readInlineJSON('gofastr-signals'); if (sg) window.__gofastr_signals_seed = sg; }
+  for (const [k, id] of [['routes', 'routes'], ['catalog', 'catalog'], ['locales', 'locales'], ['signals_seed', 'signals']]) {
+    if (!window['__gofastr_' + k]) { const v = _readInlineJSON('gofastr-' + id); if (v) window['__gofastr_' + k] = v; }
+  }
 
   // Locale prefixes: strip prefix for route/cache keys, add current prefix for runtime fetches.
   const _locBase = () => window.__gofastr_locales?.base || '';
@@ -143,7 +142,7 @@
       try { return new URL(u ?? '', location.href).origin === location.origin; }
       catch (_) { return false; }
     },
-    _modKey: (e) => e.altKey || e.ctrlKey || e.metaKey,
+    _modKey: (e, a) => (!a && e.altKey) || e.ctrlKey || e.metaKey,
     _originOK(u) {
       return this._sameOrigin(u) || (console.warn('[gofastr] refused cross-origin fetch:', u), false);
     },

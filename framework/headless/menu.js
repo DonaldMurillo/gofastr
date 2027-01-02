@@ -118,7 +118,7 @@
   let typeBuf = '', typeAt = 0;
 
   document.addEventListener('keydown', (e) => {
-    if (e.isComposing || NS._modKey?.(e)) return;
+    if (e.isComposing) return;
     // Tab from a trigger closes its menu before focus moves on: a
     // caller-owned trigger's wrapper names its menu, and the native
     // summary is its menu's own child. Menuitems are tabindex=-1, so
@@ -151,6 +151,17 @@
       if (item.getAttribute('aria-disabled') !== 'true') item.click();
       return;
     }
+    if (e.key === 'Tab') {
+      // Close the whole disclosure chain so focus escapes the menu,
+      // not just the innermost panel; do NOT preventDefault.
+      let d = panel.closest(DETAILS);
+      while (d) {
+        d.removeAttribute('open');
+        d = d.parentElement ? d.parentElement.closest(DETAILS) : null;
+      }
+      return;
+    }
+    if (NS._modKey?.(e)) return;
 
     // Submenu open: ArrowRight in LTR, ArrowLeft in RTL. The open
     // itself runs through the native <details> toggle so the
@@ -192,16 +203,6 @@
     if (e.key === 'ArrowUp') return move(idx - 1);
     if (e.key === 'Home') return move(0);
     if (e.key === 'End') return move(items.length - 1);
-    if (e.key === 'Tab') {
-      // Close the whole disclosure chain so focus escapes the menu,
-      // not just the innermost panel; do NOT preventDefault.
-      let d = panel.closest(DETAILS);
-      while (d) {
-        d.removeAttribute('open');
-        d = d.parentElement ? d.parentElement.closest(DETAILS) : null;
-      }
-      return;
-    }
     // Type-ahead: a printable single-character key jumps to the next
     // item whose label starts with the accumulated prefix; the same
     // letter again moves to the next item starting with it.

@@ -143,7 +143,7 @@
         if (w) try { NS.closeWidget?.(w.getAttribute('data-cui-widget')); } catch {}
         NS.navigate ? NS.navigate(dest) : (location.href = dest);
       };
-      if (NS._leaveGuard?.ok(document, go) ?? true) go();
+      if (NS._leaveGuard?.ok(doc, go) ?? true) go();
     }
   }
 
@@ -172,7 +172,7 @@
 
   doc.addEventListener('keydown', (e) => {
     const input = eventInput(e);
-    if (!input || e.isComposing || e.keyCode === 229 || NS._modKey?.(e)) return;
+    if (!input || e.isComposing || e.keyCode === 229) return;
     const lb = lbOf(input);
     if (!lb) return;
     const opts = options(lb), activeIdx = opts.findIndex((o) => o.id === input.getAttribute('aria-activedescendant')), isOpen = !lb.hidden;
@@ -180,7 +180,7 @@
     switch (e.key) {
       case 'ArrowDown':
       case 'ArrowUp': {
-        if (!opts.length) return;
+        if (NS._modKey?.(e, 1) || !opts.length) return;
         e.preventDefault();
         const down = e.key === 'ArrowDown';
         const idx = !isOpen || activeIdx < 0 ? (down ? 0 : -1) : activeIdx + (down ? 1 : -1);
@@ -190,7 +190,7 @@
       }
       case 'Home':
       case 'End':
-        if (!isOpen || !opts.length) return;
+        if (NS._modKey?.(e) || !isOpen || !opts.length) return;
         e.preventDefault();
         highlight(lb, e.key === 'Home' ? opts[0] : opts[opts.length - 1]);
         return;
@@ -283,9 +283,9 @@
     const input = eventInput(e);
     if (!input) return;
     dismissed.delete(input);
-    const loader = input.closest('[data-hui-combobox-loader]');
+    const lb = lbOf(input), loader = input.closest('[data-hui-combobox-loader]');
     if (loader) {
-      const lb = lbOf(input), ms = parseInt(loader.dataset.cuiRpcDebounceMs, 10) || 0;
+      const ms = parseInt(loader.dataset.cuiRpcDebounceMs, 10) || 0;
       stale.add(input);
       clearTimeout(wait.get(input));
       if (ms > 0) wait.set(input, setTimeout(() => wait.delete(input), ms));
@@ -297,7 +297,6 @@
       return;
     }
     // Static options filter in place.
-    const lb = lbOf(input);
     if (lb?.hasAttribute('data-hui-combobox-static')) syncPanel(input, lb, 1);
   });
 
@@ -351,6 +350,5 @@
   }
 
   scan(doc);
-  NS._moduleScanners ||= {};
-  NS._moduleScanners[NAME] = scan;
+  (NS._moduleScanners ||= {})[NAME] = scan;
 })();
