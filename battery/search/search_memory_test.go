@@ -2087,3 +2087,91 @@ func assertDocTexts(t *testing.T, b Backend, word string, docs map[string]string
 		t.Fatalf("Search %q = %v, want %v", word, got, want)
 	}
 }
+
+// TestSQLiteFTSFailedWriteChangesNothing breaks one companion table at a time:
+// the write must fail and roll back, so the old text stays in the main table.
+func TestSQLiteFTSFailedWriteChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	replace := func(s *SQLiteFTS) error { return s.Index(ctx, Document{ID: "a", Text: "new"}) }
+	insert := func(s *SQLiteFTS) error { return s.Index(ctx, Document{ID: "b", Text: "new"}) }
+	remove := func(s *SQLiteFTS) error { return s.Delete(ctx, "a") }
+	for name, tc := range map[string]struct {
+		fault string
+		write func(*SQLiteFTS) error
+	}{
+		"replace, no _ids table":    {`DROP TABLE docs_ids`, replace},
+		"delete, no _ids table":     {`DROP TABLE docs_ids`, remove},
+		"delete, no prefix table":   {`DROP TABLE docs_prefix`, remove},
+		"insert, no prefix table":   {`DROP TABLE docs_prefix`, insert},
+		"insert, _ids refuses rows": {`CREATE TRIGGER no_ids BEFORE INSERT ON docs_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`, insert},
+		"delete, _ids keeps rows":   {`CREATE TRIGGER no_ids BEFORE DELETE ON docs_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`, remove},
+		"reopen, _ids keeps rows":   {`CREATE TRIGGER no_ids BEFORE DELETE ON docs_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`, func(s *SQLiteFTS) error { return s.EnsureSchema(ctx) }},
+		"reopen, _ids refuses rows": {`CREATE TRIGGER no_ids BEFORE INSERT ON docs_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`, func(s *SQLiteFTS) error { return s.EnsureSchema(ctx) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openSQLiteFTSDB(t)
+			idx := openSQLiteFTSTable(t, db, "docs")
+			mustIndex(t, idx, Document{ID: "a", Text: "old"})
+			if _, err := db.Exec(tc.fault); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.write(idx); err == nil {
+				t.Fatal("the write reported success")
+			}
+			if got := sqltest.Column(t, db, `SELECT id || ':' || text FROM docs`); !slices.Equal(got, []string{"a:old"}) {
+				t.Fatalf("rows after the failed write = %v, want [a:old]", got)
+			}
+		})
+	}
+}
+
+// cancelAfter is a context cancelled once Err has been read left times.
+type cancelAfter struct {
+	context.Context
+	left int
+}
+
+func (c *cancelAfter) Err() error {
+	if c.left--; c.left < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestMemorySearchStopsWhereverItIsCancelled(t *testing.T) {
+	for _, text := range []string{"", "alpha", "al", "beta alpha", "beta al"} {
+		for checks := 0; ; checks++ {
+			m := NewMemory()
+			t.Cleanup(func() { _ = m.Close() })
+			mustIndex(t, m, Document{ID: "1", Text: "alpha beta"}, Document{ID: "2", Text: "alpine beta"})
+			res, err := m.Search(&cancelAfter{context.Background(), checks}, Query{Text: text})
+			mustIndex(t, m, Document{ID: "3", Text: "unlocked"})
+			if err == nil {
+				if checks == 0 || len(res) == 0 {
+					t.Fatalf("%q: %d hits after %d checks", text, len(res), checks)
+				}
+				break
+			}
+			if !errors.Is(err, context.Canceled) || res != nil {
+				t.Fatalf("%q cancelled at check %d = %v, %v", text, checks, res, err)
+			}
+		}
+	}
+}
+
+func TestMemoryPagesEqualScoresInIDOrder(t *testing.T) {
+	m := NewMemory()
+	t.Cleanup(func() { _ = m.Close() })
+	for _, id := range []string{"d", "b", "e", "a", "c"} {
+		mustIndex(t, m, Document{ID: id, Text: "same"})
+	}
+	var got []string
+	for offset := 0; offset < 6; offset += 2 {
+		for _, r := range mustSearch(t, m, Query{Text: "same", Limit: 2, Offset: offset}) {
+			got = append(got, r.Document.ID)
+		}
+	}
+	if !slices.Equal(got, []string{"a", "b", "c", "d", "e"}) {
+		t.Fatalf("pages = %v", got)
+	}
+}

@@ -68,23 +68,33 @@ func (s *FlatStore) Add(_ context.Context, chunks []Chunk) error {
 	for _, c := range chunks {
 		c = cloneChunk(c)
 		normalize(c.Vec)
-		idx := len(s.chunks)
-		s.chunks = append(s.chunks, c)
-		s.byDoc[c.DocID] = append(s.byDoc[c.DocID], idx)
-		s.docAt = append(s.docAt, len(s.byDoc[c.DocID])-1)
-		if _, exists := s.byID[c.ID]; !exists {
-			s.byID[c.ID] = idx
-		}
+		s.appendChunkLocked(c)
 	}
 	return nil
 }
 
-// RemoveDoc deletes every chunk of docID in O(k) swap-remove operations.
+func (s *FlatStore) appendChunkLocked(c Chunk) {
+	idx := len(s.chunks)
+	s.chunks = append(s.chunks, c)
+	s.byDoc[c.DocID] = append(s.byDoc[c.DocID], idx)
+	s.docAt = append(s.docAt, len(s.byDoc[c.DocID])-1)
+	if _, exists := s.byID[c.ID]; !exists {
+		s.byID[c.ID] = idx
+	}
+}
+
+// RemoveDoc deletes every chunk of docID in O(k) swap-remove operations. While
+// any two chunks share an ID it keeps the chunks' order instead, so ChunkByID
+// goes on returning the one stored first.
 func (s *FlatStore) RemoveDoc(_ context.Context, docID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	positions, ok := s.byDoc[docID]
 	if !ok || len(positions) == 0 {
+		return nil
+	}
+	if len(s.byID) < len(s.chunks) {
+		s.removeDocInOrderLocked(docID)
 		return nil
 	}
 	delete(s.byDoc, docID)
@@ -95,12 +105,21 @@ func (s *FlatStore) RemoveDoc(_ context.Context, docID string) error {
 	return nil
 }
 
-func (s *FlatStore) swapRemoveChunkLocked(p int) {
-	hadDups := len(s.byID) < len(s.chunks)
-	removedID := s.chunks[p].ID
-	if idx, exists := s.byID[removedID]; exists && idx == p {
-		delete(s.byID, removedID)
+func (s *FlatStore) removeDocInOrderLocked(docID string) {
+	all := s.chunks
+	s.chunks, s.docAt = all[:0], s.docAt[:0]
+	clear(s.byDoc)
+	clear(s.byID)
+	for _, c := range all {
+		if c.DocID != docID {
+			s.appendChunkLocked(c)
+		}
 	}
+	clear(all[len(s.chunks):])
+}
+
+func (s *FlatStore) swapRemoveChunkLocked(p int) {
+	delete(s.byID, s.chunks[p].ID)
 	last := len(s.chunks) - 1
 	if p != last {
 		s.relocateTailChunkLocked(last, p)
@@ -109,21 +128,6 @@ func (s *FlatStore) swapRemoveChunkLocked(p int) {
 	s.chunks = s.chunks[:last]
 	if len(s.docAt) > last {
 		s.docAt = s.docAt[:last]
-	}
-	if hadDups {
-		s.reindexChunkIDLocked(removedID)
-	}
-}
-
-func (s *FlatStore) reindexChunkIDLocked(id string) {
-	if _, exists := s.byID[id]; exists {
-		return
-	}
-	for i := range s.chunks {
-		if s.chunks[i].ID == id {
-			s.byID[id] = i
-			return
-		}
 	}
 }
 
@@ -441,10 +445,22 @@ func canonFromAny(v any) (canonNumber, bool) {
 		}
 		return canonOf(json.Number(strconv.AppendFloat(buf[:0], f, 'g', -1, 32))), true
 	case json.Number:
+		if !validJSONNumber(string(x)) {
+			return canonNumber{}, false
+		}
 		c := canonOf(x)
 		return c, c.ok
 	}
 	return canonNumber{}, false
+}
+
+// validJSONNumber reports whether json.Marshal takes s as a json.Number; it
+// writes an empty one as 0.
+func validJSONNumber(s string) bool {
+	if s == "" {
+		return true
+	}
+	return (s[0] == '-' || '0' <= s[0] && s[0] <= '9') && json.Valid([]byte(s))
 }
 
 func asJSONValue(v any) (any, bool) {

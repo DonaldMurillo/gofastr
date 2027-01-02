@@ -47,6 +47,10 @@ invariants:
     enforced_by:
       - test: battery/semantic.TestHybridIndexWithoutChunkIDs
       - test: battery/semantic.TestMemoryKeywordEmptyIDIsLive
+  - id: first-stored-duplicate-answers-its-id
+    rule: When several chunks share an ID, FlatStore.ChunkByID returns the one stored first, also after RemoveDoc, which keeps the chunks' order while any ID is shared.
+    enforced_by:
+      - test: battery/semantic.TestFlatStoreDuplicateChunkIDSurvivesRemoveDoc
 decisions:
   - id: query-shares-the-write-number-bound
     date: 2026-11-16

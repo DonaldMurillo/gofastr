@@ -43,14 +43,15 @@ func (f *FixedWindow) Chunk(doc Document) ([]Chunk, error) {
 		return nil, nil
 	}
 	step := f.Size - min(max(f.Overlap, 0), f.Size-1)
-	if utf8.RuneCountInString(text) == len(text) {
-		return chunkByteWindows(doc, text, f.Size, step)
-	}
-	byteStart, byteEnd := 0, advanceRunes(text, 0, f.Size)
-	if byteEnd == len(text) {
+	runes := utf8.RuneCountInString(text)
+	if runes <= f.Size {
 		return []Chunk{newChunk(doc, 0, len(text), text)}, nil
 	}
-	chunks := make([]Chunk, 0, len(text)/step+1)
+	chunks := make([]Chunk, 0, windowCount(runes, f.Size, step))
+	if runes == len(text) {
+		return appendByteWindows(chunks, doc, f.Size, step), nil
+	}
+	byteStart, byteEnd := 0, advanceRunes(text, 0, f.Size)
 	for {
 		chunks = append(chunks, newChunk(doc, byteStart, byteEnd, text[byteStart:byteEnd]))
 		if byteEnd == len(text) {
@@ -64,20 +65,21 @@ func (f *FixedWindow) Chunk(doc Document) ([]Chunk, error) {
 	}
 }
 
-func chunkByteWindows(doc Document, text string, size, step int) ([]Chunk, error) {
-	n := len(text)
-	if n <= size {
-		return []Chunk{newChunk(doc, 0, n, text)}, nil
-	}
-	chunks := make([]Chunk, 0, (n-1)/step+1)
-	for start := 0; start < n; start += step {
-		end := min(start+size, n)
+// windowCount is 1 + ceil((n-size)/step) for n > size, written so that no sum
+// can overflow.
+func windowCount(n, size, step int) int {
+	return 2 + (n-size-1)/step
+}
+
+func appendByteWindows(chunks []Chunk, doc Document, size, step int) []Chunk {
+	text := doc.Text
+	for start := 0; ; start += step {
+		end := min(start+size, len(text))
 		chunks = append(chunks, newChunk(doc, start, end, text[start:end]))
-		if end == n {
-			return chunks, nil
+		if end == len(text) {
+			return chunks
 		}
 	}
-	return chunks, nil
 }
 
 func advanceRunes(s string, i, n int) int {

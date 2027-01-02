@@ -402,6 +402,34 @@ func TestMemoryKeywordEmptyIDIsLive(t *testing.T) {
 	mustIf(t, keywordHits(t, kw, "numbat") != 0, "the deleted empty id still matches")
 }
 
+func TestMemoryKeywordKeepsSmallIDF(t *testing.T) {
+	kw := NewMemoryKeyword()
+	mustNoErr(t, kw.Index(bg, "a", "rare most"))
+	mustNoErr(t, kw.Index(bg, "b", "rare many"))
+	mustNoErr(t, kw.Index(bg, "c", "most most"))
+	for i := range 29998 {
+		mustNoErr(t, kw.Index(bg, strconv.Itoa(i), "most many"))
+	}
+	hits := must(kw.Search(bg, "rare most many", 2))(t)
+	mustIf(t, len(hits) != 2 || hits[0].ChunkID != "b", "hits = %+v, want b first: fewer documents hold its second term", hits)
+}
+
+func TestMemoryKeywordSearchResult(t *testing.T) {
+	kw := NewMemoryKeyword()
+	total := 0.0
+	for docs := 1.0; docs <= 40; docs++ {
+		mustNoErr(t, kw.Index(bg, fmt.Sprint(docs), strings.Repeat("the ", int(docs))))
+		total += docs
+		for _, h := range must(kw.Search(bg, "the", 50))(t) {
+			n := must(strconv.ParseFloat(h.ChunkID, 64))(t)
+			want := 0.0001 * (n / (n + 0.5 + 1.5*n/(total/docs)))
+			mustLogIf(t, h.Score != want, "%v of %v documents scored %b, want %b", n, docs, h.Score, want)
+		}
+	}
+	none := must(kw.Search(bg, "missing", 5))(t)
+	mustIf(t, none == nil || len(none) != 0, "no match = %#v, want an empty list", none)
+}
+
 func TestHybridIndexWithoutChunkIDs(t *testing.T) {
 	noID := fnChunker(func(d Document) ([]Chunk, error) { return []Chunk{{DocID: d.ID, Text: d.Text}}, nil })
 	emb := NewStubEmbedder(8)
@@ -1311,6 +1339,17 @@ func TestFlatStoreDuplicateChunkIDSurvivesRemoveDoc(t *testing.T) {
 	if !ok || got.DocID != "d2" || got.Text != "second" {
 		t.Fatalf("ChunkByID after removing first duplicate = (%+v, %v), want d2/second", got, ok)
 	}
+	mustNoErr(t, s.Add(bg, []Chunk{
+		{ID: "other", DocID: "d3", Text: "other", Vec: vec3(0, 1, 0)},
+		{ID: "dup", DocID: "d4", Text: "third", Vec: vec3(0, 1, 0)},
+		{ID: "dup", DocID: "d5", Text: "fourth", Vec: vec3(0, 1, 0)},
+	}))
+	mustNoErr(t, s.RemoveDoc(bg, "d2"))
+	got, _ = s.ChunkByID("dup")
+	mustIf(t, got.Text != "third", "ChunkByID = %q, want the duplicate stored first", got.Text)
+	mustNoErr(t, s.RemoveDoc(bg, "d4"))
+	got, _ = s.ChunkByID("dup")
+	mustIf(t, got.Text != "fourth" || s.Stats().Chunks != 2, "ChunkByID = %q with %+v", got.Text, s.Stats())
 	wide := NewFlatStore(3, "test")
 	var first, second []Chunk
 	for i := range 40 {

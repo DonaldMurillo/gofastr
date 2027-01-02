@@ -220,7 +220,7 @@ func (m *MemoryKeyword) Search(ctx context.Context, text string, top int) ([]Key
 		return nil, nil
 	}
 	scores, err := m.scoreTermsLocked(ctx, terms)
-	if err != nil || len(scores) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	return m.topKeywordHitsLocked(scores, top), nil
@@ -228,7 +228,7 @@ func (m *MemoryKeyword) Search(ctx context.Context, text string, top int) ([]Key
 
 func (m *MemoryKeyword) scoreTermsLocked(ctx context.Context, terms []string) (map[uint32]float64, error) {
 	totalDocs := float64(len(m.docByID))
-	invAvg := 1.5 / avgLen(m)
+	avg := avgLen(m)
 	var scores map[uint32]float64
 	for _, term := range terms {
 		if err := ctx.Err(); err != nil {
@@ -242,15 +242,18 @@ func (m *MemoryKeyword) scoreTermsLocked(ctx context.Context, terms []string) (m
 		if scores == nil {
 			scores = make(map[uint32]float64, len(plist))
 		}
-		idf := max(logBase(totalDocs/float64(df)), 0.0001)
-		if err := m.accumulateBM25Locked(ctx, plist, idf, invAvg, scores); err != nil {
+		idf := logBase(totalDocs / float64(df))
+		if idf <= 0 {
+			idf = 0.0001
+		}
+		if err := m.accumulateBM25Locked(ctx, plist, idf, avg, scores); err != nil {
 			return nil, err
 		}
 	}
 	return scores, nil
 }
 
-func (m *MemoryKeyword) accumulateBM25Locked(ctx context.Context, plist []kwPosting, idf, invAvg float64, scores map[uint32]float64) error {
+func (m *MemoryKeyword) accumulateBM25Locked(ctx context.Context, plist []kwPosting, idf, avg float64, scores map[uint32]float64) error {
 	for i, p := range plist {
 		if i&1023 == 0 && ctx.Err() != nil {
 			return ctx.Err()
@@ -259,7 +262,7 @@ func (m *MemoryKeyword) accumulateBM25Locked(ctx context.Context, plist []kwPost
 			continue
 		}
 		tf := float64(p.tf)
-		tfNorm := tf / (tf + 0.5 + float64(m.docLens[p.slot])*invAvg)
+		tfNorm := tf / (tf + 0.5 + 1.5*float64(m.docLens[p.slot])/avg)
 		scores[p.slot] += idf * tfNorm
 	}
 	return nil
