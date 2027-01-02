@@ -1332,18 +1332,20 @@ func parseHTMLNodes(s string) []*nethtml.Node {
 }
 
 type flatHTMLWriter struct {
-	b                  strings.Builder
-	run                strings.Builder
-	skipTag            string
-	skipDepth          int
-	skipContainerDepth int
-	svgDepth           int
-	mathDepth          int
-	savedSVGDepth      int
-	savedMathDepth     int
-	inList             bool
-	runIsItem          bool
-	afterAnchor        bool
+	b                     strings.Builder
+	run                   strings.Builder
+	skipTag               string
+	skipDepth             int
+	skipContainerDepth    int
+	svgDepth              int
+	mathDepth             int
+	integrationDepth      int
+	savedSVGDepth         int
+	savedMathDepth        int
+	savedIntegrationDepth int
+	inList                bool
+	runIsItem             bool
+	afterAnchor           bool
 }
 
 // flattenDeepHTML streams s in one stack-free O(N) pass into flat HTML
@@ -1420,6 +1422,7 @@ func (f *flatHTMLWriter) startSkip(tag string) {
 	f.skipContainerDepth = 0
 	f.savedSVGDepth = f.svgDepth
 	f.savedMathDepth = f.mathDepth
+	f.savedIntegrationDepth = f.integrationDepth
 }
 
 func (f *flatHTMLWriter) endSkip() {
@@ -1428,14 +1431,23 @@ func (f *flatHTMLWriter) endSkip() {
 	f.skipContainerDepth = 0
 	f.svgDepth = f.savedSVGDepth
 	f.mathDepth = f.savedMathDepth
+	f.integrationDepth = f.savedIntegrationDepth
+}
+
+func isIntegrationTag(tag string) bool {
+	return tag == "foreignobject" || tag == "desc" || tag == "annotation-xml"
 }
 
 func (f *flatHTMLWriter) inForeign() bool {
-	return f.svgDepth > 0 || f.mathDepth > 0
+	return f.integrationDepth == 0 && (f.svgDepth > 0 || f.mathDepth > 0)
 }
 
 func (f *flatHTMLWriter) updateForeignStart(tag string, selfClose bool) {
 	if !selfClose {
+		if (f.svgDepth > 0 || f.mathDepth > 0) && isIntegrationTag(tag) {
+			f.integrationDepth++
+			return
+		}
 		switch tag {
 		case "svg":
 			f.svgDepth++
@@ -1452,6 +1464,12 @@ func (f *flatHTMLWriter) updateForeignStart(tag string, selfClose bool) {
 }
 
 func (f *flatHTMLWriter) updateForeignEnd(tag string) {
+	if isIntegrationTag(tag) {
+		if f.integrationDepth > 0 {
+			f.integrationDepth--
+		}
+		return
+	}
 	switch tag {
 	case "svg":
 		if f.svgDepth > 0 {
@@ -1475,6 +1493,14 @@ func isTableSectionTag(tag string) bool {
 	return tag == "thead" || tag == "tbody" || tag == "tfoot"
 }
 
+func isTableInnerTag(tag string) bool {
+	switch tag {
+	case "caption", "colgroup", "thead", "tbody", "tfoot", "tr", "td", "th":
+		return true
+	}
+	return false
+}
+
 func closesParagraphTag(tag string) bool {
 	if blockTagSet[tag] {
 		return true
@@ -1482,13 +1508,24 @@ func closesParagraphTag(tag string) bool {
 	switch tag {
 	case "p", "h1", "h2", "h3", "h4", "h5", "h6",
 		"ul", "ol", "menu", "li", "dl", "dt", "dd",
-		"pre", "table", "hr":
+		"pre", "table", "hr",
+		"caption", "thead", "tbody", "tfoot", "tr", "td", "th":
 		return true
 	}
 	return false
 }
 
+func closesParagraphEndTag(tag string) bool {
+	if tag == "textarea" || tag == "iframe" || tag == "xmp" {
+		return false
+	}
+	return isFlatBlockTag(tag)
+}
+
 func closesImpliedSkipEnd(skipTag, tag string) bool {
+	if skipTag == "p" {
+		return closesParagraphEndTag(tag)
+	}
 	if tag == skipTag {
 		return true
 	}
@@ -1515,7 +1552,7 @@ func (f *flatHTMLWriter) handleStart(tt nethtml.TokenType, tag string, attrs []n
 		f.svgDepth = 0
 		f.mathDepth = 0
 	}
-	if isFlatSkipStart(tag, attrs, f.svgDepth) {
+	if isFlatSkipStart(tag, attrs, f.integrationDepth == 0 && f.svgDepth > 0) {
 		if !selfClose {
 			f.startSkip(tag)
 			f.updateForeignStart(tag, false)
@@ -1587,13 +1624,6 @@ func (f *flatHTMLWriter) handleSkipEnd(tag string) bool {
 		}
 		return false
 	}
-	if f.skipTag == "p" {
-		if isFlatBlockTag(tag) {
-			f.endSkip()
-			return true
-		}
-		return false
-	}
 	if isSkipContainer(f.skipTag, tag) {
 		if f.skipContainerDepth == 0 {
 			f.endSkip()
@@ -1603,14 +1633,16 @@ func (f *flatHTMLWriter) handleSkipEnd(tag string) bool {
 		return false
 	}
 	if f.skipContainerDepth == 0 && closesImpliedSkipEnd(f.skipTag, tag) {
+		wasP := f.skipTag == "p"
 		f.endSkip()
+		return wasP
 	}
 	return false
 }
 
 func isImpliedSkipTag(tag string) bool {
 	switch tag {
-	case "li", "p", "dt", "dd", "option", "optgroup", "tr", "td", "th", "thead", "tbody", "tfoot":
+	case "li", "p", "dt", "dd", "option", "optgroup", "caption", "tr", "td", "th", "thead", "tbody", "tfoot":
 		return true
 	}
 	return false
@@ -1618,11 +1650,13 @@ func isImpliedSkipTag(tag string) bool {
 
 func isSkipContainer(skipTag, tag string) bool {
 	switch skipTag {
+	case "p":
+		return tag == "object" || tag == "button"
 	case "li":
 		return tag == "ul" || tag == "ol" || tag == "menu" || tag == "table"
 	case "dt", "dd":
 		return tag == "dl" || tag == "table"
-	case "tr", "td", "th", "thead", "tbody", "tfoot":
+	case "caption", "tr", "td", "th", "thead", "tbody", "tfoot":
 		return tag == "table"
 	case "option", "optgroup":
 		return tag == "select"
@@ -1640,6 +1674,8 @@ func closesImpliedSkipStart(skipTag, tag string) bool {
 		return tag == "option" || tag == "optgroup"
 	case "dt", "dd":
 		return tag == "dt" || tag == "dd"
+	case "caption":
+		return isTableInnerTag(tag)
 	case "thead", "tbody", "tfoot":
 		return isTableSectionTag(tag)
 	case "tr":
@@ -1650,11 +1686,11 @@ func closesImpliedSkipStart(skipTag, tag string) bool {
 	return false
 }
 
-func isFlatSkipStart(tag string, attrs []nethtml.Attribute, svgDepth int) bool {
+func isFlatSkipStart(tag string, attrs []nethtml.Attribute, inSVG bool) bool {
 	if tag == "script" || tag == "style" || tag == "template" || tag == "noscript" {
 		return true
 	}
-	if svgDepth > 0 && tag == "title" {
+	if inSVG && tag == "title" {
 		return true
 	}
 	return isHiddenChrome(attrs)
