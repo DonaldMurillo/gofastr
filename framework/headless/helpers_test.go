@@ -2121,6 +2121,44 @@ func assertTagInputModifiedEnter(t *testing.T) {
 	}
 }
 
+func assertTreeModifiedKeys(t *testing.T) {
+	t.Helper()
+	tree := Tree(TreeProps{ID: "mt", Label: "Tree", Nodes: []TreeNode{
+		{ID: "a", Label: "alpha", Expanded: true, Children: []TreeNode{{ID: "a1", Label: "beta"}}},
+		{ID: "b", Label: "delta"},
+	}}, nil)
+	ctx := openBehavior(t, string(tree), TreeBehaviorName)
+	mustEval(t, ctx, `document.getElementById('a').focus()`)
+	assertModsIgnored(t, ctx, "", "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Home", "End")
+	if got := evalString(t, ctx, `document.activeElement.id + ':' + document.getElementById('a').getAttribute('aria-expanded')`); got != "a:true" {
+		t.Fatalf("modified arrow changed tree state to %q", got)
+	}
+	if !dispatchModKeyPrevented(t, ctx, "", "Enter", "ctrlKey") || evalString(t, ctx, `document.getElementById('a').getAttribute('aria-expanded')`) != "false" {
+		t.Fatalf("Ctrl+Enter did not toggle tree node")
+	}
+	if !dispatchModKeyPrevented(t, ctx, "", " ", "metaKey") || evalString(t, ctx, `document.getElementById('a').getAttribute('aria-expanded')`) != "true" {
+		t.Fatalf("Meta+Space did not toggle tree node")
+	}
+}
+
+func assertMenuModifiedKeys(t *testing.T) {
+	t.Helper()
+	ctx := openBehavior(t, string(Menu(MenuProps{ID: "mm", Label: "Account", Items: menuE2EItems()}, nil)), MenuBehaviorName, DisclosureBehaviorName)
+	mustEval(t, ctx, `document.querySelector('details[data-hui-menu="mm"] > summary').click()`)
+	mustPoll(t, ctx, `document.activeElement?.getAttribute('role') === 'menuitem'`, "menu did not focus first item")
+	menuSteps(t, ctx, "ArrowDown", "ArrowRight")
+	assertModsIgnored(t, ctx, "", "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Home", "End")
+	if !evalBool(t, ctx, `document.querySelector('details[data-hui-menu="mm-panel-sub-1"]').open`) || menuFocused(t, ctx) != "Light" {
+		t.Fatalf("modified arrow changed menu submenu state: focus=%q", menuFocused(t, ctx))
+	}
+	if dispatchModKeyPrevented(t, ctx, "", "Tab", "ctrlKey") {
+		t.Fatalf("Ctrl+Tab should not preventDefault")
+	}
+	if evalBool(t, ctx, `document.querySelector('details[data-hui-menu="mm"]').open`) {
+		t.Fatalf("Ctrl+Tab did not close menu chain")
+	}
+}
+
 func TestE2E_ModifiedArrowKeysIgnoredByControls(t *testing.T) {
 	t.Run("tabs", func(t *testing.T) {
 		ctx := openBehavior(t, string(tabsStrip("mod", "General", "Secrets", "Advanced")), TabsBehaviorName)
@@ -2130,42 +2168,8 @@ func TestE2E_ModifiedArrowKeysIgnoredByControls(t *testing.T) {
 			t.Fatalf("modified arrow changed tab to %q", got)
 		}
 	})
-	t.Run("tree", func(t *testing.T) {
-		tree := Tree(TreeProps{ID: "mt", Label: "Tree", Nodes: []TreeNode{
-			{ID: "a", Label: "alpha", Expanded: true, Children: []TreeNode{{ID: "a1", Label: "beta"}}},
-			{ID: "b", Label: "delta"},
-		}}, nil)
-		ctx := openBehavior(t, string(tree), TreeBehaviorName)
-		mustEval(t, ctx, `document.getElementById('a').focus()`)
-		assertModsIgnored(t, ctx, "", "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Home", "End")
-		if got := evalString(t, ctx, `document.activeElement.id + ':' + document.getElementById('a').getAttribute('aria-expanded')`); got != "a:true" {
-			t.Fatalf("modified arrow changed tree state to %q", got)
-		}
-		// Non-navigation activation keys (Enter, Space) keep main behaviour under modifiers.
-		if !dispatchModKeyPrevented(t, ctx, "", "Enter", "ctrlKey") || evalString(t, ctx, `document.getElementById('a').getAttribute('aria-expanded')`) != "false" {
-			t.Fatalf("Ctrl+Enter did not toggle tree node")
-		}
-		if !dispatchModKeyPrevented(t, ctx, "", " ", "metaKey") || evalString(t, ctx, `document.getElementById('a').getAttribute('aria-expanded')`) != "true" {
-			t.Fatalf("Meta+Space did not toggle tree node")
-		}
-	})
-	t.Run("menu", func(t *testing.T) {
-		ctx := openBehavior(t, string(Menu(MenuProps{ID: "mm", Label: "Account", Items: menuE2EItems()}, nil)), MenuBehaviorName, DisclosureBehaviorName)
-		mustEval(t, ctx, `document.querySelector('details[data-hui-menu="mm"] > summary').click()`)
-		mustPoll(t, ctx, `document.activeElement?.getAttribute('role') === 'menuitem'`, "menu did not focus first item")
-		menuSteps(t, ctx, "ArrowDown", "ArrowRight")
-		assertModsIgnored(t, ctx, "", "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Home", "End")
-		if !evalBool(t, ctx, `document.querySelector('details[data-hui-menu="mm-panel-sub-1"]').open`) || menuFocused(t, ctx) != "Light" {
-			t.Fatalf("modified arrow changed menu submenu state: focus=%q", menuFocused(t, ctx))
-		}
-		// Non-navigation Tab keeps main behaviour (closes menu chain without preventDefault).
-		if dispatchModKeyPrevented(t, ctx, "", "Tab", "ctrlKey") {
-			t.Fatalf("Ctrl+Tab should not preventDefault")
-		}
-		if evalBool(t, ctx, `document.querySelector('details[data-hui-menu="mm"]').open`) {
-			t.Fatalf("Ctrl+Tab did not close menu chain")
-		}
-	})
+	t.Run("tree", assertTreeModifiedKeys)
+	t.Run("menu", assertMenuModifiedKeys)
 	t.Run("resizable", func(t *testing.T) {
 		ctx := openBehavior(t, resizableE2EMarkup(), "headless-resizable")
 		mustPoll(t, ctx, `document.querySelector('#rz [data-hui-resizable-size]')?.textContent === '780px'`, "initial size != 780px")
