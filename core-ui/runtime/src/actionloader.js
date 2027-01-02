@@ -14,7 +14,8 @@
     const failed = () => { s.remove(); loaded.delete(id); };
     s.addEventListener('error', failed, { once: true });
     const settled = () => { if (!Object.hasOwn(G.handlers, id)) failed(); };
-    if (document.readyState === 'complete') settled();
+    if (s._cuiLazyPending) s.addEventListener('load', settled, { once: true });
+    else if (document.readyState === 'complete') settled();
     else window.addEventListener('load', settled, { once: true });
   }
 

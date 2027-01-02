@@ -2769,9 +2769,10 @@ func checkLazyMountActionFiresOnce(t *testing.T) {
 }
 
 func checkLazyTreeSliderAndKeys(t *testing.T) {
-	// 1. Cold headless.Tree keyboard expansion (ArrowRight) and printable typeahead on [role="treeitem"].
+	// 1. Cold headless.Tree keyboard expansion (ArrowRight), printable typeahead, and sequential ArrowDown x2 on [role="treeitem"].
 	treeHTML := string(Tree(TreeProps{ID: "t", Label: "Files", Nodes: []TreeNode{
 		{ID: "dir", Label: "src", Children: []TreeNode{{ID: "f1", Label: "main.go"}}},
+		{ID: "mid", Label: "middle"},
 		{ID: "z", Label: "zebra"},
 	}}, nil))
 	var treeHits sync.Map
@@ -2789,6 +2790,17 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	mustFocus(t, taCtx, `[role="treeitem"]`)
 	dispatchKey(t, taCtx, "", "z")
 	mustPoll(t, taCtx, `document.activeElement?.textContent?.trim() === 'zebra'`, "cold Tree printable typeahead did not hydrate and move focus")
+
+	seqCtx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, seqCtx, chromedp.Navigate(treeSrv.URL))
+	mustPoll(t, seqCtx, `document.readyState === 'complete'`, "tree sequential nav page never loaded")
+	mustEval(t, seqCtx, `(() => {
+		const el = document.querySelector('[role="treeitem"]');
+		el.focus();
+		el.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}));
+		el.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}));
+	})()`)
+	mustPoll(t, seqCtx, `document.activeElement?.textContent?.trim() === 'zebra'`, "sequential ArrowDown x2 on cold Tree did not retarget to updated focus")
 
 	// 2. Cold headless.Slider input triggers hydration and updates sibling output.
 	sliderHTML := string(Slider(SliderProps{ID: "vol", Name: "vol", Label: "Volume", Min: 0, Max: 100, Value: 40, ShowValue: true}, nil))

@@ -1222,17 +1222,29 @@ func (w *statusCaptureWriter) WriteHeader(code int) {
 
 func TestE2E_LazyJSScreenModes(t *testing.T) {
 	a := app.NewApp("lazy-e2e")
+	var mountHits atomic.Int32
+	slowComp := &actionTestComp{
+		html: `<main><div data-component="slowact"><div data-action-mount="ping"></div><button id="go-slow" data-cui-signal-inc="s">+</button><output id="s-val" data-cui-signal="s">0</output></div></main>`,
+		actions: func() {
+			component.On("ping", func(*component.ComponentContext) { mountHits.Add(1) }, component.WithClientJS(`G.serverAction("ping", params);`))
+		},
+	}
 	a.Register("/never", htmlComp(`<main><h1>Static</h1><a id="go" href="/dest">Go</a></main>`), nil, app.LazyJS(app.LazyNever))
 	a.Register("/dest", htmlComp(`<main><h1 id="arrived">Arrived</h1></main>`), nil, app.LazyJS(app.LazyNever))
 	a.Register("/shared-lazy", htmlComp(`<main><button id="inc" data-cui-signal-inc="n">+</button><output id="val" data-cui-signal="n">0</output></main>`), nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyInteraction))
+	a.Register("/slow-widget", slowComp, nil, app.LazyJS(app.LazyInteraction))
 
 	ds := New(a)
+	ds.CompileActions("slowact", slowComp)
 	r := router.New()
 	ds.Mount(r)
 	var hits sync.Map
 	wrapped := middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		v, _ := hits.LoadOrStore(req.URL.Path, new(atomic.Int32))
 		v.(*atomic.Int32).Add(1)
+		if req.URL.Path == "/__gofastr/widget/slowact.js" {
+			time.Sleep(250 * time.Millisecond)
+		}
 		r.ServeHTTP(w, req)
 	}))
 	srv := e2eServer(t, wrapped)
@@ -1264,6 +1276,25 @@ func TestE2E_LazyJSScreenModes(t *testing.T) {
 	)
 	if v, ok := hits.Load("/__gofastr/runtime.js"); !ok || v.(*atomic.Int32).Load() != 1 {
 		t.Fatalf("expected exactly 1 runtime.js load after first click")
+	}
+
+	// Slow widget script must not be double-loaded or double-mounted by actionloader while pending.
+	chromedptest.MustDof(t, ctx, "open slow-widget lazy screen and click",
+		chromedp.Navigate(srv.URL+"/slow-widget"),
+		e2ePoll(`!!document.getElementById('go-slow') && document.readyState === 'complete'`, 10*time.Second),
+		chromedp.Click(chromedp.ID(`go-slow`)),
+		e2ePoll(`document.getElementById('s-val')?.textContent === '1' && window.__gofastr?.loadedModules?.actionloader === true`, 10*time.Second),
+	)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && mountHits.Load() < 1 {
+		time.Sleep(25 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := mountHits.Load(); got != 1 {
+		t.Fatalf("slow widget data-action-mount fired %d times, want 1", got)
+	}
+	if v, ok := hits.Load("/__gofastr/widget/slowact.js"); !ok || v.(*atomic.Int32).Load() != 1 {
+		t.Fatalf("slow widget script fetched %d times, want 1", v.(*atomic.Int32).Load())
 	}
 }
 

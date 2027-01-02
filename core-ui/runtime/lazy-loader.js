@@ -117,13 +117,19 @@
     const addJS = (u) => got.has(u) ? Promise.resolve() : new Promise((ok, bad) => {
       const s = D.createElement('script');
       s.async = false;
+      s._cuiLazyPending = true;
       if (rootID) s.setAttribute('data-cui-hydration-root', rootID);
       s.src = _scriptURL(u);
-      s.onload = () => { got.add(u); ok(); };
-      s.onerror = () => { s.remove(); bad(new Error('lazy script failed: ' + u)); };
+      s.onload = () => { delete s._cuiLazyPending; got.add(u); ok(); };
+      s.onerror = () => { delete s._cuiLazyPending; s.remove(); bad(new Error('lazy script failed: ' + u)); };
       D.head.appendChild(s);
     });
     const NKEYS = new Set([' ', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
+    const CBOX = '[role="tree"],[role="tablist"],[role="menu"],[role="menubar"],[role="listbox"]';
+    const sameCtl = (a, b) => {
+      const ca = cl(a, CBOX), cb = cl(b, CBOX);
+      return !!(ca && cb && (ca === cb || ca.contains(cb) || cb.contains(ca)));
+    };
     const replayAll = () => {
       const items = q.splice(0), fin = new Map();
       for (const it of items) if (isIC(it.k) && !fin.has(it.t)) fin.set(it.t, snap(it.t));
@@ -137,7 +143,9 @@
           let ev;
           try { ev = it.k === 'click' ? new MouseEvent('click', it.i) : it.k === 'keydown' ? new KeyboardEvent('keydown', it.i) : new Event(it.k, BASE); }
           catch (_) { ev = new Event(it.k, BASE); }
-          t.dispatchEvent(ev);
+          const act = D.activeElement;
+          const dt = it.k === 'keydown' && mt(t, ROLES) && isEl(act) && conn(act) && inSc(sc, act) && mt(act, ROLES) && sameCtl(t, act) ? act : t;
+          dt.dispatchEvent(ev);
           if (ic && !items.slice(i + 1).some((n) => n.t === t && isIC(n.k))) {
             const f = fin.get(t);
             if (f && sameSnap(t, it.s)) rest(t, f);
@@ -162,6 +170,7 @@
             const act = ga(m, 'data-action-mount'), own = cl(m, '[data-component],[data-widget]');
             const id = own && (ga(own, 'data-component') || ga(own, 'data-widget'));
             if (!act || !id || !Object.hasOwn(G.handlers || {}, id)) continue;
+            m._cuiM = 1;
             const p = {};
             for (const a of m.attributes) if (a.name.startsWith('data-param-')) p[a.name.slice(11)] = a.value;
             G.trigger(id, act, p);
