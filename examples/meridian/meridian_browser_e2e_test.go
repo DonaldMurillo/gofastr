@@ -660,8 +660,9 @@ func captureViewportSchemes(tabCtx context.Context, base, surface, path, vpName 
 
 func captureMeridianSurface(t *testing.T, browser context.Context, base, surface, path string) {
 	t.Helper()
-	tab, tabCancel := axetest.NewTab(t, browser)
+	tab, tabCancel := chromedp.NewContext(browser)
 	defer tabCancel()
+	mustOK(t, chromedp.Do(tab))
 	for _, vp := range meridianVisualViewports {
 		for _, r := range captureViewportSchemes(tab, base, surface, path, vp.name, vp.width, vp.height) {
 			t.Run(surface+"/"+vp.name+"/"+r.scheme, func(t *testing.T) { reportCaptureResult(t, r) })

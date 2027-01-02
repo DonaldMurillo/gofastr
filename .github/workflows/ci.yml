@@ -593,26 +593,10 @@ jobs:
           grep -v '^testcache: ' "$RUNNER_TEMP/testcache-1.log" >&2 || true
           exit "$status"
 
-      - name: Test (cmd/gofastr example app specs, sharded)
-        # Shards TestExampleAppSpecsBoot across all 4 runners so no single
-        # shard pays the full generated-app boot + vettool suite alone.
-        if: steps.scope.outputs.has_cmd_gofastr == 'true'
-        shell: bash
-        run: |
-          out="$RUNNER_TEMP/scope"
-          export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
-          export GOFASTR_APPSPEC_SHARD="${{ matrix.shard }}/${{ env.TEST_SHARDS }}"
-          if [ "$(cat "$out/env-test-all")" = "1" ]; then
-            export GOFASTR_TEST_ALL=1
-            unset GOFASTR_AFFECTED_FILES
-          else
-            export GOFASTR_AFFECTED_FILES="$(cat "$out/env-affected-files")"
-          fi
-          go test -timeout=20m -run '^TestExampleAppSpecsBoot$' ./cmd/gofastr/
-
       - name: Test cache replays (second run re-runs nothing)
-        # Runs on main/schedule/dispatch (or PRs touching cache/affected
-        # scripts) so normal PR shards don't pay a second full go test pass.
+        # Runs immediately after the deterministic test step (before
+        # TestExampleAppSpecsBoot touches _scratch/appspecs) on
+        # main/schedule/dispatch (or PRs touching cache/affected scripts).
         if: steps.scope.outputs.has_tests == 'true' && (needs.scope.outputs.all == 'true' || needs.scope.outputs.replay_cache == 'true')
         shell: bash
         run: |
@@ -636,6 +620,23 @@ jobs:
           [ "$status" = 0 ] || exit "$status"
           scripts/test-cache-replay.sh "$RUNNER_TEMP/replay.log" "$RUNNER_TEMP/test-start" \
             "$RUNNER_TEMP/testcache-1.log" "$RUNNER_TEMP/testcache-2.log"
+
+      - name: Test (cmd/gofastr example app specs, sharded)
+        # Shards TestExampleAppSpecsBoot across all 4 runners so no single
+        # shard pays the full generated-app boot + vettool suite alone.
+        if: steps.scope.outputs.has_cmd_gofastr == 'true'
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/scope"
+          export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
+          export GOFASTR_APPSPEC_SHARD="${{ matrix.shard }}/${{ env.TEST_SHARDS }}"
+          if [ "$(cat "$out/env-test-all")" = "1" ]; then
+            export GOFASTR_TEST_ALL=1
+            unset GOFASTR_AFFECTED_FILES
+          else
+            export GOFASTR_AFFECTED_FILES="$(cat "$out/env-affected-files")"
+          fi
+          go test -timeout=20m -run '^TestExampleAppSpecsBoot$' ./cmd/gofastr/
 
       - name: Stage shard outputs
         shell: bash
