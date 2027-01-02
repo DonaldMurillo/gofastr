@@ -35,26 +35,41 @@ func (o *Outbox) parentTimeSelect() string {
 		timeText("next_attempt_at"), timeText("claimed_until"), o.qt())
 }
 
+type outboxPendingRow struct {
+	key   []any
+	fixes []query.TimeFix
+}
+
 func (o *Outbox) normalizeParentTimes(ctx context.Context, layout string) error {
 	if !o.tableExists(ctx, o.table) {
 		return nil
 	}
-	rows, err := o.db.QueryContext(ctx, o.parentTimeSelect())
+	where := query.SQLiteNonCanonicalTimePredicate(layout, "created_at", "dispatched_at", "next_attempt_at", "claimed_until")
+	rows, err := o.db.QueryContext(ctx, o.parentTimeSelect()+` WHERE `+where)
 	if err != nil {
 		return err
 	}
-	type parentRow struct {
-		id                                 string
-		created, dispatched, next, claimed any
-	}
-	var collected []parentRow
+	var pending []outboxPendingRow
 	for rows.Next() {
-		var r parentRow
-		if err := rows.Scan(&r.id, &r.created, &r.dispatched, &r.next, &r.claimed); err != nil {
+		var id string
+		var created, dispatched, next, claimed any
+		if err := rows.Scan(&id, &created, &dispatched, &next, &claimed); err != nil {
 			rows.Close()
 			return err
 		}
-		collected = append(collected, r)
+		fixes, err := query.SQLiteTimeFixes(layout, []query.StoredTime{
+			{Col: "created_at", Raw: created},
+			{Col: "dispatched_at", Raw: dispatched},
+			{Col: "next_attempt_at", Raw: next},
+			{Col: "claimed_until", Raw: claimed},
+		})
+		if err != nil {
+			rows.Close()
+			return fmt.Errorf("outbox: %w", err)
+		}
+		if len(fixes) > 0 {
+			pending = append(pending, outboxPendingRow{key: []any{id}, fixes: fixes})
+		}
 	}
 	if err := rows.Close(); err != nil {
 		return err
@@ -62,46 +77,45 @@ func (o *Outbox) normalizeParentTimes(ctx context.Context, layout string) error 
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, r := range collected {
-		fixes, err := query.SQLiteTimeFixes(layout, []query.StoredTime{
-			{Col: "created_at", Raw: r.created},
-			{Col: "dispatched_at", Raw: r.dispatched},
-			{Col: "next_attempt_at", Raw: r.next},
-			{Col: "claimed_until", Raw: r.claimed},
-		})
-		if err != nil {
-			return fmt.Errorf("outbox: %w", err)
-		}
-		if err := o.applyTimeFixes(ctx, o.qt(), []string{"id"}, []any{r.id}, fixes); err != nil {
-			return err
-		}
+	if len(pending) == 1 {
+		return o.applyTimeFixes(ctx, o.qt(), []string{"id"}, pending[0].key, pending[0].fixes)
 	}
-	return nil
+	return o.applyTimeFixesTx(ctx, o.qt(), []string{"id"}, pending)
 }
 
 func (o *Outbox) normalizeDeliveryTimes(ctx context.Context, layout string) error {
 	if !o.tableExists(ctx, o.deliveryTable) {
 		return nil
 	}
+	where := query.SQLiteNonCanonicalTimePredicate(layout, "created_at", "next_attempt_at", "claimed_until", "dispatched_at")
 	rows, err := o.db.QueryContext(ctx, fmt.Sprintf(
-		`SELECT row_id, consumer, %s, %s, %s, %s FROM %s`,
+		`SELECT row_id, consumer, %s, %s, %s, %s FROM %s WHERE %s`,
 		timeText("created_at"), timeText("next_attempt_at"),
-		timeText("claimed_until"), timeText("dispatched_at"), o.qd()))
+		timeText("claimed_until"), timeText("dispatched_at"), o.qd(), where))
 	if err != nil {
 		return err
 	}
-	type deliveryRow struct {
-		rowID, consumer                    string
-		created, next, claimed, dispatched any
-	}
-	var collected []deliveryRow
+	var pending []outboxPendingRow
 	for rows.Next() {
-		var r deliveryRow
-		if err := rows.Scan(&r.rowID, &r.consumer, &r.created, &r.next, &r.claimed, &r.dispatched); err != nil {
+		var rowID, consumer string
+		var created, next, claimed, dispatched any
+		if err := rows.Scan(&rowID, &consumer, &created, &next, &claimed, &dispatched); err != nil {
 			rows.Close()
 			return err
 		}
-		collected = append(collected, r)
+		fixes, err := query.SQLiteTimeFixes(layout, []query.StoredTime{
+			{Col: "created_at", Raw: created},
+			{Col: "next_attempt_at", Raw: next},
+			{Col: "claimed_until", Raw: claimed},
+			{Col: "dispatched_at", Raw: dispatched},
+		})
+		if err != nil {
+			rows.Close()
+			return fmt.Errorf("outbox: %w", err)
+		}
+		if len(fixes) > 0 {
+			pending = append(pending, outboxPendingRow{key: []any{rowID, consumer}, fixes: fixes})
+		}
 	}
 	if err := rows.Close(); err != nil {
 		return err
@@ -109,38 +123,45 @@ func (o *Outbox) normalizeDeliveryTimes(ctx context.Context, layout string) erro
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for _, r := range collected {
-		fixes, err := query.SQLiteTimeFixes(layout, []query.StoredTime{
-			{Col: "created_at", Raw: r.created},
-			{Col: "next_attempt_at", Raw: r.next},
-			{Col: "claimed_until", Raw: r.claimed},
-			{Col: "dispatched_at", Raw: r.dispatched},
-		})
-		if err != nil {
-			return fmt.Errorf("outbox: %w", err)
-		}
-		if err := o.applyTimeFixes(ctx, o.qd(), []string{"row_id", "consumer"}, []any{r.rowID, r.consumer}, fixes); err != nil {
-			return err
-		}
+	if len(pending) == 1 {
+		return o.applyTimeFixes(ctx, o.qd(), []string{"row_id", "consumer"}, pending[0].key, pending[0].fixes)
 	}
-	return nil
+	return o.applyTimeFixesTx(ctx, o.qd(), []string{"row_id", "consumer"}, pending)
 }
 
-func (o *Outbox) applyTimeFixes(ctx context.Context, table string, keyCols []string, key []any, fixes []query.TimeFix) error {
+func (o *Outbox) applyTimeFixes(ctx context.Context, table string, keyCols []string, keyVals []any, fixes []query.TimeFix) error {
+	if len(fixes) == 0 {
+		return nil
+	}
+	return o.applyTimeFixesTx(ctx, table, keyCols, []outboxPendingRow{{key: keyVals, fixes: fixes}})
+}
+
+func (o *Outbox) applyTimeFixesTx(ctx context.Context, table string, keyCols []string, pending []outboxPendingRow) error {
+	if len(pending) == 0 {
+		return nil
+	}
 	where := make([]string, len(keyCols))
 	for i, col := range keyCols {
 		where[i] = fmt.Sprintf("%s=$%d", col, i+2)
 	}
+	whereClause := strings.Join(where, " AND ")
 	guard := len(keyCols) + 2
-	for _, f := range fixes {
-		q := fmt.Sprintf(`UPDATE %s SET %s=$1 WHERE %s AND CAST(%s AS TEXT)=$%d`,
-			table, f.Col, strings.Join(where, " AND "), f.Col, guard)
-		args := append(append([]any{f.At}, key...), f.Read)
-		if _, err := o.db.ExecContext(ctx, q, args...); err != nil {
-			return err
+	tx, err := o.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, p := range pending {
+		for _, fix := range p.fixes {
+			q := fmt.Sprintf(`UPDATE %s SET %s=$1 WHERE %s AND CAST(%s AS TEXT)=$%d`,
+				table, fix.Col, whereClause, fix.Col, guard)
+			args := append(append([]any{fix.At}, p.key...), fix.Read)
+			if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (o *Outbox) tableExists(ctx context.Context, bareName string) bool {

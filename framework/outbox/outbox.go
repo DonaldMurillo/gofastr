@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -59,6 +60,7 @@ type Outbox struct {
 	handlerTimeout     time.Duration
 	settleTimeout      time.Duration
 	retention          time.Duration
+	lastPurge          atomic.Int64
 }
 
 func leaseFloor(handlerTimeout, settleTimeout time.Duration) time.Duration {

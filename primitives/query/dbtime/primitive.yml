@@ -16,6 +16,11 @@ invariants:
     rule: SQLiteTimeFixes skips NULL columns and text already in layout, and errors on a value that is not text or not readable time, so a normalization pass rewrites each value at most once.
     enforced_by:
       - test: core/query.TestSQLiteTimeFixes
+  - id: predicate-finds-every-fix
+    rule: SQLiteNonCanonicalTimePredicate selects every row SQLiteTimeFixes would rewrite or refuse, including impossible dates and hours and text with a NUL byte, on older SQLite engines too, where strftime keeps hour 24 and February 31 unless a modifier makes it normalize, so a normalization pass that reads only those rows misses none.
+    enforced_by:
+      - test: core/query.TestSQLiteNonCanonicalTimePredicate
+      - test: core/query.TestSQLiteNonCanonicalTimePredicateText
 decisions:
   - id: normalize-to-probed-layout
     date: 2026-11-18

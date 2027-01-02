@@ -1143,10 +1143,12 @@ func TestFullscreenHistory(t *testing.T) {
 
 func TestBackToTopHistory(t *testing.T) {
 	skipShort(t)
+	// Back puts the old position back after the page is shown, and undoes a script's scroll made before that.
 	ctx, _ := e2eVisit(t, "/components/backtotop", waitMod("headless-navigation"),
-		clickCSS(`a[href="/components/backtotop?guide-pos=bc"]`),
-		waitFor(`location.search==='?guide-pos=bc'`), chromedp.NavigateBack(),
-		waitFor(`location.search==='' && !!document.querySelector('#guide-btt-secondary.fui-back-to-top--br')`))
+		evalVoid(`window.scrollTo(0,200); document.querySelector('a[href="/components/backtotop?guide-pos=bc"]').click()`),
+		waitFor(`location.search==='?guide-pos=bc' && !!document.querySelector('#guide-btt-secondary.fui-back-to-top--bc')`),
+		evalVoid(`window.scrollTo(0,0)`), chromedp.NavigateBack(),
+		waitFor(`location.search==='' && !!document.querySelector('#guide-btt-secondary.fui-back-to-top--br') && scrollY===200`))
 	for range 2 {
 		mustDo(t, ctx, evalVoid(`window.scrollTo(0,700)`),
 			waitFor(`getComputedStyle(document.querySelector('#guide-btt-secondary')).opacity === '1'`),

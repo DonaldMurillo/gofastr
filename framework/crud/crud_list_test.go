@@ -2057,6 +2057,83 @@ func TestList_OffsetSkipsRows(t *testing.T) {
 	assertOffsetSkippedToN3(t, doHTTP(t, ch.List(), http.MethodGet, "/notes?sort=id&offset=2", nil, asUser("u1")))
 }
 
+type flushLog struct {
+	header  http.Header
+	body    strings.Builder
+	writes  int
+	failAt  int
+	flushed []int
+}
+
+func (w *flushLog) Header() http.Header { return w.header }
+func (w *flushLog) WriteHeader(int)     {}
+func (w *flushLog) Flush()              { w.flushed = append(w.flushed, strings.Count(w.body.String(), `"seq":`)) }
+func (w *flushLog) Write(p []byte) (int, error) {
+	if w.writes++; w.writes == w.failAt {
+		return 0, errors.New("client gone")
+	}
+	return w.body.Write(p)
+}
+
+func streamItems(t *testing.T, w http.ResponseWriter, n, pad int) {
+	t.Helper()
+	ch, db := covItems(t, func(c *entity.EntityConfig) { c.Pagination = &entity.PaginationConfig{MaxListLimit: 500} }, 0)
+	rows := make([]map[string]any, n)
+	for i := range rows {
+		rows[i] = map[string]any{"id": strconv.Itoa(1000 + i), "seq": i % 10, "name": strings.Repeat("x", pad)}
+	}
+	seedRows(t, db, "items", rows)
+	ch.List()(w, buildTestRequest(t, http.MethodGet, "/items?stream=true&sort=id&limit=500", nil, asUser("u1")))
+}
+
+func wantCutOff(t *testing.T, w *flushLog) {
+	t.Helper()
+	if w.writes != w.failAt || strings.Contains(w.body.String(), `"total"`) {
+		t.Errorf("%d writes after one failed at %d: %.80s", w.writes, w.failAt, w.body.String())
+	}
+}
+
+func TestStreamFlushSchedule(t *testing.T) {
+	const kib16 = 16 << 10
+	rowBytes := len(`,{"id":"1000","name":"","seq":1}` + "\n")
+	for _, tc := range []struct {
+		name    string
+		rows    int
+		pad     int
+		failAt  int
+		flushed []int
+		whole   bool
+	}{
+		{"one row", 1, 0, 0, []int{1}, true},
+		{"64 rows after the first", 65, 0, 0, []int{1, 65}, true},
+		{"one short of the next 64", 128, 0, 0, []int{1, 65}, true},
+		{"the next 64", 129, 0, 0, []int{1, 65, 129}, true},
+		{"a row that reaches 16 KiB", 3, kib16 - rowBytes, 0, []int{1, 2, 3}, true},
+		{"a row one byte under 16 KiB", 3, kib16 - rowBytes - 1, 0, []int{1, 3}, true},
+		{"rows that reach 16 KiB together", 7, 6000, 0, []int{1, 4, 7}, true},
+		{"rows just over the 32 KiB buffer", 4, 33_000, 0, []int{1, 2, 3, 4}, true},
+		{"rows far over the 32 KiB buffer", 4, 100_000, 0, []int{1, 2, 3, 4}, true},
+		{"a write inside a row fails", 4, 100_000, 3, []int{1}, false},
+		{"first write fails", 130, 0, 1, nil, false},
+		{"second write fails", 130, 0, 2, []int{1}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &flushLog{header: http.Header{}, failAt: tc.failAt}
+			streamItems(t, w, tc.rows, tc.pad)
+			if !slices.Equal(w.flushed, tc.flushed) {
+				t.Errorf("rows sent at each flush = %v, want %v", w.flushed, tc.flushed)
+			}
+			if !tc.whole {
+				wantCutOff(t, w)
+				return
+			}
+			if env := decodeListResponse(t, w.body.String()); env.Total != tc.rows || len(env.Data) != tc.rows {
+				t.Errorf("total %d with %d rows, want %d", env.Total, len(env.Data), tc.rows)
+			}
+		})
+	}
+}
+
 func TestServeStreamingList_OffsetSkipsRows(t *testing.T) {
 	ch, db := allowedFilterHandler(t, nil)
 	mustExec(t, db, `INSERT INTO notes VALUES ('n1','u1','a'),('n2','u1','b'),('n3','u1','c')`)

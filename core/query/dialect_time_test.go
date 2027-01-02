@@ -1639,3 +1639,83 @@ func TestBuildersLeaveOtherNamesBare(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLiteNonCanonicalTimePredicateText(t *testing.T) {
+	for _, layout := range []string{"2006-01-02 15:04:05.999999999-07:00", time.RFC3339Nano} {
+		if got := SQLiteNonCanonicalTimePredicate(layout); got != "0" {
+			t.Errorf("layout=%s: no columns = %q, want 0", layout, got)
+		}
+		// The bundled engine refuses or normalizes these itself; 3.45 keeps hour 24 and 3.40 also February 31.
+		if pred := SQLiteNonCanonicalTimePredicate(layout, "v"); !strings.Contains(pred, "'+0 days'") {
+			t.Errorf("layout=%s: older engines keep hour 24 without a modifier: %s", layout, pred)
+		}
+	}
+}
+
+func TestSQLiteNonCanonicalTimePredicate(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE ts (id TEXT, v TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	rows := []struct {
+		id, val     string
+		wantSQLite  bool
+		wantRFC3339 bool
+	}{
+		{"canon_s", "2026-01-02 03:04:05+00:00", false, true},
+		{"canon_f", "2026-01-02 03:04:05.123456+00:00", false, true},
+		{"bad_char", "2026-01-02 03:04:05.12x3+00:00", true, true},
+		{"bad_cal_s", "2026-02-31 10:00:00+00:00", true, true},
+		{"canon_z", "2026-01-02T03:04:05Z", true, false},
+		{"canon_zf", "2026-01-02T03:04:05.5Z", true, false},
+		{"bad_zf", "2026-01-02T03:04:05.5a5Z", true, true},
+		{"bad_cal_z", "2026-02-31T10:00:00Z", true, true},
+		{"bad_month_s", "2026-13-02 03:04:05+00:00", true, true},
+		{"bad_month_z", "2026-13-02T03:04:05.5Z", true, true},
+		{"bad_day_s", "2026-01-00 03:04:05.5+00:00", true, true},
+		{"bad_day_z", "2026-01-00T03:04:05Z", true, true},
+		{"bad_hour_s", "2026-01-02 25:04:05+00:00", true, true},
+		{"bad_hour_z", "2026-01-02T25:04:05Z", true, true},
+		{"hour_24_s", "2026-01-02 24:04:05+00:00", true, true},
+		{"hour_24_z", "2026-01-02T24:00:00.5Z", true, true},
+		{"minute_60_s", "2026-01-02 03:60:05+00:00", true, true},
+		{"second_60_z", "2026-01-02T03:04:60Z", true, true},
+		{"leap_day_s", "2024-02-29 03:04:05+00:00", false, true},
+		{"leap_day_z", "2024-02-29T03:04:05Z", true, false},
+		{"no_leap_day_s", "2023-02-29 03:04:05+00:00", true, true},
+		{"no_leap_day_z", "1900-02-29T03:04:05Z", true, true},
+		{"feb_30_s", "2024-02-30 03:04:05+00:00", true, true},
+		{"apr_31_z", "2026-04-31T03:04:05Z", true, true},
+		{"year_0_s", "0000-01-01 00:00:00+00:00", false, true},
+		{"year_0_z", "0000-01-01T00:00:00Z", true, false},
+		{"year_9999_s", "9999-12-31 23:59:59.999999999+00:00", false, true},
+		{"year_9999_z", "9999-12-31T23:59:59.999999999Z", true, false},
+		{"ten_digits_s", "2026-01-02 03:04:05.1234567891+00:00", true, true},
+		{"ten_digits_z", "2026-01-02T03:04:05.1234567891Z", true, true},
+		{"nul_s", "2026-01-02 03:04:05+00:00\x00x", true, true},
+		{"nul_z", "2026-01-02T03:04:05Z\x00x", true, true},
+	}
+	for _, r := range rows {
+		if _, err := db.Exec(`INSERT INTO ts VALUES (?, ?)`, r.id, r.val); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(layout string, want func(i int) bool) {
+		pred := SQLiteNonCanonicalTimePredicate(layout, "v")
+		for i, r := range rows {
+			var matched int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM ts WHERE id = ? AND (`+pred+`)`, r.id).Scan(&matched); err != nil {
+				t.Fatalf("query %s (%s): %v", r.id, layout, err)
+			}
+			if (matched == 1) != want(i) {
+				t.Errorf("layout=%s id=%s val=%q matched=%d want=%v", layout, r.id, r.val, matched, want(i))
+			}
+		}
+	}
+	check("2006-01-02 15:04:05.999999999-07:00", func(i int) bool { return rows[i].wantSQLite })
+	check(time.RFC3339Nano, func(i int) bool { return rows[i].wantRFC3339 })
+}

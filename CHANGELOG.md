@@ -53,11 +53,26 @@ few lines, and link the PR or the docs page for the rest.
   `AssetServer.AddBytes` and files from an `embed.FS`; HTML stays
   uncompressed, and any other filesystem is read on each request as before.
 - **Shared progressive hydration engine across all runtime bundles** ([#1360](https://github.com/DonaldMurillo/gofastr/issues/1360), [#1400](https://github.com/DonaldMurillo/gofastr/issues/1400)). Extracted marker discovery, scanner activation, `_detach` callbacks, and the single `MutationObserver` into `core-ui/runtime/frag/hydrate.js`, shared verbatim by `runtime.js`, `static`, `embed-runtime.js`, `hydration.js`, and `hydration-root.js`, and moved the scoped module allowlist check to the top of `loadModule` in `frag/loader.js` before the cache lookup. Scoped containers now rescan emptied signal elements, document bundles skip nodes removed in the same mutation batch, and explicit out-of-scope loads reject before consulting the cache.
+- **Less work when rendering and streaming**
+  ([#1410](https://github.com/DonaldMurillo/gofastr/pull/1410)). Node trees
+  render into one pooled buffer, and a streamed CRUD list (`?stream=true`)
+  is flushed after its first row and then in batches instead of after every
+  row. The output is the same.
+- **`TypedQuery.Exists` stops at the first match** instead of counting
+  every one ([#1410](https://github.com/DonaldMurillo/gofastr/pull/1410)).
+- **The outbox relay purges expired rows at most once a minute** once the
+  backlog is gone, in batches of 1000, instead of on every pump
+  ([#1410](https://github.com/DonaldMurillo/gofastr/pull/1410)).
 
 ### Fixed
 
 - **Nav-less runtime bundles no longer load router modules** ([#1360](https://github.com/DonaldMurillo/gofastr/issues/1360), [#1400](https://github.com/DonaldMurillo/gofastr/issues/1400)). Moved `intercept`, `preload`, `parts`, and `activelink` module loading into `nav.js` (`__gofastr._routeModules()`) and removed the `typeof loadPage` probe from `boot.js` (and the `loadPage` parameter from `composeHydration`), so `hydration.js` and `embed-runtime.js` never request router modules even when a host page defines `window.loadPage` and `window.__gofastr_routes`.
 - **Scoped hydration containers no longer receive `data-cui-os`** ([#1360](https://github.com/DonaldMurillo/gofastr/issues/1360), [#1400](https://github.com/DonaldMurillo/gofastr/issues/1400)). `frag/kernel.js` now writes `data-cui-os` only when the scope is `document`, leaving the host's container attributes untouched under `HydrationTagFor`.
+- **An outbox purge no longer leaves deliveries without their event**
+  ([#1410](https://github.com/DonaldMurillo/gofastr/pull/1410)). It deletes
+  the events and exactly their deliveries in one transaction. Before, an
+  event that settled during the purge could lose its row and keep its
+  deliveries.
 
 ## [0.112.0] - 2027-01-01
 
