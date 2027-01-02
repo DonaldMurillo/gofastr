@@ -603,6 +603,40 @@ func TestHTMLKeepsUnfinishedMarkup(t *testing.T) {
 	}
 }
 
+// TestHTMLReadsMarkupAsTheTokenizerDoes holds markup that a simpler scanner
+// reads differently: where it ends, and what inside it is a tag.
+func TestHTMLReadsMarkupAsTheTokenizerDoes(t *testing.T) {
+	const a, b = `<a href="/a">`, `<a href="/es/a">`
+	for name, tc := range map[string]struct{ in, want string }{
+		"unclosed comment":     {a + `<!-- x ` + a, b + `<!-- x ` + a},
+		"unclosed declaration": {a + `<!x`, b + `<!x`},
+		"unclosed instruction": {a + `<?x`, b + `<?x`},
+		"unclosed doctype":     {a + `<!DOCTYPE html`, b + `<!DOCTYPE html`},
+		"last byte opens":      {a + `<`, b + `<`},
+		"last bytes close":     {a + `</`, b + `</`},
+		"no end tag name":      {a + `</1`, b + `</1`},
+		"abrupt comments":      {`<!-->` + a + `<!--->` + a, `<!-->` + b + `<!--->` + b},
+		"comment bang":         {`<!-- x --!>` + a, `<!-- x --!>` + b},
+		"CDATA is a comment":   {`<![CDATA[>` + a + `]]>` + a, `<![CDATA[>` + b + `]]>` + b},
+		"quoted end tag":       {`</div x=">` + a + `">` + a, `</div x=">` + a + `">` + b},
+		"double-escaped script": {
+			"<script><!--\ns = \"<script></script><a href='/in'>\"\n// -->\n</script>" + a,
+			"<script><!--\ns = \"<script></script><a href='/in'>\"\n// -->\n</script>" + b,
+		},
+		"raw text":            {`<noscript>` + a + `</noscript><title>` + a + `</title>` + a, `<noscript>` + a + `</noscript><title>` + a + `</title>` + b},
+		"unclosed raw text":   {a + `<textarea>` + a, b + `<textarea>` + a},
+		"first href wins":     {`<a href="/a" href="/b">`, b},
+		"first content wins":  {`<meta http-equiv="refresh" content="0;url=/a" content="0;url=/b">`, `<meta http-equiv="refresh" content="0;url=/es/a">`},
+		"NUL in a name":       {"<a\x00 href=\"/a\">", "<a\x00 href=\"/a\">"},
+		"unfinished tag":      {a + `<a href="/b"`, a + `<a href="/b"`},
+		"ambiguous ampersand": {`<a href="/s?a=1&notin=2">`, `<a href="/es/s?a=1&amp;notin=2">`},
+	} {
+		if got := string(HTML([]byte(tc.in), es)); got != tc.want {
+			t.Errorf("%s: HTML(%q) = %q, want %q", name, tc.in, got, tc.want)
+		}
+	}
+}
+
 var refreshCases = []struct{ in, want string }{
 	{"0;url=/orders/7", "0;url=/es/orders/7"}, {"0; url=/orders/7", "0; url=/es/orders/7"},
 	{"0; URL=/orders/7", "0; URL=/es/orders/7"}, {"0;Url = /orders/7", "0;Url = /es/orders/7"},

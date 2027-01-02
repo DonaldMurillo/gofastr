@@ -79,3 +79,15 @@ func TestETagsAndMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestAcceptsGzip(t *testing.T) {
+	for header, want := range map[string]bool{
+		"": false, "br": false, "gzip": true, "br, GZIP;q=0.5": true, "x-gzip": true,
+		"gzip;q=0": false, "gzip;q=bogus": false, "gzip;q=NaN": false,
+		"*": true, "*;q=0": false, "gzip;q=0, *": false, "*;q=0, gzip": true,
+	} {
+		if got := AcceptsGzip(header); got != want {
+			t.Errorf("AcceptsGzip(%q) = %v, want %v", header, got, want)
+		}
+	}
+}

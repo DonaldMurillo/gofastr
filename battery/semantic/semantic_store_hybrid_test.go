@@ -3,12 +3,14 @@ package semantic
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -385,6 +387,68 @@ func TestMemoryKeywordTotalLenTracks(t *testing.T) {
 	mustIf(t, kw.totalLen != 1, "totalLen = %d", kw.totalLen)
 }
 
+func TestMemoryKeywordEmptyIDIsLive(t *testing.T) {
+	kw := NewMemoryKeyword()
+	mustNoErr(t, kw.Index(bg, "", "quokka"))
+	for i := range 70 {
+		mustNoErr(t, kw.Index(bg, "churn", fmt.Sprintf("wombat v%d", i)))
+	}
+	mustIf(t, len(kw.docIDs) > 66, "no compaction ran: %d slots", len(kw.docIDs))
+	mustIf(t, keywordHits(t, kw, "quokka") != 1, "the document with the empty id was lost")
+	mustIf(t, keywordHits(t, kw, "wombat") != 1, "replaced documents still match")
+	mustNoErr(t, kw.Index(bg, "", "numbat"))
+	mustIf(t, keywordHits(t, kw, "quokka") != 0 || keywordHits(t, kw, "numbat") != 1, "re-indexing the empty id kept the old text")
+	mustNoErr(t, kw.Delete(bg, ""))
+	mustIf(t, keywordHits(t, kw, "numbat") != 0, "the deleted empty id still matches")
+}
+
+func TestMemoryKeywordKeepsSmallIDF(t *testing.T) {
+	kw := NewMemoryKeyword()
+	mustNoErr(t, kw.Index(bg, "a", "rare most"))
+	mustNoErr(t, kw.Index(bg, "b", "rare many"))
+	mustNoErr(t, kw.Index(bg, "c", "most most"))
+	for i := range 29998 {
+		mustNoErr(t, kw.Index(bg, strconv.Itoa(i), "most many"))
+	}
+	hits := must(kw.Search(bg, "rare most many", 2))(t)
+	mustIf(t, len(hits) != 2 || hits[0].ChunkID != "b", "hits = %+v, want b first: fewer documents hold its second term", hits)
+}
+
+func TestMemoryKeywordSearchResult(t *testing.T) {
+	kw := NewMemoryKeyword()
+	total := 0.0
+	for docs := 1.0; docs <= 40; docs++ {
+		mustNoErr(t, kw.Index(bg, fmt.Sprint(docs), strings.Repeat("the ", int(docs))))
+		total += docs
+		for _, h := range must(kw.Search(bg, "the", 50))(t) {
+			n := must(strconv.ParseFloat(h.ChunkID, 64))(t)
+			want := 0.0001 * (n / (n + 0.5 + 1.5*n/(total/docs)))
+			mustLogIf(t, h.Score != want, "%v of %v documents scored %b, want %b", n, docs, h.Score, want)
+		}
+	}
+	none := must(kw.Search(bg, "missing", 5))(t)
+	mustIf(t, none == nil || len(none) != 0, "no match = %#v, want an empty list", none)
+}
+
+func TestHybridIndexWithoutChunkIDs(t *testing.T) {
+	noID := fnChunker(func(d Document) ([]Chunk, error) { return []Chunk{{DocID: d.ID, Text: d.Text}}, nil })
+	emb := NewStubEmbedder(8)
+	vec := must(emb.Embed(bg, []string{"hello world"}))(t)[0]
+	stored := writeEdgeSnapshot(t, snapshotHeader{Version: snapshotVersion, Model: emb.Name(), Dim: 8, ChunkCount: 1},
+		Chunk{DocID: "old", Text: "hello world", Vec: vec})
+	dir := t.TempDir()
+	mustNoErr(t, os.Rename(stored, filepath.Join(dir, "store.snap")))
+
+	idx := openTestIndex(t, Options{Embedder: emb, Chunker: noID, Keyword: NewMemoryKeyword(), Path: dir})
+	hits := mustQueryHits(t, idx, Query{Text: "hello", Hybrid: true})
+	mustIf(t, !slices.Equal(hitDocIDs(hits), []string{"old"}), "stored index: hits %v", hitDocIDs(hits))
+
+	fresh := openTestIndex(t, Options{Embedder: emb, Chunker: noID, Keyword: NewMemoryKeyword()})
+	addDocs(t, fresh, doc("new", "hello again"))
+	hits = mustQueryHits(t, fresh, Query{Text: "hello", Hybrid: true})
+	mustIf(t, !slices.Equal(hitDocIDs(hits), []string{"new"}), "new index: hits %v", hitDocIDs(hits))
+}
+
 func openSQLiteKeyword(t *testing.T) KeywordBackend {
 	t.Helper()
 	fts := must(search.NewSQLiteFTS(sqltest.OpenMemory(t), search.SQLiteFTSConfig{}))(t)
@@ -610,6 +674,8 @@ func TestPgVectorRankingParity(t *testing.T) {
 	qv := vec3(0.9, 0.4, 0.05)
 	flatHits, pgHits := must(flat.Candidates(bg, qv, Filter{}, 10))(t), must(pg.Candidates(bg, qv, Filter{}, 10))(t)
 	mustIf(t, !slices.Equal(hitIDs(flatHits), hitIDs(pgHits)), "flat=%v pg=%v", hitIDs(flatHits), hitIDs(pgHits))
+	emptyFlat, emptyPg := must(flat.Candidates(bg, qv, Filter{Source: "missing"}, 10))(t), must(pg.Candidates(bg, qv, Filter{Source: "missing"}, 10))(t)
+	mustIf(t, emptyFlat == nil || emptyPg == nil || len(emptyFlat) != 0 || len(emptyPg) != 0, "empty hits nil: flat=%v pg=%v", emptyFlat, emptyPg)
 	for i := range flatHits {
 		mustIf(t, !approxEqual(flatHits[i].Score, pgHits[i].Score), "rank %d: %v vs %v", i, flatHits[i].Score, pgHits[i].Score)
 	}
@@ -1161,4 +1227,142 @@ func TestIndexNamesWhatItCannotDo(t *testing.T) {
 	for name, err := range map[string]error{"append": w.append(walEntry{DocID: "d"}), "truncate": w.truncate(), "replay": w.replay(func(walEntry) error { return nil })} {
 		mustLogIf(t, err == nil || err.Error() != "semantic: WAL is closed", "%s on a closed WAL = %v", name, err)
 	}
+}
+
+func TestFlatStoreFastPathsAndKeywordCompaction(t *testing.T) {
+	s := NewFlatStore(3, "test")
+	chunks := make([]Chunk, 70)
+	for i := range chunks {
+		chunks[i] = Chunk{
+			ID:    fmt.Sprintf("c%02d", i),
+			DocID: fmt.Sprintf("d%02d", i),
+			Text:  "body",
+			Vec:   vec3(1, 0, 0),
+			Metadata: map[string]any{
+				"flag":   i%2 == 0,
+				"i":      i,
+				"i64":    int64(i),
+				"u":      uint(i),
+				"f32":    float32(i),
+				"f64":    float64(i),
+				"jnum":   json.Number(strconv.Itoa(i)),
+				"nested": []int{i},
+			},
+		}
+	}
+	mustNoErr(t, s.Add(bg, chunks))
+	hits := must(s.Candidates(bg, vec3(1, 0, 0), Filter{}, 68))(t)
+	mustIf(t, len(hits) != 68, "top>64 len=%d want 68", len(hits))
+	top5 := must(s.Candidates(bg, vec3(1, 0, 0), Filter{}, 5))(t)
+	mustIf(t, len(top5) != 5 || top5[0].Chunk.ID != "c00", "top5 tie-break got %v", hitIDs(top5))
+	for _, f := range []Filter{
+		{MetaMatch: map[string]any{"flag": true, "i": int64(4), "u": float64(4), "f32": uint64(4), "jnum": 4}},
+		{MetaMatch: map[string]any{"i64": json.Number("4"), "f64": float32(4), "nested": []int{4}}},
+		{MetaMatch: map[string]any{"i": int8(4), "i64": int16(4), "u": int32(4), "f32": uint8(4), "f64": uint16(4), "jnum": uint32(4)}},
+	} {
+		got := hitIDs(must(s.Candidates(bg, vec3(1, 0, 0), f, 5))(t))
+		mustIf(t, !slices.Equal(got, []string{"c04"}), "filter %+v got %v", f, got)
+	}
+	mustIf(t, len(must(s.Candidates(bg, vec3(1, 0, 0), Filter{MetaMatch: map[string]any{"flag": nil}}, 5))(t)) != 0, "nil mismatch")
+	emptyHits := must(s.Candidates(bg, vec3(1, 0, 0), Filter{Source: "missing"}, 5))(t)
+	mustIf(t, emptyHits == nil, "empty filter returned nil hits")
+	mustNoErr(t, s.RemoveDoc(bg, "d00"))
+	_, foundRemoved := s.ChunkByID("c00")
+	gotMoved, foundMoved := s.ChunkByID("c69")
+	mustIf(t, foundRemoved || !foundMoved || gotMoved.ID != "c69", "swap-remove byID mismatch")
+
+	bigDim := make([]float32, 300)
+	bigDim[0] = 1
+	bigStore := NewFlatStore(300, "big")
+	mustNoErr(t, bigStore.Add(bg, []Chunk{{ID: "b1", DocID: "bd", Text: "x", Vec: bigDim}}))
+	mustIf(t, len(must(bigStore.Candidates(bg, bigDim, Filter{}, 2))(t)) != 1, "big dim query failed")
+
+	kw := NewMemoryKeyword()
+	mustIf(t, len(must(kw.Search(bg, "alpha", 5))(t)) != 0, "empty kw search")
+	mustIf(t, len(must(kw.Search(bg, "   ", 5))(t)) != 0, "blank kw search")
+	for i := range 80 {
+		mustNoErr(t, kw.Index(bg, fmt.Sprintf("k%02d", i), "alpha beta"))
+	}
+	for i := range 68 {
+		mustNoErr(t, kw.Delete(bg, fmt.Sprintf("k%02d", i)))
+	}
+	kh := must(kw.Search(bg, "alpha", 20))(t)
+	mustIf(t, len(kh) != 12, "keyword hits after compaction = %d, want 12", len(kh))
+	gone, cancel := context.WithCancel(bg)
+	cancel()
+	if _, err := kw.Search(gone, "alpha", 5); !errors.Is(err, context.Canceled) {
+		t.Fatalf("kw.Search cancelled = %v", err)
+	}
+	if _, err := s.Candidates(gone, vec3(1, 0, 0), Filter{}, 5); !errors.Is(err, context.Canceled) {
+		t.Fatalf("s.Candidates cancelled = %v", err)
+	}
+
+	// Re-indexing a single document repeatedly must reclaim slot storage on compaction.
+	kwReclaim := NewMemoryKeyword()
+	for i := range 200 {
+		mustNoErr(t, kwReclaim.Index(bg, "only", fmt.Sprintf("alpha version%d", i)))
+	}
+	if len(kwReclaim.docIDs) > 65 || len(kwReclaim.docLens) > 65 || len(kwReclaim.docTerms) > 65 {
+		t.Fatalf("MemoryKeyword slots not reclaimed: docIDs=%d docLens=%d docTerms=%d",
+			len(kwReclaim.docIDs), len(kwReclaim.docLens), len(kwReclaim.docTerms))
+	}
+	gotReclaim := must(kwReclaim.Search(bg, "alpha", 5))(t)
+	if len(gotReclaim) != 1 || gotReclaim[0].ChunkID != "only" {
+		t.Fatalf("MemoryKeyword after slot compaction = %+v, want [only]", gotReclaim)
+	}
+}
+
+func TestPgVectorDeterministicTieBreakBeforeLimit(t *testing.T) {
+	s := newPgStoreCfg(t, openPgVector(t), PgVectorConfig{Dim: 3, Model: "test"})
+	bg := context.Background()
+	// Insert "b" before "a" with identical vectors so physical insertion order
+	// favors "b"; LIMIT 1 must still pick "a" deterministically.
+	mustNoErr(t, s.Add(bg, []Chunk{
+		{ID: "b", DocID: "d1", Text: "second", Vec: vec3(1, 0, 0)},
+		{ID: "a", DocID: "d1", Text: "first", Vec: vec3(1, 0, 0)},
+	}))
+	hits := must(s.Candidates(bg, vec3(1, 0, 0), Filter{}, 1))(t)
+	if len(hits) != 1 || hits[0].Chunk.ID != "a" {
+		t.Fatalf("PgVector tied LIMIT 1 = %+v, want [a]", hits)
+	}
+}
+
+func TestFlatStoreDuplicateChunkIDSurvivesRemoveDoc(t *testing.T) {
+	s := NewFlatStore(3, "test")
+	bg := context.Background()
+	mustNoErr(t, s.Add(bg, []Chunk{
+		{ID: "dup", DocID: "d1", Text: "first", Vec: vec3(1, 0, 0)},
+		{ID: "dup", DocID: "d2", Text: "second", Vec: vec3(0, 1, 0)},
+	}))
+	mustNoErr(t, s.RemoveDoc(bg, "d1"))
+	got, ok := s.ChunkByID("dup")
+	if !ok || got.DocID != "d2" || got.Text != "second" {
+		t.Fatalf("ChunkByID after removing first duplicate = (%+v, %v), want d2/second", got, ok)
+	}
+	mustNoErr(t, s.Add(bg, []Chunk{
+		{ID: "other", DocID: "d3", Text: "other", Vec: vec3(0, 1, 0)},
+		{ID: "dup", DocID: "d4", Text: "third", Vec: vec3(0, 1, 0)},
+		{ID: "dup", DocID: "d5", Text: "fourth", Vec: vec3(0, 1, 0)},
+	}))
+	mustNoErr(t, s.RemoveDoc(bg, "d2"))
+	got, _ = s.ChunkByID("dup")
+	mustIf(t, got.Text != "third", "ChunkByID = %q, want the duplicate stored first", got.Text)
+	mustNoErr(t, s.RemoveDoc(bg, "d4"))
+	got, _ = s.ChunkByID("dup")
+	mustIf(t, got.Text != "fourth" || s.Stats().Chunks != 2, "ChunkByID = %q with %+v", got.Text, s.Stats())
+	wide := NewFlatStore(3, "test")
+	var first, second []Chunk
+	for i := range 40 {
+		first = append(first, Chunk{ID: fmt.Sprintf("a%02d", i), DocID: "da", Text: "a", Vec: vec3(1, 0, 0)})
+		second = append(second, Chunk{ID: fmt.Sprintf("b%02d", i), DocID: "db", Text: "b", Vec: vec3(0, 1, 0)})
+	}
+	mustNoErr(t, wide.Add(bg, first))
+	mustNoErr(t, wide.Add(bg, second))
+	mustNoErr(t, wide.RemoveDoc(bg, "da"))
+	mustIf(t, len(wide.chunks) != 40, "remaining chunks=%d", len(wide.chunks))
+	for i, p := range wide.byDoc["db"] {
+		mustIf(t, p < 0 || p >= len(wide.chunks) || wide.chunks[p].DocID != "db" || wide.docAt[p] != i, "stale byDoc slot %d -> %d", i, p)
+	}
+	kept, found := wide.ChunkByID("b00")
+	mustIf(t, !found || kept.DocID != "db", "lost remaining chunk")
 }

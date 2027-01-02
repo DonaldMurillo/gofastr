@@ -2,6 +2,7 @@ package semantic
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -43,22 +44,98 @@ func fuseRRF(vec, kw []Hit) []Hit {
 // BM25-style weights.
 type MemoryKeyword struct {
 	mu       sync.RWMutex
-	docs     map[string]keywordDoc
-	totals   map[string]int
+	docByID  map[string]uint32
+	docIDs   []string
+	live     []bool     // false marks a deleted/replaced slot
+	docLens  []int      // token count per slot
+	docTerms [][]string // unique terms per slot for O(terms) delete
+	postings map[string][]kwPosting
+	totals   map[string]int // live document frequency per term
 	totalLen int
+	deadOps  int
 }
 
-type keywordDoc struct {
-	id     string
-	length int
-	tf     map[string]int
+type kwPosting struct {
+	slot uint32
+	tf   int
 }
 
 // NewMemoryKeyword returns an empty in-memory keyword backend.
 func NewMemoryKeyword() *MemoryKeyword {
 	return &MemoryKeyword{
-		docs:   make(map[string]keywordDoc),
-		totals: make(map[string]int),
+		docByID:  make(map[string]uint32),
+		postings: make(map[string][]kwPosting),
+		totals:   make(map[string]int),
+	}
+}
+
+func (m *MemoryKeyword) removeSlotLocked(id string, slot uint32) {
+	for _, term := range m.docTerms[slot] {
+		m.totals[term]--
+		if m.totals[term] <= 0 {
+			delete(m.totals, term)
+			delete(m.postings, term)
+		}
+	}
+	m.totalLen -= m.docLens[slot]
+	m.docIDs[slot] = ""
+	m.live[slot] = false
+	m.docLens[slot] = 0
+	m.docTerms[slot] = nil
+	delete(m.docByID, id)
+	m.deadOps++
+}
+
+func (m *MemoryKeyword) maybeCompactLocked() {
+	if m.deadOps < 64 || m.deadOps <= len(m.docByID) {
+		return
+	}
+	remap, newIDs, newLens, newTerms := m.compactSlotsLocked()
+	m.compactPostingsLocked(remap)
+	m.docIDs = newIDs
+	m.live = slices.Repeat([]bool{true}, len(newIDs))
+	m.docLens = newLens
+	m.docTerms = newTerms
+	m.deadOps = 0
+}
+
+func (m *MemoryKeyword) compactSlotsLocked() ([]uint32, []string, []int, [][]string) {
+	live := len(m.docByID)
+	remap := make([]uint32, len(m.docIDs))
+	newIDs := make([]string, 0, live)
+	newLens := make([]int, 0, live)
+	newTerms := make([][]string, 0, live)
+	for oldSlot, id := range m.docIDs {
+		if !m.live[oldSlot] {
+			continue
+		}
+		ns := uint32(len(newIDs))
+		remap[oldSlot] = ns
+		newIDs = append(newIDs, id)
+		newLens = append(newLens, m.docLens[oldSlot])
+		newTerms = append(newTerms, m.docTerms[oldSlot])
+		m.docByID[id] = ns
+	}
+	return remap, newIDs, newLens, newTerms
+}
+
+func (m *MemoryKeyword) compactPostingsLocked(remap []uint32) {
+	for term, plist := range m.postings {
+		kept := plist[:0]
+		for _, p := range plist {
+			if m.live[p.slot] {
+				p.slot = remap[p.slot]
+				kept = append(kept, p)
+			}
+		}
+		if len(kept) == 0 {
+			delete(m.postings, term)
+			continue
+		}
+		if cap(kept) > len(kept)*2 {
+			kept = slices.Clone(kept)
+		}
+		m.postings[term] = kept
 	}
 }
 
@@ -67,27 +144,33 @@ func (m *MemoryKeyword) Index(ctx context.Context, id, text string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if prior, ok := m.docs[id]; ok {
-		for term := range prior.tf {
-			m.totals[term]--
-			if m.totals[term] <= 0 {
-				delete(m.totals, term)
-			}
-		}
-		m.totalLen -= prior.length
-	}
 	tokens := keywordTokens(text)
 	tf := make(map[string]int, len(tokens))
 	for _, t := range tokens {
 		tf[t]++
 	}
-	m.docs[id] = keywordDoc{id: id, length: len(tokens), tf: tf}
-	m.totalLen += len(tokens)
+	terms := make([]string, 0, len(tf))
 	for term := range tf {
-		m.totals[term]++
+		terms = append(terms, term)
 	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if priorSlot, ok := m.docByID[id]; ok {
+		m.removeSlotLocked(id, priorSlot)
+	}
+	slot := uint32(len(m.docIDs))
+	m.docIDs = append(m.docIDs, id)
+	m.live = append(m.live, true)
+	m.docLens = append(m.docLens, len(tokens))
+	m.docTerms = append(m.docTerms, terms)
+	m.docByID[id] = slot
+	m.totalLen += len(tokens)
+	for term, count := range tf {
+		m.totals[term]++
+		m.postings[term] = append(m.postings[term], kwPosting{slot: slot, tf: count})
+	}
+	m.maybeCompactLocked()
 	return nil
 }
 
@@ -98,28 +181,16 @@ func (m *MemoryKeyword) Delete(ctx context.Context, id string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	doc, ok := m.docs[id]
+	slot, ok := m.docByID[id]
 	if !ok {
 		return nil
 	}
-	for term := range doc.tf {
-		m.totals[term]--
-		if m.totals[term] <= 0 {
-			delete(m.totals, term)
-		}
-	}
-	m.totalLen -= doc.length
-	delete(m.docs, id)
+	m.removeSlotLocked(id, slot)
+	m.maybeCompactLocked()
 	return nil
 }
 
-// Search implements KeywordBackend; a document with no matching term is not
-// returned.
-func (m *MemoryKeyword) Search(ctx context.Context, text string, top int) ([]KeywordHit, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	top = defaultTop(top)
+func uniqueKeywordTerms(text string) []string {
 	terms := keywordTokens(text)
 	seen := make(map[string]bool, len(terms))
 	unique := terms[:0]
@@ -129,45 +200,83 @@ func (m *MemoryKeyword) Search(ctx context.Context, text string, top int) ([]Key
 			unique = append(unique, term)
 		}
 	}
-	terms = unique
+	return unique
+}
+
+// Search implements KeywordBackend; a document with no matching term is not
+// returned.
+func (m *MemoryKeyword) Search(ctx context.Context, text string, top int) ([]KeywordHit, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	top = defaultTop(top)
+	terms := uniqueKeywordTerms(text)
 	if len(terms) == 0 {
 		return nil, nil
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if len(m.docs) == 0 {
+	if len(m.docByID) == 0 {
 		return nil, nil
 	}
-	totalDocs := float64(len(m.docs))
+	scores, err := m.scoreTermsLocked(ctx, terms)
+	if err != nil {
+		return nil, err
+	}
+	return m.topKeywordHitsLocked(scores, top), nil
+}
+
+func (m *MemoryKeyword) scoreTermsLocked(ctx context.Context, terms []string) (map[uint32]float64, error) {
+	totalDocs := float64(len(m.docByID))
 	avg := avgLen(m)
+	var scores map[uint32]float64
+	for _, term := range terms {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		df := m.totals[term]
+		plist := m.postings[term]
+		if df == 0 || len(plist) == 0 {
+			continue
+		}
+		if scores == nil {
+			scores = make(map[uint32]float64, len(plist))
+		}
+		idf := logBase(totalDocs / float64(df))
+		if idf <= 0 {
+			idf = 0.0001
+		}
+		if err := m.accumulateBM25Locked(ctx, plist, idf, avg, scores); err != nil {
+			return nil, err
+		}
+	}
+	return scores, nil
+}
+
+func (m *MemoryKeyword) accumulateBM25Locked(ctx context.Context, plist []kwPosting, idf, avg float64, scores map[uint32]float64) error {
+	for i, p := range plist {
+		if i&1023 == 0 && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !m.live[p.slot] {
+			continue
+		}
+		tf := float64(p.tf)
+		tfNorm := tf / (tf + 0.5 + 1.5*float64(m.docLens[p.slot])/avg)
+		scores[p.slot] += idf * tfNorm
+	}
+	return nil
+}
+
+func (m *MemoryKeyword) topKeywordHitsLocked(scores map[uint32]float64, top int) []KeywordHit {
 	type scored struct {
 		id    string
 		score float64
 	}
-	hits := make([]scored, 0, len(m.docs))
-	for id, doc := range m.docs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var s float64
-		for _, term := range terms {
-			tf := doc.tf[term]
-			if tf == 0 {
-				continue
-			}
-			df := m.totals[term]
-			if df == 0 {
-				continue
-			}
-			idf := logBase(totalDocs / float64(df))
-			if idf <= 0 {
-				idf = 0.0001
-			}
-			tfNorm := float64(tf) / (float64(tf) + 0.5 + 1.5*float64(doc.length)/avg)
-			s += idf * tfNorm
-		}
+	hits := make([]scored, 0, len(scores))
+	for slot, s := range scores {
 		if s > 0 {
-			hits = append(hits, scored{id: id, score: s})
+			hits = append(hits, scored{id: m.docIDs[slot], score: s})
 		}
 	}
 	sort.Slice(hits, func(i, j int) bool {
@@ -183,14 +292,14 @@ func (m *MemoryKeyword) Search(ctx context.Context, text string, top int) ([]Key
 	for i, h := range hits {
 		out[i] = KeywordHit{ChunkID: h.id, Score: h.score}
 	}
-	return out, nil
+	return out
 }
 
 func avgLen(m *MemoryKeyword) float64 {
-	if len(m.docs) == 0 {
+	if len(m.docByID) == 0 {
 		return 1
 	}
-	avg := float64(m.totalLen) / float64(len(m.docs))
+	avg := float64(m.totalLen) / float64(len(m.docByID))
 	if avg < 1 {
 		return 1
 	}

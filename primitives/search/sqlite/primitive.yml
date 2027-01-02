@@ -16,3 +16,12 @@ invariants:
       - test: battery/search.TestSQLiteFieldEqualsSkipsJSONText
       - test: battery/search.TestSQLiteFieldEqualsKeyIsBound
       - test: battery/search.TestSQLiteFieldEqualsStringOnly
+  - id: delete-finds-rows-the-ids-table-misses
+    rule: Delete and re-Index remove a document's main and prefix rows when the _ids table has no row for its id or a wrong rowid, by scanning the main table; an older build sharing the database writes documents without writing _ids.
+    enforced_by:
+      - test: battery/search.TestSQLiteFTSIDsBackfill
+      - test: battery/search.TestSQLiteFTSMixedVersionWriters
+  - id: writes-take-the-lock-first
+    rule: Index, Delete and the _ids rebuild write before they read in their transaction, so on a driver with deferred transactions a concurrent writer waits for the busy timeout instead of failing with SQLITE_BUSY_SNAPSHOT.
+    enforced_by:
+      - test: battery/search.TestSQLiteFTSConcurrentWritersWait

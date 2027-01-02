@@ -174,6 +174,9 @@ func (s *PgVectorStore) prepareChunks(chunks []Chunk) ([][]byte, error) {
 		if len(chunks[i].Vec) != s.dim {
 			return nil, errVecDim(s.dim, len(chunks[i].Vec))
 		}
+		if err := finiteVector(chunks[i].Vec); err != nil {
+			return nil, err
+		}
 	}
 	metas := make([][]byte, len(chunks))
 	for i := range chunks {
@@ -189,11 +192,56 @@ func (s *PgVectorStore) prepareChunks(chunks []Chunk) ([][]byte, error) {
 	return metas, nil
 }
 
+const pgInsertBatchRows = 500 // 500 * 10 = 5,000 params, well under Postgres's 65,535 limit
+
 func (s *PgVectorStore) insertChunks(ctx context.Context, tx *sql.Tx, chunks []Chunk, metas [][]byte) error {
-	stmt := fmt.Sprintf(`INSERT INTO %s AS t
+	if len(chunks) == 0 {
+		return nil
+	}
+	// Partition into batches with unique chunk IDs per statement so
+	// PostgreSQL's ON CONFLICT (id) DO UPDATE never sees the same id twice
+	// within one INSERT command.
+	seen := make(map[string]struct{}, min(len(chunks), pgInsertBatchRows))
+	start := 0
+	for i := range chunks {
+		_, dup := seen[chunks[i].ID]
+		if dup || i-start >= pgInsertBatchRows {
+			if err := s.insertChunkBatch(ctx, tx, chunks[start:i], metas[start:i]); err != nil {
+				return err
+			}
+			clear(seen)
+			start = i
+		}
+		seen[chunks[i].ID] = struct{}{}
+	}
+	return s.insertChunkBatch(ctx, tx, chunks[start:], metas[start:])
+}
+
+func (s *PgVectorStore) insertChunkBatch(ctx context.Context, tx *sql.Tx, chunks []Chunk, metas [][]byte) error {
+	if len(chunks) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	b.Grow(256 + len(chunks)*64)
+	fmt.Fprintf(&b, `INSERT INTO %s AS t
 		(id, doc_id, source, kind, text, offset_start, offset_end, meta, embedding, owner)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::vector, $10)
-	ON CONFLICT (id) DO UPDATE SET
+	VALUES `, s.quotedTable)
+	args := make([]any, 0, len(chunks)*10)
+	for i := range chunks {
+		c := &chunks[i]
+		kind, _ := c.Metadata["kind"].(string)
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		base := i * 10
+		fmt.Fprintf(&b, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d::vector,$%d)",
+			base+1, base+2, base+3, base+4, base+5, base+6, base+7, base+8, base+9, base+10)
+		args = append(args,
+			c.ID, c.DocID, c.Source, kind, c.Text,
+			c.Offset[0], c.Offset[1], metas[i], encodeVector(c.Vec), c.Owner,
+		)
+	}
+	b.WriteString(` ON CONFLICT (id) DO UPDATE SET
 		doc_id       = EXCLUDED.doc_id,
 		source       = EXCLUDED.source,
 		kind         = EXCLUDED.kind,
@@ -202,16 +250,12 @@ func (s *PgVectorStore) insertChunks(ctx context.Context, tx *sql.Tx, chunks []C
 		offset_end   = EXCLUDED.offset_end,
 		meta         = EXCLUDED.meta,
 		embedding    = EXCLUDED.embedding,
-		owner        = EXCLUDED.owner`, s.quotedTable)
-	for i := range chunks {
-		c := &chunks[i]
-		kind, _ := c.Metadata["kind"].(string)
-		if _, err := tx.ExecContext(ctx, stmt,
-			c.ID, c.DocID, c.Source, kind, c.Text,
-			c.Offset[0], c.Offset[1], metas[i], encodeVector(c.Vec), c.Owner,
-		); err != nil {
-			return fmt.Errorf("semantic: insert chunk %q: %w", c.ID, err)
+		owner        = EXCLUDED.owner`)
+	if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
+		if len(chunks) == 1 {
+			return fmt.Errorf("semantic: insert chunk %q: %w", chunks[0].ID, err)
 		}
+		return fmt.Errorf("semantic: insert %d chunks: %w", len(chunks), err)
 	}
 	return nil
 }
@@ -298,6 +342,9 @@ func (s *PgVectorStore) Candidates(ctx context.Context, qv []float32, filter Fil
 	if len(qv) != s.dim {
 		return nil, errVecDim(s.dim, len(qv))
 	}
+	if err := finiteVector(qv); err != nil {
+		return nil, err
+	}
 	top = defaultTop(top)
 	q := make([]float32, len(qv))
 	copy(q, qv)
@@ -313,11 +360,17 @@ func (s *PgVectorStore) Candidates(ctx context.Context, qv []float32, filter Fil
 	args = append(args, top)
 	limitIdx := len(args)
 
+	// Stored embeddings and q are unit-normalized (or all-zero), so
+	// 1 + (embedding <#> $1::vector) equals cosine distance (1 - dot) and
+	// evaluates to 1 rather than NaN on zero vectors. Keeping the bare
+	// pgvector operator as the primary sort key lets HNSW/IVFFlat
+	// vector_ip_ops indexes drive the scan, while id ASC resolves ties
+	// deterministically before LIMIT.
 	stmt := fmt.Sprintf(`SELECT %s,
-		embedding <=> $1::vector AS distance
+		1 + (embedding <#> $1::vector) AS distance
 	FROM %s
 	WHERE %s
-	ORDER BY COALESCE(NULLIF(embedding <=> $1::vector, 'NaN'::float8), 1) ASC, id ASC
+	ORDER BY embedding <#> $1::vector ASC, id ASC
 	LIMIT $%d`, pgChunkColumns, s.quotedTable, where.String(), limitIdx)
 
 	rows, err := s.db.QueryContext(ctx, stmt, args...)
@@ -325,7 +378,7 @@ func (s *PgVectorStore) Candidates(ctx context.Context, qv []float32, filter Fil
 		return nil, fmt.Errorf("semantic: pgvector candidates: %w", err)
 	}
 	defer rows.Close()
-	var hits []Hit
+	hits := make([]Hit, 0)
 	for rows.Next() {
 		var distance float64
 		c, err := scanChunkRow(rows, &distance)
@@ -340,6 +393,15 @@ func (s *PgVectorStore) Candidates(ctx context.Context, qv []float32, filter Fil
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("semantic: pgvector rows: %w", err)
 	}
+	slices.SortFunc(hits, func(a, b Hit) int {
+		if a.Score > b.Score {
+			return -1
+		}
+		if a.Score < b.Score {
+			return 1
+		}
+		return strings.Compare(a.Chunk.ID, b.Chunk.ID)
+	})
 	return hits, nil
 }
 

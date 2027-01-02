@@ -1509,6 +1509,9 @@ func TestManagerCallbacksCanBeRemoved(t *testing.T) {
 	if got := m.PresenceSessions(""); got != nil {
 		t.Errorf("PresenceSessions(\"\") = %v, want nil", got)
 	}
+	if got := m.PresenceSessions("nobody"); got == nil || len(got) != 0 {
+		t.Errorf("PresenceSessions(\"nobody\") = %#v, want an empty list", got)
+	}
 	if stop, err := m.SetFanout(nil); stop != nil || err == nil || err.Error() != "island: SetFanout: nil fanout" {
 		t.Errorf("SetFanout(nil) = %v, want the nil-fanout refusal", err)
 	}
@@ -2265,5 +2268,22 @@ func TestSSESessionRedKeyBounded(t *testing.T) {
 	}
 	if rec := serve(strings.Repeat("s", 32)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "connected") {
 		t.Errorf("positive control: 32B session got %d body %q", rec.Code, rec.Body.String())
+	}
+}
+
+func BenchmarkPresenceRoster_ManyTopics(b *testing.B) {
+	m := NewManager()
+	for i := range 2000 {
+		m.PresenceJoin(
+			fmt.Sprintf("sess-%d", i),
+			PresenceIdentity{UserID: fmt.Sprintf("u-%d", i), DisplayName: "User"},
+			[]string{fmt.Sprintf("room:%d", i/4)},
+		)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_ = m.PresenceRoster("room:42")
+		_ = m.PresenceSessions("room:42")
 	}
 }

@@ -123,7 +123,17 @@ func (h *PresenceHandle) Leave() {
 	}
 	m := h.manager
 	m.mu.Lock()
-	delete(m.presenceConns, h.id)
+	if conn, ok := m.presenceConns[h.id]; ok {
+		delete(m.presenceConns, h.id)
+		for _, t := range conn.topics {
+			if set := m.topicConns[t]; set != nil {
+				delete(set, h.id)
+				if len(set) == 0 {
+					delete(m.topicConns, t)
+				}
+			}
+		}
+	}
 	cb := m.presenceCallback()
 	m.mu.Unlock()
 	firePresenceChange(cb, h.topics)
@@ -196,7 +206,18 @@ func (m *Manager) PresenceJoin(sessionID string, identity PresenceIdentity, topi
 	if m.presenceConns == nil {
 		m.presenceConns = make(map[uint64]*presenceConn)
 	}
+	if m.topicConns == nil {
+		m.topicConns = make(map[string]map[uint64]*presenceConn)
+	}
 	m.presenceConns[id] = conn
+	for _, t := range conn.topics {
+		set := m.topicConns[t]
+		if set == nil {
+			set = make(map[uint64]*presenceConn)
+			m.topicConns[t] = set
+		}
+		set[id] = conn
+	}
 	cb := m.presenceCallback()
 	m.mu.Unlock()
 
@@ -226,11 +247,10 @@ func (m *Manager) PresenceSessions(topic string) []string {
 		return nil
 	}
 	m.mu.RLock()
-	seen := make(map[string]bool)
-	for _, c := range m.presenceConns {
-		if c.hasTopic(topic) {
-			seen[c.sessionID] = true
-		}
+	conns := m.topicConns[topic]
+	seen := make(map[string]bool, len(conns))
+	for _, c := range conns {
+		seen[c.sessionID] = true
 	}
 	m.mu.RUnlock()
 	out := make([]string, 0, len(seen))

@@ -10,6 +10,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
+	"github.com/DonaldMurillo/gofastr/internal/expiryheap"
 )
 
 // RateLimitConfig controls the in-memory token-bucket rate limiter.
@@ -86,12 +87,19 @@ type (
 		rate                      time.Duration
 		mu                        sync.Mutex
 		buckets                   map[string]*bucket
+		full                      expiryheap.Heap[*bucket]
 	}
 	bucket struct {
 		tokens   int
 		lastSeen time.Time
+		key      string
+		fullAt   time.Time
+		slot     int
 	}
 )
+
+func (b *bucket) Deadline() time.Time { return b.fullAt }
+func (b *bucket) Slot() *int          { return &b.slot }
 
 const defaultRateLimitMaxKeys = 100_000
 
@@ -122,7 +130,10 @@ func (s *bucketStore) take(key string) (bool, time.Duration, int, time.Duration)
 	b, ok := s.buckets[key]
 	if !ok {
 		rem := s.capacity - 1
-		s.buckets[key] = &bucket{rem, now}
+		b = &bucket{tokens: rem, lastSeen: now, key: key}
+		b.fullAt = now.Add(s.timeToFull(rem, now, now))
+		s.buckets[key] = b
+		s.full.Push(b)
 		if len(s.buckets)%64 == 0 {
 			s.reapLocked(now)
 		}
@@ -136,6 +147,8 @@ func (s *bucketStore) take(key string) (bool, time.Duration, int, time.Duration)
 		return false, max(s.rate-now.Sub(b.lastSeen), time.Second), 0, s.timeToFull(0, b.lastSeen, now)
 	}
 	b.tokens--
+	b.fullAt = now.Add(s.timeToFull(b.tokens, b.lastSeen, now))
+	s.full.Fix(b)
 	return true, 0, b.tokens, s.timeToFull(b.tokens, b.lastSeen, now)
 }
 
@@ -171,11 +184,9 @@ func ceilSeconds(d time.Duration) int {
 }
 
 func (s *bucketStore) reapLocked(now time.Time) {
-	for k, b := range s.buckets {
-		if s.timeToFull(b.tokens, b.lastSeen, now) == 0 {
-			delete(s.buckets, k)
-		}
-	}
+	s.full.Drain(
+		func(b *bucket) bool { return !b.fullAt.After(now) },
+		func(b *bucket) { delete(s.buckets, b.key) })
 }
 
 func (s *bucketStore) evictLocked(now time.Time) {
@@ -190,7 +201,10 @@ func (s *bucketStore) evictLocked(now time.Time) {
 	}
 	shedToLowWater(pending, func(a, b owingBucket) int {
 		return cmp.Or(cmp.Compare(b.tokens, a.tokens), cmp.Compare(a.owing, b.owing))
-	}, s.maxKeys, func() int { return len(s.buckets) }, func(b owingBucket) { delete(s.buckets, b.key) })
+	}, s.maxKeys, func() int { return len(s.buckets) }, func(b owingBucket) {
+		s.full.Remove(s.buckets[b.key])
+		delete(s.buckets, b.key)
+	})
 }
 
 func defaultRateLimitKey(r *http.Request) string { return clientip.RateKey(stripPort(r.RemoteAddr)) }
