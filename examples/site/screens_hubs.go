@@ -262,7 +262,7 @@ count := cart.Int("count", 0)`, "signal-store"),
 }
 
 func frameworkHub() *TeachHubScreen {
-	comp := goConcept("Components", "PageHeader holds the title and main action.",
+	comp := goConcept("Components", "Compose pages from typed UI components.",
 		"screen.go", `ui.PageHeader(ui.PageHeaderConfig{
     Title:   "Workspace settings",
     Actions: ui.Button(ui.ButtonConfig{Label: "Save", Variant: ui.ButtonPrimary}),
@@ -270,17 +270,17 @@ func frameworkHub() *TeachHubScreen {
 	comp.RefHref, comp.RefText = "/components", "/components →"
 	return &TeachHubScreen{
 		Name: "Framework", Title: "Building an application",
-		Desc: "Screens, themes, auth, access control, migrations and entities.",
-		Lede: "Build screens, apply your theme and control access.",
+		Desc: "Components, themes, auth, access, migrations and entities.",
+		Lede: "Build screens, theme them and wire auth and data.",
 		Concepts: []hubConcept{
 			comp,
-			goConcept("Theming", "Primary colors every component, light and dark.",
+			goConcept("Theming", "Override theme tokens for light and dark.",
 				"theme.go", `t := theme.Default(theme.Overrides{
     Primary: "oklch(0.82 0.155 78)",
     Dark:    &theme.Overrides{Primary: "oklch(0.82 0.155 78)"},
 })
 site.WithTheme(t)`, "theming"),
-			goConcept("Auth", "SessionMiddleware identifies the user.",
+			goConcept("Auth", "Mount auth and session middleware.",
 				"auth.go", `authMgr := auth.New(auth.AuthConfig{
     DevMode:      dev.Enabled(),
     JWTSecret:    os.Getenv("JWT_SECRET"),
@@ -292,7 +292,7 @@ if err := authMgr.Init(app); err != nil {
     log.Fatal(err)
 }
 app.Use(auth.SessionMiddleware(authMgr))`, "auth"),
-			goConcept("Access control", "Limit access by role and owner.",
+			goConcept("Access control", "Scope entities by owner and role.",
 				"entities.go", `app.Entity("notes", framework.EntityConfig{
     Scope: &framework.ScopeConfig{OwnerField: "user_id"},
     Exposure: &framework.ExposureConfig{
@@ -302,19 +302,19 @@ app.Use(auth.SessionMiddleware(authMgr))`, "auth"),
         },
     },
 })`, "access-control"),
-			goConcept("Migrations", "Auto-migrate in dev; SQL files in prod.",
+			goConcept("Migrations", "Auto-migrate in dev; SQL in prod.",
 				"main.go", `if err := framework.AutoMigrate(db, app.Registry); err != nil {
     log.Fatal(err)
 }`, "migrations"),
-			goConcept("Entities", "One declaration builds table, API, OpenAPI and MCP.",
+			goConcept("Entities", "Declare once for table, API and MCP.",
 				"main.go", `app.Entity("posts", framework.EntityConfig{
     Exposure: &framework.ExposureConfig{Public: true},
     Fields:   []schema.Field{{Name: "title", Type: schema.String, Required: true}},
 })`, "entity-declarations"),
 		},
 		Next: []hubNextLink{
-			{"Agents", "/agents", "MCP tools and discovery."},
-			{"Interactivity", "/interactivity", "Islands, signals and forms."},
+			{"Agents", "/agents", "MCP and discovery."},
+			{"Interactivity", "/interactivity", "Islands and signals."},
 		},
 	}
 }

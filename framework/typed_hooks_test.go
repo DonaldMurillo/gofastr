@@ -3376,24 +3376,34 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	wantEq(t, len(caps), 1)
 	checkAnyEq(t, caps[0], "public_tool")
 
-	// 5. Standard App.ExportStatic writes framework discovery files (including WithMCPTools capabilities) without a custom contributor.
+	// 5. Standard App.ExportStatic writes framework discovery files (including WithMCPTools & WithMCPIntrospection capabilities),
+	// applies basePath before digesting/signing, and omits expiresAt from static-exported signed ARD catalogs.
+	expKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	wantNoErr(t, err)
 	expApp := NewApp(
 		WithConfig(AppConfig{BaseURL: "https://static.example", Name: "StaticApp"}),
 		WithMCP(),
+		WithMCPIntrospection(),
 		WithMCPTools(func(s *mcp.Server) error {
 			return s.RegisterTool("static_tool", "exported", nil, func(context.Context, map[string]any) (any, error) { return "ok", nil })
 		}),
-		WithARD(ARDConfig{}),
+		WithARD(ARDConfig{
+			SigningKey: &ARDSigningKey{
+				KeyID:        "static-key",
+				Signer:       expKey,
+				ExpiresAfter: 24 * time.Hour,
+			},
+		}),
 		WithDIDWeb(DIDWebConfig{}),
 		WithRSL(RSLConfig{Contents: []RSLContent{{URL: "/", Licenses: []RSLLicense{{PermitsUsage: []string{"search"}}}}}}),
-		WithAgentPlugin(AgentPluginConfig{Name: "staticapp"}),
+		WithAgentPlugin(AgentPluginConfig{Name: "staticapp", Homepage: "/"}),
 		WithAuthMD(AuthMDConfig{Markdown: "# Public\n"}),
 	)
 	site := app.NewApp("static-export-test")
 	site.Register("/", &staticTestScreen{}, nil)
 	expApp.Mount(uihost.New(site))
 	dir := t.TempDir()
-	wantNoErr(t, expApp.ExportStatic(t.Context(), dir, ""))
+	wantNoErr(t, expApp.ExportStatic(t.Context(), dir, "/project"))
 	for _, rel := range []string{
 		".well-known/ai-catalog.json",
 		".well-known/ard.json",
@@ -3409,10 +3419,27 @@ func TestARD_SwarmRegressions(t *testing.T) {
 		data, readErr := os.ReadFile(filepath.Join(dir, rel))
 		wantNoErr(t, readErr)
 		wantTrue(t, len(data) > 0, "expected non-empty exported "+rel)
-		if rel == ".well-known/ai-catalog.json" {
-			checkContains(t, string(data), `"static_tool"`)
-		}
 	}
+	aiCatBytes, err := os.ReadFile(filepath.Join(dir, ".well-known/ai-catalog.json"))
+	wantNoErr(t, err)
+	ardBytes, err := os.ReadFile(filepath.Join(dir, ".well-known/ard.json"))
+	wantNoErr(t, err)
+	wantEq(t, string(aiCatBytes), string(ardBytes), "exported ai-catalog.json and ard.json must be byte-identical")
+	zipBytes, err := os.ReadFile(filepath.Join(dir, ".well-known/agent-plugins/staticapp.zip"))
+	wantNoErr(t, err)
+	wantZipDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(zipBytes))
+	checkContains(t, string(aiCatBytes), `"static_tool"`)
+	checkContains(t, string(aiCatBytes), `"app_routes"`)
+	checkContains(t, string(aiCatBytes), `"https://static.example/project/.well-known/agent-plugins/staticapp.zip"`)
+	checkContains(t, string(aiCatBytes), `"`+wantZipDigest+`"`)
+	checkNotContains(t, string(aiCatBytes), `"expiresAt"`)
+	var expCatDoc map[string]any
+	wantNoErr(t, json.Unmarshal(aiCatBytes, &expCatDoc))
+	expRootSig := expCatDoc["signature"].(map[string]any)
+	expRootPayload := deepCloneJSONMap(expCatDoc)
+	delete(expRootPayload, "additionalSignatures")
+	delete(expRootPayload["signature"].(map[string]any), "jws")
+	verifyDetachedES256JWS(t, expRootSig["jws"].(string), &expKey.PublicKey, "did:web:static.example#static-key", ARDCatalogJWSType, expRootPayload)
 
 	// 6. ExportStatic without AppConfig.BaseURL must skip discovery files rather than baking http://example.com.
 	unpinnedExp := NewApp(WithMCP(), WithARD(ARDConfig{}))
@@ -3440,6 +3467,45 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	cardRec := getOK(t, fwdApp, "/.well-known/agent-card.json", withHost("spoof.invalid"))
 	checkContains(t, cardRec.Body.String(), "https://pinned.example/mcp")
 	checkNotContains(t, strings.Join(cardRec.Header().Values("Vary"), ","), "Host")
+
+	// 8. Public ARD MCP capabilities fail closed on access-controlled entity CRUD tools (hiding gated ops, keeping Anyone reads).
+	gatedApp := NewApp(
+		WithConfig(AppConfig{BaseURL: "https://gated.example"}),
+		WithDB(openMemDB(t)),
+		WithMCP(),
+		WithARD(ARDConfig{}),
+	)
+	gatedApp.Entity("secrets", entity.EntityConfig{
+		Table:  "secrets",
+		Fields: []schema.Field{{Name: "title", Type: schema.String}},
+		Exposure: &entity.ExposureConfig{
+			MCP: true,
+			Access: entity.AccessControl{
+				Read:   "secrets:read",
+				Create: "secrets:write",
+				Update: "secrets:write",
+				Delete: "secrets:delete",
+			},
+		},
+	})
+	gatedApp.Entity("articles", entity.EntityConfig{
+		Table:  "articles",
+		Fields: []schema.Field{{Name: "title", Type: schema.String}},
+		Exposure: &entity.ExposureConfig{
+			MCP: true,
+			Access: entity.AccessControl{
+				Read:   entity.Anyone,
+				Create: "articles:write",
+			},
+		},
+	})
+	gatedApp = startedApp(t, gatedApp)
+	gatedBody := getOK(t, gatedApp, ARDCatalogPath).Body.String()
+	for _, hidden := range []string{"secrets_list", "secrets_get", "secrets_create", "secrets_update", "secrets_delete", "articles_create", "articles_update", "articles_delete"} {
+		checkNotContains(t, gatedBody, `"`+hidden+`"`)
+	}
+	checkContains(t, gatedBody, `"articles_list"`)
+	checkContains(t, gatedBody, `"articles_get"`)
 }
 
 type staticTestScreen struct{}

@@ -539,6 +539,17 @@ func TestAgentDiscoveryDocuments(t *testing.T) {
 	mustContain(t, "home WebMCP script", home, `/__gofastr/webmcp.js`)
 	webmcpDoc := get("/__gofastr/webmcp/tools.json")
 	mustContain(t, "WebMCP tools", webmcpDoc, `"search_docs"`, `"list_agent_resources"`, `"/ask"`, `"/ard/agents"`)
+
+	origOrigin := siteOrigin
+	defer func() { siteOrigin = origOrigin }()
+	siteOrigin = "https://example.com:8443"
+	if got := ardConfig().Host.Identifier; got != "did:web:example.com%3A8443" {
+		t.Errorf("ardConfig().Host.Identifier with port = %q, want did:web:example.com%%3A8443", got)
+	}
+	siteOrigin = "https://gofastr.dev:443"
+	if got := ardConfig().Host.Identifier; got != "did:web:gofastr.dev" {
+		t.Errorf("ardConfig().Host.Identifier with default 443 = %q, want did:web:gofastr.dev", got)
+	}
 }
 
 func TestDocMarkdownRoutesServeRawDocs(t *testing.T) {
@@ -617,15 +628,15 @@ func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
 	if aiCatRaw != ardRaw {
 		t.Error("exported .well-known/ai-catalog.json and .well-known/ard.json differ")
 	}
-	mustContain(t, "ard.json", ardRaw, `"specVersion": "1.0"`, `"urn:air:gofastr.dev:mcp/docs"`, `"urn:air:gofastr.dev:plugin/gofastr"`, `"urn:air:gofastr.dev:registry/gofastr"`, `"sha256:`)
+	mustContain(t, "ard.json", ardRaw, `"specVersion": "1.0"`, `"urn:air:gofastr.dev:mcp/docs"`, `"urn:air:gofastr.dev:plugin/gofastr"`, `"https://gofastr.dev/gofastr/.well-known/agent-plugins/gofastr.zip"`, `"urn:air:gofastr.dev:registry/gofastr"`, `"sha256:`)
 	mustContain(t, "did.json", read(".well-known/did.json"), `"did:web:gofastr.dev"`)
-	mustContain(t, "mcp server-card", read(".well-known/mcp/server-card.json"), `"https://gofastr.dev/mcp"`)
-	mustContain(t, "mcp manifest", read(".well-known/mcp.json"), `"https://gofastr.dev/mcp"`)
+	mustContain(t, "mcp server-card", read(".well-known/mcp/server-card.json"), `"https://gofastr.dev/gofastr/mcp"`)
+	mustContain(t, "mcp manifest", read(".well-known/mcp.json"), `"https://gofastr.dev/gofastr/mcp"`)
 	mustContain(t, "agent-skills index", read(".well-known/agent-skills/index.json"), `"gofastr-host"`)
 	mustContain(t, "host SKILL.md", read(strings.TrimPrefix(hostSkillPath, "/")), "name: gofastr-host")
 	mustContain(t, "license.xml", read("license.xml"), `xmlns="https://rslstandard.org/rsl"`)
 	mustContain(t, "plugin.json", read("plugin.json"), `"name": "gofastr"`)
-	mustContain(t, "mcp.json", read("mcp.json"), `"streamable-http"`)
+	mustContain(t, "mcp.json", read("mcp.json"), `"streamable-http"`, `"https://gofastr.dev/gofastr/mcp"`)
 	if len(read(strings.TrimPrefix(agentPluginPath, "/"))) < 100 {
 		t.Error("exported agent plugin zip is unexpectedly small")
 	}

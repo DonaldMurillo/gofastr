@@ -602,7 +602,7 @@ func signARDDetachedJWS(signer *resolvedARDSigner, did, typ string, payloadObj m
 	return protected + ".." + base64.RawURLEncoding.EncodeToString(joseSig), nil
 }
 
-func (a *App) buildSignedPublisherManifest(e ARDEntry, pub, did string, now time.Time) (*ARDTrustManifest, error) {
+func (a *App) buildSignedPublisherManifest(e ARDEntry, pub, did string, now time.Time, includeExpiry bool) (*ARDTrustManifest, error) {
 	if a.ardSigner == nil {
 		return nil, nil
 	}
@@ -631,7 +631,7 @@ func (a *App) buildSignedPublisherManifest(e ARDEntry, pub, did string, now time
 		"issuedAt": now.Format(time.RFC3339),
 	}
 	var expiresAt string
-	if a.ardSigner.expiresAfter > 0 {
+	if includeExpiry && a.ardSigner.expiresAfter > 0 {
 		expiresAt = now.Add(a.ardSigner.expiresAfter).Format(time.RFC3339)
 		sigMeta["expiresAt"] = expiresAt
 	}
@@ -658,7 +658,7 @@ func (a *App) buildSignedPublisherManifest(e ARDEntry, pub, did string, now time
 	}, nil
 }
 
-func (a *App) signARDCatalogDocument(doc map[string]any, base string, now time.Time) error {
+func (a *App) signARDCatalogDocument(doc map[string]any, base string, now time.Time, includeExpiry bool) error {
 	if a.ardSigner == nil {
 		return nil
 	}
@@ -675,7 +675,7 @@ func (a *App) signARDCatalogDocument(doc map[string]any, base string, now time.T
 		"issuedAt": now.Format(time.RFC3339),
 	}
 	var expiresAt string
-	if a.ardSigner.expiresAfter > 0 {
+	if includeExpiry && a.ardSigner.expiresAfter > 0 {
 		expiresAt = now.Add(a.ardSigner.expiresAfter).Format(time.RFC3339)
 		sigMeta["expiresAt"] = expiresAt
 	}

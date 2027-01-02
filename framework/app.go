@@ -2946,11 +2946,11 @@ func (a *App) mountWellKnownRoutes(hasAPI bool) {
 }
 
 func (a *App) mountStaticExportDiscovery() error {
-	a.routesFinalizedMu.Lock()
-	defer a.routesFinalizedMu.Unlock()
-	if err := a.runMCPRegistrars(); err != nil {
+	if err := a.InitPlugins(); err != nil {
 		return err
 	}
+	a.routesFinalizedMu.Lock()
+	defer a.routesFinalizedMu.Unlock()
 	if (len(a.apiCatalog) > 0 || len(a.Registry.All()) > 0) && !a.apiCatalogMounted {
 		a.apiCatalogMounted = true
 		a.router.Get("/.well-known/api-catalog", http.HandlerFunc(a.handleAPICatalog))

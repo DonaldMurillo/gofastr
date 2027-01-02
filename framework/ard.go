@@ -28,6 +28,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/jcs"
+	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
@@ -1055,7 +1056,7 @@ func (a *App) signedARDSnapshot(base string) ([]byte, []ARDEntry, error) {
 	}
 	a.ardSigned.mu.Unlock()
 
-	doc, signedEntries, err := a.buildSignedARDManifest(base, unsigned, now)
+	doc, signedEntries, err := a.buildSignedARDManifest(base, unsigned, now, true)
 	if err != nil {
 		slog.Error("ard: signing catalog manifest failed", "error", err)
 		return nil, nil, err
@@ -1081,6 +1082,22 @@ func (a *App) signedARDSnapshot(base string) ([]byte, []ARDEntry, error) {
 	return b, signedEntries, nil
 }
 
+// renderStaticSignedARDManifest signs the ARD catalog for a static export base
+// without freezing an expiresAt timestamp that a static host cannot refresh.
+func (a *App) renderStaticSignedARDManifest(base string) ([]byte, error) {
+	unsigned := a.resolvedARDEntries(base)
+	now := time.Now().UTC().Truncate(time.Second)
+	doc, _, err := a.buildSignedARDManifest(base, unsigned, now, false)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
 func (a *App) ardEntriesForRegistry(base string) ([]ARDEntry, error) {
 	if a.ardSigner != nil {
 		pinned := strings.TrimRight(a.Config.BaseURL, "/")
@@ -1096,14 +1113,14 @@ func (a *App) ardEntriesForRegistry(base string) ([]ARDEntry, error) {
 	return a.resolvedARDEntries(base), nil
 }
 
-func (a *App) buildSignedARDManifest(base string, entries []ARDEntry, now time.Time) (map[string]any, []ARDEntry, error) {
+func (a *App) buildSignedARDManifest(base string, entries []ARDEntry, now time.Time, includeExpiry bool) (map[string]any, []ARDEntry, error) {
 	didDomain := a.didWebDomain(base)
 	pub := a.ardPublisherDomain(base)
 	did := "did:web:" + didDomain
 	signedEntries := make([]ARDEntry, 0, len(entries))
 	rendered := make([]map[string]any, 0, len(entries))
 	for _, e := range entries {
-		tm, err := a.buildSignedPublisherManifest(e, pub, did, now)
+		tm, err := a.buildSignedPublisherManifest(e, pub, did, now, includeExpiry)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1114,7 +1131,7 @@ func (a *App) buildSignedARDManifest(base string, entries []ARDEntry, now time.T
 		rendered = append(rendered, renderARDEntry(e, true))
 	}
 	doc := a.ardManifestEnvelope(base, rendered)
-	if err := a.signARDCatalogDocument(doc, base, now); err != nil {
+	if err := a.signARDCatalogDocument(doc, base, now, includeExpiry); err != nil {
 		return nil, nil, err
 	}
 	return doc, signedEntries, nil
@@ -1255,7 +1272,10 @@ func (a *App) appendAutoMCPARDEntry(col *ardEntryCollector, base, pub, slug stri
 }
 
 func (a *App) anonymousMCPToolNames() []string {
-	anonymous, err := a.MCP.ListToolsFor(context.Background())
+	// Attach an empty RolePolicy so CRUD MCP tool gates do not fail open
+	// when evaluated outside an HTTP access.Middleware request context.
+	anonCtx := access.WithPolicy(context.Background(), access.NewRolePolicy())
+	anonymous, err := a.MCP.ListToolsFor(anonCtx)
 	if err != nil {
 		return nil
 	}

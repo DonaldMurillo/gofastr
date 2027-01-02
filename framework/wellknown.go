@@ -2,6 +2,7 @@ package framework
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -14,7 +15,18 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
 )
 
+type wellKnownExportBaseKey struct{}
+
+func withWellKnownExportBase(ctx context.Context, base string) context.Context {
+	return context.WithValue(ctx, wellKnownExportBaseKey{}, base)
+}
+
 func (a *App) resolveWellKnownBase(r *http.Request) string {
+	if r != nil {
+		if base, ok := r.Context().Value(wellKnownExportBaseKey{}).(string); ok && base != "" {
+			return base
+		}
+	}
 	if base := strings.TrimRight(a.Config.BaseURL, "/"); base != "" {
 		return base
 	}

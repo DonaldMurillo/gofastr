@@ -68,7 +68,7 @@ func (a *App) exportStatic(ctx context.Context, dir, basePath string) (static.Re
 					contributors = append(contributors, c)
 				}
 			}
-			contributors = append(contributors, &appDiscoveryExportContributor{app: a})
+			contributors = append(contributors, &appDiscoveryExportContributor{app: a, basePath: basePath})
 			return (&static.Builder{
 				Host: host, OutDir: dir, BasePath: basePath, Handler: a.router, Contributors: contributors,
 				ContentSecurityPolicy: a.Config.SecurityHeaders.ContentSecurityPolicy,
@@ -83,7 +83,8 @@ func (a *App) exportStatic(ctx context.Context, dir, basePath string) (static.Re
 }
 
 type appDiscoveryExportContributor struct {
-	app *App
+	app      *App
+	basePath string
 }
 
 func (*appDiscoveryExportContributor) ExportStart(context.Context) error { return nil }
@@ -133,14 +134,28 @@ func (c *appDiscoveryExportContributor) ExportFiles(ctx context.Context) (map[st
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	if strings.TrimRight(a.Config.BaseURL, "/") == "" {
+	pinned := strings.TrimRight(a.Config.BaseURL, "/")
+	if pinned == "" {
 		slog.Warn("framework: ExportStatic skipped framework discovery files because AppConfig.BaseURL is unset; set AppConfig.BaseURL to export discovery documents with absolute URLs", "skipped", len(paths))
 		return nil, nil
 	}
+	exportBase := pinned + strings.TrimRight(c.basePath, "/")
+	reqCtx := withWellKnownExportBase(ctx, exportBase)
 	files := make(map[string][]byte, len(paths))
+	if a.ard != nil && a.ardSigner != nil {
+		body, err := a.renderStaticSignedARDManifest(exportBase)
+		if err != nil {
+			return nil, fmt.Errorf("framework: static export signed ARD catalog: %w", err)
+		}
+		files[ARDCatalogPath] = body
+		files[ARDManifestPath] = body
+	}
 	for _, p := range paths {
+		if _, already := files[p]; already {
+			continue
+		}
 		rec := httptest.NewRecorder()
-		a.router.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil))
+		a.router.ServeHTTP(rec, httptest.NewRequestWithContext(reqCtx, http.MethodGet, p, nil))
 		if rec.Code != http.StatusOK {
 			return nil, fmt.Errorf("framework: static export GET %s answered %d", p, rec.Code)
 		}

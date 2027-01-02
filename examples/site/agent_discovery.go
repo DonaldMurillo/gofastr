@@ -46,6 +46,21 @@ func siteDomain() string {
 	return "gofastr.dev"
 }
 
+func siteDIDAuthority() string {
+	u, err := url.Parse(publicURL())
+	if err != nil || u.Hostname() == "" {
+		return siteDomain()
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "localhost" || net.ParseIP(host) != nil {
+		return "agent.localhost"
+	}
+	if p := u.Port(); p != "" && !((strings.EqualFold(u.Scheme, "https") && p == "443") || (strings.EqualFold(u.Scheme, "http") && p == "80")) {
+		return host + "%3A" + p
+	}
+	return host
+}
+
 func llmsWhenToUse() string {
 	return `Use GoFastr when you want to:
 
@@ -330,7 +345,7 @@ func ardConfig() framework.ARDConfig {
 			Identifier:   "urn:air:" + domain + ":mcp/docs",
 			DisplayName:  "GoFastr Docs MCP Server",
 			Type:         framework.ARDTypeMCPServerCard,
-			URL:          publicURL() + "/.well-known/mcp/server-card.json",
+			URL:          "/.well-known/mcp/server-card.json",
 			Capabilities: []string{"framework_docs_list", "framework_docs_get", "framework_docs_search"},
 			Description:  "Streamable HTTP MCP server exposing GoFastr framework documentation search, topic listing, and full reference docs without login.",
 			Tags:         []string{"go", "web-framework", "documentation", "mcp"},
@@ -345,7 +360,7 @@ func ardConfig() framework.ARDConfig {
 			Identifier:  "urn:air:" + domain + ":agent/gofastr",
 			DisplayName: "GoFastr Agent",
 			Type:        framework.ARDTypeA2AAgentCard,
-			URL:         publicURL() + "/.well-known/agent-card.json",
+			URL:         "/.well-known/agent-card.json",
 			Description: "A2A Agent Card for the GoFastr docs site and MCP tools.",
 			Tags:        []string{"go", "web-framework", "a2a", "mcp"},
 			RepresentativeQueries: []string{
@@ -358,7 +373,7 @@ func ardConfig() framework.ARDConfig {
 			Identifier:  "urn:air:" + domain + ":plugin/gofastr",
 			DisplayName: "GoFastr Agent Plugin",
 			Type:        framework.ARDTypeAgentPluginsZip,
-			URL:         publicURL() + agentPluginPath,
+			URL:         agentPluginPath,
 			Description: "Portable Agent Plugins 1.1.0 ZIP bundle packaging GoFastr's host skill and Streamable HTTP MCP server configuration.",
 			Tags:        []string{"go", "gofastr", "agent-plugin", "mcp", "skills"},
 			RepresentativeQueries: []string{
@@ -371,7 +386,7 @@ func ardConfig() framework.ARDConfig {
 			Identifier:  "urn:air:" + domain + ":registry/gofastr",
 			DisplayName: "GoFastr ARD Registry",
 			Type:        framework.ARDTypeAIRegistry,
-			URL:         publicURL() + "/ard",
+			URL:         "/ard",
 			Description: "Agentic Resource Discovery (ARD v1.0) search, explore, and listing endpoints for GoFastr's published agentic resources.",
 			Tags:        []string{"ard", "registry", "discovery", "gofastr"},
 			RepresentativeQueries: []string{
@@ -387,7 +402,7 @@ func ardConfig() framework.ARDConfig {
 			Identifier:  "urn:air:" + domain + ":skill/" + sk.Name,
 			DisplayName: sk.Name,
 			Type:        framework.ARDTypeAgentSkillsMD,
-			URL:         sk.URL,
+			URL:         hostSkillPath,
 			Description: sk.Description,
 			Digest:      sk.Digest,
 			Tags:        []string{"go", "gofastr", "agent-skill", "web-framework"},
@@ -402,9 +417,9 @@ func ardConfig() framework.ARDConfig {
 		Publisher: domain,
 		Host: &framework.ARDHost{
 			DisplayName:      "GoFastr",
-			Identifier:       "did:web:" + domain,
-			DocumentationURL: publicURL() + "/docs/",
-			LogoURL:          publicURL() + "/__gofastr/icons/icon-512.png",
+			Identifier:       "did:web:" + siteDIDAuthority(),
+			DocumentationURL: "/docs/",
+			LogoURL:          "/__gofastr/icons/icon-512.png",
 		},
 		RegistryPath: "/ard",
 		Entries:      entries,
