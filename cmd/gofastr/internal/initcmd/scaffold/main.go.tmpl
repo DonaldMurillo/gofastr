@@ -27,6 +27,7 @@ func buildApp() (*framework.App, string, error) {
 		framework.WithMCPTools(mcptools.Register),
 	)
 
+	// Brand with uitheme.Default(uitheme.Overrides{Primary: ..., Background: ..., Dark: &uitheme.Overrides{...}}) or `gofastr theme init`.
 	site := app.NewApp("%[2]s").WithTheme(uitheme.Default())
 	site.Register("/", &HomeScreen{}, nil)
 
