@@ -2452,6 +2452,7 @@ func TestLazyJSScreenChrome(t *testing.T) {
 	a.Register("/never", tabBody, nil, app.LazyJS(app.LazyNever))
 	a.Register("/shared-never", tabBody, nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyNever))
 	a.Register("/lazy", tabBody, nil, app.LazyJS(app.LazyInteraction))
+	a.Register("/lazy-form", htmlComp(`<main><form data-cui-spa method="post" action="/save"><button type="submit">Save</button></form></main>`), nil, app.LazyJS(app.LazyInteraction))
 	a.Register("/shared-lazy", tabBody, nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyHover))
 	ds := New(a)
 	r := router.New()
@@ -2465,12 +2466,16 @@ func TestLazyJSScreenChrome(t *testing.T) {
 
 	lazyBody := getOK(t, r, "/lazy")
 	wantContains(t, lazyBody,
+		`id="gofastr-behaviors"`,
 		`<script defer src="/__gofastr/lazy.js?v=`+widget.LazyHash()+`"`,
 		`data-cui-lazy="interaction"`,
 		`data-cui-lazy-scripts="/__gofastr/manifest.js?v=`,
 		`/__gofastr/runtime.js?v=`+widget.RuntimeHash(),
 	)
 	wantAbsent(t, lazyBody, `<script defer src="/__gofastr/runtime.js`, `<script defer src="/__gofastr/manifest.js`, `rel="preload"`)
+
+	lazyForm := getOK(t, r, "/lazy-form")
+	wantContains(t, lazyForm, `data-cui-lazy="idle"`, `rel="preload"`)
 
 	sharedLazy := getOK(t, r, "/shared-lazy")
 	wantContains(t, sharedLazy, `/__gofastr/visitor.js?v=`, `data-cui-lazy="hover"`, `/__gofastr/lazy.js?v=`+widget.LazyHash())

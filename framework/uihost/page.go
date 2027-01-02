@@ -703,6 +703,17 @@ func (ds *UIHost) screenLazyJS(pagePath string) string {
 	return scr.LazyJS
 }
 
+func (ds *UIHost) effectiveLazyJS(page, pagePath string) (mode string, offlineForms bool) {
+	mode = ds.screenLazyJS(pagePath)
+	if mode == "" || mode == app.LazyNever {
+		return mode, false
+	}
+	if strings.Contains(page, "data-cui-spa") || strings.Contains(page, "data-cui-confirm") || strings.Contains(page, "data-hui-leave-guard") {
+		return app.LazyIdle, true
+	}
+	return mode, false
+}
+
 func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, inline *inlineHead, status int) chromeParts {
 	ds.markServingBegun()
 	page = ds.injectPageLoading(page)
@@ -713,11 +724,11 @@ func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionI
 	headAfterComp := borrowBuilder()
 	headTail := borrowBuilder()
 	scripts := borrowBuilder()
-	lazyMode := ds.screenLazyJS(pagePath)
+	lazyMode, offlineForms := ds.effectiveLazyJS(page, pagePath)
 
 	ds.writeChromeMeta(ctx, headMeta, pagePath, sessionID, presenceTopic, bundle, comp, status, lazyMode)
 	inlined := ds.writeChromeStyles(ctx, headAfterComp, headTail, page, bundle, inline)
-	ds.writeChromeDataAndPreloads(ctx, headTail, page, bundle, inline, lazyMode)
+	ds.writeChromeDataAndPreloads(ctx, headTail, page, bundle, inline, lazyMode, offlineForms)
 	ds.writeChromeScripts(ctx, scripts, page, pagePath, bundle, lazyMode)
 
 	return chromeParts{
@@ -837,18 +848,21 @@ func (ds *UIHost) writeAppCSSTag(b *strings.Builder, inlined *firstPaintPlan, bu
 	b.WriteString("\" id=\"cui-app-css\">\n")
 }
 
-func (ds *UIHost) writeChromeDataAndPreloads(ctx context.Context, headTail *strings.Builder, page string, bundle bool, inline *inlineHead, lazyMode string) {
+func (ds *UIHost) writeChromeDataAndPreloads(ctx context.Context, headTail *strings.Builder, page string, bundle bool, inline *inlineHead, lazyMode string, offlineForms bool) {
 	if lazyMode == app.LazyNever {
 		return
 	}
 	if bundle {
 		writeLineIf(headTail, widget.ComputeManifestScript())
 		writeLineIf(headTail, registry.DataBlocksHTML())
+		if lazyMode != "" {
+			writeLineIf(headTail, widget.BehaviorsManifestScript())
+		}
 	} else {
 		writeLineIf(headTail, catalogJSONScript(ds))
 		writeLineIf(headTail, runtimeModuleManifestScript())
 	}
-	if lazyMode != "" {
+	if lazyMode != "" && !offlineForms {
 		return
 	}
 	skip := ""

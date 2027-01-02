@@ -2548,9 +2548,14 @@ func hitCount(hits *sync.Map, path string) int32 {
 
 func TestE2E_LazyHydration(t *testing.T) {
 	t.Run("interaction click and keydown replay under strict CSP and Trusted Types", checkLazyInteractionReplay)
-	t.Run("visible loads below-the-fold scoped root on scroll", checkLazyVisibleBelowFold)
-	t.Run("hover warms scoped root without click", checkLazyHoverWarm)
+	t.Run("visible loads below-the-fold scoped root on scroll", func(t *testing.T) {
+		checkLazyDeferredTrigger(t, "below", "visible", `<div class="spacer">Spacer</div>`, `document.getElementById('below').scrollIntoView()`)
+	})
+	t.Run("hover warms scoped root without click", func(t *testing.T) {
+		checkLazyDeferredTrigger(t, "harea", "hover", "", `document.querySelector('#harea-tab-0').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}))`)
+	})
 	t.Run("idle loads document hydration automatically", checkLazyIdleLoad)
+	t.Run("fill-input click, JSON form submit, and multi-input sequence replay", checkLazyControlsAndInputReplay)
 	t.Run("duplicate root skips startup and foreign scripts are refused", checkLazyFailClosedGuards)
 }
 
@@ -2604,37 +2609,21 @@ func checkLazyInteractionReplay(t *testing.T) {
 		"ArrowRight on lazy tab was not replayed")
 }
 
-func checkLazyVisibleBelowFold(t *testing.T) {
+func checkLazyDeferredTrigger(t *testing.T, id, mode, prefix, triggerExpr string) {
+	t.Helper()
 	var hits sync.Map
-	body := `<div class="spacer">Spacer</div><main id="below">` +
-		string(tabsStrip("below", "One", "Two")) + `</main>` +
-		widget.HydrationTagForLazy("below", "visible")
+	body := prefix + `<main id="` + id + `">` + string(tabsStrip(id, "One", "Two")) + `</main>` +
+		widget.HydrationTagForLazy(id, mode)
 	srv := lazyHydrationServer(t, body, &hits)
 	ctx := behaviorBrowserCtx(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
-	mustPoll(t, ctx, `document.readyState === 'complete'`, "visible page never loaded")
+	mustPoll(t, ctx, `document.readyState === 'complete'`, mode+" page never loaded")
 	time.Sleep(150 * time.Millisecond)
 	if hitCount(&hits, "/__gofastr/hydration-root.js") != 0 {
-		t.Fatal("below-the-fold visible root loaded before scrolling into view")
+		t.Fatalf("%s root loaded before trigger", mode)
 	}
-	mustEval(t, ctx, `document.getElementById('below').scrollIntoView()`)
-	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "below-the-fold root never loaded after scroll")
-}
-
-func checkLazyHoverWarm(t *testing.T) {
-	var hits sync.Map
-	body := `<main id="harea">` + string(tabsStrip("harea", "One", "Two")) + `</main>` +
-		widget.HydrationTagForLazy("harea", "hover")
-	srv := lazyHydrationServer(t, body, &hits)
-	ctx := behaviorBrowserCtx(t)
-	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
-	mustPoll(t, ctx, `document.readyState === 'complete'`, "hover page never loaded")
-	time.Sleep(150 * time.Millisecond)
-	if hitCount(&hits, "/__gofastr/hydration-root.js") != 0 {
-		t.Fatal("hover root loaded before pointerover")
-	}
-	mustEval(t, ctx, `document.querySelector('#harea-tab-0').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}))`)
-	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "hover root never warmed on pointerover")
+	mustEval(t, ctx, triggerExpr)
+	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), mode+" root never loaded after trigger")
 }
 
 func checkLazyIdleLoad(t *testing.T) {
@@ -2647,6 +2636,95 @@ func checkLazyIdleLoad(t *testing.T) {
 	if hitCount(&hits, "/__gofastr/hydration.js") != 1 {
 		t.Fatalf("idle hydration.js hits = %d, want 1", hitCount(&hits, "/__gofastr/hydration.js"))
 	}
+}
+
+func checkLazyControlsAndInputReplay(t *testing.T) {
+	var hits sync.Map
+	var jsonCT atomic.Value
+	base := widget.HydrationHandler()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /__gofastr/", func(w http.ResponseWriter, r *http.Request) {
+		v, _ := hits.LoadOrStore(r.URL.Path, new(atomic.Int32))
+		v.(*atomic.Int32).Add(1)
+		base.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("POST /json-save", func(w http.ResponseWriter, r *http.Request) {
+		jsonCT.Store(r.Header.Get("Content-Type"))
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	body := `<input id="target-in" type="text"><button id="fill-btn" type="button" data-cui-fill-input="#target-in" data-cui-fill-text="hello">Fill</button>` +
+		`<form id="jform" method="post" action="/json-save" enctype="application/json"><input name="x" value="1"><button id="jsub" type="submit">Send</button></form>` +
+		widget.HydrationTagLazy("interaction")
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><title>lazy-controls</title></head><body>`+body+`</body></html>`)
+	})
+	srv := httptest.NewServer(middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(mux))
+	t.Cleanup(srv.Close)
+	ctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, `document.readyState === 'complete'`, "controls page never loaded")
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("fill-btn")))
+	mustPoll(t, ctx, `document.getElementById('target-in').value === 'hello'`, "fill-input click was not captured and replayed")
+
+	// Fresh page for JSON form submission capture.
+	jctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, jctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, jctx, `document.readyState === 'complete'`, "json form page never loaded")
+	chromedptest.MustDo(t, jctx, chromedp.Click(chromedp.ID("jsub")))
+	mustPoll(t, jctx, `window.__gofastr?.loadedModules?.rpc === true`, "JSON form submit did not load runtime and rpc")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && jsonCT.Load() == nil {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if ct, _ := jsonCT.Load().(string); !strings.Contains(ct, "application/json") {
+		t.Fatalf("JSON form POST Content-Type = %q, want application/json", ct)
+	}
+	checkLazyInputSequenceReplay(t)
+}
+
+func checkLazyInputSequenceReplay(t *testing.T) {
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	releaseJS := sync.OnceFunc(func() { close(release) })
+	base := widget.HydrationHandler()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /__gofastr/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__gofastr/hydration.js" {
+			started <- struct{}{}
+			<-release
+		}
+		base.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET /app.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		fmt.Fprint(w, `window.__seen=[];document.addEventListener('input',e=>{if(window.__gofastr&&e.target.id==='seq')window.__seen.push(e.target.value);});`)
+	})
+	body := `<div data-component="probe"><input id="seq" data-bind="q" data-action-input="type"></div>` +
+		`<script defer src="/app.js"></script>` + widget.HydrationTagLazy("interaction")
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><title>lazy-seq</title></head><body>`+body+`</body></html>`)
+	})
+	srv := httptest.NewServer(middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(mux))
+	t.Cleanup(srv.Close)
+	t.Cleanup(releaseJS)
+	ctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, `Array.isArray(window.__seen) && document.readyState === 'complete'`, "seq page never loaded")
+	mustEval(t, ctx, `(() => {
+		const el = document.getElementById('seq');
+		el.value = 'a'; el.dispatchEvent(new Event('input', {bubbles:true}));
+		el.value = 'ab'; el.dispatchEvent(new Event('input', {bubbles:true}));
+	})()`)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("hydration.js was never requested on input")
+	}
+	releaseJS()
+	mustPoll(t, ctx, `window.__seen.join(',') === 'a,ab' && document.getElementById('seq').value === 'ab'`, "queued input sequence did not replay preserved values")
 }
 
 func checkLazyFailClosedGuards(t *testing.T) {

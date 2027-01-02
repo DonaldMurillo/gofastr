@@ -514,7 +514,7 @@ decisions:
   - id: lazy-js-standalone-loader
     date: 2027-01-02
     status: accepted
-    decision: "Per-screen (app.LazyJS) and per-root (widget.HydrationTagLazy, widget.HydrationTagForLazy) lazy JS loading ships as a standalone external script (/__gofastr/lazy.js, <= 3 KiB gzip) rather than an inline contract or a core-runtime feature, shares the single 'gofastr' Trusted Types policy via window.__gofastr_tp, enforces a fail-closed same-origin /__gofastr/*.js script allowlist, and captures/replays pre-hydration interactions in FIFO order while keeping plain links and native inputs unblocked (#1402)."
+    decision: "Per-screen (app.LazyJS) and per-root (widget.HydrationTagLazy, widget.HydrationTagForLazy) lazy JS loading ships as a standalone external script (/__gofastr/lazy.js, <= 4 KiB gzip) rather than an inline contract or a core-runtime feature, shares the single 'gofastr' Trusted Types policy via window.__gofastr_tp, enforces a fail-closed same-origin /__gofastr/*.js script allowlist, inlines #gofastr-behaviors on live lazy screens, promotes pages with data-cui-spa/data-cui-confirm/data-hui-leave-guard to idle with offline-form preloads (upholding forms-answer-offline), and captures/replays pre-hydration interactions (including application/json forms and snapshotted input sequences) in FIFO order while keeping plain links and native inputs unblocked (#1402)."
     rejected:
       - option: Emit an inline <script> jsaction contract at the top of <body>.
         why: Conflicts with GoFastr's strict CSP (script-src 'self', no 'unsafe-inline') and would require per-page script hashing.
