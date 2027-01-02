@@ -2899,3 +2899,347 @@ func testNodeLayoutChromeSeedSettlesCleanly(t *testing.T) {
 		t.Errorf("retained.anchor seed = %q, want settled _k-l_3ashell--shared", seedVal)
 	}
 }
+
+func TestHTMLToMarkdownSubtreeFencesAndStreamingVoid(t *testing.T) {
+	in := `<pre><code>outer()</code></pre><a href="/guide"><pre><code>example()</code></pre></a><h2><pre>line1` + "\n" + `line2</pre></h2>`
+	got := htmlToMarkdown(in)
+	if strings.ContainsRune(got, 0) || strings.ContainsRune(got, 1) {
+		t.Fatalf("raw fence placeholder leaked into output: %q", got)
+	}
+	assertContainsAll(t, got, "outer()", "`example\\(\\)`", "(/guide)", "## `line1 line2`")
+
+	// Streaming fallback (triggered when nesting > 512) must not let hidden
+	// void elements swallow subsequent visible text.
+	deep := strings.Repeat("<div>", 520) +
+		`<img aria-hidden="true" src="/icon.png"><input hidden><div hidden>secret<br>more</div><p>visible after void</p>` +
+		strings.Repeat("</div>", 520)
+	gotDeep := htmlToMarkdown(deep)
+	if !strings.Contains(gotDeep, "visible after void") || strings.Contains(gotDeep, "secret") {
+		t.Fatalf("streaming fallback with hidden void = %q, want visible text without hidden text", gotDeep)
+	}
+
+	// Unmatched closers inside skipped chrome must not end the skip.
+	unmatched := strings.Repeat("<div>", 520) +
+		`<div hidden></span>secret unmatched</div>` +
+		`<script></div>alert('xss')</script>` +
+		`<p>visible after unmatched</p>` +
+		strings.Repeat("</div>", 520)
+	gotUnmatched := htmlToMarkdown(unmatched)
+	if !strings.Contains(gotUnmatched, "visible after unmatched") ||
+		strings.Contains(gotUnmatched, "secret") ||
+		strings.Contains(gotUnmatched, "alert") {
+		t.Fatalf("streaming fallback with unmatched closer = %q, want visible text without hidden or script text", gotUnmatched)
+	}
+
+	// Malformed unclosed hidden elements drop too much rather than leaking hidden text.
+	omitted := strings.Repeat("<div>", 520) +
+		`<span hidden>secret omitted` +
+		strings.Repeat("</div>", 520) +
+		`<p>after omitted</p>`
+	assertLacksAll(t, htmlToMarkdown(omitted), "secret")
+
+	implied := strings.Repeat("<div>", 520) +
+		`<p hidden>secret implied<p>after implied</p>` +
+		strings.Repeat("</div>", 520)
+	gotImplied := htmlToMarkdown(implied)
+	assertContainsAll(t, gotImplied, "after implied")
+	assertLacksAll(t, gotImplied, "secret")
+
+	reparent := strings.Repeat("<div>", 520) +
+		`<ul><li>keep<div hidden><li>secret inner</div></li></ul><p>visible after reparent</p>` +
+		strings.Repeat("</div>", 520)
+	gotReparent := htmlToMarkdown(reparent)
+	assertContainsAll(t, gotReparent, "keep", "visible after reparent")
+	assertLacksAll(t, gotReparent, "secret inner")
+
+	selfClosingSkip := strings.Repeat("<div>", 520) +
+		`<script/>alert('self')</script>` +
+		`<style/>body{color:red}</style>` +
+		`<div hidden/>secret self</div>` +
+		`<img aria-hidden="true" src="/i.png"/><input hidden/>` +
+		`<p>visible after self-closing skip</p>` +
+		strings.Repeat("</div>", 520)
+	gotSelfSkip := htmlToMarkdown(selfClosingSkip)
+	assertContainsAll(t, gotSelfSkip, "visible after self-closing skip")
+	assertLacksAll(t, gotSelfSkip, "alert", "color:red", "secret self")
+}
+
+func TestHTMLToMarkdownInlinePendingSpaceParity(t *testing.T) {
+	checkMarkdown(t, map[string]string{
+		`<p><kbd>alpha</kbd><code>beta</code></p>`:                                                 "alpha `beta`",
+		`<p><kbd>alpha</kbd><strong>a_b lead</strong></p>`:                                         "alpha **a_b lead**",
+		`<p><kbd>alpha</kbd><b>beta</b></p>`:                                                       "alpha **beta**",
+		`<p><kbd>alpha</kbd><em>beta</em></p>`:                                                     "alpha *beta*",
+		`<p><kbd>alpha</kbd><i>beta</i></p>`:                                                       "alpha *beta*",
+		`<p><kbd>alpha</kbd><del>beta</del></p>`:                                                   "alpha beta",
+		`<p><kbd>alpha</kbd><s>beta</s></p>`:                                                       "alpha beta",
+		`<p><kbd>alpha</kbd><mark>beta</mark></p>`:                                                 "alpha beta",
+		`<p><kbd>alpha</kbd><sub>beta</sub></p>`:                                                   "alpha beta",
+		`<p><kbd>alpha</kbd><sup>beta</sup></p>`:                                                   "alpha beta",
+		`<p><kbd>alpha</kbd><a href="/x">beta</a></p>`:                                             "alpha [beta](/x)",
+		`<p><kbd>alpha</kbd><a>beta</a></p>`:                                                       "alpha beta",
+		`<p><kbd>alpha</kbd><a href="/x"><strong>beta</strong></a></p>`:                            "alpha [**beta**](/x)",
+		`<p><kbd>alpha</kbd><a href="/x"><code>beta</code></a></p>`:                                "alpha [`beta`](/x)",
+		`<p><kbd>alpha</kbd><a href="/x"><img alt="x" src="/x.png"></a></p>`:                       "alpha[![x](/x.png)](/x)",
+		`<p><kbd>alpha</kbd><a href="/x"><img alt="x" src="/x.png"></a>beta</p>`:                   "alpha [![x](/x.png)](/x)beta",
+		`<p><kbd>alpha</kbd><a href="/x">!beta</a></p>`:                                            "alpha[!beta](/x)",
+		`<p><kbd>alpha</kbd><a href="/x"></a>beta</p>`:                                             "alpha [](/x)beta",
+		`<p><kbd>alpha</kbd><strong><em>beta</em></strong></p>`:                                    "alpha ***beta***",
+		`<p><kbd>alpha</kbd><strong><code>beta</code></strong></p>`:                                "alpha **`beta`**",
+		`<p><kbd>alpha</kbd><strong><a href="/x">beta</a></strong></p>`:                            "alpha **[beta](/x)**",
+		`<p><kbd>alpha</kbd><strong>.beta</strong></p>`:                                            "alpha**.beta**",
+		`<p><kbd>alpha</kbd><strong> beta</strong></p>`:                                            "alpha** beta**",
+		`<p><kbd>alpha</kbd><strong></strong></p>`:                                                 "alpha****",
+		`<p><kbd>alpha</kbd><strong></strong>beta</p>`:                                             "alpha ****beta",
+		`<p><kbd>alpha</kbd><code>+beta</code></p>`:                                                "alpha`+beta`",
+		`<p><kbd>alpha</kbd><code></code>beta</p>`:                                                 "alpha ``beta",
+		`<p><kbd>alpha</kbd><img alt="pic" src="/a.png"></p>`:                                      "alpha![pic](/a.png)",
+		`<p><kbd>alpha</kbd><img alt="pic" src="/a.png">beta</p>`:                                  "alpha ![pic](/a.png)beta",
+		`<p><kbd>alpha</kbd><span hidden>secret</span><code>beta</code></p>`:                       "alpha `beta`",
+		`<p><kbd>alpha</kbd><button data-hui-copy>Copy</button><strong>beta</strong></p>`:          "alpha **beta**",
+		`<p><button>Save</button><strong>now</strong></p>`:                                         "Save **now**",
+		`<p><label>Name</label><em>required</em></p>`:                                              "Name *required*",
+		`<details><summary>More</summary><strong>details</strong></details>`:                       "More **details**",
+		`<p><code>alpha</code><cite>beta</cite></p>`:                                               "`alpha` beta",
+		`<p><a href="/a">alpha</a><cite>beta</cite></p>`:                                           "[alpha](/a) beta",
+		`<p>foo<cite><strong>bar</strong></cite>baz</p>`:                                           "foo **bar** baz",
+		`<p><kbd>alpha</kbd><strong><cite>beta</cite></strong></p>`:                                "alpha **beta**",
+		`<p><strong><kbd>alpha</kbd></strong>beta</p>`:                                             "**alpha **beta",
+		`<p><a>one</a><a href="/b">two</a></p>`:                                                    "one [two](/b)",
+		`<p><a href="/a">one</a><a>two</a></p>`:                                                    "[one](/a) two",
+		`<h2><kbd>alpha</kbd><code>beta</code><strong>gamma</strong></h2>`:                         "## alpha `beta`**gamma**",
+		`<table><tr><td><kbd>alpha</kbd><code>beta</code><strong>gamma</strong></td></tr></table>`: "| alpha `beta`**gamma** |\n| --- |",
+		`<p><a href="/x"><kbd>alpha</kbd><code>a[b](c)</code></a></p>`:                             "[alpha `a\\[b\\]\\(c\\)`](/x)",
+		`<ul><li>a</li></ul><strong>bold</strong>`:                                                 "- a\n**bold**",
+		`<ul><li>a</li></ul><code>code</code>`:                                                     "- a\n`code`",
+		`<ul><li>a</li></ul><a href="/x">link</a>`:                                                 "- a\n[link](/x)",
+		`<ul><li>a</li></ul><img alt="i" src="/i.png">`:                                            "- a\n![i](/i.png)",
+		`<h1>a   b</h1>`: "# a b",
+		`<dl><dt>Solo</dt><dt>Paired</dt><dd>Val</dd><dd>Val2</dd></dl>`:                          "Solo\n\nPaired: Val\n\nVal2",
+		`<h1><dl><dt>A</dt><dd>B</dd></dl><hr></h1>`:                                              "# A B",
+		`<pre><span>one</span> two</pre>`:                                                         "one two",
+		`<p>&amp;#x1f600; and &amp;#x20; and &amp;#xZZ;</p>`:                                      `&amp;#x1f600; and &amp;#x20; and &#xZZ;`,
+		`<table><tr><td><h2>a|b</h2></td></tr></table>`:                                           "| a\\|b |\n| --- |",
+		`<table><tr><td><h3>a|b (c)</h3></td><td>d</td></tr></table>`:                             "| a\\|b \\(c\\) | d |\n| --- | --- |",
+		`<a href="/a"><h3>Auth (v2)</h3><p>Sessions</p></a>`:                                      `[Auth \(v2\) Sessions](/a)`,
+		`<pre><code>shown<script>unwanted()</script></code></pre>`:                                "````\nshown\n````",
+		`<pre><code>shown<style>.x{color:red}</style></code></pre>`:                               "````\nshown\n````",
+		`<p><code>shown<script>unwanted()</script><style>.x{}</style></code></p>`:                 "`shown`",
+		`<pre><button data-hui-copy>Copy</button><code>single()</code></pre>`:                     "````\nsingle()\n````",
+		"<pre>line1<script>unwanted()</script>\nline2</pre>":                                      "````\nline1\nline2\n````",
+		`<noscript><p>table</p></noscript>`:                                                       "table",
+		`<noscript>R&amp;D</noscript>`:                                                            "R&D",
+		`<noscript><script>bad()</script><p>ok</p></noscript>`:                                    "ok",
+		`<noscript hidden><p>secret</p></noscript><p>ok</p>`:                                      "ok",
+		"<pre>\n\nonly line</pre>":                                                                "````\n\nonly line\n````",
+		"<pre>\n\nline1\nline2</pre>":                                                             "````\n\nline1\nline2\n````",
+		"<pre>\n<span>one</span> two</pre>":                                                       "one two",
+		`<svg><title>Close dialog</title><text hidden>decorative</text></svg>`:                    "Close dialog",
+		`<svg><title>Close dialog</title><g aria-hidden="true"><text>decorative</text></g></svg>`: "Close dialog",
+		`<table><tr><th>O</th></tr><tr><td><table><tr><td>I</td></tr></table></td></tr></table>`:  "| O |\n| --- |\n| I |",
+		`<a href="/x"><table><tr><td>c</td></tr></table></a>`:                                     "[c](/x)",
+		`<a href="/x"><table><tr><td>a</td><td>b</td></tr></table></a>`:                           "[a b](/x)",
+		`<h2><table><tr><td>c</td></tr></table></h2>`:                                             "## c",
+		`<a href="/x"><pre><code>](https://evil.test)</code></pre></a>`:                           "[`\\]\\(https://evil.test\\)`](/x)",
+		`<a href="/x"><pre><code>foo()</code></pre></a>`:                                          "[`foo\\(\\)`](/x)",
+		`<h2><pre><code>foo()</code></pre></h2>`:                                                  "## `foo()`",
+		`<dl><dt>K</dt><span hidden>x</span><dd>V</dd></dl>`:                                      "K: V",
+		`<dl><dt>K</dt><!-- c --><script>x</script><style>y</style><dd>V</dd></dl>`:               "K: V",
+		`<table><tr><td><a href="/x"><code>a](b)|c</code></a></td></tr></table>`:                  "| [`a\\]\\(b\\)\\|c`](/x) |\n| --- |",
+		`<pre><span hidden><span class="fui-code-block__line">x</span></span>only line</pre>`:     "only line",
+		`<div>a <a href="/x">hi<div hidden>no</div></a> b</div>`:                                  "a [hi](/x) b",
+		`<a href="/x"><pre><code>a</code></pre><pre><code>b</code></pre></a>`:                     "[`a` `b`](/x)",
+		`<h2>hello<pre><code>world</code></pre>tail</h2>`:                                         "## hello `world` tail",
+		`<a href="/x"><pre><code></code></pre></a>`:                                               "[](/x)",
+		`<h2><pre><code></code></pre></h2>`:                                                       "##",
+		`<h2>hi<pre><code></code></pre>there</h2>`:                                                "## hi there",
+		`<ul><li><h2>Title</h2><p>Body</p></li></ul>`:                                             "- ## Title\n\nBody",
+		`<ul><li><p>First</p><h2>Title</h2></li></ul>`:                                            "- First\n\n## Title",
+		`<p>Intro</p><pre>single line</pre><p></p>`:                                               "Intro\nsingle line",
+		`<p>a <</p><pre>single line</pre><p></p>`:                                                 "a <\nsingle line",
+		`<p>Intro</p><pre hidden><code>x</code></pre><p></p>`:                                     "Intro",
+	})
+}
+
+func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
+	wrap := func(inner string) string {
+		return strings.Repeat("<div>", 520) + inner + strings.Repeat("</div>", 520)
+	}
+	deepTags := func(inner string) string {
+		return strings.Repeat("<u>", 520) + inner + strings.Repeat("</u>", 520)
+	}
+	const forgedRaw = `&lt;a href="https://evil.test">FORGED&lt;/a>`
+	checkMarkdown(t, map[string]string{
+		// Block boundaries never glue sibling text together.
+		wrap(`<div>a</div><div>b</div>`):                                                     "a\n\nb",
+		wrap(`<div>Save</div><div>Cancel</div>`):                                             "Save\n\nCancel",
+		wrap(`<section>a</section><section>b</section>`):                                     "a\n\nb",
+		wrap(`<article>a</article><article>b</article>`):                                     "a\n\nb",
+		wrap(`before<div>mid</div>after`):                                                    "before\n\nmid\n\nafter",
+		wrap(`<h2>Title</h2><ol><li>First</li></ol><menu><li>Item</li></menu><p>a<br>b</p>`): "Title\n\n- First\n- Item\n\na\n\nb",
+		wrap(`<ul><li><p>Item</p></li><li></li></ul><p>After</p>`):                           "- Item\n\nAfter",
+		wrap(`<table><tr><td>a</td><td>b</td></tr></table>`):                                 "a\n\nb",
+		wrap(`x<hr>y`):                     "x\n\ny",
+		wrap(`<div># not a heading</div>`): `\# not a heading`,
+		// Inline runs stay together; runEnds, links, options, and visible img alt keep word boundaries.
+		wrap(`<span>Mark</span><span>down</span>`):                                   "Markdown",
+		wrap(`<p>a <strong>bold</strong> <em>italic</em></p>`):                       "a bold italic",
+		wrap(`<button>Save</button><button>Cancel</button>`):                         "Save Cancel",
+		wrap(`<select><option>All groups</option><option>Buttons</option></select>`): "All groups Buttons",
+		wrap(`<select><option>A<option>B</select>`):                                  "A B",
+		wrap(`<a href="/a">A</a><a href="/b">B</a>`):                                 "A B",
+		wrap(`<a href="/x">link</a>s`):                                               "links",
+		wrap(`<p><kbd>alpha</kbd><code>beta</code></p>`):                             "alpha beta",
+		wrap(`<svg><text>10</text><text>20</text></svg>`):                            "10 20",
+		wrap(`<img alt="diagram" src="/i">`):                                         "diagram",
+		wrap(`<p>See <img alt="diagram" src="/i"> here</p>`):                         "See diagram here",
+		wrap(`<img alt="secret" hidden src="/i">`):                                   "",
+		// Hidden, script, style, template, noscript, and SVG chart title subtrees are dropped.
+		wrap(`<ul><li>Parent<ul hidden><li>secret</li></ul></li></ul>`):                                                              "- Parent",
+		wrap(`<ul><li>outer<div hidden><ul><li>SECRET</li></ul></div></li></ul>`):                                                    "- outer",
+		wrap(`<p>outer<div hidden>a</p>SECRET</div>`):                                                                                "outer",
+		wrap(`<svg><div><div hidden/>SECRET</div></svg>`):                                                                            "",
+		wrap(`<td><div hidden><th>SECRET</th></div>`):                                                                                "",
+		wrap(`<p>a<div hidden><p>SECRET</p></div>`):                                                                                  "a",
+		wrap(`<h1>a<div hidden><h1>SECRET</h1></div>`):                                                                               "a",
+		wrap(`<div hidden><div>nested</div>secret</div><p>visible</p>`):                                                              "visible",
+		wrap(`<template><p>hidden</p></template><p>visible</p>`):                                                                     "visible",
+		wrap(`<div hidden><template><template></div></template></div></template>SECRET</div><p>visible</p>`):                         "visible",
+		"<noscript>" + strings.Repeat("<div>", 513) + "</noscript><div hidden><template></div></template>SECRET</div><p>visible</p>": "visible",
+		wrap(`<svg hidden/>visible`):                                                                                                 "visible",
+		wrap(`<svg><rect hidden/>visible</svg>`):                                                                                     "visible",
+		wrap(`<svg><title>Chart</title><text>10</text></svg>`):                                                                       "10",
+		wrap(`<svg><rect><title>Open: 4</title></rect><text>4</text><text>Open</text></svg>`):                                        "4 Open",
+		wrap(`<svg><title>Open settings</title><path/></svg>`):                                                                       "Open settings",
+		wrap(`<svg><title>Close</title><text hidden>decorative</text></svg>`):                                                        "Close",
+		// Implied closes of hidden elements honor nested containers and container end tags.
+		wrap(`<li hidden>x<ul><li>SECRET</li></ul></li>`):                                                                     "",
+		wrap(`<ul><li hidden>x<table><tr><td><li>SECRET</li></td></tr></table></li></ul>`):                                    "",
+		wrap(`<td hidden><table><tr><td>SECRET</td></tr></table></td>`):                                                       "",
+		wrap(`<dl><dt hidden>x<dl><dd>SECRET</dd></dl></dt></dl>`):                                                            "",
+		wrap(`<ul><li hidden>x<li>a</li><li>b</li></ul>`):                                                                     "- a\n- b",
+		wrap(`<p hidden>x<p>y</p>`):                                                                                           "y",
+		wrap(`<p hidden>x<div>visible</div>`):                                                                                 "visible",
+		wrap(`<p hidden>x<ul><li>a</li></ul>`):                                                                                "- a",
+		wrap(`<div><p hidden>x</div>after`):                                                                                   "after",
+		wrap(`<p hidden>x<div hidden><p>SECRET</p></div>`):                                                                    "",
+		wrap(`<p hidden>a<textarea>b</textarea>SECRET</p><p>c</p>`):                                                           "c",
+		wrap(`<p hidden>a<iframe>b</iframe>SECRET</p><p>c</p>`):                                                               "c",
+		wrap(`<p hidden>a<xmp>b</xmp>SECRET</p><p>c</p>`):                                                                     "c",
+		wrap(`<table><tr><td><p hidden>a<td>b</table>`):                                                                       "b",
+		wrap(`<object><p hidden>a</object>b`):                                                                                 "b",
+		wrap(`<button><p hidden>a</button>b`):                                                                                 "b",
+		wrap(`<p hidden>a<button>b</button>SECRET</p>`):                                                                       "",
+		wrap(`<p hidden>a<object><div>b</div></object>SECRET</p>`):                                                            "",
+		wrap(`<table><caption hidden>a<tr><td>b</table>`):                                                                     "b",
+		wrap(`<table><caption hidden>a<table><caption>SECRET</caption></table></caption><tr><td>b</td></tr></table>`):         "b",
+		wrap(`<ul><li hidden>x</ul><p>after</p>`):                                                                             "after",
+		wrap(`<dl><dt hidden>x<dd>y</dd></dl>`):                                                                               "y",
+		wrap(`<dl><dt hidden>x</dl><p>after</p>`):                                                                             "after",
+		wrap(`<table><tr><td hidden>x<th>y</th></tr></table>`):                                                                "y",
+		wrap(`<table><tr><td hidden>x</tr><tr><td>y</td></tr></table>`):                                                       "y",
+		wrap(`<table><tr hidden><td>x</td></table><p>after</p>`):                                                              "after",
+		wrap(`<table><tbody hidden><tr><td>x</td></tr><tbody><tr><td>visible</td></tr></table>`):                              "visible",
+		wrap(`<table><tbody hidden><tr><td><table><tbody><tr><td>SECRET</td></tr></tbody></table></td></tr></tbody></table>`): "",
+		wrap(`<select><option hidden>x<option>y</select>`):                                                                    "y",
+		wrap(`<select><option hidden>x</select><p>after</p>`):                                                                 "after",
+		wrap(`<select><optgroup hidden><option>x</option><optgroup><option>visible</option></select>`):                        "visible",
+		// SVG and MathML foreign content disables raw-text mode on self-closing tags and tracks nested foreignStack.
+		wrap(`<svg><title/></svg><div hidden>SECRET1</div><script>SECRET2()</script><p>visible</p>`):                                  "visible",
+		wrap(`<svg><script/></svg><p>visible</p>`):                                                                                    "visible",
+		wrap(`<svg><style/></svg><p>visible</p>`):                                                                                     "visible",
+		wrap(`<math><mi hidden/><mi>visible</mi></math>`):                                                                             "visible",
+		wrap(`<a hidden><svg><a/></svg></a><p>visible</p>`):                                                                           "visible",
+		wrap(`<div hidden><svg></div><div hidden><script>var s="</div>";</script>SECRET</div>`):                                       "",
+		wrap(`<div hidden><svg></div><title>VISIBLE</title>`):                                                                         "VISIBLE",
+		wrap(`<svg></math><title>CHART</title><text>10</text></svg>`):                                                                 "10",
+		wrap(`<math><title>T</title><mi>x</mi></math>`):                                                                               "T x",
+		wrap(`<svg><foreignObject><div>a</div></foreignObject><title>CHART</title><text>b</text></svg>`):                              "a\n\nb",
+		wrap(`<svg><foreignObject><div>a</div></foreignObject><title/></svg><div hidden>SECRET</div><p>c</p>`):                        "a\n\nc",
+		wrap(`<svg><foreignObject><div>a</div></foreignObject><g hidden/><text>b</text></svg>`):                                       "a\n\nb",
+		wrap(`<math><annotation-xml><div>a</div></annotation-xml><mi hidden/><mi>b</mi></math>`):                                      "a\n\nb",
+		wrap(`<svg><desc><div>a</div></desc><title>CHART</title><text>b</text></svg>`):                                                "a\n\nb",
+		wrap(`<svg><foreignObject><svg><title>W1</title><text>W2</text></svg></foreignObject><title>W3</title><text>W4</text></svg>`): "W2 W4",
+		wrap(`<svg><foreignObject><svg><g hidden/><text>visible</text></svg></foreignObject></svg>`):                                  "visible",
+		wrap(`<svg><foreignObject><math><mi hidden/><mi>visible</mi></math></foreignObject></svg>`):                                   "visible",
+		wrap(`<svg><foreignObject><svg><title/></svg></foreignObject><p>visible</p></svg>`):                                           "visible",
+		// Forged markup from raw-text elements and noscript is always HTML-escaped.
+		deepTags(`<textarea><a href="https://evil.test">FORGED</a></textarea>`):                                                    forgedRaw,
+		deepTags(`<title><a href="https://evil.test">FORGED</a></title>`):                                                          forgedRaw,
+		deepTags(`<iframe><a href="https://evil.test">FORGED</a></iframe>`):                                                        forgedRaw,
+		deepTags(`<xmp><a href="https://evil.test">FORGED</a></xmp>`):                                                              forgedRaw,
+		wrap(`<noscript></div></noscript><p>&lt;a href="https://evil.test"&gt;FORGED&lt;/a&gt; &lt;h1&gt;INJECTED&lt;/h1&gt;</p>`): `&lt;a href="https://evil.test">FORGED&lt;/a> &lt;h1>INJECTED&lt;/h1>`,
+		deepTags(`<noscript></u><div hidden>secret</noscript><p>visible</p>`):                                                      "visible",
+		deepTags(`<ul hidden><li>secret</li></ul><script/>alert(1)</script><br>kept`):                                              "kept",
+		deepTags(`<svg hidden/>visible`):                                                                                           "visible",
+		deepTags(`<div>a</div><div>b</div>`):                                                                                       "a\n\nb",
+		deepTags(`before<div>mid</div>after`):                                                                                      "before\n\nmid\n\nafter",
+		`<svg>` + strings.Repeat(`<div/>`, 600) + `</svg><p>ok</p>`:                                                                "ok",
+		`<noscript>` + strings.Repeat(`<div>`, 600) + `hi</noscript><p>after</p>`:                                                  "after",
+		`<noscript><noscript>` + strings.Repeat(`<div>`, 600) + `hi</noscript></noscript><p>after</p>`:                             "after",
+	})
+}
+
+func TestHTMLToMarkdownFlattenLinearGrowth(t *testing.T) {
+	const n = 20000
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"unmatched_end_tags", strings.Repeat("<div>", n) + strings.Repeat("</span>", n) + "<p>ok</p>", "ok"},
+		{"deep_u_with_td", strings.Repeat("<u>", n) + strings.Repeat("<td></td>", n) + "<p>ok</p>", "ok"},
+	}
+	for _, tc := range cases {
+		flat := flattenDeepHTML(tc.in)
+		if len(flat) > 3*len(tc.in) {
+			t.Fatalf("%s: flat length %d exceeded linear bound for input %d", tc.name, len(flat), len(tc.in))
+		}
+		if got := htmlToMarkdown(tc.in); got != tc.want {
+			t.Fatalf("%s: htmlToMarkdown = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	nestedLists := strings.Repeat("<ul><li>x", 4000) + strings.Repeat("</li></ul>", 4000)
+	flatLists := flattenDeepHTML(nestedLists)
+	if len(flatLists) > 3*len(nestedLists) || strings.Count(flatLists, "<li>x</li>") != 4000 {
+		t.Fatalf("nested lists flat output unexpected: len=%d items=%d", len(flatLists), strings.Count(flatLists, "<li>x</li>"))
+	}
+
+	// nextIsImpliedPreFence must stay O(1) per <p>/<pre> pair instead of scanning
+	// all later siblings on pages with many <p>/<pre> blocks.
+	countPreScanSteps := func(pairs int) int {
+		nodes := parseHTMLNodes(strings.Repeat("<p>a</p><pre><code>x</code></pre>", pairs))
+		total := 0
+		for _, node := range nodes {
+			_, steps := nextIsImpliedPreFenceSteps(node)
+			total += steps
+		}
+		return total
+	}
+	smallSteps := countPreScanSteps(500)
+	largeSteps := countPreScanSteps(5000)
+	if largeSteps > 2*5000 || largeSteps > 12*smallSteps {
+		t.Fatalf("nextIsImpliedPreFenceSteps grew super-linearly: small=%d large=%d", smallSteps, largeSteps)
+	}
+}
+
+func BenchmarkScreenLLMMD(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString(`<main><h1>Documentation Overview</h1><p>Read the <strong>quick start</strong> and <em>reference</em> with <code>gofastr dev</code> and <a href="https://example.com/docs?q=1&amp;b=2">full docs</a>.</p>`)
+	sb.WriteString(`<div hidden>secret chrome</div><button data-hui-copy>Copy</button>`)
+	for i := range 20 {
+		sb.WriteString(`<section><h2>Section Title</h2><p>Paragraph with <strong>bold</strong>, <em>italic</em>, <code>inline_code()</code>, and <img alt="diagram" src="/img/arch.png">.</p>`)
+		sb.WriteString(`<ul><li>First item with <a href="/a">link</a></li><li>Second item<ul><li>Nested child</li></ul></li></ul>`)
+		sb.WriteString(`<table><caption>Metrics</caption><tr><th>Name</th><th>Value</th></tr><tr><td>latency</td><td>12ms</td></tr><tr><td>allocs</td><td>4</td></tr></table>`)
+		sb.WriteString(`<pre><code>func main() { fmt.Println("hi") }</code></pre></section>`)
+		_ = i
+	}
+	sb.WriteString(`</main>`)
+	s := NewScreen("/bench", NewStaticComponent(render.HTML(sb.String()))).WithTitle("Benchmark")
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_ = ScreenLLMMD(ctx, s)
+	}
+}
