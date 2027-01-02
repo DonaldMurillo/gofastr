@@ -288,7 +288,9 @@ site.WithTheme(t)`, "theming"),
     SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 })
 authMgr.Use(auth.NewCorePlugin())
-authMgr.Init(app)
+if err := authMgr.Init(app); err != nil {
+    log.Fatal(err)
+}
 app.Use(auth.SessionMiddleware(authMgr))`, "auth"),
 			goConcept("Access control", "Limit access by role and owner.",
 				"entities.go", `app.Entity("notes", framework.EntityConfig{
@@ -301,7 +303,9 @@ app.Use(auth.SessionMiddleware(authMgr))`, "auth"),
     },
 })`, "access-control"),
 			goConcept("Migrations", "Auto-migrate in dev; SQL files in prod.",
-				"main.go", `framework.AutoMigrate(db, app.Registry)`, "migrations"),
+				"main.go", `if err := framework.AutoMigrate(db, app.Registry); err != nil {
+    log.Fatal(err)
+}`, "migrations"),
 			goConcept("Entities", "One declaration builds table, API, OpenAPI and MCP.",
 				"main.go", `app.Entity("posts", framework.EntityConfig{
     Exposure: &framework.ExposureConfig{Public: true},
