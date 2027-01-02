@@ -85,11 +85,7 @@ func htmlToMarkdown(h string) string {
 	if s == "" {
 		return ""
 	}
-	ctx := &nethtml.Node{Type: nethtml.ElementNode, Data: "body", DataAtom: atom.Body}
-	nodes, err := nethtml.ParseFragmentWithOptions(strings.NewReader(s), ctx, nethtml.ParseOptionEnableScripting(false))
-	if err != nil {
-		return htmlToMarkdownStreaming(s)
-	}
+	nodes := parseHTMLNodes(s)
 	root := &nethtml.Node{Type: nethtml.DocumentNode}
 	for _, n := range nodes {
 		root.AppendChild(n)
@@ -830,7 +826,7 @@ func nextIsImpliedPreFence(p *nethtml.Node) bool {
 
 func svgNodeHasText(n *nethtml.Node) bool {
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type != nethtml.ElementNode {
+		if c.Type != nethtml.ElementNode || isSkippedElement(c) {
 			continue
 		}
 		if strings.EqualFold(c.Data, "text") {
@@ -1266,374 +1262,266 @@ func parseUintASCII(s string) (int, bool) {
 	return n, true
 }
 
-type streamLink struct {
-	href  string
-	open  int
-	start int
+// parseHTMLNodes parses s with scripting disabled, flattening pathological
+// nesting (>512 elements) first so every page renders through mdWriter.
+func parseHTMLNodes(s string) []*nethtml.Node {
+	ctx := &nethtml.Node{Type: nethtml.ElementNode, Data: "body", DataAtom: atom.Body}
+	if nodes, err := nethtml.ParseFragmentWithOptions(strings.NewReader(s), ctx, nethtml.ParseOptionEnableScripting(false)); err == nil {
+		return nodes
+	}
+	flat := flattenDeepHTML(s, 80, 180)
+	if nodes, err := nethtml.ParseFragmentWithOptions(strings.NewReader(flat), ctx, nethtml.ParseOptionEnableScripting(false)); err == nil {
+		return nodes
+	}
+	plain := flattenDeepHTML(s, 0, 0)
+	nodes, err := nethtml.ParseFragmentWithOptions(strings.NewReader(plain), ctx, nethtml.ParseOptionEnableScripting(false))
+	if err != nil {
+		return []*nethtml.Node{{Type: nethtml.TextNode, Data: plain}}
+	}
+	return nodes
 }
 
-type streamTable struct {
-	open        int
-	firstRow    bool
-	rowOpen     int
-	rowCells    int
-	cellOpen    int
-	cellStart   int
-	captionOpen int
+type flatElem struct {
+	tag     string
+	emitted bool
 }
 
-type streamMD struct {
-	w              mdWriter
-	open           []string
+type htmlFlattener struct {
+	b              strings.Builder
+	stack          []flatElem
+	emittedDepth   int
 	skipAt         int
 	noscriptAt     int
 	inNoscriptBody bool
-	preAt          int
-	preBuf         strings.Builder
-	preHasCode     bool
-	preHasCodeLine bool
-	codeAt         int
-	codeBuf        strings.Builder
-	links          []streamLink
-	tables         []streamTable
-	afterDT        bool
+	svgDepth       int
+	softDepth      int
+	maxDepth       int
 }
 
-// htmlToMarkdownStreaming is a linear O(n) fallback used only when
-// nethtml.ParseFragmentWithOptions refuses a document deeper than x/net/html's
-// 512-node nesting cap (for example, deeply nested lists).
-func htmlToMarkdownStreaming(s string) string {
-	z := nethtml.NewTokenizer(strings.NewReader(s))
-	var fences []string
-	st := streamMD{
-		w:          mdWriter{fences: &fences, lastRune: ' '},
+// flattenDeepHTML trims excess nesting so nethtml.ParseFragmentWithOptions
+// accepts documents deeper than x/net/html's 512-node cap while preserving
+// text, void elements, and hidden/script/style suppression.
+func flattenDeepHTML(s string, softDepth, maxDepth int) string {
+	f := htmlFlattener{
 		skipAt:     -1,
 		noscriptAt: -1,
-		preAt:      -1,
-		codeAt:     -1,
+		softDepth:  softDepth,
+		maxDepth:   maxDepth,
 	}
-	st.w.b.Grow(len(s))
+	f.b.Grow(len(s))
+	f.flattenRaw(s)
+	return f.b.String()
+}
+
+func (f *htmlFlattener) flattenRaw(s string) {
+	z := nethtml.NewTokenizer(strings.NewReader(s))
 	for {
 		tt := z.Next()
 		if tt == nethtml.ErrorToken {
-			st.open = st.open[:0]
-			st.syncClosed()
-			st.flushAfterDT()
-			st.w.releasePending(false)
-			out := collapseWhitespace(st.w.b.String())
-			if len(fences) > 0 {
-				out = restoreFencesLinear(out, fences)
+			return
+		}
+		f.handleToken(tt, z)
+	}
+}
+
+func (f *htmlFlattener) skipping() bool {
+	return f.skipAt >= 0
+}
+
+func (f *htmlFlattener) syncSkip() {
+	if f.skipAt >= len(f.stack) {
+		f.skipAt = -1
+	}
+	if f.noscriptAt >= len(f.stack) {
+		f.noscriptAt = -1
+	}
+}
+
+func (f *htmlFlattener) popTo(idx int) {
+	for i := len(f.stack) - 1; i >= idx; i-- {
+		el := f.stack[i]
+		if el.emitted {
+			f.emittedDepth--
+			if el.tag == "svg" {
+				f.svgDepth--
 			}
-			return strings.TrimSpace(out)
+			f.b.WriteString("</")
+			f.b.WriteString(el.tag)
+			f.b.WriteByte('>')
 		}
-		st.handleToken(tt, z)
 	}
+	f.stack = f.stack[:idx]
+	f.syncSkip()
 }
 
-func (st *streamMD) skipping() bool {
-	return st.skipAt >= 0
-}
-
-func (st *streamMD) curLen() int {
-	return st.w.b.Len() + st.w.held.Len()
-}
-
-func (st *streamMD) curTable() *streamTable {
-	if len(st.tables) == 0 {
-		return nil
-	}
-	return &st.tables[len(st.tables)-1]
-}
-
-func (st *streamMD) inCell() bool {
-	tbl := st.curTable()
-	return tbl != nil && tbl.cellOpen >= 0
-}
-
-func (st *streamMD) inCaption() bool {
-	tbl := st.curTable()
-	return tbl != nil && tbl.captionOpen >= 0
-}
-
-func (st *streamMD) syncSkip() {
-	if st.skipAt >= len(st.open) {
-		st.skipAt = -1
-	}
-	if st.noscriptAt >= len(st.open) {
-		st.noscriptAt = -1
-	}
-}
-
-func (st *streamMD) syncClosed() {
-	st.syncSkip()
-	st.syncPre()
-	st.syncCode()
-	st.closeLinks()
-	st.syncTables()
-}
-
-func (st *streamMD) syncPre() {
-	if st.preAt < 0 || st.preAt < len(st.open) {
-		return
-	}
-	code := trimPreNewline(scrubControls(st.preBuf.String()))
-	hasCode := st.preHasCode
-	hasLine := st.preHasCodeLine
-	st.preAt = -1
-	st.preBuf.Reset()
-	st.preHasCode = false
-	st.preHasCodeLine = false
-	st.w.breakBoundary()
-	if st.w.oneLine {
-		flat := textWS.Replace(strings.TrimRight(code, "\r\n"))
-		switch st.w.escMode {
-		case escapeCell:
-			flat = strings.ReplaceAll(flat, "|", `\|`)
-		case escapeLink:
-			flat = mdLinkTextEscaper.Replace(flat)
+func (f *htmlFlattener) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
+	switch tt {
+	case nethtml.TextToken:
+		if f.skipping() {
+			return
 		}
-		st.w.b.WriteString(mdCodeSpan(flat))
-		return
-	}
-	if hasCode || hasLine || strings.Contains(strings.TrimRight(code, "\r\n"), "\n") {
-		st.w.emitFenced(code)
-		return
-	}
-	st.w.writeTextNode(&nethtml.Node{Type: nethtml.TextNode, Data: code})
-	st.w.breakBoundary()
-}
-
-func (st *streamMD) syncCode() {
-	if st.codeAt < 0 || st.codeAt < len(st.open) {
-		return
-	}
-	content := textWS.Replace(scrubControls(st.codeBuf.String()))
-	st.codeAt = -1
-	st.codeBuf.Reset()
-	st.w.noteText(content)
-	switch st.w.escMode {
-	case escapeLink:
-		content = mdLinkTextEscaper.Replace(content)
-	case escapeCell:
-		content = strings.ReplaceAll(content, "|", `\|`)
-	}
-	st.w.out().WriteString(mdCodeSpan(content))
-}
-
-func (st *streamMD) syncEscMode() {
-	inCell := st.inCell()
-	inLink := len(st.links) > 0
-	st.w.oneLine = inCell || inLink
-	switch {
-	case inCell:
-		st.w.escMode = escapeCell
-	case inLink:
-		st.w.escMode = escapeLink
-	default:
-		st.w.escMode = escapeNormal
-	}
-}
-
-func (st *streamMD) closeLinks() {
-	closed := false
-	for n := len(st.links); n > 0 && st.links[n-1].open >= len(st.open); n = len(st.links) {
-		href := st.links[n-1].href
-		st.links = st.links[:n-1]
-		out := st.w.out()
-		out.WriteString("](")
-		out.WriteString(href)
-		out.WriteByte(')')
-		closed = true
-	}
-	st.syncEscMode()
-	if closed {
-		st.w.afterLink = true
-	}
-}
-
-func (st *streamMD) syncTables() {
-	for len(st.tables) > 0 {
-		tbl := &st.tables[len(st.tables)-1]
-		st.syncTableInner(tbl)
-		if tbl.open < len(st.open) {
-			break
+		raw := z.Raw()
+		if f.noscriptAt >= 0 {
+			f.flattenNoscript(string(raw))
+			return
 		}
-		st.w.breakBoundary()
-		st.tables = st.tables[:len(st.tables)-1]
-		st.w.b.WriteByte('\n')
+		f.b.Write(raw)
+	case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
+		raw := append([]byte(nil), z.Raw()...)
+		f.handleStart(tt, z.Token(), raw)
+	case nethtml.EndTagToken:
+		f.handleEnd(strings.ToLower(z.Token().Data))
 	}
-	st.syncEscMode()
 }
 
-func (st *streamMD) syncTableInner(tbl *streamTable) {
-	if tbl.captionOpen >= 0 && tbl.captionOpen >= len(st.open) {
-		st.w.breakBoundary()
-		tbl.captionOpen = -1
-		st.w.b.WriteString("\n\n")
-	}
-	if tbl.cellOpen >= 0 && tbl.cellOpen >= len(st.open) {
-		st.w.breakBoundary()
-		if st.w.b.Len() > tbl.cellStart && hasTrailingSpace(&st.w.b) {
-			st.w.b.WriteString("| ")
-		} else {
-			st.w.b.WriteString(" | ")
+func (f *htmlFlattener) flattenNoscript(raw string) {
+	prev := f.noscriptAt
+	f.noscriptAt = -1
+	f.inNoscriptBody = true
+	f.flattenRaw(raw)
+	f.inNoscriptBody = false
+	f.noscriptAt = prev
+}
+
+func (f *htmlFlattener) handleStart(tt nethtml.TokenType, tok nethtml.Token, raw []byte) {
+	tag := strings.ToLower(tok.Data)
+	if isVoidHTMLTag(tag) || (f.svgDepth > 0 && tt == nethtml.SelfClosingTagToken && tag != "script" && tag != "style") {
+		if !f.skipping() && !isHiddenChrome(tok.Attr) {
+			f.b.Write(raw)
 		}
-		tbl.cellOpen = -1
+		return
 	}
-	st.syncTableRow(tbl)
+	f.closeImplied(tag)
+	if f.skipping() {
+		f.stack = append(f.stack, flatElem{tag: tag})
+		return
+	}
+	isHidden := tag == "script" || tag == "style" || isHiddenChrome(tok.Attr)
+	if f.emittedDepth >= f.maxDepth {
+		f.pushOmitted(tag, isHidden)
+		return
+	}
+	if !isHidden && f.emittedDepth >= f.softDepth && f.shouldFlattenWrapper(tag, tok.Attr) {
+		f.stack = append(f.stack, flatElem{tag: tag})
+		return
+	}
+	f.b.Write(raw)
+	f.stack = append(f.stack, flatElem{tag: tag, emitted: true})
+	f.emittedDepth++
+	if tag == "svg" {
+		f.svgDepth++
+	}
 }
 
-func (st *streamMD) syncTableRow(tbl *streamTable) {
-	if tbl.rowOpen < 0 || tbl.rowOpen < len(st.open) {
-		return
+func (f *htmlFlattener) pushOmitted(tag string, isHidden bool) {
+	f.stack = append(f.stack, flatElem{tag: tag})
+	if isHidden {
+		f.skipAt = len(f.stack) - 1
+	} else if tag == "noscript" && !f.inNoscriptBody {
+		f.noscriptAt = len(f.stack) - 1
 	}
-	st.w.breakBoundary()
-	tbl.rowOpen = -1
-	if tbl.rowCells == 0 {
-		return
-	}
-	st.w.b.WriteByte('\n')
-	if tbl.firstRow {
-		for range tbl.rowCells {
-			st.w.b.WriteString("| --- ")
+}
+
+func (f *htmlFlattener) handleEnd(tag string) {
+	for i := len(f.stack) - 1; i >= 0; i-- {
+		if f.stack[i].tag == tag {
+			f.popTo(i)
+			return
 		}
-		st.w.b.WriteString("|\n")
-		tbl.firstRow = false
 	}
-	tbl.rowCells = 0
 }
 
-func (st *streamMD) flushAfterDT() {
-	if !st.afterDT {
-		return
+func (f *htmlFlattener) shouldFlattenWrapper(tag string, attrs []nethtml.Attribute) bool {
+	if tag == "span" {
+		//gofastr:allow(layerprefix) markdown converter preserves kit code-block line spans when flattening deep HTML
+		return !hasClassToken(attrs, "fui-code-block__line")
 	}
-	st.afterDT = false
-	st.w.breakBoundary()
-	st.w.b.WriteByte('\n')
+	if blockTagSet[tag] {
+		return true
+	}
+	if tag == "ul" || tag == "ol" || tag == "menu" {
+		return f.hasEmittedList()
+	}
+	return false
 }
 
-func (st *streamMD) closeUntil(tag string) bool {
-	for i := len(st.open) - 1; i >= 0; i-- {
-		if st.open[i] == tag {
-			st.open = st.open[:i]
-			st.syncClosed()
+func (f *htmlFlattener) hasEmittedList() bool {
+	for i := len(f.stack) - 1; i >= 0; i-- {
+		el := f.stack[i]
+		if el.emitted && (el.tag == "ul" || el.tag == "ol" || el.tag == "menu") {
 			return true
 		}
 	}
 	return false
 }
 
-func (st *streamMD) closeUntilScoped(stopA, stopB, matchA, matchB string) {
-	for i := len(st.open) - 1; i >= 0; i-- {
-		cur := st.open[i]
-		if cur == stopA || (stopB != "" && cur == stopB) {
-			return
-		}
-		if cur == matchA || cur == matchB {
-			st.open = st.open[:i]
-			st.syncClosed()
-			return
-		}
-	}
-}
-
-func (st *streamMD) closeImplied(tag string) {
+func (f *htmlFlattener) closeImplied(tag string) {
 	switch tag {
+	case "li":
+		f.closeScoped(isListScopeStop, "li", "")
 	case "td", "th":
-		st.closeUntilScoped("tr", "table", "td", "th")
-	case "dt", "dd":
-		st.closeUntilScoped("dl", "", "dt", "dd")
+		f.closeScoped(isCellScopeStop, "td", "th")
 	case "tr":
-		st.closeUntilScoped("table", "", "tr", "tr")
+		f.closeScoped(isTableScopeStop, "tr", "")
+	case "dt", "dd":
+		f.closeScoped(isDLScopeStop, "dt", "dd")
 	case "option":
-		wasSkipping := st.skipping()
-		if st.closeUntil("option") && !wasSkipping {
-			st.w.startPendingSpace()
+		f.closeScoped(isSelectScopeStop, "option", "")
+	case "p":
+		f.closeScoped(isPScopeStop, "p", "")
+	}
+}
+
+func (f *htmlFlattener) closeScoped(stop func(flatElem, bool) bool, matchA, matchB string) {
+	for i := len(f.stack) - 1; i >= 0; i-- {
+		el := f.stack[i]
+		if el.tag == matchA || (matchB != "" && el.tag == matchB) {
+			f.popTo(i)
+			return
 		}
-	case "p", "li", "h1", "h2", "h3", "h4", "h5", "h6":
-		st.closeUntil(tag)
-	}
-}
-
-func (st *streamMD) pushOpen(tag string, tt nethtml.TokenType) {
-	if (tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken) && !isVoidHTMLTag(tag) {
-		st.open = append(st.open, tag)
-	}
-}
-
-func (st *streamMD) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
-	switch tt {
-	case nethtml.TextToken:
-		st.handleText(z.Token().Data)
-	case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
-		st.handleStart(tt, z.Token())
-	case nethtml.EndTagToken:
-		st.handleEndToken(strings.ToLower(z.Token().Data))
-	}
-}
-
-func (st *streamMD) streamNoscript(raw string) {
-	prev := st.noscriptAt
-	st.noscriptAt = -1
-	st.inNoscriptBody = true
-	sub := nethtml.NewTokenizer(strings.NewReader(raw))
-	for {
-		tt := sub.Next()
-		if tt == nethtml.ErrorToken {
-			break
+		if stop(el, i == f.skipAt) {
+			return
 		}
-		st.handleToken(tt, sub)
 	}
-	st.inNoscriptBody = false
-	st.noscriptAt = prev
 }
 
-func (st *streamMD) handleText(data string) {
-	if st.skipping() {
-		return
-	}
-	if st.preAt >= 0 {
-		st.preBuf.WriteString(data)
-		return
-	}
-	if st.codeAt >= 0 {
-		st.codeBuf.WriteString(data)
-		return
-	}
-	if st.noscriptAt >= 0 {
-		st.streamNoscript(data)
-		return
-	}
-	if st.skipInterTagWhitespace(data) {
-		return
-	}
-	st.flushAfterDT()
-	st.w.writeTextNode(&nethtml.Node{Type: nethtml.TextNode, Data: data})
-}
-
-func (st *streamMD) skipInterTagWhitespace(data string) bool {
-	if strings.TrimSpace(data) != "" {
+func isListScopeStop(el flatElem, isSkipRoot bool) bool {
+	if !el.emitted && !isSkipRoot {
 		return false
 	}
-	if st.afterDT {
+	switch el.tag {
+	case "ul", "ol", "menu", "table", "td", "th", "caption":
 		return true
 	}
-	return len(st.tables) > 0 && !st.inCell() && !st.inCaption()
+	return false
 }
 
-func (st *streamMD) handleEndToken(tag string) {
-	wasSkipping := st.skipping()
-	skipRoot := ""
-	if wasSkipping {
-		skipRoot = st.open[st.skipAt]
+func isCellScopeStop(el flatElem, _ bool) bool {
+	switch el.tag {
+	case "tr", "table", "thead", "tbody", "tfoot":
+		return true
 	}
-	st.closeUntil(tag)
-	if st.preAt >= 0 || st.codeAt >= 0 {
-		return
+	return false
+}
+
+func isTableScopeStop(el flatElem, _ bool) bool {
+	return el.tag == "table"
+}
+
+func isDLScopeStop(el flatElem, _ bool) bool {
+	return el.tag == "dl"
+}
+
+func isSelectScopeStop(el flatElem, _ bool) bool {
+	return el.tag == "select"
+}
+
+func isPScopeStop(el flatElem, _ bool) bool {
+	switch el.tag {
+	case "table", "td", "th", "caption", "button", "ul", "ol", "menu", "li", "dl", "dt", "dd", "select", "object", "template":
+		return true
 	}
-	if !wasSkipping || (!st.skipping() && tag != skipRoot) {
-		st.handleEnd(tag)
-	}
+	return blockTagSet[el.tag]
 }
 
 func isVoidHTMLTag(tag string) bool {
@@ -1643,296 +1531,4 @@ func isVoidHTMLTag(tag string) bool {
 		return true
 	}
 	return false
-}
-
-func (st *streamMD) startSkip(tag string, tt nethtml.TokenType) {
-	n := len(st.open)
-	st.pushOpen(tag, tt)
-	if len(st.open) > n {
-		st.skipAt = len(st.open) - 1
-	}
-}
-
-func (st *streamMD) handleBufferedStart(tag string, attrs []nethtml.Attribute) bool {
-	if st.preAt >= 0 {
-		if tag == "code" {
-			if !st.preHasCode && strings.TrimSpace(st.preBuf.String()) == "" {
-				st.preBuf.Reset()
-			}
-			st.preHasCode = true
-		}
-		//gofastr:allow(layerprefix) markdown converter detects kit code-block line spans when rendering page HTML to llm.md
-		if tag == "span" && hasClassToken(attrs, "fui-code-block__line") {
-			st.preHasCodeLine = true
-		}
-		return true
-	}
-	if st.codeAt >= 0 {
-		return true
-	}
-	if tag == "pre" {
-		st.w.breakBoundary()
-		st.preAt = len(st.open) - 1
-		st.preBuf.Reset()
-		st.preHasCode = false
-		st.preHasCodeLine = false
-		return true
-	}
-	return false
-}
-
-func (st *streamMD) handleStart(tt nethtml.TokenType, tok nethtml.Token) {
-	tag := strings.ToLower(tok.Data)
-	if tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken {
-		st.closeImplied(tag)
-	}
-	if st.skipping() {
-		st.pushOpen(tag, tt)
-		return
-	}
-	if tag == "script" || tag == "style" || isHiddenChrome(tok.Attr) {
-		st.startSkip(tag, tt)
-		return
-	}
-	st.pushOpen(tag, tt)
-	if st.handleBufferedStart(tag, tok.Attr) {
-		return
-	}
-	if tag == "noscript" && !st.inNoscriptBody {
-		st.noscriptAt = len(st.open) - 1
-		return
-	}
-	if tag != "dd" {
-		st.flushAfterDT()
-	}
-	if st.handleInlineStart(tag, tok.Attr) {
-		return
-	}
-	st.handleBlockStart(tag)
-}
-
-func (st *streamMD) handleInlineStart(tag string, attrs []nethtml.Attribute) bool {
-	if tag == "a" {
-		st.handleStreamLinkStart(attrs)
-		return true
-	}
-	st.w.afterLink = false
-	switch tag {
-	case "img":
-		st.handleStreamImage(attrs)
-	case "strong", "b":
-		st.w.out().WriteString("**")
-	case "em", "i":
-		st.w.out().WriteByte('*')
-	case "code":
-		st.codeAt = len(st.open) - 1
-		st.codeBuf.Reset()
-	case "cite":
-		if !st.w.pendingSpace {
-			st.w.pendingSpace = true
-		}
-	default:
-		return false
-	}
-	return true
-}
-
-func (st *streamMD) handleStreamLinkStart(attrs []nethtml.Attribute) {
-	if st.w.afterLink && !st.w.pendingSpace {
-		st.w.out().WriteByte(' ')
-	}
-	st.w.afterLink = false
-	href, ok := attrVal(attrs, "href")
-	if !ok {
-		return
-	}
-	dest := mdLinkDest(href)
-	if st.inCell() {
-		dest = strings.ReplaceAll(dest, "|", "%7C")
-	}
-	st.w.out().WriteByte('[')
-	st.links = append(st.links, streamLink{href: dest, open: len(st.open) - 1, start: st.curLen()})
-	st.syncEscMode()
-}
-
-func (st *streamMD) handleStreamImage(attrs []nethtml.Attribute) {
-	alt, hasAlt := attrVal(attrs, "alt")
-	src, hasSrc := attrVal(attrs, "src")
-	if !hasAlt || !hasSrc {
-		return
-	}
-	altMD := mdImageAlt(alt)
-	dest := mdLinkDest(src)
-	if st.inCell() {
-		altMD = strings.ReplaceAll(altMD, "|", `\|`)
-		dest = strings.ReplaceAll(dest, "|", "%7C")
-	}
-	out := st.w.out()
-	out.WriteString("![")
-	out.WriteString(altMD)
-	out.WriteString("](")
-	out.WriteString(dest)
-	out.WriteByte(')')
-}
-
-func streamHeadingLevel(tag string) int {
-	if len(tag) == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6' {
-		return int(tag[1] - '0')
-	}
-	return 0
-}
-
-func (st *streamMD) oneLineStart() int {
-	if n := len(st.links); n > 0 {
-		return st.links[n-1].start
-	}
-	if tbl := st.curTable(); tbl != nil && tbl.cellOpen >= 0 {
-		return tbl.cellStart
-	}
-	return 0
-}
-
-func (st *streamMD) handleTableStart(tag string) bool {
-	if tag == "table" {
-		st.w.itemLead = false
-		st.w.listClosed = false
-		st.w.b.WriteByte('\n')
-		st.tables = append(st.tables, streamTable{
-			open:        len(st.open) - 1,
-			firstRow:    true,
-			rowOpen:     -1,
-			cellOpen:    -1,
-			captionOpen: -1,
-		})
-		return true
-	}
-	tbl := st.curTable()
-	if tbl == nil {
-		return false
-	}
-	switch tag {
-	case "caption":
-		tbl.captionOpen = len(st.open) - 1
-	case "tr":
-		tbl.rowOpen = len(st.open) - 1
-		tbl.rowCells = 0
-	case "td", "th":
-		if tbl.rowCells == 0 {
-			st.w.b.WriteString("| ")
-		}
-		tbl.rowCells++
-		tbl.cellOpen = len(st.open) - 1
-		tbl.cellStart = st.w.b.Len()
-		st.w.stripLeadSpace = true
-		st.syncEscMode()
-	default:
-		return false
-	}
-	return true
-}
-
-func (st *streamMD) handleBlockStart(tag string) {
-	if isBlockBoundary(tag) {
-		st.w.breakBoundary()
-	}
-	if st.w.oneLine {
-		if isBlockBoundary(tag) && st.w.b.Len() > st.oneLineStart() {
-			st.w.writeOneLineSep()
-		}
-		return
-	}
-	if st.handleTableStart(tag) {
-		return
-	}
-	if level := streamHeadingLevel(tag); level > 0 {
-		st.w.b.WriteByte('\n')
-		for range level {
-			st.w.b.WriteByte('#')
-		}
-		st.w.b.WriteByte(' ')
-		return
-	}
-	st.handleFlowBlockStart(tag)
-}
-
-func (st *streamMD) handleFlowBlockStart(tag string) {
-	switch tag {
-	case "ul", "menu":
-		st.w.open = append(st.w.open, openList{marker: "- "})
-		st.w.listClosed = false
-	case "ol":
-		st.w.open = append(st.w.open, openList{marker: "1. "})
-		st.w.listClosed = false
-	case "li":
-		st.w.writeListItemMarker()
-	case "p":
-		if !st.w.itemLead {
-			st.w.b.WriteString("\n\n")
-		}
-	case "hr":
-		st.w.b.WriteString("\n---\n")
-	case "br", "dt":
-		st.w.b.WriteByte('\n')
-	case "dd":
-		if st.afterDT {
-			st.afterDT = false
-			st.w.b.WriteString(": ")
-			st.w.stripLeadSpace = true
-		} else {
-			st.w.b.WriteByte('\n')
-		}
-	default:
-		if isBlockBoundary(tag) && !st.w.itemLead {
-			st.w.b.WriteByte('\n')
-		}
-	}
-}
-
-func (st *streamMD) handleEnd(tag string) {
-	switch tag {
-	case "a":
-		st.w.afterLink = true
-	case "strong", "b":
-		st.w.out().WriteString("**")
-	case "em", "i":
-		st.w.out().WriteByte('*')
-	case "ul", "ol", "menu":
-		st.w.breakBoundary()
-		if len(st.w.open) > 0 {
-			st.w.open = st.w.open[:len(st.w.open)-1]
-		}
-		st.w.listClosed = true
-	case "li":
-		st.w.breakBoundary()
-		st.w.itemLead = false
-	case "dt":
-		st.w.breakBoundary()
-		if !st.w.oneLine {
-			st.afterDT = true
-		}
-	case "table":
-		// Closed and emitted by syncTables during closeUntil.
-	default:
-		st.handleFlowEnd(tag)
-	}
-}
-
-func (st *streamMD) handleFlowEnd(tag string) {
-	if runEnds[tag] {
-		st.w.startPendingSpace()
-		return
-	}
-	if tag == "tr" || tag == "td" || tag == "th" || tag == "caption" {
-		if len(st.tables) > 0 {
-			return
-		}
-	}
-	if !isBlockBoundary(tag) {
-		return
-	}
-	st.w.breakBoundary()
-	if !st.w.oneLine {
-		st.flushAfterDT()
-		st.w.b.WriteByte('\n')
-	}
 }
