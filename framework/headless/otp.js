@@ -153,7 +153,7 @@
       });
 
       cell.addEventListener('keydown', (e) => {
-        if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.isComposing || e.keyCode === 229 || NS._modKey?.(e)) return;
         if (e.key === 'Backspace') {
           e.preventDefault();
           if (cell.value) {

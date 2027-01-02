@@ -28,9 +28,11 @@ var defaults = map[string]map[string]any{
 // Normalize returns the document in the one spelling its content has. Runs
 // of spaces a page would show as one become one, spans under the same marks
 // join, marks take a fixed order, a property is the type Parse gives it,
-// one at its default goes, and so does a paragraph with no text, which a
-// page does not show.
+// one at its default goes, and so do empty paragraphs, headings and
+// callouts, which a page does not show.
 func (d Document) Normalize() Document { return Document{Blocks: normalizeBlocks(d.Blocks)} }
+
+var calloutVariants = []string{"", "info", "success", "warning", "danger", "neutral"}
 
 func normalizeBlocks(blocks []Block) []Block {
 	var out []Block
@@ -39,9 +41,38 @@ func normalizeBlocks(blocks []Block) []Block {
 		if len(b.Blocks) == 0 && (n.Type == Paragraph || n.Type == Heading) && strings.TrimSpace(n.PlainText()) == "" {
 			continue
 		}
+		if isEmptyCallout(n) {
+			continue
+		}
 		out = append(out, n)
 	}
 	return out
+}
+
+func isEmptyCallout(n Block) bool {
+	if n.Type != Callout || len(n.Text) > 0 || len(n.Blocks) > 0 {
+		return false
+	}
+	for name, v := range n.Props {
+		if !emptyCalloutProp(name, v) {
+			return false
+		}
+	}
+	return true
+}
+
+func emptyCalloutProp(name string, v any) bool {
+	if name != "title" && name != "variant" {
+		return false
+	}
+	s, ok := v.(string)
+	if !ok {
+		return false
+	}
+	if name == "title" {
+		return strings.TrimSpace(s) == ""
+	}
+	return slices.Contains(calloutVariants, s)
 }
 
 func normalizeBlock(b Block) Block {

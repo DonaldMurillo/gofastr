@@ -321,7 +321,7 @@
   });
 
   doc.addEventListener('keydown', ev => {
-    if (ev.isComposing || ev.keyCode === 229) return;
+    if (ev.isComposing || ev.keyCode === 229 || NS._modKey?.(ev)) return;
     // The control is the row itself, or in an interactive list the
     // row's grip button (only that grip can take focus); keys on
     // anything else in the row are that element's own.

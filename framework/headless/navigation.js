@@ -74,7 +74,7 @@
     });
     if (!observer) new MutationObserver(updateThreshold).observe(D.body, { childList: true, subtree: true });
     observer?.disconnect();
-    observer = new IntersectionObserver((es) => applyVisible(!es[0].isIntersecting), { rootMargin: '0px', threshold: 0 });
+    observer = new IntersectionObserver((es) => { if (es.length) applyVisible(!es[es.length - 1].isIntersecting); }, { rootMargin: '0px', threshold: 0 });
     observer.observe(sentinel);
   }
 
@@ -199,7 +199,7 @@
   }
 
   D.addEventListener('keydown', (e) => {
-    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.isComposing || NS._modKey?.(e)) return;
     const opt = closest(e, '[data-hui-theme-pick],[data-hui-theme-option]');
     const group = opt?.closest('[data-hui-theme-picker],[data-hui-theme-toggle][role="radiogroup"]');
     if (!group) return;

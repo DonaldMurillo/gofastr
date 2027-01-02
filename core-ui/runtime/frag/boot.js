@@ -194,7 +194,7 @@
   const _interactionNode = (e, s) => {
     try {
       if (s.event === 'keydown') {
-        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !s.keys?.includes(e.key) || !document.querySelector(s.scope || '')) return null;
+        if (_G._modKey(e) || e.shiftKey || !s.keys?.includes(e.key) || !document.querySelector(s.scope || '')) return null;
         return e.target?.dispatchEvent ? e.target : document.body;
       }
       return e.target?.closest?.(s.selector);

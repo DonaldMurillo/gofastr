@@ -94,12 +94,6 @@ func (c *checker) place(b *content.Block, parent, where string) {
 }
 
 func (c *checker) holds(def *Block, b *content.Block, where string) {
-	if b.Type == content.Callout {
-		title, _ := b.Props["title"].(string)
-		if strings.TrimSpace(title) == "" && (content.Document{Blocks: b.Blocks}).Empty() {
-			c.add(where, "needs a title or child blocks")
-		}
-	}
 	if b.Type == content.TableCell && b.Props["headerAxis"] != nil && b.Props["header"] != true {
 		c.add(where, "only a header has a headerAxis")
 	}

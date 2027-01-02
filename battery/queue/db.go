@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
+	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -18,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/DonaldMurillo/gofastr/core/backoff"
 	"github.com/DonaldMurillo/gofastr/core/query"
@@ -65,6 +68,8 @@ type DBQueue struct {
 	now func() time.Time
 
 	afterClaim func(Job)
+
+	settleGate *settleGate
 }
 
 type dbDialect int
@@ -227,6 +232,9 @@ func NewDBQueue(db *sql.DB, opts ...DBQueueOption) (*DBQueue, error) {
 		return nil, fmt.Errorf("queue: detect dialect: %w", err)
 	}
 	q.dialect = dialect
+	if q.dialect == dialectSQLite {
+		q.settleGate = sqliteSettleGate(db)
+	}
 	if err := q.ensureTable(); err != nil {
 		return nil, fmt.Errorf("ensure table: %w", err)
 	}
@@ -544,6 +552,7 @@ func (q *DBQueue) SetGate(gate func(jobType string) bool) {
 }
 
 func (q *DBQueue) release(ctx context.Context, job Job) error {
+	defer q.beginSettle()()
 	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
 		_, err := q.db.ExecContext(ctx,
 			fmt.Sprintf(`UPDATE %s SET status='pending',
@@ -616,6 +625,9 @@ func (q *DBQueue) Dequeue(ctx context.Context, types ...string) (Job, error) {
 }
 
 func (q *DBQueue) dequeue(ctx context.Context, lane string, types []string) (Job, error) {
+	if err := q.waitSettle(ctx); err != nil {
+		return Job{}, err
+	}
 	// Reclaim only leases the MaxAge sweep could have examined.
 	now := q.now().UTC()
 	cutoff := now.Add(-q.leaseTimeout())
@@ -632,6 +644,9 @@ func (q *DBQueue) dequeue(ctx context.Context, lane string, types []string) (Job
 		case dialectPostgres:
 			job, err = q.dequeuePostgres(ctx, lane, types, cutoff)
 		default:
+			if err := q.waitSettle(ctx); err != nil {
+				return Job{}, err
+			}
 			job, err = q.dequeueSQLite(ctx, lane, types, cutoff)
 		}
 		if !isUniqueViolation(err) {
@@ -859,6 +874,7 @@ func (q *DBQueue) sequenceClear() string {
 
 // Ack removes the job, or marks it done under WithDoneRetention.
 func (q *DBQueue) Ack(ctx context.Context, job Job) error {
+	defer q.beginSettle()()
 	return sqlbusy.Retry(ctx, func(ctx context.Context) error {
 		if q.doneRetention > 0 {
 			_, err := q.db.ExecContext(ctx,
@@ -892,6 +908,7 @@ func lastErrorText(reason error) string {
 }
 
 func (q *DBQueue) settleFailure(ctx context.Context, job Job, reason error) (dead bool, err error) {
+	defer q.beginSettle()()
 	now := q.now().UTC()
 	lastError := lastErrorText(reason)
 	var stored Job
@@ -1411,4 +1428,110 @@ func (q *DBQueue) sweepUserJobs(ctx context.Context, userID string) (int, error)
 		return 0, fmt.Errorf("queue: erase %s jobs: %w", q.table, err)
 	}
 	return int(n), nil
+}
+
+// settleGate pauses same-process SQLite claims while a job settle is in
+// flight or retrying on SQLITE_BUSY, so claiming cannot starve settles past
+// settle.Timeout. Coordination is per database file (or *sql.DB for memory
+// databases) within this process only.
+type settleGate struct {
+	mu     sync.Mutex
+	active int
+	clear  chan struct{}
+}
+
+var (
+	settleGatesMu sync.Mutex
+	settleGates   = map[any]weak.Pointer[settleGate]{}
+)
+
+func sqliteSettleGate(db *sql.DB) *settleGate {
+	key := sqliteGateKey(db)
+	settleGatesMu.Lock()
+	defer settleGatesMu.Unlock()
+	if wp, ok := settleGates[key]; ok {
+		if g := wp.Value(); g != nil {
+			return g
+		}
+	}
+	g := &settleGate{}
+	wp := weak.Make(g)
+	settleGates[key] = wp
+	runtime.AddCleanup(g, func(k any) {
+		settleGatesMu.Lock()
+		if cur, ok := settleGates[k]; ok && cur == wp {
+			delete(settleGates, k)
+		}
+		settleGatesMu.Unlock()
+	}, key)
+	return g
+}
+
+func sqliteGateKey(db *sql.DB) any {
+	rows, err := db.Query("PRAGMA database_list")
+	if err != nil {
+		return db
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int
+		var name, file string
+		if err := rows.Scan(&seq, &name, &file); err == nil && name == "main" && file != "" {
+			return filepath.Clean(file)
+		}
+	}
+	return db
+}
+
+func (g *settleGate) enter() func() {
+	g.mu.Lock()
+	if g.active == 0 {
+		g.clear = make(chan struct{})
+	}
+	g.active++
+	g.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.mu.Lock()
+			g.active--
+			if g.active == 0 {
+				close(g.clear)
+				g.clear = nil
+			}
+			g.mu.Unlock()
+		})
+	}
+}
+
+func (g *settleGate) wait(ctx context.Context, stop <-chan struct{}) error {
+	for {
+		g.mu.Lock()
+		ch := g.clear
+		g.mu.Unlock()
+		if ch == nil {
+			return nil
+		}
+		select {
+		case <-ch:
+		case <-stop:
+			return ErrNoJob
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (q *DBQueue) beginSettle() func() {
+	if q.settleGate == nil {
+		return func() {}
+	}
+	return q.settleGate.enter()
+}
+
+func (q *DBQueue) waitSettle(ctx context.Context) error {
+	if q.settleGate == nil {
+		return nil
+	}
+	return q.settleGate.wait(ctx, q.stop)
 }

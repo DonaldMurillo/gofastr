@@ -19,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/stream"
 	"github.com/DonaldMurillo/gofastr/framework/access"
 	"github.com/DonaldMurillo/gofastr/framework/db"
+	"github.com/DonaldMurillo/gofastr/framework/db/sqlbusy"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
 	"github.com/DonaldMurillo/gofastr/framework/hook"
@@ -565,7 +566,7 @@ func (ch *CrudHandler) emitAfterAmbientTx(ctx context.Context, tx *sql.Tx, event
 	}
 	base, ok := ch.DB.(*sql.DB)
 	id, hasKey := ch.recordPrimaryKey(record)
-	if !ok || !hasKey {
+	if !ok || base == nil || !hasKey {
 		unconfirmedWarnOnce.Do(func() {
 			logf("crud: dropping unconfirmed events across all entity types and tables: writes in caller-owned transactions " +
 				"with no commit queue " +
@@ -585,7 +586,7 @@ func (ch *CrudHandler) emitAfterAmbientTx(ctx context.Context, tx *sql.Tx, event
 	table := ch.Entity.GetTable()
 	pk := ch.keyCols()
 	bus := ch.Events
-	match := ch.comparableColumns(record)
+	match := ch.comparableColumns(ch.storedRowFor(ctx, record))
 	softDelete := ch.Entity.Config.Scope.SoftDelete
 	if recordMap, ok := record.(map[string]any); ok {
 		if recordID, ok := ch.rowID(recordMap); ok {
@@ -609,6 +610,8 @@ func (ch *CrudHandler) emitAfterAmbientTx(ctx context.Context, tx *sql.Tx, event
 			return
 		}
 		if !committed {
+			logf("crud: dropping %s for %s/%v: row did not match after ambient transaction ended (rolled back or changed before probe); use db.WithTxQueue + RunAfterCommit for reliable delivery",
+				eventType, table, fmt.Sprint(id...))
 			return
 		}
 		publish(ctx, bus, eventType, data)
@@ -653,13 +656,18 @@ func landed(ctx context.Context, base *sql.DB, eventType, table string, pk []str
 	}
 	if eventType == event.EntityUpdated {
 		applyLandedMatch(cb, match)
+		if softDelete {
+			cb.Where("deleted_at IS NULL")
+		}
 	}
 	if eventType == event.EntityDeleted && softDelete {
 		cb.Where("deleted_at IS NOT NULL")
 	}
 	stmt, args := cb.Build()
 	var n int
-	if err := base.QueryRowContext(ctx, stmt, args...).Scan(&n); err != nil {
+	if err := sqlbusy.Retry(ctx, func(ctx context.Context) error {
+		return base.QueryRowContext(ctx, stmt, args...).Scan(&n)
+	}); err != nil {
 		return false, err
 	}
 	if eventType == event.EntityDeleted && !softDelete {
@@ -704,7 +712,7 @@ func (ch *CrudHandler) comparableColumns(record any) map[string]any {
 			int, int8, int16, int32, int64,
 			uint, uint8, uint16, uint32, uint64,
 			float32, float64, time.Time:
-			out[col] = v
+			out[col] = ch.bindJSONValue(col, v)
 		}
 	}
 	return out

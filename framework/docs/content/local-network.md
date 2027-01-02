@@ -81,7 +81,8 @@ revoke access immediately. Rebuilds keep the URL and sessions and
 temporarily return an unavailable response while the app is down.
 If `cloudflared` exits, restart the command for a new URL and code.
 
-The gateway permits `/`, the core GoFastr JavaScript and CSS assets,
+The gateway permits `/`, the core GoFastr JavaScript and CSS assets
+(including `/__gofastr/visitor.js` for shared pages),
 and the runtime modules components load on demand
 (`/__gofastr/runtime/<name>.js`, GET and HEAD only).
 Add the specific app routes and asset directories visitors need with

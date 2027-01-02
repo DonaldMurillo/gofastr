@@ -117,7 +117,7 @@
           document.removeEventListener('keydown', onKey, true);
           return;
         }
-        if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || NS._modKey?.(e)) return;
         let top = dlg;
         try {
           const modals = document.querySelectorAll('dialog:modal');

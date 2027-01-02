@@ -151,6 +151,7 @@
     handle.addEventListener('dblclick', () => apply(0));
 
     handle.addEventListener('keydown', (e) => {
+      if (e.isComposing || NS._modKey?.(e)) return;
       const dir = !vertical && getComputedStyle(root).direction === 'rtl' ? -1 : 1;
       const delta = e.shiftKey ? step * 4 : step;
       const cur = measurePane();

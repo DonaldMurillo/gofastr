@@ -244,7 +244,7 @@
   document.addEventListener('keydown', function (e) {
     const btn = closest(e.target, '[data-hui-date]');
     const cal = closest(btn, '[data-hui-datepicker-calendar]');
-    if (!cal || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    if (!cal || NS._modKey?.(e) || e.isComposing) return;
     if (!arrowDays.has(e.key) && !otherDayKeys.includes(e.key)) return;
     e.preventDefault();
     moveOrQueue(cal, btn, e.key, e.shiftKey);

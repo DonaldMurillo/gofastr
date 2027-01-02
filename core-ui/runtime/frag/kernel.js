@@ -28,7 +28,7 @@
       if (!_locks.size) docEl.style.overflow = '';
     },
     scrollLocked: () => _locks.size > 0,
-    appendBody: (el) => document.body.appendChild(el),
+    appendBody: (el) => document.body.append(el),
     singleton(id, make) {
       _dc(M.singletons, id);
       let el = _single[id] || document.getElementById(id);
@@ -56,10 +56,9 @@
   // Hydrate routes, catalog, locales, and signal seed from CSP-safe inline JSON blocks.
   const _json = (t) => { try { return JSON.parse(t || 'null'); } catch (_) { return null; } };
   const _readInlineJSON = (id) => _json(document.getElementById(id)?.textContent);
-  if (!window.__gofastr_routes) { const r = _readInlineJSON('gofastr-routes'); if (r) window.__gofastr_routes = r; }
-  if (!window.__gofastr_catalog) { const c = _readInlineJSON('gofastr-catalog'); if (c) window.__gofastr_catalog = c; }
-  if (!window.__gofastr_locales) { const l = _readInlineJSON('gofastr-locales'); if (l) window.__gofastr_locales = l; }
-  if (!window.__gofastr_signals_seed) { const sg = _readInlineJSON('gofastr-signals'); if (sg) window.__gofastr_signals_seed = sg; }
+  for (const [k, id] of [['routes', 'routes'], ['catalog', 'catalog'], ['locales', 'locales'], ['signals_seed', 'signals']]) {
+    if (!window['__gofastr_' + k]) { const v = _readInlineJSON('gofastr-' + id); if (v) window['__gofastr_' + k] = v; }
+  }
 
   // Locale prefixes: strip prefix for route/cache keys, add current prefix for runtime fetches.
   const _locBase = () => window.__gofastr_locales?.base || '';
@@ -78,7 +77,7 @@
   };
 
   // Own-prop read for {} registries keyed by attribute-borne names.
-  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const own = (o, k) => Object.hasOwn(o, k);
   let _says = _readInlineJSON('gofastr-strings') || {};
   const say = (k, en, p) => {
     const s = _says[k];
@@ -140,13 +139,12 @@
     _localeOf,
 
     _sameOrigin(u) {
-      try { return new URL(String(u ?? ''), location.href).origin === location.origin; }
+      try { return new URL(u ?? '', location.href).origin === location.origin; }
       catch (_) { return false; }
     },
+    _modKey: (e, a) => (!a && e.altKey) || e.ctrlKey || e.metaKey,
     _originOK(u) {
-      if (this._sameOrigin(u)) return true;
-      console.warn('[gofastr] refused cross-origin fetch:', u);
-      return false;
+      return this._sameOrigin(u) || (console.warn('[gofastr] refused cross-origin fetch:', u), false);
     },
     _title(r) {
       const t = r.headers.get('X-Gofastr-Title');
@@ -157,10 +155,9 @@
         Allows http(s), mailto, tel, relative paths, anchors, and data:image/*; rejects
         javascript:, vbscript:, and other data: payloads (stripping all whitespace/C0 controls). */
     _isUnsafeSignalUrl(attr, value) {
-      if (!['href', 'src', 'action', 'xlink:href', 'formaction'].includes(String(attr || '').toLowerCase())) return false;
+      if (!'href src action xlink:href formaction'.split(' ').includes(String(attr || '').toLowerCase())) return false;
       const trimmed = String(value || '').replace(/[\s\x00-\x1f]+/g, '').toLowerCase();
-      if (trimmed.startsWith('javascript:') || trimmed.startsWith('vbscript:')) return true;
-      return trimmed.startsWith('data:') && !trimmed.startsWith('data:image/');
+      return /^(javascript|vbscript):/.test(trimmed) || (trimmed.startsWith('data:') && !trimmed.startsWith('data:image/'));
     },
 
     /** Register event handlers for a component */
@@ -246,12 +243,13 @@
       const e = window.__gofastr_catalog?.[name];
       if (!e) return;
       this._pendingLinks.add(name);
-      const l = document.createElement('link');
-      l.rel = 'stylesheet';
-      l.href = e.stylePath + (e.version ? (e.stylePath.indexOf('?') >= 0 ? '&' : '?') + 'v=' + e.version : '');
-      l.setAttribute('data-cui-style', name);
-      l.id = 'cui-css-' + name;
-      l.onerror = () => { l.remove(); setTimeout(() => this._pendingLinks.delete(name), 3e3); };
+      const l = Object.assign(document.createElement('link'), {
+        rel: 'stylesheet',
+        href: e.stylePath + (e.version ? (e.stylePath.includes('?') ? '&' : '?') + 'v=' + e.version : ''),
+        id: 'cui-css-' + name,
+        onerror: () => { l.remove(); setTimeout(() => this._pendingLinks.delete(name), 3e3); },
+      });
+      l.dataset.cuiStyle = name;
       this._insertSheet(l);
     },
     _insertSheet(l) {
@@ -275,9 +273,9 @@
       else for (const n of miss) this.loadComponentCSS(n);
     },
     async _sheetsFor(root, ...names) {
-      if (document.querySelector('[data-cui-bundle-href]')) await new Promise((r) => { this.loadModule('fullbundle').then(r, r); setTimeout(r, 3000); });
+      if (document.querySelector('[data-cui-bundle-href]')) await new Promise((r) => { this.loadModule('fullbundle').then(r, r); setTimeout(r, 3e3); });
       this.scanAndLoadCSS(root, names);
-      const end = Date.now() + 3000;
+      const end = Date.now() + 3e3;
       for (;;) {
         const links = new Set(), bundles = [...document.querySelectorAll('link[data-cui-bundle]')];
         for (const n of names) {
@@ -384,14 +382,14 @@
       const el = mk('div', 'background:#1f2937;color:#fff;padding:12px 16px;border-radius:6px;font:.9rem system-ui;display:flex;gap:12px');
       el.setAttribute('role', /^(warning|danger|error)$/.test(cfg.variant) ? 'alert' : 'status');
       const t = mk('div', 'flex:1');
-      t.appendChild(mk('strong', 'display:block', cfg.title));
-      if (cfg.body) t.appendChild(mk('div', '', cfg.body));
+      t.append(mk('strong', 'display:block', cfg.title));
+      if (cfg.body) t.append(mk('div', '', cfg.body));
       const d = mk('button', 'background:none;border:0;color:inherit;cursor:pointer', '×');
       d.type = 'button';
       d.setAttribute('aria-label', say('runtime.dismiss_notification', 'Dismiss notification'));
       d.addEventListener('click', () => el.remove());
       el.append(t, d);
-      box.appendChild(el);
+      box.append(el);
       return el;
     },
   };
