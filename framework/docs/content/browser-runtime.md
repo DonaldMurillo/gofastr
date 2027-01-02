@@ -101,7 +101,7 @@ When visitors mostly read, scroll, or follow links without touching interactive 
 
 When a screen has an active script registered with `RegisterExternalScript`, `RegisterDocumentScript` (in scope for that route), or `WithExtraScripts` (such as `battery/desktop` or `battery/localfirst`), `uihost` logs a one-time warning and serves the eager `runtime.js` before those scripts so their post-runtime ordering contract holds; out-of-scope routes keep their `app.LazyJS` mode.
 
-`/__gofastr/lazy.js` runs as a deferred external script (strict CSP and Trusted Types compatible), captures pre-hydration clicks, composite keyboard navigation (`Arrow*`, `Home`, `End`), GoFastr form submits, and reactive inputs in FIFO order, awaits any matching demand modules after loading, removes its own listeners, and replays the captured events without dropping the first interaction. Plain `<a href>` links, native text selection, and native `<input>` typing stay unblocked.
+`/__gofastr/lazy.js` runs as a deferred external script (strict CSP and Trusted Types compatible), captures pre-hydration clicks, composite keyboard navigation (`Arrow*`, `Home`, `End`), GoFastr form submits, and reactive inputs in FIFO order, awaits any matching demand modules after loading, removes its own listeners, and replays the captured events without dropping the first interaction. A replayed Save sends what the form held when the user pressed it, plus what earlier queued actions filled in, and later edits stay on screen. The one exception is a file input: if the chosen file changed after Save, that Save is not sent and the user must press it again. Plain `<a href>` links, native text selection, and native `<input>` typing stay unblocked.
 
 ### Keep hydration inside one container
 

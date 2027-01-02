@@ -410,6 +410,10 @@ invariants:
     rule: Navigating away while a widget chrome or stylesheet fetch is in flight drops the stale answer so it never mounts on the next page.
     enforced_by:
       - test: core-ui/runtime.TestStaleChromeSkipsNextPage
+  - id: lazy-replay-follows-the-users-order
+    rule: When lazy.js replays events captured before the runtime loaded, each queued edit and Save runs in the user's order against the fields as the user had them at that event, a field the user did not change keeps what an earlier replayed item wrote, items after a data-cui-confirm control wait for its answer, and the fields end on the user's latest values. A Save whose chosen file changed after it is not sent, because script cannot restore the old file.
+    enforced_by:
+      - test: framework/headless.TestE2E_LazyHydration
 decisions:
   - id: anchored-popover-placement-stays-in-script
     date: 2026-11-28

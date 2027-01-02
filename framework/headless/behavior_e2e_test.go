@@ -3054,6 +3054,104 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 	})()`)
 	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "post-submit cold edit must not drop or alter Save")
 	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'LATER'`, "post-submit cold edit did not remain in field")
+
+	checkLazySaveFollowsUserOrder(t, ctx7, reload, &savedTags)
+}
+
+// checkLazySaveFollowsUserOrder holds replay to the order the user acted in:
+// a Save sends the form as it stood at Save, earlier queued actions included
+// and later edits left out, and the later edits stay on the page.
+func checkLazySaveFollowsUserOrder(t *testing.T, ctx context.Context, reload func(string), saved *atomic.Value) {
+	t.Helper()
+	start := func(label, js string) {
+		t.Helper()
+		saved.Store("")
+		reload(label)
+		mustEval(t, ctx, `(() => {
+			window.type = (id, v) => { const c = document.getElementById(id); c.value = v; c.dispatchEvent(new InputEvent('input', {bubbles:true})); };
+			window.press = (id) => document.getElementById(id).click();
+			`+js+`
+		})()`)
+	}
+
+	start("radio edit after Save", `
+		const form = document.getElementById('tsave');
+		for (const value of ['first', 'second']) {
+			const radio = document.createElement('input');
+			Object.assign(radio, {type: 'radio', name: 'choice', value});
+			form.append(radio);
+		}
+		form.elements.choice[0].click();
+		press('tsave-btn');
+		form.elements.choice[1].click();`)
+	waitAtomicContains(t, saved, []string{"first"}, "Save must send the radio chosen before it")
+	mustPoll(t, ctx, `document.getElementById('tsave').elements.choice.value === 'second'`, "Save erased the later radio choice")
+
+	start("queued action before Save", `press('fill-after'); press('tsave-btn'); type('tsave-note', 'LATER');`)
+	waitAtomicContains(t, saved, []string{"AFTER"}, "Save must send what the earlier queued click filled in")
+	mustPoll(t, ctx, `document.getElementById('tsave-note').value === 'LATER'`, "the edit after Save did not stay in the field")
+
+	const confirmSave = `
+		const note = document.createElement('input');
+		Object.assign(note, {id: 'cf-note', name: 'note', value: 'BEFORE'});
+		document.getElementById('cf').append(note);
+		press('csub'); type('cf-note', 'LATER'); press('fill-after');`
+	for _, answer := range []string{"accept", "cancel"} {
+		start("edit after a confirmed Save, "+answer, confirmSave)
+		mustPoll(t, ctx, `document.querySelector('body > dialog[open]') !== null`, "the confirm dialog did not open")
+		if !evalBool(t, ctx, `document.getElementById('cf-note').value === 'BEFORE' && document.getElementById('tsave-note').value === 'BEFORE'`) {
+			t.Fatal("events after the Save ran before its question was answered")
+		}
+		chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`body > dialog [data-cui-confirm-part="`+answer+`"]`)))
+		mustPoll(t, ctx, `document.getElementById('cf-note').value === 'LATER' && document.getElementById('tsave-note').value === 'AFTER'`, "the edit or click after the Save was lost on "+answer)
+		if answer == "accept" {
+			waitAtomicContains(t, saved, []string{"BEFORE"}, "the confirmed Save must leave out the later edit")
+		} else if got := saved.Load(); got != "" {
+			t.Fatalf("a declined Save was sent: %v", got)
+		}
+	}
+
+	start("edit while the question is open", confirmSave)
+	mustPoll(t, ctx, `document.querySelector('body > dialog[open]') !== null`, "the confirm dialog did not open")
+	mustEval(t, ctx, `type('cf-note', 'LIVE')`)
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.CSS(`body > dialog [data-cui-confirm-part="cancel"]`)))
+	mustPoll(t, ctx, `document.getElementById('tsave-note').value === 'AFTER'`, "replay did not go on after the question")
+	if !evalBool(t, ctx, `document.getElementById('cf-note').value === 'LIVE'`) {
+		t.Fatal("replay overwrote an edit made while the question was open")
+	}
+
+	start("bound radios", `
+		window.seen = [];
+		for (const value of ['first', 'second']) {
+			const radio = document.createElement('input');
+			Object.assign(radio, {type: 'radio', name: 'bound', value});
+			radio.setAttribute('data-bind', 'bound');
+			radio.addEventListener('change', () => window.seen.push(value + ':' + radio.checked));
+			document.querySelector('main').append(radio);
+		}
+		for (const radio of document.getElementsByName('bound')) radio.click();`)
+	mustPoll(t, ctx, `window.seen.join() === 'first:true,second:true' && document.querySelector('[name="bound"]:checked').value === 'second'`, "a replayed radio change did not see its own radio checked")
+
+	for _, tc := range []struct {
+		name, replace string
+		submits       int
+	}{
+		{"same file", "", 1},
+		{"another file of the same name", `pick('two');`, 0},
+	} {
+		start("file input, "+tc.name, `
+			window.submits = 0;
+			document.addEventListener('submit', () => { window.submits++; });
+			const file = document.createElement('input');
+			file.type = 'file';
+			document.getElementById('tsave').append(file);
+			const pick = (text) => { const dt = new DataTransfer(); dt.items.add(new File([text], 'report.csv')); file.files = dt.files; };
+			pick('one'); press('tsave-btn'); `+tc.replace+` press('fill-after');`)
+		mustPoll(t, ctx, `document.getElementById('tsave-note').value === 'AFTER'`, "replay did not finish for "+tc.name)
+		if got := evalInt(t, ctx, `window.submits`); got != tc.submits {
+			t.Fatalf("%s: Save replayed %d times, want %d", tc.name, got, tc.submits)
+		}
+	}
 }
 
 func checkLazyFailClosedGuards(t *testing.T) {
