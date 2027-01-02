@@ -81,97 +81,37 @@ func normalizeRateLimitConfig(cfg *RateLimitConfig) {
 	}
 }
 
-const (
-	defaultRateLimitMaxKeys = 100_000
-	rateLimitShards         = 64
-	rateLimitMinShardedCap  = rateLimitShards * 8
-)
-
 type (
 	bucketStore struct {
 		capacity, refill, maxKeys int
 		rate                      time.Duration
-		shards                    []bucketShard
-	}
-	bucketShard struct {
-		mu        sync.Mutex
-		maxKeys   int
-		insertOps uint64
-		buckets   map[string]*bucket
-		expiries  expiryheap.Heap[*bucket]
+		mu                        sync.Mutex
+		buckets                   map[string]*bucket
+		full                      expiryheap.Heap[*bucket]
 	}
 	bucket struct {
-		key       string
-		tokens    int
-		lastSeen  time.Time
-		fullAt    time.Time
-		heapIndex int
+		tokens   int
+		lastSeen time.Time
+		key      string
+		fullAt   time.Time
+		slot     int
 	}
 )
 
 func (b *bucket) Deadline() time.Time { return b.fullAt }
-func (b *bucket) Slot() *int          { return &b.heapIndex }
+func (b *bucket) Slot() *int          { return &b.slot }
+
+const defaultRateLimitMaxKeys = 100_000
 
 func newBucketStore(capacity int, rate time.Duration, refill int) *bucketStore {
 	return newBucketStoreCapped(capacity, rate, refill, 0)
 }
 
 func newBucketStoreCapped(capacity int, rate time.Duration, refill, maxKeys int) *bucketStore {
-	capKeys := positiveOr(maxKeys, defaultRateLimitMaxKeys)
-	nShards := 1
-	if capKeys >= rateLimitMinShardedCap {
-		nShards = rateLimitShards
-	}
-	shards := make([]bucketShard, nShards)
-	base, rem := capKeys/nShards, capKeys%nShards
-	for i := range shards {
-		limit := base
-		if i < rem {
-			limit++
-		}
-		shards[i] = bucketShard{
-			maxKeys: limit,
-			buckets: make(map[string]*bucket),
-		}
-	}
-	return &bucketStore{
-		capacity: capacity,
-		rate:     rate,
-		refill:   refill,
-		maxKeys:  capKeys,
-		shards:   shards,
-	}
+	return &bucketStore{capacity: capacity, rate: rate, refill: refill, maxKeys: positiveOr(maxKeys, defaultRateLimitMaxKeys), buckets: map[string]*bucket{}}
 }
 
-func fnv64aString(s string) uint64 {
-	const (
-		offset64 = 14695981039346656037
-		prime64  = 1099511628211
-	)
-	var h uint64 = offset64
-	for i := 0; i < len(s); i++ {
-		h ^= uint64(s[i])
-		h *= prime64
-	}
-	return h
-}
-
-func (s *bucketStore) shardFor(key string) *bucketShard {
-	if len(s.shards) == 1 {
-		return &s.shards[0]
-	}
-	return &s.shards[fnv64aString(key)&(rateLimitShards-1)]
-}
-
-func (s *bucketStore) fullAt(remaining int, lastSeen time.Time) time.Time {
-	deficit := s.capacity - remaining
-	if deficit <= 0 {
-		return lastSeen
-	}
-	return lastSeen.Add(time.Duration((deficit+s.refill-1)/s.refill) * s.rate)
-}
-
-func (s *bucketStore) refillBucket(b *bucket, now time.Time) bool {
+func (s *bucketStore) refillBucket(b *bucket, now time.Time) {
 	if elapsed := now.Sub(b.lastSeen); elapsed > 0 {
 		if ticks := int(elapsed / s.rate); ticks > 0 {
 			b.tokens += ticks * s.refill
@@ -179,49 +119,36 @@ func (s *bucketStore) refillBucket(b *bucket, now time.Time) bool {
 			if b.tokens >= s.capacity {
 				b.tokens, b.lastSeen = s.capacity, now
 			}
-			return true
 		}
 	}
-	return false
 }
 
 func (s *bucketStore) take(key string) (bool, time.Duration, int, time.Duration) {
 	now := time.Now()
-	sh := s.shardFor(key)
-	sh.mu.Lock()
-	defer sh.mu.Unlock()
-	b, ok := sh.buckets[key]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.buckets[key]
 	if !ok {
 		rem := s.capacity - 1
-		b = &bucket{
-			key:       key,
-			tokens:    rem,
-			lastSeen:  now,
-			fullAt:    s.fullAt(rem, now),
-			heapIndex: -1,
+		b = &bucket{tokens: rem, lastSeen: now, key: key}
+		b.fullAt = now.Add(s.timeToFull(rem, now, now))
+		s.buckets[key] = b
+		s.full.Push(b)
+		if len(s.buckets)%64 == 0 {
+			s.reapLocked(now)
 		}
-		sh.buckets[key] = b
-		sh.expiries.Push(b)
-		sh.insertOps++
-		if sh.insertOps&63 == 0 {
-			s.reapShardLocked(sh, now)
-		}
-		if len(sh.buckets) > sh.maxKeys {
-			s.evictShardLocked(sh, now)
+		if len(s.buckets) > s.maxKeys {
+			s.evictLocked(now)
 		}
 		return true, 0, rem, s.timeToFull(rem, now, now)
 	}
-	refilled := s.refillBucket(b, now)
+	s.refillBucket(b, now)
 	if b.tokens <= 0 {
-		if refilled {
-			b.fullAt = s.fullAt(b.tokens, b.lastSeen)
-			sh.expiries.Fix(b)
-		}
 		return false, max(s.rate-now.Sub(b.lastSeen), time.Second), 0, s.timeToFull(0, b.lastSeen, now)
 	}
 	b.tokens--
-	b.fullAt = s.fullAt(b.tokens, b.lastSeen)
-	sh.expiries.Fix(b)
+	b.fullAt = now.Add(s.timeToFull(b.tokens, b.lastSeen, now))
+	s.full.Fix(b)
 	return true, 0, b.tokens, s.timeToFull(b.tokens, b.lastSeen, now)
 }
 
@@ -256,59 +183,28 @@ func ceilSeconds(d time.Duration) int {
 	return secs
 }
 
-func (s *bucketStore) reapShardLocked(sh *bucketShard, now time.Time) {
-	sh.expiries.Drain(
+func (s *bucketStore) reapLocked(now time.Time) {
+	s.full.Drain(
 		func(b *bucket) bool { return !b.fullAt.After(now) },
-		func(b *bucket) { delete(sh.buckets, b.key) },
-	)
+		func(b *bucket) { delete(s.buckets, b.key) })
 }
 
-func (s *bucketStore) evictShardLocked(sh *bucketShard, now time.Time) {
+func (s *bucketStore) evictLocked(now time.Time) {
 	type owingBucket struct {
-		b      *bucket
+		key    string
 		tokens int
 		owing  time.Duration
 	}
-	pending := make([]owingBucket, 0, len(sh.buckets))
-	for _, b := range sh.buckets {
-		pending = append(pending, owingBucket{b, s.tokensAt(b, now), s.timeToFull(b.tokens, b.lastSeen, now)})
+	pending := make([]owingBucket, 0, len(s.buckets))
+	for k, b := range s.buckets {
+		pending = append(pending, owingBucket{k, s.tokensAt(b, now), s.timeToFull(b.tokens, b.lastSeen, now)})
 	}
 	shedToLowWater(pending, func(a, b owingBucket) int {
 		return cmp.Or(cmp.Compare(b.tokens, a.tokens), cmp.Compare(a.owing, b.owing))
-	}, sh.maxKeys, func() int { return len(sh.buckets) }, func(ob owingBucket) {
-		sh.expiries.Remove(ob.b)
-		delete(sh.buckets, ob.b.key)
+	}, s.maxKeys, func() int { return len(s.buckets) }, func(b owingBucket) {
+		s.full.Remove(s.buckets[b.key])
+		delete(s.buckets, b.key)
 	})
-}
-
-func (s *bucketStore) len() int {
-	total := 0
-	for i := range s.shards {
-		sh := &s.shards[i]
-		sh.mu.Lock()
-		total += len(sh.buckets)
-		sh.mu.Unlock()
-	}
-	return total
-}
-
-func (s *bucketStore) hasBucket(key string) bool {
-	sh := s.shardFor(key)
-	sh.mu.Lock()
-	_, ok := sh.buckets[key]
-	sh.mu.Unlock()
-	return ok
-}
-
-func (s *bucketStore) mutateBucket(key string, fn func(*bucket)) {
-	sh := s.shardFor(key)
-	sh.mu.Lock()
-	if b, ok := sh.buckets[key]; ok {
-		fn(b)
-		b.fullAt = s.fullAt(b.tokens, b.lastSeen)
-		sh.expiries.Fix(b)
-	}
-	sh.mu.Unlock()
 }
 
 func defaultRateLimitKey(r *http.Request) string { return clientip.RateKey(stripPort(r.RemoteAddr)) }

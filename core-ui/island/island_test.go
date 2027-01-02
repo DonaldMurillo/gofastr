@@ -1509,6 +1509,9 @@ func TestManagerCallbacksCanBeRemoved(t *testing.T) {
 	if got := m.PresenceSessions(""); got != nil {
 		t.Errorf("PresenceSessions(\"\") = %v, want nil", got)
 	}
+	if got := m.PresenceSessions("nobody"); got == nil || len(got) != 0 {
+		t.Errorf("PresenceSessions(\"nobody\") = %#v, want an empty list", got)
+	}
 	if stop, err := m.SetFanout(nil); stop != nil || err == nil || err.Error() != "island: SetFanout: nil fanout" {
 		t.Errorf("SetFanout(nil) = %v, want the nil-fanout refusal", err)
 	}

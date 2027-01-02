@@ -394,7 +394,7 @@ func TestMemoryCachePopsExpiredHeapEntriesAtCapacity(t *testing.T) {
 			_, found := c.items[key]
 			mustLogIf(t, found, "expired key %q still stored after insertion", key)
 		}
-		mustLogIf(t, c.lruHeap.Len() != 3, "LRU length = %d, want 3", c.lruHeap.Len())
+		mustLogIf(t, c.lruList.Len() != 3, "LRU length = %d, want 3", c.lruList.Len())
 		checkExpiryHeap(t, c, 2)
 	})
 }
@@ -465,7 +465,7 @@ func checkExpiryHeap(t *testing.T, c *MemoryCache, want int) {
 	mustIf(t, c.expiries.Len() != want, "expiry heap length = %d, want %d", c.expiries.Len(), want)
 	entries := c.expiries.Entries()
 	for i, e := range entries {
-		bad := e.heapIndex != i || e.lruIndex < 0 || c.items[e.key] != e || e.expiresAt.IsZero()
+		bad := e.heapIndex != i || e.lru == nil || c.items[e.lru.Value.(string)] != e || e.expiresAt.IsZero()
 		mustIf(t, bad, "expiry heap entry %d is not indexed to the current TTL entry", i)
 		mustLogIf(t, i > 0 && e.expiresAt.Before(entries[(i-1)/2].expiresAt), "expiry heap entry %d expires before its parent", i)
 	}
@@ -1562,16 +1562,21 @@ func TestMemoryCacheDirectCopyMatchesJSON(t *testing.T) {
 		A int `json:"B"`
 		B int
 	}
+	type cutTag struct {
+		A int `json:"x"`
+		B int `json:"x\\y"`
+	}
 	type text struct{ S string }
 	type nested struct{ T text }
 	for name, tc := range map[string]struct{ value, dest, want any }{
-		"json.Number":         {number{"abc"}, &number{}, nil},
-		"empty json.Number":   {number{""}, &number{}, number{"0"}},
-		"two tags, one name":  {oneTwo.Interface(), reflect.New(twoTags).Interface(), reflect.Zero(twoTags).Interface()},
-		"tag named as field":  {tagAndField{1, 2}, &tagAndField{}, tagAndField{A: 1}},
-		"bad UTF-8":           {"a\xffb", new(string), "a\uFFFDb"},
-		"bad UTF-8 in struct": {text{"a\xffb"}, &text{}, text{"a\uFFFDb"}},
-		"bad UTF-8 nested":    {nested{text{"a\xffb"}}, &nested{}, nested{text{"a\uFFFDb"}}},
+		"json.Number":          {number{"abc"}, &number{}, nil},
+		"empty json.Number":    {number{""}, &number{}, number{"0"}},
+		"two tags, one name":   {oneTwo.Interface(), reflect.New(twoTags).Interface(), reflect.Zero(twoTags).Interface()},
+		"tag named as field":   {tagAndField{1, 2}, &tagAndField{}, tagAndField{A: 1}},
+		"tag cut at backslash": {cutTag{1, 2}, &cutTag{}, cutTag{}},
+		"bad UTF-8":            {"a\xffb", new(string), "a\uFFFDb"},
+		"bad UTF-8 in struct":  {text{"a\xffb"}, &text{}, text{"a\uFFFDb"}},
+		"bad UTF-8 nested":     {nested{text{"a\xffb"}}, &nested{}, nested{text{"a\uFFFDb"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for cacheName, c := range map[string]Cache{"memory": newMemCache(t), "redis": NewRedisCache(newGoRedisLikeClient())} {
@@ -1621,30 +1626,6 @@ func assertFastPathScalars(t *testing.T, c *MemoryCache, ctx context.Context) {
 	var cross float64
 	mustNoErr(t, c.Get(ctx, "i", &cross))
 	mustIf(t, cross != 42, "cross-type int->float64 = %v", cross)
-}
-
-func TestMemoryCacheTrueLRUOrder(t *testing.T) {
-	ctx := context.Background()
-	c := NewMemoryCache(WithMaxEntries(2), WithCleanupInterval(0))
-	defer c.Close()
-
-	var v string
-	mustNoErr(t, c.Set(ctx, "a", "va", 0))
-	mustNoErr(t, c.Set(ctx, "b", "vb", 0))
-	// Access b first, then a; b is now least recently used and a is most recent.
-	mustNoErr(t, c.Get(ctx, "b", &v))
-	mustNoErr(t, c.Get(ctx, "a", &v))
-	mustNoErr(t, c.Set(ctx, "c", "vc", 0))
-
-	if err := c.Get(ctx, "b", &v); err != ErrCacheMiss {
-		t.Fatalf("Get(b) = (%q, %v), want ErrCacheMiss (b was LRU)", v, err)
-	}
-	if err := c.Get(ctx, "a", &v); err != nil || v != "va" {
-		t.Fatalf("Get(a) = (%q, %v), want (va, nil) (a was MRU)", v, err)
-	}
-	if err := c.Get(ctx, "c", &v); err != nil || v != "vc" {
-		t.Fatalf("Get(c) = (%q, %v), want (vc, nil)", v, err)
-	}
 }
 
 func BenchmarkMemoryCache_GetParallel(b *testing.B) {

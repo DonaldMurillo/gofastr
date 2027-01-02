@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"embed"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -1458,29 +1459,63 @@ func TestAssetServerPreGzipAndETag(t *testing.T) {
 	pngBody := bytes.Repeat([]byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03}, 90)
 	rt := router.New()
 	htmlBody := []byte(strings.Repeat(`<a href="/pricing">Pricing</a>`, 40))
-	srv := NewAssetServer(fstest.MapFS{
-		"app.js":      {Data: body},
-		"data.json":   {Data: bytes.Repeat([]byte(`{"k":"value"}`), 50)},
-		"icon.svg":    {Data: bytes.Repeat([]byte(`<svg><path d="M0 0"/></svg>`), 30)},
-		"img.png":     {Data: pngBody},
-		"editor.html": {Data: htmlBody},
-		"page.xhtml":  {Data: htmlBody},
-	}, "/__p", []AssetSpec{
-		{Name: "app.js"},
-		{Name: "data.json", ContentType: "application/json"},
-		{Name: "icon.svg", ContentType: "image/svg+xml"},
-		{Name: "img.png", ContentType: "image/png"},
-		{Name: "editor.html", Framed: true, ContentType: "text/html; charset=utf-8"},
-		{Name: "page.xhtml", ContentType: "application/xhtml+xml"},
-	})
+	srv := NewAssetServer(embeddedHost, "/__p", []AssetSpec{{Name: "host/pluginhost.js"}})
+	for name, a := range map[string]struct {
+		contentType string
+		body        []byte
+	}{
+		"data.json":   {"application/json", bytes.Repeat([]byte(`{"k":"value"}`), 50)},
+		"icon.svg":    {"image/svg+xml", bytes.Repeat([]byte(`<svg><path d="M0 0"/></svg>`), 30)},
+		"img.png":     {"image/png", pngBody},
+		"editor.html": {"text/html; charset=utf-8", htmlBody},
+		"page.xhtml":  {"application/xhtml+xml", htmlBody},
+	} {
+		srv.AddBytes("/__p/"+name, a.contentType, name == "editor.html", a.body)
+	}
 	srv.AddBytes("/__p/extra.js", "text/javascript; charset=utf-8", false, body)
 	srv.Register(rt)
 
-	for _, path := range []string{"/__p/app.js", "/__p/extra.js"} {
-		assertPreGzipAndETag(t, rt, path, body)
+	for path, want := range map[string][]byte{"/__p/host/pluginhost.js": brokerJSBytes, "/__p/extra.js": body} {
+		assertPreGzipAndETag(t, rt, path, want)
 		assertGzipETagThroughCompress(t, rt, path)
 	}
 	assertExtraGzipCases(t, rt, pngBody, htmlBody)
+}
+
+//go:embed host/pluginhost.js
+var embeddedHost embed.FS
+
+// TestAssetsFollowTheirSource changes what was registered: AddBytes keeps the
+// bytes it was given, and a filesystem that is not embedded is read again.
+func TestAssetsFollowTheirSource(t *testing.T) {
+	old, changed := strings.Repeat("a", 1024), strings.Repeat("b", 1024)
+	given := []byte(old)
+	files := fstest.MapFS{"app.js": {Data: []byte(old)}}
+	rt := router.New()
+	srv := NewAssetServer(files, "/__p", []AssetSpec{{Name: "app.js"}})
+	srv.AddBytes("/__p/extra.js", "text/javascript", false, given)
+	srv.Register(rt)
+	copy(given, changed)
+	files["app.js"] = &fstest.MapFile{Data: []byte(changed)}
+	for _, tc := range []struct{ path, accept, want string }{
+		{"/__p/extra.js", "", old}, {"/__p/extra.js", "gzip", old}, {"/__p/app.js", "", changed}, {"/__p/app.js", "gzip", changed},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Header.Set("Accept-Encoding", tc.accept)
+		rec := httptest.NewRecorder()
+		rt.ServeHTTP(rec, req)
+		body := io.Reader(rec.Body)
+		if rec.Header().Get("Content-Encoding") == "gzip" {
+			zr, err := gzip.NewReader(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = zr
+		}
+		if got, err := io.ReadAll(body); err != nil || string(got) != tc.want {
+			t.Errorf("%s with Accept-Encoding %q: got %.4q (%v), want %.4q", tc.path, tc.accept, got, err, tc.want)
+		}
+	}
 }
 
 func assertExtraGzipCases(t *testing.T, rt *router.Router, pngBody, htmlBody []byte) {
@@ -1495,19 +1530,23 @@ func assertExtraGzipCases(t *testing.T, rt *router.Router, pngBody, htmlBody []b
 			t.Fatalf("%s multi-line gzip: code=%d ce=%q", path, rec.Code, rec.Header().Get("Content-Encoding"))
 		}
 	}
-	reqBadQ := httptest.NewRequest(http.MethodGet, "/__p/app.js", nil)
-	reqBadQ.Header.Set("Accept-Encoding", "gzip;q=bogus")
-	recBadQ := httptest.NewRecorder()
-	rt.ServeHTTP(recBadQ, reqBadQ)
-	if recBadQ.Code != http.StatusOK || recBadQ.Header().Get("Content-Encoding") != "gzip" {
-		t.Fatalf("invalid q fallback: code=%d ce=%q", recBadQ.Code, recBadQ.Header().Get("Content-Encoding"))
-	}
-	reqStar := httptest.NewRequest(http.MethodGet, "/__p/app.js", nil)
-	reqStar.Header.Set("If-None-Match", "*")
-	recStar := httptest.NewRecorder()
-	rt.ServeHTTP(recStar, reqStar)
-	if recStar.Code != http.StatusNotModified {
-		t.Fatalf("wildcard ETag: code=%d", recStar.Code)
+	for _, tc := range []struct{ header, value, encoding string }{
+		{"Accept-Encoding", "gzip;q=bogus", ""},
+		{"Accept-Encoding", "br, *;q=0.1", "gzip"},
+		{"If-None-Match", `"a,*,b"`, ""},
+		{"If-None-Match", "*", "304"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/__p/extra.js", nil)
+		req.Header.Set(tc.header, tc.value)
+		rec := httptest.NewRecorder()
+		rt.ServeHTTP(rec, req)
+		got := rec.Header().Get("Content-Encoding")
+		if rec.Code == http.StatusNotModified {
+			got = "304"
+		}
+		if got != tc.encoding {
+			t.Errorf("%s: %s: answered %q, want %q", tc.header, tc.value, got, tc.encoding)
+		}
 	}
 	reqPNG := httptest.NewRequest(http.MethodGet, "/__p/img.png", nil)
 	reqPNG.Header.Set("Accept-Encoding", "gzip")
@@ -1598,10 +1637,9 @@ func assertPreGzipAndETag(t *testing.T, rt *router.Router, path string, body []b
 }
 
 func BenchmarkAssetServerEmbedded(b *testing.B) {
-	body := []byte(strings.Repeat("export function pluginStep(x){return x+1;}\n", 200))
 	rt := router.New()
-	NewAssetServer(fstest.MapFS{"app.js": {Data: body}}, "/__p", []AssetSpec{{Name: "app.js"}}).Register(rt)
-	req := httptest.NewRequest(http.MethodGet, "/__p/app.js", nil)
+	NewAssetServer(embeddedHost, "/__p", []AssetSpec{{Name: "host/pluginhost.js"}}).Register(rt)
+	req := httptest.NewRequest(http.MethodGet, "/__p/host/pluginhost.js", nil)
 	req.Header.Set("Accept-Encoding", "gzip")
 	b.ReportAllocs()
 	for b.Loop() {

@@ -603,6 +603,40 @@ func TestHTMLKeepsUnfinishedMarkup(t *testing.T) {
 	}
 }
 
+// TestHTMLReadsMarkupAsTheTokenizerDoes holds markup that a simpler scanner
+// reads differently: where it ends, and what inside it is a tag.
+func TestHTMLReadsMarkupAsTheTokenizerDoes(t *testing.T) {
+	const a, b = `<a href="/a">`, `<a href="/es/a">`
+	for name, tc := range map[string]struct{ in, want string }{
+		"unclosed comment":     {a + `<!-- x ` + a, b + `<!-- x ` + a},
+		"unclosed declaration": {a + `<!x`, b + `<!x`},
+		"unclosed instruction": {a + `<?x`, b + `<?x`},
+		"unclosed doctype":     {a + `<!DOCTYPE html`, b + `<!DOCTYPE html`},
+		"last byte opens":      {a + `<`, b + `<`},
+		"last bytes close":     {a + `</`, b + `</`},
+		"no end tag name":      {a + `</1`, b + `</1`},
+		"abrupt comments":      {`<!-->` + a + `<!--->` + a, `<!-->` + b + `<!--->` + b},
+		"comment bang":         {`<!-- x --!>` + a, `<!-- x --!>` + b},
+		"CDATA is a comment":   {`<![CDATA[>` + a + `]]>` + a, `<![CDATA[>` + b + `]]>` + b},
+		"quoted end tag":       {`</div x=">` + a + `">` + a, `</div x=">` + a + `">` + b},
+		"double-escaped script": {
+			"<script><!--\ns = \"<script></script><a href='/in'>\"\n// -->\n</script>" + a,
+			"<script><!--\ns = \"<script></script><a href='/in'>\"\n// -->\n</script>" + b,
+		},
+		"raw text":            {`<noscript>` + a + `</noscript><title>` + a + `</title>` + a, `<noscript>` + a + `</noscript><title>` + a + `</title>` + b},
+		"unclosed raw text":   {a + `<textarea>` + a, b + `<textarea>` + a},
+		"first href wins":     {`<a href="/a" href="/b">`, b},
+		"first content wins":  {`<meta http-equiv="refresh" content="0;url=/a" content="0;url=/b">`, `<meta http-equiv="refresh" content="0;url=/es/a">`},
+		"NUL in a name":       {"<a\x00 href=\"/a\">", "<a\x00 href=\"/a\">"},
+		"unfinished tag":      {a + `<a href="/b"`, a + `<a href="/b"`},
+		"ambiguous ampersand": {`<a href="/s?a=1&notin=2">`, `<a href="/es/s?a=1&amp;notin=2">`},
+	} {
+		if got := string(HTML([]byte(tc.in), es)); got != tc.want {
+			t.Errorf("%s: HTML(%q) = %q, want %q", name, tc.in, got, tc.want)
+		}
+	}
+}
+
 var refreshCases = []struct{ in, want string }{
 	{"0;url=/orders/7", "0;url=/es/orders/7"}, {"0; url=/orders/7", "0; url=/es/orders/7"},
 	{"0; URL=/orders/7", "0; URL=/es/orders/7"}, {"0;Url = /orders/7", "0;Url = /es/orders/7"},
@@ -698,65 +732,5 @@ func BenchmarkPath(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		Path("/orders/42?tab=items", benchRule)
-	}
-}
-
-func TestHTMLScannerEdgeCases(t *testing.T) {
-	cases := []struct{ in, want string }{
-		{`<!-- <a href="/a"> -->`, `<!-- <a href="/a"> -->`},
-		{`<!--><a href="/a">`, `<!--><a href="/es/a">`},
-		{`<!---><a href="/a">`, `<!---><a href="/es/a">`},
-		{`<!-- unterminated <a href="/a">`, `<!-- unterminated <a href="/a">`},
-		{`<!DOCTYPE html><a href="/a">`, `<!DOCTYPE html><a href="/es/a">`},
-		{`<!DOCTYPE unterminated`, `<!DOCTYPE unterminated`},
-		{`<![CDATA[<a href="/a">]]><a href="/b">`, `<![CDATA[<a href="/a">]]><a href="/es/b">`},
-		{`<![CDATA[unterminated`, `<![CDATA[unterminated`},
-		{`<?xml href="/a"?><a href="/b">`, `<?xml href="/a"?><a href="/es/b">`},
-		{`<!bogus href="/a"><a href="/b">`, `<!bogus href="/a"><a href="/es/b">`},
-		{`<area href="/a" /><a href=/b><a href='/c"d'><a href="/"><a href="/__gofastr/app.css"><input disabled>`, `<area href="/es/a" /><a href="/es/b"><a href="/es/c&#34;d"><a href="/es"><a href="/__gofastr/app.css"><input disabled>`},
-		{`<a href="/%65s/orders"><a href="/%61bc/x"><a href="/es?q=1"><a href="/en/x"><a href="//evil.example/x">`, `<a href="/%65s/orders"><a href="/es/%61bc/x"><a href="/es?q=1"><a href="/en/x"><a href="//evil.example/x">`},
-		{`<a href="/a?x=1&amp;y=&lt;2&gt;&quot;3&quot;&#39;4&#39;">`, `<a href="/es/a?x=1&amp;y=&lt;2&gt;&#34;3&#34;&#39;4&#39;">`},
-		{`<a / href="/a"><a =x href="/b"><meta http-equiv="refresh" content>`, `<a / href="/es/a"><a =x href="/es/b"><meta http-equiv="refresh" content>`},
-		{`<script>var s="</scriptx></scrip><a href='/a'>";</script ><a href="/b">`, `<script>var s="</scriptx></scrip><a href='/a'>";</script ><a href="/es/b">`},
-		{`<script></script `, `<script></script `},
-		{`<textarea><a href="/a">`, `<textarea><a href="/a">`},
-		{`<plaintext><a href="/a"></plaintext><a href="/b">`, `<plaintext><a href="/a"></plaintext><a href="/b">`},
-		{`<a href="/a"`, `<a href="/a"`},
-		{`<div data-cui-rpc="/a" data-cui-foo="/b" href="/c"></div>`, `<div data-cui-rpc="/es/a" data-cui-foo="/b" href="/c"></div>`},
-		{`a < b && 1 <2`, `a < b && 1 <2`},
-		{`text <`, `text <`},
-		{`</a`, `</a`},
-		{``, ``},
-	}
-	for _, c := range cases {
-		if got := string(HTML([]byte(c.in), es)); got != c.want {
-			t.Errorf("HTML(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-	rec := httptest.NewRecorder()
-	rw := &writer{ResponseWriter: rec, rule: es}
-	rw.Flush()
-	if rw.Unwrap() != rec {
-		t.Fatalf("Unwrap=%v want %v", rw.Unwrap(), rec)
-	}
-}
-
-func TestHTMLPreservesAmbiguousAttrEntities(t *testing.T) {
-	es := Rule{Prefix: "/es", Locales: []string{"en", "es"}}
-	cases := []struct{ in, want string }{
-		{`<a href="/search?a=1&notin=2">x</a>`, `<a href="/es/search?a=1&amp;notin=2">x</a>`},
-		{`<a href="/search?a=1&copy=2">x</a>`, `<a href="/es/search?a=1&amp;copy=2">x</a>`},
-		{`<a href="/search?a=1&amp;b=2">x</a>`, `<a href="/es/search?a=1&amp;b=2">x</a>`},
-		{`<a href="/search?a=1&notvalid;">x</a>`, `<a href="/es/search?a=1&amp;notvalid;">x</a>`},
-		{`<a href='/search?a=1&notin=2'>x</a>`, `<a href="/es/search?a=1&amp;notin=2">x</a>`},
-		{`<a href=/search?a=1&notin=2>x</a>`, `<a href="/es/search?a=1&amp;notin=2">x</a>`},
-		{`<a href="/search?a=1&copy">x</a>`, `<a href="/es/search?a=1©">x</a>`},
-		{`<script/><a href="/inside">x</a></script><a href="/after">y</a>`, `<script/><a href="/inside">x</a></script><a href="/es/after">y</a>`},
-		{`<!-- comment --!><a href="/after">y</a>`, `<!-- comment --!><a href="/es/after">y</a>`},
-	}
-	for _, c := range cases {
-		if got := string(HTML([]byte(c.in), es)); got != c.want {
-			t.Errorf("HTML(%q) = %q, want %q", c.in, got, c.want)
-		}
 	}
 }

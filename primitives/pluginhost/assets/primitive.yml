@@ -88,6 +88,14 @@ invariants:
     rule: Each CacheProfile sends its fixed Cache-Control, and CacheDefault or an out-of-range value sends "no-store, max-age=0".
     enforced_by:
       - test: framework/pluginhost.TestCacheProfilesServeExactHeaders
+  - id: prepared-bytes-never-go-stale
+    rule: The gzip body and ETags computed ahead describe the bytes served, because AddBytes keeps its own copy and only an embed.FS is read ahead; any other filesystem is read on each request.
+    enforced_by:
+      - test: framework/pluginhost.TestAssetsFollowTheirSource
+  - id: gzip-has-its-own-etag
+    rule: A compressible asset of at least 512 bytes that is not HTML is sent gzipped when the request accepts it, with an ETag of its own, and If-None-Match is read as a list of quoted tags.
+    enforced_by:
+      - test: framework/pluginhost.TestAssetServerPreGzipAndETag
 decisions:
   - id: explicit-origin-not-self
     date: 2026-11-17

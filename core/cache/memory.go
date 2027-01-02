@@ -1,7 +1,7 @@
 package cache
 
 import (
-	"container/heap"
+	"container/list"
 	"context"
 	"encoding"
 	"encoding/json"
@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -21,38 +20,11 @@ import (
 )
 
 type memoryEntry struct {
-	key        string
-	data       []byte
-	raw        any // non-nil for same-type zero-JSON fast path (immutable scalar, cloned []byte, or pure-value struct)
-	expiresAt  time.Time
-	heapIndex  int
-	lruIndex   int
-	heapSeq    uint64
-	lastAccess atomic.Uint64
-}
-
-type lruMinHeap []*memoryEntry
-
-func (h lruMinHeap) Len() int           { return len(h) }
-func (h lruMinHeap) Less(i, j int) bool { return h[i].heapSeq < h[j].heapSeq }
-func (h lruMinHeap) Swap(i, j int) {
-	h[i], h[j] = h[j], h[i]
-	h[i].lruIndex = i
-	h[j].lruIndex = j
-}
-func (h *lruMinHeap) Push(x any) {
-	e := x.(*memoryEntry)
-	e.lruIndex = len(*h)
-	*h = append(*h, e)
-}
-func (h *lruMinHeap) Pop() any {
-	old := *h
-	n := len(old)
-	e := old[n-1]
-	old[n-1] = nil
-	e.lruIndex = -1
-	*h = old[:n-1]
-	return e
+	data      []byte
+	raw       any // set instead of data when storeDirectValue accepts the value
+	expiresAt time.Time
+	lru       *list.Element
+	heapIndex int
 }
 
 func (e *memoryEntry) isExpired() bool {
@@ -69,14 +41,13 @@ func (e *memoryEntry) Slot() *int          { return &e.heapIndex }
 // MemoryCache is an in-memory Cache implementation backed by a map with
 // read-write mutex for thread safety.
 type MemoryCache struct {
-	mu        sync.RWMutex
-	items     map[string]*memoryEntry
-	cfg       config
-	stopCh    chan struct{}
-	stopOnce  sync.Once
-	accessSeq atomic.Uint64
-	lruHeap   lruMinHeap
-	expiries  expiryheap.Heap[*memoryEntry]
+	mu       sync.RWMutex
+	items    map[string]*memoryEntry
+	cfg      config
+	stopCh   chan struct{}
+	stopOnce sync.Once
+	lruList  *list.List
+	expiries expiryheap.Heap[*memoryEntry]
 
 	expiryChecks *int
 }
@@ -92,6 +63,9 @@ func NewMemoryCache(opts ...Option) *MemoryCache {
 		items:  make(map[string]*memoryEntry),
 		cfg:    cfg,
 		stopCh: make(chan struct{}),
+	}
+	if cfg.maxEntries > 0 {
+		mc.lruList = list.New()
 	}
 	if cfg.cleanupInterval > 0 {
 		go mc.cleanupLoop()
@@ -126,14 +100,14 @@ func (mc *MemoryCache) evictExpired() {
 }
 
 func (mc *MemoryCache) evictExpiredLocked() {
-	if mc.cfg.maxEntries > 0 {
+	if mc.lruList != nil {
 		if mc.expiries.Len() == 0 {
 			return
 		}
 		now := time.Now()
 		mc.expiries.Drain(
 			func(entry *memoryEntry) bool { return mc.checkExpiry(entry, now) },
-			func(entry *memoryEntry) { mc.removeLocked(entry.key, entry) },
+			func(entry *memoryEntry) { mc.removeLocked(entry.lru.Value.(string), entry) },
 		)
 		return
 	}
@@ -169,11 +143,10 @@ func (mc *MemoryCache) Len() int {
 
 func (mc *MemoryCache) removeLocked(key string, entry *memoryEntry) {
 	delete(mc.items, key)
-	if mc.cfg.maxEntries > 0 && entry != nil {
+	if mc.lruList != nil && entry != nil && entry.lru != nil {
 		mc.removeExpiryLocked(entry)
-		if entry.lruIndex >= 0 {
-			heap.Remove(&mc.lruHeap, entry.lruIndex)
-		}
+		mc.lruList.Remove(entry.lru)
+		entry.lru = nil
 	}
 }
 
@@ -189,67 +162,62 @@ func (mc *MemoryCache) replaceExpiryLocked(old, entry *memoryEntry) {
 	}
 }
 
-func (mc *MemoryCache) touchEntry(entry *memoryEntry) {
-	seq := mc.accessSeq.Add(1)
-	for {
-		cur := entry.lastAccess.Load()
-		if cur >= seq || entry.lastAccess.CompareAndSwap(cur, seq) {
-			return
-		}
-	}
-}
-
-func (mc *MemoryCache) evictOneLRULocked() {
-	for len(mc.lruHeap) > 0 {
-		oldest := mc.lruHeap[0]
-		actual := oldest.lastAccess.Load()
-		if actual > oldest.heapSeq {
-			oldest.heapSeq = actual
-			heap.Fix(&mc.lruHeap, 0)
-			continue
-		}
-		mc.removeLocked(oldest.key, oldest)
-		return
+func (mc *MemoryCache) touchLocked(entry *memoryEntry) {
+	if mc.lruList != nil && entry.lru != nil {
+		mc.lruList.MoveToFront(entry.lru)
 	}
 }
 
 // Get retrieves a value from the cache and deserializes it into dest.
 func (mc *MemoryCache) Get(_ context.Context, key string, dest any) error {
-	k := mc.prefixedKey(key)
-
-	mc.mu.RLock()
-	entry, ok := mc.items[k]
+	entry, ok := mc.lookup(mc.prefixedKey(key))
 	if !ok {
-		mc.mu.RUnlock()
 		return ErrCacheMiss
 	}
-	if entry.isExpired() {
-		mc.mu.RUnlock()
-		mc.mu.Lock()
-		if e, still := mc.items[k]; still && e.isExpired() {
-			mc.removeLocked(k, e)
-		}
-		mc.mu.Unlock()
-		return ErrCacheMiss
-	}
-	if mc.cfg.maxEntries > 0 {
-		mc.touchEntry(entry)
-	}
-	raw, data := entry.raw, entry.data
-	mc.mu.RUnlock()
-
-	if raw != nil {
-		if copySameType(raw, dest) {
+	data := entry.data
+	if entry.raw != nil {
+		if copySameType(entry.raw, dest) {
 			return nil
 		}
-		// Fallback when dest has a different type (e.g. *any or *float64).
 		var err error
-		data, err = json.Marshal(raw)
-		if err != nil {
+		if data, err = json.Marshal(entry.raw); err != nil {
 			return err
 		}
 	}
 	return jsonexact.Unmarshal(data, dest)
+}
+
+func (mc *MemoryCache) lookup(k string) (*memoryEntry, bool) {
+	if mc.lruList != nil {
+		mc.mu.Lock()
+		defer mc.mu.Unlock()
+		entry, ok := mc.items[k]
+		if !ok {
+			return nil, false
+		}
+		if entry.isExpired() {
+			mc.removeLocked(k, entry)
+			return nil, false
+		}
+		mc.touchLocked(entry)
+		return entry, true
+	}
+
+	mc.mu.RLock()
+	entry, ok := mc.items[k]
+	mc.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	if !entry.isExpired() {
+		return entry, true
+	}
+	mc.mu.Lock()
+	if e, still := mc.items[k]; still && e.isExpired() {
+		delete(mc.items, k)
+	}
+	mc.mu.Unlock()
+	return nil, false
 }
 
 // Set stores a value in the cache with the given TTL.
@@ -266,64 +234,59 @@ func (mc *MemoryCache) Set(_ context.Context, key string, value any, ttl time.Du
 		return nil
 	}
 
-	var raw any
-	var data []byte
-	if fast, ok := storeDirectValue(value); ok {
-		raw = fast
+	entry := &memoryEntry{heapIndex: -1}
+	if raw, ok := storeDirectValue(value); ok {
+		entry.raw = raw
 	} else {
-		var err error
-		data, err = json.Marshal(value)
+		data, err := json.Marshal(value)
 		if err != nil {
 			return err
 		}
-	}
-
-	entry := &memoryEntry{
-		key:       k,
-		data:      data,
-		raw:       raw,
-		heapIndex: -1,
-		lruIndex:  -1,
+		entry.data = data
 	}
 	if effectiveTTL > 0 {
 		entry.expiresAt = time.Now().Add(effectiveTTL)
 	}
 
 	mc.mu.Lock()
-	if mc.cfg.maxEntries > 0 {
-		mc.insertLRULocked(k, entry)
+	if mc.lruList != nil {
+		mc.insertBoundedLocked(k, entry)
 	}
 	mc.items[k] = entry
 	mc.mu.Unlock()
 	return nil
 }
 
-func (mc *MemoryCache) insertLRULocked(k string, entry *memoryEntry) {
-	seq := mc.accessSeq.Add(1)
-	entry.heapSeq = seq
-	entry.lastAccess.Store(seq)
+func (mc *MemoryCache) insertBoundedLocked(k string, entry *memoryEntry) {
 	if existing, ok := mc.items[k]; ok {
-		if existing.lruIndex >= 0 {
-			idx := existing.lruIndex
-			mc.lruHeap[idx] = entry
-			entry.lruIndex = idx
-			existing.lruIndex = -1
-			heap.Fix(&mc.lruHeap, idx)
+		entry.lru = existing.lru
+		existing.lru = nil
+		if entry.lru != nil {
+			mc.lruList.MoveToFront(entry.lru)
 		} else {
-			heap.Push(&mc.lruHeap, entry)
+			entry.lru = mc.lruList.PushFront(k)
 		}
 		mc.replaceExpiryLocked(existing, entry)
 	} else {
-		if len(mc.items) >= mc.cfg.maxEntries {
-			mc.evictExpiredLocked()
-			if len(mc.items) >= mc.cfg.maxEntries {
-				mc.evictOneLRULocked()
-			}
-		}
-		heap.Push(&mc.lruHeap, entry)
+		mc.makeRoomLocked()
+		entry.lru = mc.lruList.PushFront(k)
 	}
 	if !entry.expiresAt.IsZero() && entry.heapIndex < 0 {
 		mc.expiries.Push(entry)
+	}
+}
+
+func (mc *MemoryCache) makeRoomLocked() {
+	if len(mc.items) < mc.cfg.maxEntries {
+		return
+	}
+	mc.evictExpiredLocked()
+	if len(mc.items) < mc.cfg.maxEntries {
+		return
+	}
+	if oldest := mc.lruList.Back(); oldest != nil {
+		key := oldest.Value.(string)
+		mc.removeLocked(key, mc.items[key])
 	}
 }
 
@@ -333,7 +296,7 @@ var (
 	textMarshalerType   = reflect.TypeFor[encoding.TextMarshaler]()
 	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 	jsonNumberType      = reflect.TypeFor[json.Number]()
-	pureValueTypeCache  sync.Map // reflect.Type -> bool (pure JSON-identical value struct with no float/pointer/slice/map/any)
+	pureValueTypeCache  sync.Map // reflect.Type -> bool
 )
 
 func isPureValueStruct(t reflect.Type) bool {
@@ -352,21 +315,16 @@ func hasCustomCodec(t reflect.Type) bool {
 		pt.Implements(textMarshalerType) || pt.Implements(textUnmarshalerType)
 }
 
-func jsonTagSkipsDirectCopy(tag string) bool {
-	_, opts, _ := strings.Cut(tag, ",")
-	for opt := range strings.SplitSeq(opts, ",") {
-		if opt == "string" || opt == "omitempty" || opt == "omitzero" {
-			return true
-		}
-	}
-	return false
+// plainJSONTag reports whether tag is empty or only a name encoding/json
+// takes as written, with no option.
+func plainJSONTag(tag string) bool {
+	return tag != "-" && strings.IndexFunc(tag, func(r rune) bool {
+		return r != '_' && r != '-' && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z')
+	}) < 0
 }
 
 func isPureStructField(f reflect.StructField) bool {
-	if !f.IsExported() {
-		return false
-	}
-	if tag := f.Tag.Get("json"); tag == "-" || jsonTagSkipsDirectCopy(tag) {
+	if !f.IsExported() || !plainJSONTag(f.Tag.Get("json")) {
 		return false
 	}
 	ft := f.Type
@@ -399,7 +357,7 @@ func computePureValueStruct(t reflect.Type) bool {
 // claimJSONNames reports whether no earlier field took f's Go name or JSON
 // tag name. encoding/json drops fields that share a name.
 func claimJSONNames(names map[string]bool, f reflect.StructField) bool {
-	tagName, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	tagName := f.Tag.Get("json")
 	if names[f.Name] || names[tagName] {
 		return false
 	}
@@ -528,8 +486,8 @@ func (mc *MemoryCache) Exists(_ context.Context, key string) (bool, error) {
 func (mc *MemoryCache) Clear(_ context.Context) error {
 	mc.mu.Lock()
 	mc.items = make(map[string]*memoryEntry)
-	if mc.cfg.maxEntries > 0 {
-		mc.lruHeap = nil
+	if mc.lruList != nil {
+		mc.lruList.Init()
 		mc.expiries.Reset()
 	}
 	mc.mu.Unlock()

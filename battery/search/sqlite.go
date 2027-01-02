@@ -201,24 +201,24 @@ func (s *SQLiteFTS) ensurePrefixSchema(ctx context.Context) error {
 }
 
 func (s *SQLiteFTS) ensureIDsSchema(ctx context.Context) error {
+	//gofastr:allow(GOFASTR1415) the ids lookup table maps document ids to FTS5 rowids for O(log N) deletes; NewSQLiteFTS registers its owner eraser beside the main and prefix tables
+	createIDs := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id TEXT PRIMARY KEY NOT NULL, doc_rowid INTEGER NOT NULL, owner TEXT NOT NULL DEFAULT '') WITHOUT ROWID`, s.quotedIDs)
+	if _, err := s.db.ExecContext(ctx, createIDs); err != nil {
+		return fmt.Errorf("search: create ids index: %w", err)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("search: begin ids schema: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck — safe after Commit
-	//gofastr:allow(GOFASTR1415) the ids lookup table maps document ids to FTS5 rowids for O(log N) deletes; NewSQLiteFTS registers its owner eraser beside the main and prefix tables
-	createIDs := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id TEXT PRIMARY KEY NOT NULL, doc_rowid INTEGER NOT NULL, owner TEXT NOT NULL DEFAULT '') WITHOUT ROWID`, s.quotedIDs)
-	if _, err := tx.ExecContext(ctx, createIDs); err != nil {
-		return fmt.Errorf("search: create ids index: %w", err)
-	}
-	if err := s.dropDuplicateFTSRowsTx(ctx, tx); err != nil {
-		return err
-	}
 	// Rebuild from the main FTS table on every EnsureSchema so rows deleted
 	// and inserted by an older binary with matching total counts cannot leave
 	// stale id->rowid mappings behind.
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s`, s.quotedIDs)); err != nil {
 		return fmt.Errorf("search: clear ids index: %w", err)
+	}
+	if err := s.dropDuplicateFTSRowsTx(ctx, tx); err != nil {
+		return err
 	}
 	backfill := fmt.Sprintf(`INSERT OR REPLACE INTO %s (id, doc_rowid, owner) SELECT id, rowid, COALESCE(owner, '') FROM %s`, s.quotedIDs, s.quotedTable)
 	if _, err := tx.ExecContext(ctx, backfill); err != nil {
@@ -289,7 +289,7 @@ func (s *SQLiteFTS) Delete(ctx context.Context, id string) error {
 
 func (s *SQLiteFTS) deleteTx(ctx context.Context, tx *sql.Tx, id string) error {
 	var rowid int64
-	err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT doc_rowid FROM %s WHERE id = ?`, s.quotedIDs), id).Scan(&rowid)
+	err := tx.QueryRowContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = ? RETURNING doc_rowid`, s.quotedIDs), id).Scan(&rowid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s.deleteByExactIDTx(ctx, tx, id)
 	}
@@ -300,14 +300,10 @@ func (s *SQLiteFTS) deleteTx(ctx context.Context, tx *sql.Tx, id string) error {
 	if err != nil {
 		return err
 	}
-	if n, nErr := res.RowsAffected(); nErr == nil && n > 0 {
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedPrefix), rowid); err != nil {
-			return err
-		}
-	} else if err := s.deleteByExactIDTx(ctx, tx, id); err != nil {
-		return err
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return s.deleteByExactIDTx(ctx, tx, id)
 	}
-	_, err = tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = ?`, s.quotedIDs), id)
+	_, err = tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedPrefix), rowid)
 	return err
 }
 

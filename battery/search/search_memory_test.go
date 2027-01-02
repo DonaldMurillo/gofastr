@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -2068,6 +2069,45 @@ func TestSQLiteFTSMixedVersionWriters(t *testing.T) {
 		assertDocTexts(t, idx, "", want)
 		assertDocTexts(t, idx, word, want)
 	}
+}
+
+// TestSQLiteFTSConcurrentWritersWait uses a driver whose transactions start
+// deferred: one that reads before it writes fails with SQLITE_BUSY_SNAPSHOT
+// when another commits in between, whatever the busy timeout.
+func TestSQLiteFTSConcurrentWritersWait(t *testing.T) {
+	dsn := "file:" + filepath.Join(t.TempDir(), "docs.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(60000)"
+	want, errs := map[string]string{}, make(chan error, 2)
+	var idx *SQLiteFTS
+	for w := range 2 {
+		db, err := sql.Open("sqlite", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		own := openSQLiteFTSTable(t, db, "docs")
+		idx, want[fmt.Sprint("kept", w)] = own, "amber"
+		go func() { errs <- writeAndDelete(own, fmt.Sprint("kept", w), fmt.Sprint("gone", w)) }()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	assertDocTexts(t, idx, "amber", want)
+}
+
+func writeAndDelete(idx *SQLiteFTS, kept, gone string) error {
+	ctx := context.Background()
+	for range 200 {
+		err := errors.Join(
+			idx.Index(ctx, Document{ID: kept, Text: "amber"}),
+			idx.Index(ctx, Document{ID: gone, Text: "amber"}),
+			idx.Delete(ctx, gone))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func assertDocTexts(t *testing.T, b Backend, word string, docs map[string]string) {

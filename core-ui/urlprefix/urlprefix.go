@@ -3,6 +3,7 @@ package urlprefix
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -10,7 +11,7 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/internal/mediatype"
-	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html"
 )
 
 // Rule says how to prefix a URL.
@@ -165,531 +166,91 @@ func refreshURL(v string) (start, end int, ok bool) {
 	return i, end, i < end
 }
 
-type scannedAttr struct {
-	nameStart, nameEnd int
-	valStart, valEnd   int
-	end                int
-	hasVal             bool
-	quoted             byte // 0, '\'', or '"'
-}
-
-type attrEdit struct {
-	start, end int
-	nameLower  string
-	// When newVal != "", write newVal escaped; otherwise write rule.Prefix + page[valStart:valEnd] escaped.
-	newVal           string
-	valStart, valEnd int
-}
-
 // HTML returns page with the rule applied to each navigation URL attribute, or page unchanged when it cannot be read.
 func HTML(page []byte, rule Rule) []byte {
-	if rule.Prefix == "" || len(page) == 0 {
+	if rule.Prefix == "" {
 		return page
 	}
-	var out []byte
-	last := 0
-	var attrBuf [16]scannedAttr
-	var editBuf [8]attrEdit
-
-	for i := 0; i < len(page); {
-		rel := bytes.IndexByte(page[i:], '<')
-		if rel < 0 {
-			break
-		}
-		lt := i + rel
-		nextPos, tagBytes, attrs, selfClosing, ok := scanHTMLMarkup(page, lt, attrBuf[:0])
-		if !ok {
-			return page
-		}
-		if len(attrs) > 0 {
-			edits := evalTagEdits(page, tagBytes, attrs, rule, editBuf[:0])
-			out, last = appendAttrEdits(out, page, last, edits, rule.Prefix)
-		}
-		i = skipRawtextIfNeeded(page, nextPos, tagBytes, selfClosing)
-	}
-	if out == nil {
-		return page
-	}
-	return append(out, page[last:]...)
-}
-
-func skipRawtextIfNeeded(page []byte, pos int, tag []byte, _ bool) int {
-	if len(tag) == 0 {
-		return pos
-	}
-	rawTag := rawtextTagName(tag)
-	if rawTag == "plaintext" {
-		return len(page)
-	}
-	if rawTag != "" {
-		return skipRawtext(page, pos, rawTag)
-	}
-	return pos
-}
-
-func scanHTMLMarkup(page []byte, lt int, attrBuf []scannedAttr) (nextPos int, tag []byte, attrs []scannedAttr, selfClosing, ok bool) {
-	if lt+1 >= len(page) {
-		return 0, nil, nil, false, false
-	}
-	switch next := page[lt+1]; {
-	case next == '/' || next == '?':
-		gt := bytes.IndexByte(page[lt+2:], '>')
-		if gt < 0 {
-			return 0, nil, nil, false, false
-		}
-		return lt + 2 + gt + 1, nil, nil, false, true
-	case next == '!':
-		end, valid := scanMarkupDecl(page, lt)
-		return end, nil, nil, false, valid
-	case !isASCIIAlpha(next):
-		return lt + 1, nil, nil, false, true
-	}
-	pos := lt + 2
-	for pos < len(page) && !isHTMLSpace(page[pos]) && page[pos] != '>' && page[pos] != '/' {
-		pos++
-	}
-	tag = page[lt+1 : pos]
-	attrs = attrBuf
-	nextPos, selfClosing, ok = scanTagAttrs(page, pos, &attrs)
-	return nextPos, tag, attrs, selfClosing, ok
-}
-
-func appendAttrEdits(out, page []byte, last int, edits []attrEdit, prefix string) ([]byte, int) {
-	if len(edits) == 0 {
-		return out, last
-	}
-	if out == nil {
-		out = make([]byte, 0, len(page)+len(page)/8)
-	}
-	for _, ed := range edits {
-		out = append(out, page[last:ed.start]...)
-		out = append(out, ed.nameLower...)
-		out = append(out, '=', '"')
-		if ed.newVal != "" {
-			out = appendHTMLEscaped(out, ed.newVal)
-		} else {
-			out = appendHTMLEscaped(out, prefix)
-			out = appendHTMLEscaped(out, page[ed.valStart:ed.valEnd])
-		}
-		out = append(out, '"')
-		last = ed.end
-	}
-	return out, last
-}
-
-func scanMarkupDecl(page []byte, lt int) (int, bool) {
-	n := len(page)
-	if lt+3 < n && page[lt+2] == '-' && page[lt+3] == '-' {
-		return scanHTMLComment(page, lt)
-	}
-	if lt+9 <= n && bytes.Equal(page[lt+2:lt+9], []byte("[CDATA[")) {
-		k := bytes.Index(page[lt+9:], []byte("]]>"))
-		if k < 0 {
-			return 0, false
-		}
-		return lt + 9 + k + 3, true
-	}
-	gt := bytes.IndexByte(page[lt+2:], '>')
-	if gt < 0 {
-		return 0, false
-	}
-	return lt + 2 + gt + 1, true
-}
-
-func scanHTMLComment(page []byte, lt int) (int, bool) {
-	n := len(page)
-	if lt+4 < n && page[lt+4] == '>' {
-		return lt + 5, true
-	}
-	if lt+5 < n && page[lt+4] == '-' && page[lt+5] == '>' {
-		return lt + 6, true
-	}
-	for pos := lt + 4; pos < n; {
-		k := bytes.Index(page[pos:], []byte("--"))
-		if k < 0 {
-			return 0, false
-		}
-		end := pos + k + 2
-		if end < n && page[end] == '>' {
-			return end + 1, true
-		}
-		if end+1 < n && page[end] == '!' && page[end+1] == '>' {
-			return end + 2, true
-		}
-		pos = pos + k + 1
-	}
-	return 0, false
-}
-
-func skipHTMLSpaces(page []byte, pos int) int {
-	for pos < len(page) && isHTMLSpace(page[pos]) {
-		pos++
-	}
-	return pos
-}
-
-func scanTagAttrs(page []byte, pos int, attrs *[]scannedAttr) (int, bool, bool) {
-	n := len(page)
-	for pos < n {
-		pos = skipHTMLSpaces(page, pos)
-		if pos >= n {
-			return 0, false, false
-		}
-		if page[pos] == '>' {
-			return pos + 1, false, true
-		}
-		if page[pos] == '/' {
-			if pos+1 < n && page[pos+1] == '>' {
-				return pos + 2, true, true
+	z := html.NewTokenizer(bytes.NewReader(page))
+	var out bytes.Buffer
+	out.Grow(len(page) + len(page)/32)
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			if z.Err() != io.EOF || len(z.Raw()) != 0 {
+				return page
 			}
-			pos++
+			return out.Bytes()
+		}
+		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+			out.Write(z.Raw())
 			continue
 		}
-		attr, nextPos, ok := scanOneAttr(page, pos)
-		if !ok {
-			return 0, false, false
+		raw := slices.Clone(z.Raw())
+		tok := z.Token()
+		if !rewriteTag(&tok, rule) {
+			out.Write(raw)
+			continue
 		}
-		*attrs = append(*attrs, attr)
-		pos = nextPos
+		out.WriteString(tok.String())
 	}
-	return 0, false, false
 }
 
-func scanOneAttr(page []byte, pos int) (scannedAttr, int, bool) {
-	n := len(page)
-	nameStart := pos
-	for pos < n && !isHTMLSpace(page[pos]) && page[pos] != '=' && page[pos] != '>' && page[pos] != '/' {
-		pos++
+func rewriteTag(tok *html.Token, rule Rule) bool {
+	if tok.Data == "meta" {
+		return rewriteMetaRefresh(tok, rule)
 	}
-	nameEnd := pos
-	pos = skipHTMLSpaces(page, pos)
-	if pos >= n {
-		return scannedAttr{}, 0, false
-	}
-	if page[pos] != '=' {
-		return scannedAttr{nameStart: nameStart, nameEnd: nameEnd, end: nameEnd}, pos, true
-	}
-	pos = skipHTMLSpaces(page, pos+1)
-	if pos >= n {
-		return scannedAttr{}, 0, false
-	}
-	valStart, valEnd, attrEnd, quoted, ok := scanAttrValue(page, pos)
-	if !ok {
-		return scannedAttr{}, 0, false
-	}
-	return scannedAttr{
-		nameStart: nameStart, nameEnd: nameEnd,
-		valStart: valStart, valEnd: valEnd,
-		end: attrEnd, hasVal: true, quoted: quoted,
-	}, attrEnd, true
-}
-
-func scanAttrValue(page []byte, pos int) (valStart, valEnd, attrEnd int, quoted byte, ok bool) {
-	if q := page[pos]; q == '"' || q == '\'' {
-		valStart = pos + 1
-		rel := bytes.IndexByte(page[valStart:], q)
-		if rel < 0 {
-			return 0, 0, 0, 0, false
-		}
-		valEnd = valStart + rel
-		return valStart, valEnd, valEnd + 1, q, true
-	}
-	valStart = pos
-	for pos < len(page) && !isHTMLSpace(page[pos]) && page[pos] != '>' {
-		pos++
-	}
-	return valStart, pos, pos, 0, true
-}
-
-func evalTagEdits(page []byte, tag []byte, attrs []scannedAttr, rule Rule, edits []attrEdit) []attrEdit {
-	if asciiEqualFold(tag, "meta") {
-		return evalMetaRefresh(page, attrs, rule, edits)
-	}
-	isLink := asciiEqualFold(tag, "a") || asciiEqualFold(tag, "area")
-	if isLink && hasSkipLinkAttr(page, attrs) {
-		return edits
-	}
-	isForm := !isLink && asciiEqualFold(tag, "form")
-	isActionBtn := !isLink && !isForm && (asciiEqualFold(tag, "button") || asciiEqualFold(tag, "input"))
-	for _, a := range attrs {
-		if ed, ok := evalOneURLAttr(page, a, isLink, isForm, isActionBtn, rule); ok {
-			edits = append(edits, ed)
+	if tok.Data == "a" || tok.Data == "area" {
+		for _, a := range tok.Attr {
+			if a.Key == "hreflang" || a.Key == "download" {
+				return false
+			}
 		}
 	}
-	return edits
-}
-
-func evalMetaRefresh(page []byte, attrs []scannedAttr, rule Rule, edits []attrEdit) []attrEdit {
-	refresh := false
-	contentIdx := -1
-	for i, a := range attrs {
-		name := page[a.nameStart:a.nameEnd]
-		if asciiEqualFold(name, "http-equiv") {
-			refresh = strings.EqualFold(strings.TrimSpace(attrValString(page, a)), "refresh")
-		} else if asciiEqualFold(name, "content") {
-			contentIdx = i
+	changed := false
+	for i, a := range tok.Attr {
+		if !urlAttr(tok.Data, a.Key) {
+			continue
+		}
+		if v := Path(a.Val, rule); v != a.Val {
+			tok.Attr[i].Val = v
+			changed = true
 		}
 	}
-	if !refresh || contentIdx < 0 {
-		return edits
-	}
-	a := attrs[contentIdx]
-	val := attrValString(page, a)
-	if v := Refresh(val, rule); v != val {
-		return append(edits, attrEdit{start: a.nameStart, end: a.end, nameLower: "content", newVal: v})
-	}
-	return edits
+	return changed
 }
 
-func hasSkipLinkAttr(page []byte, attrs []scannedAttr) bool {
-	for _, a := range attrs {
-		name := page[a.nameStart:a.nameEnd]
-		if asciiEqualFold(name, "hreflang") || asciiEqualFold(name, "download") {
-			return true
+func rewriteMetaRefresh(tok *html.Token, rule Rule) bool {
+	refresh, content := false, -1
+	for i, a := range tok.Attr {
+		switch a.Key {
+		case "http-equiv":
+			refresh = strings.EqualFold(strings.TrimSpace(a.Val), "refresh")
+		case "content":
+			content = i
 		}
 	}
-	return false
-}
-
-func evalOneURLAttr(page []byte, a scannedAttr, isLink, isForm, isActionBtn bool, rule Rule) (attrEdit, bool) {
-	if !a.hasVal || a.valStart == a.valEnd {
-		return attrEdit{}, false
-	}
-	nameLower, match := matchURLAttr(isLink, isForm, isActionBtn, page[a.nameStart:a.nameEnd])
-	if !match {
-		return attrEdit{}, false
-	}
-	raw := page[a.valStart:a.valEnd]
-	if len(rule.Origins) == 0 && rule.Keep == nil && bytes.IndexByte(raw, '&') < 0 {
-		return evalSlashFastAttr(a, raw, nameLower, rule)
-	}
-	val := attrValString(page, a)
-	if v := Path(val, rule); v != val {
-		return attrEdit{start: a.nameStart, end: a.end, nameLower: nameLower, newVal: v}, true
-	}
-	return attrEdit{}, false
-}
-
-func evalSlashFastAttr(a scannedAttr, raw []byte, nameLower string, rule Rule) (attrEdit, bool) {
-	if raw[0] != '/' || (len(raw) >= 2 && raw[1] == '/') || !slashBytesNeedPrefix(raw, rule) {
-		return attrEdit{}, false
-	}
-	vs := a.valStart
-	if len(raw) == 1 || raw[1] == '?' || raw[1] == '#' {
-		vs++
-	}
-	return attrEdit{start: a.nameStart, end: a.end, nameLower: nameLower, valStart: vs, valEnd: a.valEnd}, true
-}
-
-func slashBytesNeedPrefix(raw []byte, rule Rule) bool {
-	seg := raw[1:]
-	for i, c := range seg {
-		if c == '/' || c == '?' || c == '#' {
-			seg = seg[:i]
-			break
-		}
-	}
-	if bytes.IndexByte(seg, '%') >= 0 {
-		if dec, err := url.PathUnescape(string(seg)); err == nil {
-			s, _, _ := strings.Cut(dec, "/")
-			return !segmentExcluded(s, rule)
-		}
-	}
-	return !segmentExcluded(seg, rule)
-}
-
-func segmentExcluded[S ~string | ~[]byte](seg S, rule Rule) bool {
-	if equalStr(seg, "__gofastr") {
-		return true
-	}
-	for _, loc := range rule.Locales {
-		if equalStr(seg, loc) {
-			return true
-		}
-	}
-	return len(seg)+1 == len(rule.Prefix) && rule.Prefix[0] == '/' && equalStr(seg, rule.Prefix[1:])
-}
-
-func equalStr[S ~string | ~[]byte](a S, b string) bool {
-	if len(a) != len(b) {
+	if !refresh || content < 0 {
 		return false
 	}
-	for i := range len(a) {
-		if a[i] != b[i] {
-			return false
-		}
+	v := Refresh(tok.Attr[content].Val, rule)
+	if v == tok.Attr[content].Val {
+		return false
 	}
+	tok.Attr[content].Val = v
 	return true
 }
 
-func matchURLAttr(isLink, isForm, isActionBtn bool, name []byte) (string, bool) {
-	if isLink && asciiEqualFold(name, "href") {
-		return "href", true
+func urlAttr(tag, key string) bool {
+	switch key {
+	case "href":
+		return tag == "a" || tag == "area"
+	case "action":
+		return tag == "form"
+	case "formaction":
+		return tag == "button" || tag == "input"
 	}
-	if isForm && asciiEqualFold(name, "action") {
-		return "action", true
-	}
-	if isActionBtn && asciiEqualFold(name, "formaction") {
-		return "formaction", true
-	}
-	return matchDataCuiAttr(name)
-}
-
-func matchDataCuiAttr(name []byte) (string, bool) {
-	if len(name) <= len("data-cui-") || !asciiHasPrefixFold(name, "data-cui-") {
-		return "", false
-	}
-	for _, ua := range URLAttrs {
-		if asciiEqualFold(name, ua) {
-			return ua, true
-		}
-	}
-	return "", false
-}
-
-func attrValString(page []byte, a scannedAttr) string {
-	if !a.hasVal {
-		return ""
-	}
-	raw := page[a.valStart:a.valEnd]
-	if bytes.IndexByte(raw, '&') < 0 {
-		return string(raw)
-	}
-	return unescapeAttrBytes(raw, a.quoted)
-}
-
-// unescapeAttrBytes decodes character references using HTML attribute-value
-// rules (leaving ambiguous ampersands like "&notin=2" intact).
-func unescapeAttrBytes(raw []byte, quote byte) string {
-	var buf bytes.Buffer
-	buf.Grow(len(raw) + 8)
-	buf.WriteString("<a v=")
-	if quote == '"' || quote == '\'' {
-		buf.WriteByte(quote)
-		buf.Write(raw)
-		buf.WriteByte(quote)
-		buf.WriteByte('>')
-	} else {
-		// Unquoted attribute values contain no HTML whitespace or '>'.
-		// A trailing space avoids misreading a final '/' as self-closing.
-		buf.Write(raw)
-		buf.WriteString(" >")
-	}
-	z := xhtml.NewTokenizer(&buf)
-	if z.Next() == xhtml.StartTagToken {
-		_, val, _ := z.TagAttr()
-		return string(val)
-	}
-	return string(raw)
-}
-
-func appendHTMLEscaped[S ~string | ~[]byte](dst []byte, s S) []byte {
-	last := 0
-	for i := 0; i < len(s); i++ {
-		esc := htmlEscapeByte(s[i])
-		if esc == "" {
-			continue
-		}
-		dst = append(dst, s[last:i]...)
-		dst = append(dst, esc...)
-		last = i + 1
-	}
-	return append(dst, s[last:]...)
-}
-
-func htmlEscapeByte(c byte) string {
-	switch c {
-	case '&':
-		return "&amp;"
-	case '<':
-		return "&lt;"
-	case '>':
-		return "&gt;"
-	case '"':
-		return "&#34;"
-	case '\'':
-		return "&#39;"
-	}
-	return ""
-}
-
-var rawtextTags = []string{"script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes", "plaintext"}
-
-func rawtextTagName(tag []byte) string {
-	if len(tag) < 3 || len(tag) > 9 {
-		return ""
-	}
-	for _, rt := range rawtextTags {
-		if asciiEqualFold(tag, rt) {
-			return rt
-		}
-	}
-	return ""
-}
-
-func skipRawtext(page []byte, pos int, tag string) int {
-	for pos < len(page) {
-		rel := bytes.Index(page[pos:], []byte("</"))
-		if rel < 0 {
-			return len(page)
-		}
-		at := pos + rel + 2
-		if end, matched := matchRawtextClose(page, at, tag); matched {
-			return end
-		}
-		pos = at
-	}
-	return len(page)
-}
-
-func matchRawtextClose(page []byte, at int, tag string) (int, bool) {
-	tlen := len(tag)
-	if at+tlen >= len(page) || !asciiEqualFold(page[at:at+tlen], tag) {
-		return 0, false
-	}
-	after := page[at+tlen]
-	if after == '>' {
-		return at + tlen + 1, true
-	}
-	if !isHTMLSpace(after) && after != '/' {
-		return 0, false
-	}
-	gt := bytes.IndexByte(page[at+tlen:], '>')
-	if gt < 0 {
-		return len(page), true
-	}
-	return at + tlen + gt + 1, true
-}
-
-func isASCIIAlpha(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-}
-
-func isHTMLSpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
-}
-
-func asciiEqualFold(b []byte, lower string) bool {
-	if len(b) != len(lower) {
-		return false
-	}
-	for i := range len(b) {
-		c := b[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != lower[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func asciiHasPrefixFold(b []byte, lower string) bool {
-	if len(b) < len(lower) {
-		return false
-	}
-	return asciiEqualFold(b[:len(lower)], lower)
+	return strings.HasPrefix(key, "data-cui-") && slices.Contains(URLAttrs, key)
 }
 
 // Middleware rewrites the URLs of every response to a request under a prefixed locale.

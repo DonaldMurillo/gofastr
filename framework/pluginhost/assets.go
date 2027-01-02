@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"embed"
 	"encoding/hex"
 	"io/fs"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/static"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
+	"github.com/DonaldMurillo/gofastr/internal/headerlist"
 	"github.com/DonaldMurillo/gofastr/internal/rootfs"
 )
 
@@ -115,6 +117,7 @@ type loadedAsset struct {
 const assetGzipThreshold = 512
 
 func preparePayload(b []byte, contentType string) preparedPayload {
+	b = bytes.Clone(b)
 	sum := sha256.Sum256(b)
 	hash := hex.EncodeToString(sum[:16])
 	p := preparedPayload{
@@ -231,28 +234,14 @@ func joinPath(prefix, name string) string {
 	return prefix + "/" + strings.TrimPrefix(name, "/")
 }
 
-func isDiskBackedFS(orig, bound fs.FS) bool {
-	if _, ok := rootfs.DiskFS(orig); ok {
-		return true
-	}
-	f, err := bound.Open(".")
-	if err != nil {
-		return true
-	}
-	defer f.Close()
-	_, isOSFile := f.(*os.File)
-	return isOSFile
-}
-
 func (s *AssetServer) serveFS(spec AssetSpec) http.HandlerFunc {
 	contentType := resolveContentType(spec.Name, spec.ContentType)
 	assets, bindErr := confinedAssetFS(s.fsys)
 	policy := responsePolicy{framed: spec.Framed, csp: s.csp}
 
-	// Pre-read and pre-gzip immutable/embedded filesystems once at Register time
-	// while keeping disk-backed roots dynamically read through os.Root.
-	if bindErr == nil && !isDiskBackedFS(s.fsys, assets) {
-		if b, err := fs.ReadFile(assets, spec.Name); err == nil { //gofastr:allow(rootread) only runs on non-disk embedded/in-memory filesystems verified by isDiskBackedFS
+	// Only an embed.FS cannot change; any other filesystem is read on each request.
+	if fixed, ok := s.fsys.(embed.FS); ok {
+		if b, err := fixed.ReadFile(spec.Name); err == nil {
 			prepared := preparePayload(b, contentType)
 			return func(w http.ResponseWriter, r *http.Request) {
 				writePreparedAsset(w, r, prepared, contentType, policy)
@@ -364,7 +353,7 @@ func writePreparedAsset(w http.ResponseWriter, r *http.Request, p preparedPayloa
 		return
 	}
 	h := w.Header()
-	useGzip := len(p.gz) > 0 && acceptsGzip(r.Header.Values("Accept-Encoding"))
+	useGzip := len(p.gz) > 0 && headerlist.AcceptsGzip(strings.Join(r.Header.Values("Accept-Encoding"), ","))
 	if len(p.gz) > 0 {
 		h.Add("Vary", "Accept-Encoding")
 	}
@@ -372,13 +361,11 @@ func writePreparedAsset(w http.ResponseWriter, r *http.Request, p preparedPayloa
 	if useGzip {
 		etag = p.gzETag
 	}
-	if etag != "" {
-		h.Set("ETag", etag)
-		inm := r.Header.Values("If-None-Match")
-		if etagMatches(inm, etag) || (useGzip && etagMatches(inm, p.etag)) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
+	h.Set("ETag", etag)
+	inm := headerlist.Combined(r.Header, "If-None-Match")
+	if headerlist.ETagListMatch(inm, etag, true) || (useGzip && headerlist.ETagListMatch(inm, p.etag, true)) {
+		w.WriteHeader(http.StatusNotModified)
+		return
 	}
 	if useGzip {
 		h.Set("Content-Encoding", "gzip")
@@ -398,43 +385,4 @@ func writeAsset(w http.ResponseWriter, r *http.Request, b []byte, contentType st
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(b)
-}
-
-func etagMatches(headers []string, etag string) bool {
-	for _, header := range headers {
-		for _, part := range strings.Split(header, ",") {
-			part = strings.TrimSpace(part)
-			if part == "*" || part == etag || strings.TrimPrefix(part, "W/") == etag {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func acceptsGzip(headers []string) bool {
-	for _, header := range headers {
-		for _, part := range strings.Split(header, ",") {
-			name, params, hasParams := strings.Cut(part, ";")
-			if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
-				continue
-			}
-			return !hasParams || encodingQuality(params) > 0
-		}
-	}
-	return false
-}
-
-func encodingQuality(params string) float64 {
-	q := 1.0
-	for _, param := range strings.Split(params, ";") {
-		k, v, ok := strings.Cut(param, "=")
-		if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") {
-			continue
-		}
-		if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
-			q = parsed
-		}
-	}
-	return q
 }

@@ -34,7 +34,7 @@ invariants:
     enforced_by:
       - test: battery/cache.TestBatteryStopEndsMemoryCleanup
   - id: direct-copy-reads-as-json
-    rule: A value MemoryCache keeps without encoding reads back as it would after a JSON round trip, as RedisCache returns it; json.Number fields, fields sharing a JSON name and strings with invalid UTF-8 go through JSON.
+    rule: A value MemoryCache keeps without encoding reads back as it would after a JSON round trip, as RedisCache returns it; json.Number fields, fields sharing a JSON name, tags that are more than a plain name and strings with invalid UTF-8 go through JSON.
     enforced_by:
       - test: core/cache.TestMemoryCacheDirectCopyMatchesJSON
       - test: core/cache.TestCacheOmittedJSONFieldsLeaveDest

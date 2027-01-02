@@ -248,10 +248,6 @@ func (m *Manager) PresenceSessions(topic string) []string {
 	}
 	m.mu.RLock()
 	conns := m.topicConns[topic]
-	if len(conns) == 0 {
-		m.mu.RUnlock()
-		return nil
-	}
 	seen := make(map[string]bool, len(conns))
 	for _, c := range conns {
 		seen[c.sessionID] = true
