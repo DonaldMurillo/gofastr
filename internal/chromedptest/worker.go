@@ -88,7 +88,7 @@ func attachTarget(tab context.Context, lost <-chan struct{}, budget time.Duratio
 	case <-lost:
 		return errors.New("chrome lost its DevTools connection")
 	case <-time.After(budget):
-		return fmt.Errorf("window did not attach within %v", budget)
+		return fmt.Errorf("window did not attach within %v: %w", budget, context.DeadlineExceeded)
 	}
 }
 

@@ -61,7 +61,7 @@ jobs:
             $afBin = Join-Path $env:RUNNER_TEMP "affected.exe"
             go build -o $afBin ./cmd/affected
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $affected = @(& $afBin)
+            $affected = @(& $afBin -all-if-changed .github/workflows/windows-init.yml)
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             Write-Host "affected: $($affected.Count) package(s) on Windows"
             if ($affected.Count -eq 0) {
@@ -69,7 +69,7 @@ jobs:
               exit 0
             }
             Write-Host "=== Scoped Windows build ==="
-            $buildable = @(& $afBin -buildable)
+            $buildable = @(& $afBin -buildable -all-if-changed .github/workflows/windows-init.yml)
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $singleOut = Join-Path $env:RUNNER_TEMP "win-build-single.out"
             for ($i = 0; $i -lt $buildable.Count; $i += 100) {

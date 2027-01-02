@@ -493,4 +493,38 @@ func TestCoverageBatchAndPreloadScript(t *testing.T) {
 	if got := rm.Pages["/retry"]; len(got) != 1 || got[0] != "dark" {
 		t.Fatalf("retried /retry schemes = %v, want [dark]", got)
 	}
+	// Empty flush and GOFASTR_AXE_COVERAGE=0 flush are no-ops; WithCoverageBatch routes Scan into the batch.
+	if err := retry.Flush(); err != nil {
+		t.Fatalf("empty Flush: %v", err)
+	}
+	t.Setenv("GOFASTR_AXE_COVERAGE", "0")
+	retry.Record("/ignored", "light")
+	if err := retry.Flush(); err != nil {
+		t.Fatalf("disabled Flush: %v", err)
+	}
+	t.Setenv("GOFASTR_AXE_COVERAGE", "1")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><title>t</title></head><body><main><h1>Hi</h1><p>a</p><p>b</p><p>c</p><p>d</p></main></body></html>`))
+	}))
+	defer srv.Close()
+	scanDir := t.TempDir()
+	scanBatch := NewCoverageBatch(scanDir)
+	done, run := sweepLoad(t, srv.URL+"/batched")
+	defer done()
+	if err := run(chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		_, err := Scan(ctx, "light", nil, WithCoverageBatch(scanBatch))
+		return err
+	})); err != nil {
+		t.Fatalf("Scan with batch: %v", err)
+	}
+	if err := scanBatch.Flush(); err != nil {
+		t.Fatalf("scanBatch.Flush: %v", err)
+	}
+	sm, err := axecov.Read(scanDir)
+	if err != nil {
+		t.Fatalf("Read scanDir: %v", err)
+	}
+	if got := sm.Pages["/batched"]; len(got) != 1 || got[0] != "light" {
+		t.Fatalf("batched /batched schemes = %v, want [light]", got)
+	}
 }

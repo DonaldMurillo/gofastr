@@ -25,16 +25,28 @@ func TestRecordedReadsSelectTheirReader(t *testing.T) {
 	if logDir == "" {
 		t.Skip("GOFASTR_TESTLOG_DIR is unset; scripts/test-reads-audit.sh records the logs this audits")
 	}
-	root := auditRepoRoot(t)
+	root, err := gitOutput(".", "rev-parse", "--show-toplevel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = strings.TrimSpace(root)
 	all, err := listPackages(root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tracked := auditTrackedFiles(t, root)
+	ls, err := exec.Command("git", "-C", root, "ls-files", "-z").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracked := map[string]bool{}
+	for _, f := range bytes.Split(ls, []byte{0}) {
+		tracked[string(f)] = true
+	}
 	byDir := map[string]*pkg{}
 	for i := range all {
 		byDir[all[i].Dir] = &all[i]
 	}
+
 	logs, err := filepath.Glob(filepath.Join(logDir, "*.log"))
 	if err != nil {
 		t.Fatal(err)
@@ -45,102 +57,65 @@ func TestRecordedReadsSelectTheirReader(t *testing.T) {
 	closures := map[string]map[string]bool{}
 	audited := 0
 	for _, log := range logs {
-		audited += auditOneTestLog(t, root, all, byDir, tracked, closures, log)
+		dir, err := os.ReadFile(strings.TrimSuffix(log, ".log") + ".dir")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := strings.TrimSpace(string(dir))
+		p := byDir[d]
+		if p == nil {
+			if real, err := filepath.EvalSymlinks(d); err == nil {
+				p = byDir[real]
+			}
+		}
+		if p == nil {
+			t.Errorf("%s: a test log names a directory go list does not know, so its reads went unaudited", d)
+			continue
+		}
+		raw, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Go writes the log through a buffer it flushes when the tests
+		// finish. A binary that panicked keeps only the full buffers it
+		// wrote before, and the reads it lost would pass as never made.
+		// The recorder saves the exit status: 0 and 1 (a failed test)
+		// flushed, anything else did not.
+		status, err := os.ReadFile(strings.TrimSuffix(log, ".log") + ".status")
+		if s := strings.TrimSpace(string(status)); err != nil || s != "0" && s != "1" {
+			t.Errorf("%s: its test binary exited with status %q before Go flushed the log, so its reads went unaudited", p.ImportPath, s)
+			continue
+		}
+		var missed []string
+		for _, f := range recordedReads(root, p.Dir, raw, tracked) {
+			audited++
+			if widensToAll([]string{f}, nil) != "" || filterRead(root, f, p.reads.importersOf) {
+				continue
+			}
+			owners := ownerDirs(root, []string{f}, all)
+			key := strings.Join(slices.Sorted(maps.Keys(owners)), "\n")
+			if closures[key] == nil {
+				closures[key] = closure(all, owners, nil)
+			}
+			if closures[key][p.ImportPath] {
+				continue
+			}
+			var named map[string]bool
+			if len(p.reads.importersOf) > 0 {
+				named = namedImports(root, "", []string{f}, owners, all)
+			}
+			if !p.reads.matches([]string{f}, owners, all, named) {
+				missed = append(missed, f)
+			}
+		}
+		if len(missed) > 0 {
+			t.Errorf("%s: its tests read %d file(s) whose change does not select it; declare them with //gofastr:test-reads:\n  %s",
+				p.ImportPath, len(missed), strings.Join(missed, "\n  "))
+		}
 	}
 	if audited == 0 {
 		t.Fatal("the logs name no tracked file: the recording run read nothing, or the logs are not Go test logs")
 	}
-}
-
-func auditRepoRoot(t *testing.T) string {
-	t.Helper()
-	root, err := gitOutput(".", "rev-parse", "--show-toplevel")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.TrimSpace(root)
-}
-
-func auditTrackedFiles(t *testing.T, root string) map[string]bool {
-	t.Helper()
-	ls, err := exec.Command("git", "-C", root, "ls-files", "-z").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tracked := map[string]bool{}
-	for _, f := range bytes.Split(ls, []byte{0}) {
-		tracked[string(f)] = true
-	}
-	return tracked
-}
-
-func auditOneTestLog(t *testing.T, root string, all []pkg, byDir map[string]*pkg, tracked map[string]bool, closures map[string]map[string]bool, log string) int {
-	t.Helper()
-	p := auditLogPackage(t, byDir, log)
-	if p == nil {
-		return 0
-	}
-	raw, err := os.ReadFile(log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	status, err := os.ReadFile(strings.TrimSuffix(log, ".log") + ".status")
-	if s := strings.TrimSpace(string(status)); err != nil || s != "0" && s != "1" {
-		t.Errorf("%s: its test binary exited with status %q before Go flushed the log, so its reads went unaudited", p.ImportPath, s)
-		return 0
-	}
-	var missed []string
-	audited := 0
-	for _, f := range recordedReads(root, p.Dir, raw, tracked) {
-		audited++
-		if !readSelectsPackage(root, f, p, all, closures) {
-			missed = append(missed, f)
-		}
-	}
-	if len(missed) > 0 {
-		t.Errorf("%s: its tests read %d file(s) whose change does not select it; declare them with //gofastr:test-reads:\n  %s",
-			p.ImportPath, len(missed), strings.Join(missed, "\n  "))
-	}
-	return audited
-}
-
-func auditLogPackage(t *testing.T, byDir map[string]*pkg, log string) *pkg {
-	t.Helper()
-	dir, err := os.ReadFile(strings.TrimSuffix(log, ".log") + ".dir")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := strings.TrimSpace(string(dir))
-	if p := byDir[d]; p != nil {
-		return p
-	}
-	if real, err := filepath.EvalSymlinks(d); err == nil && byDir[real] != nil {
-		return byDir[real]
-	}
-	t.Errorf("%s: a test log names a directory go list does not know, so its reads went unaudited", d)
-	return nil
-}
-
-func readSelectsPackage(root, f string, p *pkg, all []pkg, closures map[string]map[string]bool) bool {
-	if widensToAll([]string{f}, nil) != "" || filterRead(root, f, p.reads.importersOf) {
-		return true
-	}
-	prodOwners, testOwners := splitOwnerDirs(root, []string{f}, all)
-	allOwners := unionDirs(prodOwners, testOwners)
-	key := "p:" + strings.Join(slices.Sorted(maps.Keys(prodOwners)), "\n") + "|t:" + strings.Join(slices.Sorted(maps.Keys(testOwners)), "\n")
-	if closures[key] == nil {
-		c := closure(all, prodOwners, nil)
-		maps.Copy(c, holders(all, testOwners))
-		closures[key] = c
-	}
-	if closures[key][p.ImportPath] {
-		return true
-	}
-	var named map[string]bool
-	if len(p.reads.importersOf) > 0 {
-		named = namedImports(root, "", []string{f}, allOwners, all)
-	}
-	return p.reads.matches([]string{f}, allOwners, all, named)
 }
 
 // filterRead reports a .go file read by a walk that declares

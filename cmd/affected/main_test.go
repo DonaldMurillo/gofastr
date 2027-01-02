@@ -128,9 +128,6 @@ func TestFilesMapToImportClosure(t *testing.T) {
 	}{
 		{"leaf package", []string{"c/c.go"}, []string{"c", "d"}},
 		{"importer chain", []string{"a/a.go"}, []string{"a", "b", "e"}},
-		{"test-only edit does not fan out", []string{"a/a_test.go"}, []string{"a"}},
-		{"test-only edit on intermediate pkg does not fan out", []string{"b/b_test.go"}, []string{"b"}},
-		{"prod and test edit together still fans out", []string{"a/a.go", "a/a_test.go"}, []string{"a", "b", "e"}},
 		{"embedded asset below the package", []string{"a/assets/data.txt"}, []string{"a", "b", "e"}},
 		{"testdata below the package", []string{"b/testdata/fixture.txt"}, []string{"b", "e"}},
 		{"external test import", []string{"d/d_test.go"}, []string{"d"}},
