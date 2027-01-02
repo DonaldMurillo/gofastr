@@ -349,12 +349,14 @@ func selectPackages(o options) ([]pkg, []string, error) {
 }
 
 func affectedBy(o options, all []pkg, base string, files []string, rows map[string]bool) (map[string]bool, error) {
-	owners := ownerDirs(o.root, files, all)
-	affected := closure(all, owners, dirImportPaths(o.root, files, all))
+	prodOwners, testOwners := splitOwnerDirs(o.root, files, all)
+	allOwners := unionDirs(prodOwners, testOwners)
+	affected := closure(all, prodOwners, dirImportPaths(o.root, nonTestFiles(files), all))
+	maps.Copy(affected, holders(all, testOwners))
 	maps.Copy(affected, holders(all, rows))
-	named := namedImports(o.root, base, files, owners, all)
+	named := namedImports(o.root, base, files, allOwners, all)
 	for _, p := range all {
-		if p.reads.matches(files, owners, all, named) {
+		if p.reads.matches(files, allOwners, all, named) {
 			affected[p.ImportPath] = true
 		}
 	}
@@ -444,34 +446,71 @@ func widensToAll(files []string, extra []string) string {
 }
 
 func ownerDirs(root string, files []string, all []pkg) map[string]bool {
+	prod, testOnly := splitOwnerDirs(root, files, all)
+	return unionDirs(prod, testOnly)
+}
+
+func splitOwnerDirs(root string, files []string, all []pkg) (prod, testOnly map[string]bool) {
 	isPkg := make(map[string]bool, len(all))
 	for _, p := range all {
 		isPkg[p.Dir] = true
 	}
-	owners := map[string]bool{}
+	prod, testOnly = map[string]bool{}, map[string]bool{}
 	for _, f := range files {
 		if f == "" {
 			continue
 		}
 		abs := filepath.Join(root, filepath.FromSlash(f))
-		for _, p := range all {
-			if embeds(p, abs) {
-				owners[p.Dir] = true
+		addEmbedOwners(all, abs, prod, testOnly)
+		if d := nearestPkgDir(root, filepath.Dir(abs), isPkg); d != "" {
+			if strings.HasSuffix(f, "_test.go") {
+				testOnly[d] = true
+			} else {
+				prod[d] = true
 			}
-		}
-		d := filepath.Dir(abs)
-		for {
-			if isPkg[d] {
-				owners[d] = true
-				break
-			}
-			if d == root || len(d) <= len(root) {
-				break
-			}
-			d = filepath.Dir(d)
 		}
 	}
-	return owners
+	return prod, testOnly
+}
+
+func addEmbedOwners(all []pkg, abs string, prod, testOnly map[string]bool) {
+	for _, p := range all {
+		if embedsAny(p.Dir, abs, p.EmbedPatterns) {
+			prod[p.Dir] = true
+			continue
+		}
+		if embedsAny(p.Dir, abs, p.TestEmbedPatterns) || embedsAny(p.Dir, abs, p.XTestEmbedPatterns) {
+			testOnly[p.Dir] = true
+		}
+	}
+}
+
+func nearestPkgDir(root, d string, isPkg map[string]bool) string {
+	for {
+		if isPkg[d] {
+			return d
+		}
+		if d == root || len(d) <= len(root) {
+			return ""
+		}
+		d = filepath.Dir(d)
+	}
+}
+
+func unionDirs(a, b map[string]bool) map[string]bool {
+	out := maps.Clone(a)
+	maps.Copy(out, b)
+	return out
+}
+
+func nonTestFiles(files []string) []string {
+	out := make([]string, 0, len(files))
+	for _, f := range files {
+		if !strings.HasSuffix(f, "_test.go") {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 func dirImportPaths(root string, files []string, all []pkg) []string {
@@ -488,8 +527,11 @@ func dirImportPaths(root string, files []string, all []pkg) []string {
 	return paths
 }
 
-func embeds(p pkg, file string) bool {
-	rel, err := filepath.Rel(p.Dir, file)
+func embedsAny(pkgDir, file string, patterns []string) bool {
+	if len(patterns) == 0 {
+		return false
+	}
+	rel, err := filepath.Rel(pkgDir, file)
 	if err != nil {
 		return false
 	}
@@ -497,7 +539,7 @@ func embeds(p pkg, file string) bool {
 	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
 		return false
 	}
-	for _, pat := range slices.Concat(p.EmbedPatterns, p.TestEmbedPatterns, p.XTestEmbedPatterns) {
+	for _, pat := range patterns {
 		pat = strings.TrimPrefix(pat, "all:")
 		for at := rel; at != "."; at = path.Dir(at) {
 			if ok, _ := path.Match(pat, at); ok {

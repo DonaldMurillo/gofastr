@@ -331,7 +331,7 @@ jobs:
       GOFASTR_AFFECTED_BASE: ${{ github.event.pull_request.base.sha }}
       GOFASTR_AFFECTED_DIFF_BASE: "1"
       TEST_EXCLUDE: *test-exclude
-      TEST_SKIP: 'TestAppSpecCLIGeneratesEntireWorkingAppE2E|TestE2E_HotReload_BrowserAutoRefreshes|TestLivereloadSameBuildIDDoesNotReload|TestE2E_DevLoop_Examples'
+      TEST_SKIP: 'TestAppSpecCLIGeneratesEntireWorkingAppE2E|TestE2E_HotReload_BrowserAutoRefreshes|TestLivereloadSameBuildIDDoesNotReload|TestE2E_DevLoop_Examples|TestExampleAppSpecsBoot'
     services:
       # pgvector/pgvector:pg16 is stock Postgres 16 plus the `vector`
       # extension, so this one service also covers battery/semantic's pgvector
@@ -375,8 +375,9 @@ jobs:
           out="$RUNNER_TEMP/scope"
           vet="$out/shard-${{ matrix.shard }}-vet.txt"
           tst="$out/shard-${{ matrix.shard }}-test.txt"
+          has_cmd_gofastr=$(grep -Eq 'gofastr/cmd/gofastr$' "$out/untagged.txt" && echo true || echo false)
           run_shard=false
-          if [ -s "$vet" ] || [ -s "$tst" ]; then
+          if [ -s "$vet" ] || [ -s "$tst" ] || [ "$has_cmd_gofastr" = "true" ]; then
             run_shard=true
           fi
           has_tests=$([ -s "$tst" ] && echo true || echo false)
@@ -389,11 +390,12 @@ jobs:
           {
             echo "run_shard=$run_shard"
             echo "has_tests=$has_tests"
+            echo "has_cmd_gofastr=$has_cmd_gofastr"
             echo "needs_chrome=$needs_chrome"
             echo "needs_tsc=$needs_tsc"
             echo "needs_bwrap=$needs_bwrap"
           } >> "$GITHUB_OUTPUT"
-          echo "shard ${{ matrix.shard }}: run=$run_shard tests=$has_tests chrome=$needs_chrome tsc=$needs_tsc bwrap=$needs_bwrap"
+          echo "shard ${{ matrix.shard }}: run=$run_shard tests=$has_tests appspecs=$has_cmd_gofastr chrome=$needs_chrome tsc=$needs_tsc bwrap=$needs_bwrap"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true'
@@ -450,6 +452,7 @@ jobs:
             {
               echo "run_shard=${{ steps.pr_scope.outputs.run_shard }}"
               echo "has_tests=${{ steps.pr_scope.outputs.has_tests }}"
+              echo "has_cmd_gofastr=${{ steps.pr_scope.outputs.has_cmd_gofastr }}"
               echo "needs_chrome=${{ steps.pr_scope.outputs.needs_chrome }}"
               echo "needs_tsc=${{ steps.pr_scope.outputs.needs_tsc }}"
               echo "needs_bwrap=${{ steps.pr_scope.outputs.needs_bwrap }}"
@@ -475,6 +478,7 @@ jobs:
           {
             echo "run_shard=true"
             echo "has_tests=$([ -s "$tst" ] && echo true || echo false)"
+            echo "has_cmd_gofastr=true"
             echo "needs_chrome=$([ -s "$tst" ] && echo true || echo false)"
             echo "needs_tsc=$needs_tsc"
             echo "needs_bwrap=$needs_bwrap"
@@ -520,7 +524,7 @@ jobs:
         run: scripts/apt-install.sh bubblewrap
 
       - name: Install the gofastr binary
-        if: steps.scope.outputs.has_tests == 'true'
+        if: steps.scope.outputs.has_tests == 'true' || steps.scope.outputs.has_cmd_gofastr == 'true'
         run: go install -buildvcs=false ./cmd/gofastr
 
       - name: Build untested main commands (cover-cached)
@@ -551,7 +555,7 @@ jobs:
           GOFLAGS="-buildvcs=false" go vet "${pkgs[@]}"
 
       - name: Content-derived mtimes (test cache keys)
-        if: steps.scope.outputs.has_tests == 'true'
+        if: steps.scope.outputs.has_tests == 'true' || steps.scope.outputs.has_cmd_gofastr == 'true'
         run: scripts/content-mtimes.sh
 
       - name: Test (deterministic packages, sharded)
@@ -581,6 +585,23 @@ jobs:
             2> "$RUNNER_TEMP/testcache-1.log" || status=$?
           grep -v '^testcache: ' "$RUNNER_TEMP/testcache-1.log" >&2 || true
           exit "$status"
+
+      - name: Test (cmd/gofastr example app specs, sharded)
+        # Shards TestExampleAppSpecsBoot across all 4 runners so no single
+        # shard pays the full generated-app boot + vettool suite alone.
+        if: steps.scope.outputs.has_cmd_gofastr == 'true'
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/scope"
+          export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
+          export GOFASTR_APPSPEC_SHARD="${{ matrix.shard }}/${{ env.TEST_SHARDS }}"
+          if [ "$(cat "$out/env-test-all")" = "1" ]; then
+            export GOFASTR_TEST_ALL=1
+            unset GOFASTR_AFFECTED_FILES
+          else
+            export GOFASTR_AFFECTED_FILES="$(cat "$out/env-affected-files")"
+          fi
+          go test -timeout=20m -run '^TestExampleAppSpecsBoot$' ./cmd/gofastr/
 
       - name: Test cache replays (second run re-runs nothing)
         # Runs on main/schedule/dispatch (or PRs touching cache/affected
@@ -1028,31 +1049,39 @@ jobs:
           exit "$fail"
 
       - name: Cross-compile smoke (windows, darwin, linux/386, js/wasm)
-        # The runner is ubuntu-only, so windows-tagged files never compile
-        # in any gate without this. Compile-only, no tests run. CGO_ENABLED
-        # is forced off: the job-level "1" would make the cross-build
-        # compile runtime/cgo with the host gcc, which cannot target the
-        # other OSes. linux/386 catches a constant past a 32-bit int or
-        # uint (an untyped 1<<53 bound, a uint compared to MaxInt64); test
-        # files hold 64-bit constants on purpose and are not built. js/wasm
-        # covers what an app of gofastr build --target can import, every
-        # battery included.
+        # On main (GOFASTR_TEST_ALL=1), cross-compiles the full tree; on PRs,
+        # scopes each target to the affected closure under that GOOS/GOARCH so
+        # OS-specific files are always covered without rebuilding all 619 packages.
         env:
           CGO_ENABLED: "0"
         shell: bash
         run: |
           set -u
+          go build -buildvcs=false -o /tmp/gofastr-affected ./cmd/affected || exit 1
           logdir="$RUNNER_TEMP/xcompile-logs"
           mkdir -p "$logdir"
 
-          GOOS=windows go build ./... >"$logdir/windows.log" 2>&1 &
-          p_win=$!
-          GOOS=darwin go build ./... >"$logdir/darwin.log" 2>&1 &
-          p_dar=$!
-          GOOS=linux GOARCH=386 go build ./... >"$logdir/linux-386.log" 2>&1 &
-          p_386=$!
-          GOOS=js GOARCH=wasm go build ./framework ./framework/ui/... ./battery/... ./sqlite/... ./examples/teamwork ./examples/localfirst >"$logdir/js-wasm.log" 2>&1 &
-          p_wasm=$!
+          if [ "$GOFASTR_TEST_ALL" = "1" ]; then
+            GOOS=windows go build ./... >"$logdir/windows.log" 2>&1 &
+            p_win=$!
+            GOOS=darwin go build ./... >"$logdir/darwin.log" 2>&1 &
+            p_dar=$!
+            GOOS=linux GOARCH=386 go build ./... >"$logdir/linux-386.log" 2>&1 &
+            p_386=$!
+            GOOS=js GOARCH=wasm go build ./framework ./framework/ui/... ./battery/... ./sqlite/... ./examples/teamwork ./examples/localfirst >"$logdir/js-wasm.log" 2>&1 &
+            p_wasm=$!
+          else
+            GOOS=windows /tmp/gofastr-affected -- go build >"$logdir/windows.log" 2>&1 &
+            p_win=$!
+            GOOS=darwin /tmp/gofastr-affected -- go build >"$logdir/darwin.log" 2>&1 &
+            p_dar=$!
+            GOOS=linux GOARCH=386 /tmp/gofastr-affected -- go build >"$logdir/linux-386.log" 2>&1 &
+            p_386=$!
+            GOOS=js GOARCH=wasm /tmp/gofastr-affected \
+              -match 'gofastr/(framework|framework/ui(/.*)?|battery(/.*)?|sqlite(/.*)?|examples/(teamwork|localfirst))$' \
+              -- go build >"$logdir/js-wasm.log" 2>&1 &
+            p_wasm=$!
+          fi
 
           fail=0
           for pair in "windows:$p_win" "darwin:$p_dar" "linux-386:$p_386" "js-wasm:$p_wasm"; do
@@ -1591,7 +1620,32 @@ jobs:
             pkg: (framework/ui|framework/pluginhost|core/mcp|battery/auth|battery/consent|battery/service|battery/sitesearch|cmd/gofastr/packages(/.*)?|cmd/gofastr/internal/devcmd|cmd/gofastr/internal/devbrowser|core-ui/interactive|examples/meridian/siteheader)$
             buildtags: chromium
             run: |
-              pkgs="./framework/ui/ ./framework/pluginhost/ ./core/mcp/ ./battery/auth/ ./battery/consent/ ./battery/service/ ./battery/sitesearch/ ./cmd/gofastr/packages/... ./cmd/gofastr/internal/devcmd/ ./cmd/gofastr/internal/devbrowser/ ./core-ui/interactive/ ./examples/meridian/siteheader/"
+              all_pkgs="./framework/ui/ ./framework/pluginhost/ ./core/mcp/ ./battery/auth/ ./battery/consent/ ./battery/service/ ./battery/sitesearch/ ./cmd/gofastr/packages/... ./cmd/gofastr/internal/devcmd/ ./cmd/gofastr/internal/devbrowser/ ./core-ui/interactive/ ./examples/meridian/siteheader/"
+              if [ "${SCOPE_ALL:-true}" = "true" ]; then
+                pkgs="$all_pkgs"
+              else
+                mod=$(awk '/^module[[:space:]]+/ { gsub(/\r$/, "", $2); gsub(/^"|"$/, "", $2); print $2; exit }' go.mod)
+                pkgs=""
+                for p in $all_pkgs; do
+                  rel=${p#./}; rel=${rel%/}
+                  if [[ $rel == */... ]]; then
+                    prefix="${mod}/${rel%/...}"
+                    matches=$(printf '%s\n' "$SCOPE_CHROMIUM" | awk -v pre="$prefix" '$0 == pre || index($0, pre "/") == 1 { print }' || true)
+                  else
+                    matches=$(printf '%s\n' "$SCOPE_CHROMIUM" | awk -v exact="${mod}/${rel}" '$0 == exact { print }' || true)
+                  fi
+                  for m in $matches; do
+                    dir="./${m#${mod}/}"
+                    if grep -l 'chromium' "$dir"/*_test.go >/dev/null 2>&1; then
+                      pkgs="$pkgs $m"
+                    fi
+                  done
+                done
+                if [ -z "$pkgs" ]; then
+                  echo "::notice::Affected subpackages contain no chromium-tagged tests; skipping."
+                  exit 0
+                fi
+              fi
               run_re=$(scripts/tagged-tests.sh chromium $pkgs)
               go test -count=1 -timeout=10m -p 1 -tags chromium -run "$run_re" $pkgs
           - suite: ui-quality-evals

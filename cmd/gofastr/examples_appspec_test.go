@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -74,7 +76,13 @@ func TestExampleAppSpecsBoot(t *testing.T) {
 	if testing.Short() {
 		t.Skip("generates, compiles, and boots every example app spec; skipped under -short")
 	}
-	for _, path := range clitest.ExampleAppSpecs(t) {
+	shardIdx, shardCount := parseAppSpecShard(t, os.Getenv("GOFASTR_APPSPEC_SHARD"))
+	specs := clitest.ExampleAppSpecs(t)
+	slices.Sort(specs)
+	for i, path := range specs {
+		if shardCount > 1 && i%shardCount != shardIdx {
+			continue
+		}
 		path := path
 		name := filepath.Base(filepath.Dir(path))
 		t.Run(name, func(t *testing.T) {
@@ -93,6 +101,23 @@ func TestExampleAppSpecsBoot(t *testing.T) {
 			exerciseGeneratedApp(t, name, baseURL, output)
 		})
 	}
+}
+
+func parseAppSpecShard(t *testing.T, raw string) (int, int) {
+	t.Helper()
+	if raw == "" {
+		return 0, 1
+	}
+	kStr, nStr, ok := strings.Cut(raw, "/")
+	if !ok {
+		t.Fatalf("GOFASTR_APPSPEC_SHARD: want K/N, got %q", raw)
+	}
+	k, errK := strconv.Atoi(kStr)
+	n, errN := strconv.Atoi(nStr)
+	if errK != nil || errN != nil || n < 1 || k < 0 || k >= n {
+		t.Fatalf("GOFASTR_APPSPEC_SHARD: want 0 <= K < N, got %q", raw)
+	}
+	return k, n
 }
 
 // exerciseGeneratedApp is the rung above "it booted". The boot probe accepts

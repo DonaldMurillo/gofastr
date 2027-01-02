@@ -55,38 +55,39 @@ runtime_dir=$(mktemp -d "${TMPDIR:-/tmp}/gofastr-rt.XXXXXX")
 trap 'find "$runtime_dir" -xdev -depth -delete 2>/dev/null || true' EXIT
 export XDG_RUNTIME_DIR="$runtime_dir" GVFS_DISABLE_FUSE=1
 
-# One go test invocation per suite: a native crash then names its suite, and
-# TestNativeGTKLifetimes alone proves several shell lifetimes share a process.
-# -count=1 also forbids a cached success from standing in for actual
-# graphical execution.
+# Precompile the three test binaries once so the 16 isolated runs don't pay
+# repeated go-test compilation/link startup overhead. Each test still runs in
+# its own OS process under dbus-run-session (and xvfb-run for graphical tests),
+# from its package directory, with -test.run / -test.timeout / -test.v.
+bin_dir="$runtime_dir/bins"
+mkdir -p "$bin_dir"
+go test -c -o "$bin_dir/linux.test" ./battery/desktop/linux
+go test -c -ldflags '-X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test' \
+  -o "$bin_dir/linux-activation.test" ./battery/desktop/linux
+go test -c -o "$bin_dir/desktopcmd.test" ./cmd/gofastr/internal/desktopcmd
+
 for test in TestNativeGTKWebKit TestNativeGTKLifetimes TestNativeWindowEffects TestNativeGoFastrBridge TestNativeActivation TestNativeActivationGraphical TestNativeFileManager TestNativeProfile TestNativeTray TestNativeTrayGraphical TestNativeNotifications TestNativeNotificationGraphical TestNativeNotificationSignals TestNativeNotificationOpensPath TestNativePickersAutomated TestLinuxDesktopUpdateNative; do
   log="$output/$test.log"
   timeout=90s
   pkg=./battery/desktop/linux
-  linker=()
+  bin="$bin_dir/linux.test"
   case "$test" in
     # Builds the app twice, installs it, and lets it update and relaunch.
-    TestLinuxDesktopUpdateNative) timeout=300s pkg=./cmd/gofastr/internal/desktopcmd ;;
-    TestNativeActivation) timeout=120s ;;
-    TestNativeActivationGraphical) timeout=150s ;;
+    TestLinuxDesktopUpdateNative) timeout=300s pkg=./cmd/gofastr/internal/desktopcmd bin="$bin_dir/desktopcmd.test" ;;
+    TestNativeActivation) timeout=120s bin="$bin_dir/linux-activation.test" ;;
+    TestNativeActivationGraphical) timeout=150s bin="$bin_dir/linux-activation.test" ;;
     TestNativeProfile) timeout=240s ;;
     TestNativeTray) timeout=120s ;;
     TestNativeTrayGraphical) timeout=180s ;;
   esac
-  if [[ $test == TestNativeActivation* ]]; then
-    # Exercise the production embedded-scheme gate. Do not set this for the
-    # original smoke tests: their default, unembedded behavior must stay covered.
-    linker=(-ldflags '-X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test')
-  fi
   runner=(dbus-run-session --)
   if [[ $test != TestNativeActivation && $test != TestNativeFileManager && $test != TestNativeTray ]]; then
     runner+=(xvfb-run --auto-servernum '--server-args=-screen 0 1280x800x24 -nolisten tcp')
   fi
-  # bash 3.2 (macOS /bin/bash) reads an empty array as unbound under set -u.
-  "${runner[@]}" go test "$pkg" -run "^${test}$" -count=1 -timeout="$timeout" -v ${linker[@]+"${linker[@]}"} \
+  (cd "$pkg" && "${runner[@]}" "$bin" -test.run "^${test}$" -test.timeout="$timeout" -test.v) \
     2>&1 | tee "$log"
-  # Missing/renamed tests and t.Skip both make go test exit zero. Require
-  # this specific test to pass so CI cannot turn green without exercising it.
+  # Missing/renamed tests and t.Skip both make the test binary exit zero.
+  # Require this specific test to pass so CI cannot turn green without exercising it.
   if ! grep -q "^--- PASS: ${test} (" "$log"; then
     echo "Linux graphical test $test did not run and pass." >&2
     exit 1

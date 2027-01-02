@@ -84,12 +84,32 @@ if [ -f "$vdir/$GOCOGNIT_VERSION.mod" ] && [ ! -f "$vdir/list" ]; then
   printf '%s\n' "$GOCOGNIT_VERSION" >"$tmp/proxy/github.com/uudashr/gocognit/@v/list"
   cache_proxy="$cache_proxy,$(file_url "$tmp/proxy")"
 fi
-if ! GOBIN="$tmp" GOPROXY="$cache_proxy" \
-    go install "$gocognit_pkg" >"$tmp/build.log" 2>&1 &&
-  ! GOBIN="$tmp" go install "$gocognit_pkg" >>"$tmp/build.log" 2>&1; then
-  echo "gocognit: could not build gocognit@$GOCOGNIT_VERSION:" >&2
-  cat "$tmp/build.log" >&2
-  exit 1
+if [ -n "${GOFASTR_TOOLS_DIR:-}" ]; then
+  go_ver=$(go env GOVERSION)
+  tool_dir="$GOFASTR_TOOLS_DIR/gocognit-${GOCOGNIT_VERSION}-${go_ver}"
+  if [ ! -x "$tool_dir/gocognit" ]; then
+    stage="$tmp/stage"
+    mkdir -p "$stage"
+    if ! GOBIN="$stage" GOPROXY="$cache_proxy" \
+        go install "$gocognit_pkg" >"$tmp/build.log" 2>&1 &&
+      ! GOBIN="$stage" go install "$gocognit_pkg" >>"$tmp/build.log" 2>&1; then
+      echo "gocognit: could not build gocognit@$GOCOGNIT_VERSION:" >&2
+      cat "$tmp/build.log" >&2
+      exit 1
+    fi
+    mkdir -p "$GOFASTR_TOOLS_DIR"
+    mv "$stage" "$tool_dir.$$"
+    mv -n "$tool_dir.$$" "$tool_dir" 2>/dev/null || rm -rf "$tool_dir.$$"
+  fi
+  ln -s "$tool_dir"/gocognit "$tmp/"
+else
+  if ! GOBIN="$tmp" GOPROXY="$cache_proxy" \
+      go install "$gocognit_pkg" >"$tmp/build.log" 2>&1 &&
+    ! GOBIN="$tmp" go install "$gocognit_pkg" >>"$tmp/build.log" 2>&1; then
+    echo "gocognit: could not build gocognit@$GOCOGNIT_VERSION:" >&2
+    cat "$tmp/build.log" >&2
+    exit 1
+  fi
 fi
 errf="$tmp/gocognit.err"
 # The list is longer than one command line allows: run-chunked.sh splits it
@@ -281,9 +301,24 @@ GO
   t="$touched" awk 'BEGIN { n = split(ENVIRON["t"], a, "\n"); for (i = 1; i <= n; i++) keep[a[i]] = 1 } keep[$2] { print $2, $3 }' "$tmp/found.raw" >"$tmp/spans.in"
   : >"$tmp/spans"
   if [ -s "$tmp/spans.in" ]; then
-    (cd "$tmp/span" && export GOWORK=off GOFLAGS= GO111MODULE=on && go mod init span >/dev/null 2>&1 && go build -o span .) ||
-      { echo "gocognit: could not build the span reader" >&2; exit 1; }
-    "$tmp/span/span" <"$tmp/spans.in" >"$tmp/spans" || exit 1
+    span_bin="$tmp/span/span"
+    if [ -n "${GOFASTR_TOOLS_DIR:-}" ]; then
+      go_ver=$(go env GOVERSION)
+      cached_span="$GOFASTR_TOOLS_DIR/gocognit-span-v1-${go_ver}"
+      if [ -x "$cached_span" ]; then
+        span_bin="$cached_span"
+      else
+        mkdir -p "$GOFASTR_TOOLS_DIR"
+        (cd "$tmp/span" && export GOWORK=off GOFLAGS= GO111MODULE=on && go mod init span >/dev/null 2>&1 && go build -o span .) ||
+          { echo "gocognit: could not build the span reader" >&2; exit 1; }
+        cp "$tmp/span/span" "$cached_span.$$" && mv -f "$cached_span.$$" "$cached_span"
+        span_bin="$cached_span"
+      fi
+    else
+      (cd "$tmp/span" && export GOWORK=off GOFLAGS= GO111MODULE=on && go mod init span >/dev/null 2>&1 && go build -o span .) ||
+        { echo "gocognit: could not build the span reader" >&2; exit 1; }
+    fi
+    "$span_bin" <"$tmp/spans.in" >"$tmp/spans" || exit 1
   fi
   edited=$(awk -v found="$tmp/found.raw" -v spans="$tmp/spans" '
     /^\+\+\+ / { f = substr($0, 5); if (f == "/dev/null") f = ""; else sub(/^b\//, "", f); next }
