@@ -3,327 +3,20 @@
 package app
 
 import (
-	"bytes"
 	"fmt"
-	"html"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	nethtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
-
-	"github.com/DonaldMurillo/gofastr/core/lazyre"
 )
 
-const (
-	tagEnd = `(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>`
-	// tagRest ends a tag whose quoted > are escaped, and keeps <p from matching <path>.
-	tagRest = `(?:[\s/][^>]*)?>`
-)
-
-// blockTags break the line on either side, as a browser does.
-var blockTags = []string{
-	"address", "article", "aside", "blockquote", "details", "dialog", "div", "fieldset", "figcaption", "figure",
-	"footer", "form", "header", "hgroup", "legend", "main", "nav", "search", "section",
-}
-
-var blockAlt = strings.Join(blockTags, "|")
-
-var (
-	reScript        = lazyre.Pattern{Expr: `(?is)<script[^>]*>.*?</script>`}
-	reStyle         = lazyre.Pattern{Expr: `(?is)<style[^>]*>.*?</style>`}
-	reCode          = lazyre.Pattern{Expr: `(?is)<code` + tagRest + `(.*?)</code>`}
-	reStrong        = lazyre.Pattern{Expr: `(?is)<strong` + tagRest + `(.*?)</strong>`}
-	reB             = lazyre.Pattern{Expr: `(?is)<b` + tagRest + `(.*?)</b>`}
-	reEm            = lazyre.Pattern{Expr: `(?is)<em` + tagRest + `(.*?)</em>`}
-	reI             = lazyre.Pattern{Expr: `(?is)<i` + tagRest + `(.*?)</i>`}
-	reLink          = lazyre.Pattern{Expr: `(?is)(<a` + tagEnd + `)(.*?)</a>`}
-	reImg           = lazyre.Pattern{Expr: `(?is)<img` + tagEnd}
-	reHR            = lazyre.Pattern{Expr: `(?is)<hr` + tagRest}
-	reListTag       = lazyre.Pattern{Expr: `(?is)<(/?)(?:(ol)|(ul|menu)|li)` + tagRest}
-	reItemLead      = lazyre.Pattern{Expr: `(?is)^(?:\s|<(?:p|` + blockAlt + `)` + tagRest + `)+`}
-	rePOpen         = lazyre.Pattern{Expr: `(?is)<p` + tagRest + `[ \t]*`}
-	rePClose        = lazyre.Pattern{Expr: `(?is)</p>`}
-	reBlockTag      = lazyre.Pattern{Expr: `(?is)</?(?:` + blockAlt + `)` + tagRest + `[ \t]*`}
-	reBR            = lazyre.Pattern{Expr: `(?is)<br` + tagRest}
-	reAnyTag        = lazyre.Pattern{Expr: `</?[a-zA-Z!?][^>]*>`}
-	reQuotedTag     = lazyre.Pattern{Expr: `</?[a-zA-Z!?][^\s<>"'/]*` + tagEnd + `|</?[a-zA-Z!?][^>]*>`}
-	reStripTag      = lazyre.Pattern{Expr: `<[^>]+>`}
-	reTable         = lazyre.Pattern{Expr: `(?is)<table` + tagRest + `(.*?)</table>`}
-	reCaption       = lazyre.Pattern{Expr: `(?is)<caption` + tagRest + `(.*?)</caption>`}
-	reRow           = lazyre.Pattern{Expr: `(?is)<tr` + tagRest + `(.*?)</tr>`}
-	reCell          = lazyre.Pattern{Expr: `(?is)<t[hd]` + tagRest + `(.*?)</t[hd]>`}
-	reLineBreak     = lazyre.Pattern{Expr: `(?is)(?:\s*</?(?:br|p|ol|ul|menu|li|dl|dt|dd|` + blockAlt + `)` + tagRest + `)+`}
-	reDtDd          = lazyre.Pattern{Expr: `(?is)</dt>\s*<dd(?:\s[^>]*)?>`}
-	reDlBreak       = lazyre.Pattern{Expr: `(?is)<d[td](?:\s[^>]*)?>|</d[td]>`}
-	reCellSlot      = lazyre.Pattern{Expr: slotOpen + "a([0-9]+)" + slotClose}
-	rePreBlock      = lazyre.Pattern{Expr: `(?is)<pre[^>]*>\s*<code[^>]*>(.*?)</code>\s*</pre>`}
-	rePreBare       = lazyre.Pattern{Expr: `(?is)<pre(?:\s[^>]*)?>(.*?)</pre>`}
-	reCodeBlockLine = lazyre.Pattern{Expr: `(?i)<span\s[^>]*class="[^"]*\bfui-code-block__line\b`}
-	reFenceSlot     = lazyre.Pattern{Expr: slotOpen + "f([0-9]+)" + slotClose}
-	reTagStart      = lazyre.Pattern{Expr: `<([a-zA-Z!/?` + slotOpen + `])`}
-	reEntityAmp     = lazyre.Pattern{Expr: `&(#[0-9]+;|#[xX][0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]*;)`}
-	headingRes      [7]lazyre.Pattern // index 1-6 used
-	reHeadingMark   = lazyre.Pattern{Expr: `\n(?:#{1,6} )?`}
-
-	textWS = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
-
-	mdTextEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`)
-	mdLinkTextEscaper = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`)
-	mdCellEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `|`, `\|`)
-
-	angleParker = strings.NewReplacer("<", parkedLT, ">", parkedGT)
-)
-
-const (
-	slotOpen  = "\x00"
-	slotClose = "\x01"
-	parkedLT  = "\x02"
-	parkedGT  = "\x03"
-)
-
-func init() {
-	for i := 1; i <= 6; i++ {
-		tag := string(rune('0' + i))
-		headingRes[i].Expr = `(?is)<h` + tag + tagRest + `(.*?)</h` + tag + `>`
-	}
-	for _, name := range blockTags {
-		blockBoundaries[name] = true
-	}
-}
-
-func htmlToMarkdown(h string) string {
-	s := scrubControls(h)
-
-	s = reScript.ReplaceAllString(s, "")
-	s = reStyle.ReplaceAllString(s, "")
-	s = escapeQuotedTagGT(s)
-	s = dropHiddenChrome(s)
-	s = dropChartTitles(s)
-	s = separateAdjacentRuns(s)
-
-	s, fences := extractFencedBlocks(s)
-	var inlineCode []string
-	s = reCode.ReplaceAllStringFunc(s, func(match string) string {
-		inlineCode = append(inlineCode, textWS.Replace(decodeEntities(stripTags(submatch(match, &reCode, 1)))))
-		return "<code></code>"
-	})
-
-	s = decodeTextNodes(s)
-
-	inlineIndex := 0
-	s = reCode.ReplaceAllStringFunc(s, func(string) string {
-		content := inlineCode[inlineIndex]
-		inlineIndex++
-		return mdCodeSpan(angleParker.Replace(content))
-	})
-
-	for i := 6; i >= 1; i-- {
-		prefix := strings.Repeat("#", i)
-		res := &headingRes[i]
-		s = res.ReplaceAllStringFunc(s, func(m string) string {
-			return "\n" + prefix + " " + mdInlineText(oneLine(submatch(m, res, 1))) + "\n"
-		})
-	}
-
-	s = reStrong.ReplaceAllStringFunc(s, func(m string) string {
-		return "**" + mdInlineText(submatch(m, &reStrong, 1)) + "**"
-	})
-	s = reB.ReplaceAllStringFunc(s, func(m string) string {
-		return "**" + mdInlineText(submatch(m, &reB, 1)) + "**"
-	})
-
-	s = reEm.ReplaceAllStringFunc(s, func(m string) string {
-		return "*" + mdInlineText(submatch(m, &reEm, 1)) + "*"
-	})
-	s = reI.ReplaceAllStringFunc(s, func(m string) string {
-		return "*" + mdInlineText(submatch(m, &reI, 1)) + "*"
-	})
-
-	s = convertTables(s, fences)
-
-	s = reLink.ReplaceAllStringFunc(s, func(m string) string {
-		sub := reLink.FindStringSubmatch(m)
-		href, ok := tagAttribute(tagAttributes(sub[1]), "href")
-		if !ok {
-			return m
-		}
-		link := func(text string) string { return "[" + mdLinkText(text) + "](" + mdLinkDest(href) + ")" }
-		if text := oneLine(reHeadingMark.ReplaceAllString(sub[2], "<br>")); text != sub[2] {
-			return "\n" + link(text) + "\n"
-		}
-		return link(sub[2])
-	})
-
-	// Images: alt text and src treated exactly like link text/dest.
-	s = reImg.ReplaceAllStringFunc(s, func(m string) string {
-		alt, src, ok := imageAttributes(m)
-		if !ok {
-			return m
-		}
-		return "![" + mdImageAlt(alt) + "](" + mdLinkDest(src) + ")"
-	})
-
-	s = reHR.ReplaceAllString(s, "\n---\n")
-
-	s = convertLists(s)
-
-	s = reDtDd.ReplaceAllString(s, ": ")
-	s = reDlBreak.ReplaceAllString(s, "\n")
-
-	s = rePOpen.ReplaceAllString(s, "\n\n")
-	s = rePClose.ReplaceAllString(s, "\n")
-
-	s = reBlockTag.ReplaceAllString(s, "\n")
-
-	s = reBR.ReplaceAllString(s, "\n")
-
-	s = reAnyTag.ReplaceAllString(s, "")
-
-	s = collapseWhitespace(s)
-	s = restoreFences(s, fences)
-	s = strings.NewReplacer(parkedLT, "<", parkedGT, ">").Replace(s)
-	return strings.TrimSpace(s)
-}
-
-// dropHiddenChrome parses s the way a browser does, so an end tag HTML
-// implies (option, p, li, tr, ...) closes a hidden element, and renders
-// it back only when something was dropped.
-func dropHiddenChrome(s string) string {
-	lower := strings.ToLower(s)
-	if !strings.Contains(lower, "hidden") && !strings.Contains(lower, "data-hui-copy") {
-		return s
-	}
-	ctx := &nethtml.Node{Type: nethtml.ElementNode, Data: "body", DataAtom: atom.Body}
-	nodes, err := nethtml.ParseFragment(strings.NewReader(s), ctx)
-	if err != nil {
-		return s
-	}
-	root := &nethtml.Node{Type: nethtml.DocumentNode}
-	for _, n := range nodes {
-		root.AppendChild(n)
-	}
-	if !pruneHiddenChrome(root) {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for n := root.FirstChild; n != nil; n = n.NextSibling {
-		if err := nethtml.Render(&b, n); err != nil {
-			return s
-		}
-	}
-	return b.String()
-}
-
-func pruneHiddenChrome(n *nethtml.Node) bool {
-	dropped := false
-	for c := n.FirstChild; c != nil; {
-		next := c.NextSibling
-		if c.Type == nethtml.ElementNode && isHiddenChrome(c.Attr) {
-			n.RemoveChild(c)
-			dropped = true
-		} else if pruneHiddenChrome(c) {
-			dropped = true
-		}
-		c = next
-	}
-	return dropped
-}
-
-func dropChartTitles(s string) string {
-	if !strings.Contains(s, "<svg") || !strings.Contains(s, "<title") || !strings.Contains(s, "<text") {
-		return s
-	}
-	d := chartTitleDropper{}
-	d.b.Grow(len(s))
-	z := nethtml.NewTokenizer(strings.NewReader(s))
-	for {
-		tt := z.Next()
-		if tt == nethtml.ErrorToken {
-			d.flush()
-			return d.b.String()
-		}
-		name := tokenTagName(z, tt)
-		if d.depth == 0 && !(tt == nethtml.StartTagToken && name == "svg") {
-			d.b.Write(z.Raw())
-			continue
-		}
-		d.svg = append(d.svg, svgToken{tt, name, string(z.Raw())})
-		d.trackSVG(tt, name)
-	}
-}
-
-type svgToken struct {
-	tt   nethtml.TokenType
-	name string
-	raw  string
-}
-
-type chartTitleDropper struct {
-	b     strings.Builder
-	svg   []svgToken
-	depth int
-}
-
-func tokenTagName(z *nethtml.Tokenizer, tt nethtml.TokenType) string {
-	if tt == nethtml.StartTagToken || tt == nethtml.EndTagToken || tt == nethtml.SelfClosingTagToken {
-		n, _ := z.TagName()
-		return string(n)
-	}
-	return ""
-}
-
-func (d *chartTitleDropper) trackSVG(tt nethtml.TokenType, name string) {
-	if name != "svg" {
-		return
-	}
-	switch tt {
-	case nethtml.StartTagToken:
-		d.depth++
-	case nethtml.EndTagToken:
-		if d.depth--; d.depth == 0 {
-			d.flush()
-		}
-	}
-}
-
-func (d *chartTitleDropper) flush() {
-	hasText := svgDrawsText(d.svg)
-	inTitle := 0
-	for _, t := range d.svg {
-		if hasText && t.name == "title" {
-			if next, isTag := titleDepth(t.tt, inTitle); isTag {
-				inTitle = next
-				continue
-			}
-		}
-		if inTitle == 0 {
-			d.b.WriteString(t.raw)
-		}
-	}
-	d.svg = d.svg[:0]
-}
-
-func svgDrawsText(svg []svgToken) bool {
-	for _, t := range svg {
-		if t.tt == nethtml.StartTagToken && t.name == "text" {
-			return true
-		}
-	}
-	return false
-}
-
-func titleDepth(tt nethtml.TokenType, inTitle int) (int, bool) {
-	switch tt {
-	case nethtml.StartTagToken:
-		return inTitle + 1, true
-	case nethtml.EndTagToken:
-		return max(0, inTitle-1), true
-	}
-	return inTitle, false
+var blockTagSet = map[string]bool{
+	"address": true, "article": true, "aside": true, "blockquote": true, "details": true,
+	"dialog": true, "div": true, "fieldset": true, "figcaption": true, "figure": true,
+	"footer": true, "form": true, "header": true, "hgroup": true, "legend": true,
+	"main": true, "nav": true, "search": true, "section": true,
 }
 
 var runEnds = map[string]bool{
@@ -331,142 +24,986 @@ var runEnds = map[string]bool{
 	"button": true, "summary": true, "label": true, "cite": true,
 }
 
-func separateAdjacentRuns(s string) string {
-	if !hasAdjacentRunCandidate(s) {
-		return s
+func isBlockBoundary(tag string) bool {
+	if blockTagSet[tag] {
+		return true
 	}
-	r := runSeparator{last: ' '}
-	r.b.Grow(len(s) + 32)
-	z := nethtml.NewTokenizer(strings.NewReader(s))
-	for {
-		tt := z.Next()
-		afterLink := r.linkEnd
-		r.linkEnd = false
-		switch tt {
-		case nethtml.ErrorToken:
-			r.release(false)
-			return r.b.String()
-		case nethtml.TextToken:
-			r.text(z.Raw())
-			continue
-		case nethtml.StartTagToken, nethtml.EndTagToken, nethtml.SelfClosingTagToken:
-			if r.tag(z, tt, afterLink) {
-				continue
-			}
-		}
-		r.write(z.Raw())
+	switch tag {
+	case "p", "br", "menu", "hr", "li", "ul", "ol",
+		"dl", "dt", "dd", "table", "tr", "td", "th",
+		"h1", "h2", "h3", "h4", "h5", "h6", "pre":
+		return true
+	}
+	return false
+}
+
+var (
+	textWS            = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
+	mdTextEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`)
+	mdLinkTextEscaper = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`)
+	mdCellEscaper     = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`, `|`, `\|`)
+)
+
+const maxListIndent = 32
+
+type openList struct {
+	marker  string
+	hasItem bool
+}
+
+type textEscapeMode uint8
+
+const (
+	escapeNormal textEscapeMode = iota
+	escapeInline
+	escapeLink
+	escapeCell
+)
+
+type mdWriter struct {
+	b                     strings.Builder
+	held                  strings.Builder
+	fences                *[]string
+	open                  []openList
+	listClosed            bool
+	itemLead              bool
+	inSVGWithText         bool
+	inPre                 int
+	oneLine               bool
+	escMode               textEscapeMode
+	pendingSpace          bool
+	afterLink             bool
+	lastRune              rune
+	stripLeadSpace        bool
+	sawText               bool
+	firstTextRune         rune
+	hitBoundaryBeforeText bool
+}
+
+func htmlToMarkdown(h string) string {
+	s := scrubControls(h)
+	if s == "" {
+		return ""
+	}
+	ctx := &nethtml.Node{Type: nethtml.ElementNode, Data: "body", DataAtom: atom.Body}
+	nodes, err := nethtml.ParseFragment(strings.NewReader(s), ctx)
+	if err != nil {
+		return htmlToMarkdownStreaming(s)
+	}
+	root := &nethtml.Node{Type: nethtml.DocumentNode}
+	for _, n := range nodes {
+		root.AppendChild(n)
+	}
+	var fences []string
+	w := mdWriter{fences: &fences, lastRune: ' '}
+	w.b.Grow(len(s))
+	w.walkChildren(root)
+	w.releasePending(false)
+	out := collapseWhitespace(w.b.String())
+	if len(fences) > 0 {
+		out = restoreFencesLinear(out, fences)
+	}
+	return strings.TrimSpace(out)
+}
+
+func (w *mdWriter) walk(n *nethtml.Node) {
+	switch n.Type {
+	case nethtml.TextNode:
+		w.writeTextNode(n)
+	case nethtml.ElementNode:
+		w.walkElement(n)
 	}
 }
 
-func hasAdjacentRunCandidate(s string) bool {
-	s = strings.ToLower(s)
-	if strings.Contains(s, "</a><a") {
-		return true
+func (w *mdWriter) walkChildren(n *nethtml.Node) {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		w.walk(c)
 	}
-	for name := range runEnds {
-		if strings.Contains(s, "</"+name) {
+}
+
+func (w *mdWriter) walkElement(n *nethtml.Node) {
+	tag := strings.ToLower(n.Data)
+	if tag == "script" || tag == "style" || isHiddenChrome(n.Attr) {
+		return
+	}
+	if tag == "title" && w.inSVGWithText {
+		return
+	}
+	if tag == "svg" {
+		prev := w.inSVGWithText
+		w.inSVGWithText = svgNodeHasText(n)
+		w.walkChildren(n)
+		w.inSVGWithText = prev
+		return
+	}
+	if w.walkFormattedElement(n, tag) {
+		return
+	}
+	if w.walkStructuralElement(n, tag) {
+		return
+	}
+	w.walkGenericElement(n, tag)
+}
+
+func (w *mdWriter) walkFormattedElement(n *nethtml.Node, tag string) bool {
+	switch tag {
+	case "pre":
+		w.writePre(n)
+	case "code":
+		w.writeInlineCode(n)
+	case "h1", "h2", "h3", "h4", "h5", "h6":
+		w.writeHeading(n, int(tag[1]-'0'))
+	case "strong", "b":
+		w.writeWrapped(n, "**", escapeInline)
+	case "em", "i":
+		w.writeWrapped(n, "*", escapeInline)
+	case "a":
+		w.writeLink(n)
+	case "img":
+		w.writeImage(n)
+	default:
+		return false
+	}
+	return true
+}
+
+func (w *mdWriter) walkStructuralElement(n *nethtml.Node, tag string) bool {
+	switch tag {
+	case "table":
+		w.writeTable(n)
+	case "hr":
+		w.breakBoundary()
+		if w.oneLine {
+			w.writeOneLineSep()
+		} else {
+			w.b.WriteString("\n---\n")
+		}
+	case "br":
+		w.breakBoundary()
+		if w.oneLine {
+			w.writeOneLineSep()
+		} else {
+			w.b.WriteByte('\n')
+		}
+	case "ul", "ol", "menu":
+		w.writeList(n, tag == "ol")
+	case "li":
+		w.writeListItem(n)
+	case "dl", "dt", "dd":
+		w.writeDL(n, tag)
+	case "p":
+		w.writeParagraph(n)
+	default:
+		if blockTagSet[tag] {
+			w.writeBlock(n)
+			return true
+		}
+		return false
+	}
+	return true
+}
+
+func (w *mdWriter) walkGenericElement(n *nethtml.Node, tag string) {
+	w.afterLink = false
+	w.stripLeadSpace = false
+	w.itemLead = false
+	if tag == "cite" && w.inPre == 0 && !w.pendingSpace {
+		w.pendingSpace = true
+	}
+	if isBlockBoundary(tag) {
+		w.breakBoundary()
+	}
+	w.walkChildren(n)
+	if w.inPre == 0 && runEnds[tag] {
+		w.startPendingSpace()
+	}
+}
+
+func (w *mdWriter) out() *strings.Builder {
+	if w.pendingSpace {
+		return &w.held
+	}
+	return &w.b
+}
+
+func (w *mdWriter) releasePending(space bool) {
+	if !w.pendingSpace {
+		return
+	}
+	if space {
+		w.b.WriteByte(' ')
+	}
+	if w.held.Len() > 0 {
+		w.b.WriteString(w.held.String())
+		w.held.Reset()
+	}
+	w.pendingSpace = false
+}
+
+func (w *mdWriter) startPendingSpace() {
+	w.releasePending(false)
+	w.pendingSpace = true
+}
+
+func (w *mdWriter) resolvePendingForRune(first rune) {
+	if !w.pendingSpace {
+		return
+	}
+	w.releasePending(isWordRune(w.lastRune) && isWordRune(first))
+}
+
+func (w *mdWriter) noteText(s string) {
+	if s == "" {
+		return
+	}
+	first, _ := utf8.DecodeRuneInString(s)
+	if !w.sawText && !w.hitBoundaryBeforeText {
+		w.firstTextRune = first
+	}
+	w.sawText = true
+	w.resolvePendingForRune(first)
+	w.lastRune, _ = utf8.DecodeLastRuneInString(s)
+}
+
+func (w *mdWriter) breakBoundary() {
+	w.releasePending(false)
+	if !w.sawText {
+		w.hitBoundaryBeforeText = true
+	}
+	w.afterLink = false
+	w.stripLeadSpace = false
+}
+
+func (w *mdWriter) writeOneLineSep() {
+	if w.b.Len() == 0 {
+		return
+	}
+	s := w.b.String()
+	if s[len(s)-1] != ' ' {
+		w.b.WriteByte(' ')
+	}
+}
+
+func (w *mdWriter) writePre(n *nethtml.Node) {
+	w.breakBoundary()
+	codeNode, hasCode := soleCodeChild(n)
+	if hasCode {
+		code := trimPreNewline(scrubControls(extractPlainText(codeNode)))
+		w.emitFenced(code)
+		return
+	}
+	text := trimPreNewline(scrubControls(extractPlainText(n)))
+	if strings.Contains(strings.TrimRight(text, "\r\n"), "\n") || hasCodeBlockLineSpan(n) {
+		w.emitFenced(text)
+		return
+	}
+	w.inPre++
+	w.walkPreBare(n)
+	w.inPre--
+	w.breakBoundary()
+}
+
+func (w *mdWriter) emitFenced(code string) {
+	if w.escMode == escapeCell {
+		flat := strings.ReplaceAll(textWS.Replace(strings.TrimRight(code, "\r\n")), "|", `\|`)
+		w.b.WriteString(mdCodeSpan(flat))
+		return
+	}
+	w.itemLead = false
+	w.listClosed = false
+	idx := len(*w.fences)
+	*w.fences = append(*w.fences, mdFencedBlock(code))
+	w.b.WriteByte(0)
+	w.b.WriteString(fmt.Sprintf("f%d", idx))
+	w.b.WriteByte(1)
+}
+
+func (w *mdWriter) walkPreBare(n *nethtml.Node) {
+	trimmed := false
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if !trimmed && c.Type == nethtml.TextNode {
+			trimmed = true
+			copyNode := *c
+			copyNode.Data = trimPreNewline(c.Data)
+			w.writeTextNode(&copyNode)
+			continue
+		}
+		trimmed = true
+		w.walk(c)
+	}
+}
+
+func (w *mdWriter) flushClosedList() {
+	if !w.listClosed {
+		return
+	}
+	w.releasePending(false)
+	w.b.WriteByte('\n')
+	w.listClosed = false
+}
+
+func (w *mdWriter) writeInlineCode(n *nethtml.Node) {
+	w.flushClosedList()
+	w.itemLead = false
+	w.stripLeadSpace = false
+	w.afterLink = false
+	content := textWS.Replace(scrubControls(extractPlainText(n)))
+	w.noteText(content)
+	switch w.escMode {
+	case escapeLink:
+		content = mdLinkTextEscaper.Replace(content)
+	case escapeCell:
+		content = strings.ReplaceAll(content, "|", `\|`)
+	}
+	w.out().WriteString(mdCodeSpan(content))
+}
+
+func (w *mdWriter) writeHeading(n *nethtml.Node, level int) {
+	w.breakBoundary()
+	w.itemLead = false
+	w.listClosed = false
+	body := w.renderSubtree(n, true, escapeInline)
+	if w.oneLine {
+		w.writeOneLineSep()
+		w.b.WriteString(body)
+		w.writeOneLineSep()
+		return
+	}
+	w.b.WriteByte('\n')
+	for range level {
+		w.b.WriteByte('#')
+	}
+	w.b.WriteByte(' ')
+	w.b.WriteString(body)
+	w.b.WriteByte('\n')
+}
+
+func (w *mdWriter) writeWrapped(n *nethtml.Node, delim string, mode textEscapeMode) {
+	w.flushClosedList()
+	w.itemLead = false
+	w.stripLeadSpace = false
+	w.afterLink = false
+	prev := w.escMode
+	if w.escMode == escapeNormal {
+		w.escMode = mode
+	}
+	w.out().WriteString(delim)
+	w.walkChildren(n)
+	w.out().WriteString(delim)
+	w.escMode = prev
+}
+
+func (w *mdWriter) applySubtreeTextMeta(sub *mdWriter) {
+	if w.pendingSpace {
+		if sub.hitBoundaryBeforeText {
+			w.releasePending(false)
+		} else if sub.sawText {
+			w.resolvePendingForRune(sub.firstTextRune)
+		}
+	}
+	if sub.sawText {
+		if !w.sawText && !w.hitBoundaryBeforeText {
+			w.firstTextRune = sub.firstTextRune
+		}
+		w.sawText = true
+		w.lastRune = sub.lastRune
+		return
+	}
+	if sub.hitBoundaryBeforeText && !w.sawText {
+		w.hitBoundaryBeforeText = true
+	}
+}
+
+func (w *mdWriter) writeLink(n *nethtml.Node) {
+	if w.afterLink && !w.pendingSpace {
+		w.out().WriteByte(' ')
+	}
+	href, ok := attrVal(n.Attr, "href")
+	if !ok {
+		w.afterLink = false
+		w.walkChildren(n)
+		w.afterLink = true
+		return
+	}
+	w.flushClosedList()
+	w.itemLead = false
+	w.stripLeadSpace = false
+	hasBlocks := subtreeHasBlockBreak(n)
+	mode := escapeLink
+	if w.escMode == escapeCell {
+		mode = escapeCell
+	}
+	text, sub := w.renderSubtreeMeta(n, hasBlocks || w.oneLine, mode)
+	w.applySubtreeTextMeta(&sub)
+	dest := mdLinkDest(href)
+	if w.escMode == escapeCell {
+		text = strings.TrimSpace(text)
+		dest = strings.ReplaceAll(dest, "|", "%7C")
+	}
+	w.emitLinkMarkdown(text, dest, hasBlocks && !w.oneLine)
+	w.afterLink = true
+}
+
+func (w *mdWriter) emitLinkMarkdown(text, dest string, blockWrap bool) {
+	out := w.out()
+	if blockWrap {
+		out.WriteByte('\n')
+	}
+	out.WriteByte('[')
+	out.WriteString(text)
+	out.WriteString("](")
+	out.WriteString(dest)
+	out.WriteByte(')')
+	if blockWrap {
+		out.WriteByte('\n')
+	}
+}
+
+func (w *mdWriter) writeImage(n *nethtml.Node) {
+	alt, hasAlt := attrVal(n.Attr, "alt")
+	src, hasSrc := attrVal(n.Attr, "src")
+	if !hasAlt || !hasSrc {
+		return
+	}
+	w.flushClosedList()
+	w.itemLead = false
+	w.stripLeadSpace = false
+	w.afterLink = false
+	altMD := mdImageAlt(alt)
+	dest := mdLinkDest(src)
+	if w.escMode == escapeCell {
+		altMD = strings.ReplaceAll(altMD, "|", `\|`)
+		dest = strings.ReplaceAll(dest, "|", "%7C")
+	}
+	out := w.out()
+	out.WriteString("![")
+	out.WriteString(altMD)
+	out.WriteString("](")
+	out.WriteString(dest)
+	out.WriteByte(')')
+}
+
+func (w *mdWriter) writeList(n *nethtml.Node, ordered bool) {
+	w.breakBoundary()
+	if w.oneLine {
+		w.writeOneLineSep()
+		w.walkChildren(n)
+		w.breakBoundary()
+		w.writeOneLineSep()
+		return
+	}
+	marker := "- "
+	if ordered {
+		marker = "1. "
+	}
+	w.open = append(w.open, openList{marker: marker})
+	w.listClosed = false
+	w.walkChildren(n)
+	w.breakBoundary()
+	if len(w.open) > 0 {
+		w.open = w.open[:len(w.open)-1]
+	}
+	w.listClosed = true
+}
+
+func (w *mdWriter) writeListItem(n *nethtml.Node) {
+	w.breakBoundary()
+	if w.oneLine {
+		w.writeOneLineSep()
+		w.walkChildren(n)
+		w.breakBoundary()
+		w.writeOneLineSep()
+		return
+	}
+	w.writeListItemMarker()
+	w.walkChildren(n)
+	w.breakBoundary()
+	w.itemLead = false
+}
+
+func (w *mdWriter) writeListItemMarker() {
+	w.b.WriteByte('\n')
+	w.listClosed = false
+	if len(w.open) == 0 {
+		w.b.WriteString("- ")
+	} else {
+		last := len(w.open) - 1
+		for _, outer := range w.open[:min(last, maxListIndent)] {
+			if outer.hasItem {
+				w.b.WriteString(strings.Repeat(" ", len(outer.marker)))
+			}
+		}
+		w.b.WriteString(w.open[last].marker)
+		w.open[last].hasItem = true
+	}
+	w.itemLead = true
+}
+
+func (w *mdWriter) writeDL(n *nethtml.Node, tag string) {
+	w.breakBoundary()
+	if w.oneLine {
+		w.writeOneLineSep()
+		w.walkChildren(n)
+		w.breakBoundary()
+		w.writeOneLineSep()
+		return
+	}
+	switch tag {
+	case "dl":
+		w.walkChildren(n)
+		w.breakBoundary()
+	case "dt":
+		w.b.WriteByte('\n')
+		w.walkChildren(n)
+		w.breakBoundary()
+		if nextVisibleElement(n) == "dd" {
+			w.b.WriteString(": ")
+			w.stripLeadSpace = true
+		} else {
+			w.b.WriteByte('\n')
+		}
+	case "dd":
+		if prevVisibleElement(n) != "dt" {
+			w.b.WriteByte('\n')
+		}
+		w.walkChildren(n)
+		w.breakBoundary()
+		w.b.WriteByte('\n')
+	}
+}
+
+func (w *mdWriter) writeParagraph(n *nethtml.Node) {
+	w.breakBoundary()
+	if w.oneLine {
+		w.writeOneLineSep()
+		w.walkChildren(n)
+		w.breakBoundary()
+		w.writeOneLineSep()
+		return
+	}
+	if !w.itemLead {
+		w.b.WriteString("\n\n")
+		w.stripLeadSpace = true
+	}
+	w.walkChildren(n)
+	w.breakBoundary()
+	// Avoid doubling the newline when HTML5 auto-closed <p> right before a
+	// fenced <pre> that still had a stray </p> closing it later.
+	if nextIsImpliedPreFence(n) {
+		return
+	}
+	w.b.WriteByte('\n')
+}
+
+func (w *mdWriter) writeBlock(n *nethtml.Node) {
+	w.breakBoundary()
+	if w.oneLine {
+		w.writeOneLineSep()
+		w.walkChildren(n)
+		w.breakBoundary()
+		w.writeOneLineSep()
+		return
+	}
+	if !w.itemLead {
+		w.b.WriteByte('\n')
+		w.stripLeadSpace = true
+	}
+	w.walkChildren(n)
+	w.breakBoundary()
+	w.b.WriteByte('\n')
+}
+
+func (w *mdWriter) writeTable(n *nethtml.Node) {
+	w.breakBoundary()
+	w.itemLead = false
+	w.listClosed = false
+	w.b.WriteByte('\n')
+	if capNode := findDirectCaption(n); capNode != nil {
+		w.walkChildren(capNode)
+		w.breakBoundary()
+		w.b.WriteString("\n\n")
+	}
+	var rows []*nethtml.Node
+	collectTableRows(n, &rows)
+	first := true
+	for _, row := range rows {
+		cells := collectRowCells(row)
+		if len(cells) == 0 {
+			continue
+		}
+		w.b.WriteString("| ")
+		for _, cell := range cells {
+			w.b.WriteString(strings.TrimSpace(w.renderSubtree(cell, true, escapeCell)))
+			w.b.WriteString(" | ")
+		}
+		w.b.WriteByte('\n')
+		if first {
+			for range cells {
+				w.b.WriteString("| --- ")
+			}
+			w.b.WriteString("|\n")
+			first = false
+		}
+	}
+	w.b.WriteByte('\n')
+}
+
+func (w *mdWriter) renderSubtree(n *nethtml.Node, oneLine bool, mode textEscapeMode) string {
+	out, _ := w.renderSubtreeMeta(n, oneLine, mode)
+	return out
+}
+
+func (w *mdWriter) renderSubtreeMeta(n *nethtml.Node, oneLine bool, mode textEscapeMode) (string, mdWriter) {
+	sub := mdWriter{
+		fences:        w.fences,
+		inSVGWithText: w.inSVGWithText,
+		inPre:         w.inPre,
+		oneLine:       oneLine,
+		escMode:       mode,
+		lastRune:      ' ',
+	}
+	sub.walkChildren(n)
+	sub.releasePending(false)
+	out := sub.b.String()
+	if oneLine {
+		out = strings.TrimSpace(out)
+	}
+	return out, sub
+}
+
+func (w *mdWriter) writeTextNode(n *nethtml.Node) {
+	t := textWS.Replace(scrubControls(n.Data))
+	if t == "" {
+		return
+	}
+	t, keep := w.trimLeadingText(t)
+	if !keep {
+		return
+	}
+	if w.listClosed && strings.TrimSpace(t) != "" {
+		w.flushClosedList()
+	}
+	if w.oneLine {
+		t = collapseSpaces(t)
+	}
+	w.noteText(t)
+	w.afterLink = false
+	t = escapeTextNode(t, w.escMode, nextIsImpliedPreFence(n.Parent) && n.NextSibling == nil)
+	if w.oneLine && hasTrailingSpace(&w.b) && strings.HasPrefix(t, " ") {
+		t = t[1:]
+	}
+	w.b.WriteString(t)
+}
+
+func (w *mdWriter) trimLeadingText(t string) (string, bool) {
+	if w.itemLead {
+		t = strings.TrimLeft(t, " \t")
+		if t == "" {
+			return "", false
+		}
+		w.itemLead = false
+	}
+	if w.stripLeadSpace {
+		t = strings.TrimLeft(t, " \t")
+		if t == "" {
+			return "", false
+		}
+		w.stripLeadSpace = false
+	}
+	return t, true
+}
+
+func hasTrailingSpace(b *strings.Builder) bool {
+	return b.Len() > 0 && b.String()[b.Len()-1] == ' '
+}
+
+func escapeTextNode(t string, mode textEscapeMode, trailingPreLT bool) string {
+	if strings.IndexAny(t, "&<") >= 0 {
+		t = escapeEntitiesAndTags(t, trailingPreLT)
+	}
+	head, rest := escapeLeadingSplit(t)
+	s := head + rest
+	switch mode {
+	case escapeInline:
+		return mdTextEscaper.Replace(s)
+	case escapeLink:
+		return mdLinkTextEscaper.Replace(s)
+	case escapeCell:
+		return mdCellEscaper.Replace(s)
+	default:
+		return s
+	}
+}
+
+func escapeEntitiesAndTags(s string, trailingPreLT bool) string {
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '&' && isEntityAfterAmp(s[i+1:]) {
+			b.WriteString("&amp;")
+			continue
+		}
+		if c == '<' && (isTagStartAfterLT(s[i+1:]) || (trailingPreLT && i+1 == len(s))) {
+			b.WriteString("&lt;")
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func isEntityAfterAmp(rest string) bool {
+	if len(rest) < 2 {
+		return false
+	}
+	if rest[0] == '#' {
+		return isNumericEntity(rest[1:])
+	}
+	if !isASCIIAlpha(rest[0]) {
+		return false
+	}
+	for i := 1; i < len(rest); i++ {
+		c := rest[i]
+		if c == ';' {
+			return true
+		}
+		if !isASCIIAlphaNum(c) {
+			return false
+		}
+	}
+	return false
+}
+
+func isNumericEntity(rest string) bool {
+	if len(rest) < 2 {
+		return false
+	}
+	hex := rest[0] == 'x' || rest[0] == 'X'
+	i := 0
+	if hex {
+		i = 1
+	}
+	start := i
+	for ; i < len(rest); i++ {
+		c := rest[i]
+		if c == ';' {
+			return i > start
+		}
+		if hex {
+			if !isASCIIHex(c) {
+				return false
+			}
+		} else if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return false
+}
+
+func isTagStartAfterLT(rest string) bool {
+	if len(rest) == 0 {
+		return false
+	}
+	c := rest[0]
+	return isASCIIAlpha(c) || c == '!' || c == '/' || c == '?'
+}
+
+func isASCIIAlpha(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func isASCIIAlphaNum(c byte) bool {
+	return isASCIIAlpha(c) || (c >= '0' && c <= '9')
+}
+
+func isASCIIHex(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func nextIsImpliedPreFence(p *nethtml.Node) bool {
+	if p == nil || p.Type != nethtml.ElementNode || !strings.EqualFold(p.Data, "p") {
+		return false
+	}
+	next := p.NextSibling
+	if next == nil || next.Type != nethtml.ElementNode || !strings.EqualFold(next.Data, "pre") {
+		return false
+	}
+	// HTML5 turns a stray </p> after an auto-closed <p><pre>...</pre>...</p>
+	// into an empty trailing <p></p> sibling.
+	for s := next.NextSibling; s != nil; s = s.NextSibling {
+		if s.Type == nethtml.ElementNode && strings.EqualFold(s.Data, "p") && s.FirstChild == nil {
 			return true
 		}
 	}
 	return false
 }
 
-type runSeparator struct {
-	b, held strings.Builder
-	pending bool
-	last    rune
-	linkEnd bool
-	pre     int
-}
-
-func (r *runSeparator) release(space bool) {
-	if space {
-		r.b.WriteByte(' ')
-	}
-	r.b.WriteString(r.held.String())
-	r.held.Reset()
-	r.pending = false
-}
-
-func (r *runSeparator) text(raw []byte) {
-	if len(raw) == 0 {
-		return
-	}
-	text := raw
-	if bytes.IndexByte(raw, '&') >= 0 {
-		text = []byte(html.UnescapeString(string(raw)))
-	}
-	if r.pending {
-		first, _ := utf8.DecodeRune(text)
-		r.release(isWordRune(r.last) && isWordRune(first))
-	}
-	r.last, _ = utf8.DecodeLastRune(text)
-	r.b.Write(raw)
-}
-
-func (r *runSeparator) tag(z *nethtml.Tokenizer, tt nethtml.TokenType, afterLink bool) bool {
-	n, _ := z.TagName()
-	name := string(n)
-	if r.inPre(name, tt) {
-		return false
-	}
-	if name == "a" {
-		if afterLink && tt == nethtml.StartTagToken && !r.pending {
-			r.b.WriteByte(' ')
+func svgNodeHasText(n *nethtml.Node) bool {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type != nethtml.ElementNode {
+			continue
 		}
-		r.linkEnd = tt == nethtml.EndTagToken
-	}
-	if r.pending && blockBoundaries[name] {
-		r.release(false)
-	}
-	if name == "cite" && tt == nethtml.StartTagToken {
-		r.pending = true
-	}
-	if tt != nethtml.EndTagToken || !runEnds[name] {
-		return false
-	}
-	if r.pending {
-		r.release(false)
-	}
-	r.b.Write(z.Raw())
-	r.pending = true
-	return true
-}
-
-// inPre tracks pre nesting: a code sample's runs are kept as written.
-func (r *runSeparator) inPre(name string, tt nethtml.TokenType) bool {
-	if name == "pre" {
-		switch tt {
-		case nethtml.StartTagToken:
-			r.pre++
-		case nethtml.EndTagToken:
-			r.pre = max(0, r.pre-1)
+		if strings.EqualFold(c.Data, "text") {
+			return true
+		}
+		if !strings.EqualFold(c.Data, "svg") && svgNodeHasText(c) {
+			return true
 		}
 	}
-	if r.pre == 0 {
-		return false
-	}
-	if r.pending {
-		r.release(false)
-	}
-	return true
+	return false
 }
 
-// write writes a token, holding it while a space decision is pending.
-func (r *runSeparator) write(raw []byte) {
-	if r.pending {
-		r.held.Write(raw)
-	} else {
-		r.b.Write(raw)
+func soleCodeChild(pre *nethtml.Node) (*nethtml.Node, bool) {
+	var code *nethtml.Node
+	for c := pre.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == nethtml.TextNode && strings.TrimSpace(c.Data) == "" {
+			continue
+		}
+		if c.Type == nethtml.ElementNode && strings.EqualFold(c.Data, "code") && code == nil {
+			code = c
+			continue
+		}
+		return nil, false
+	}
+	return code, code != nil
+}
+
+func hasCodeBlockLineSpan(n *nethtml.Node) bool {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type != nethtml.ElementNode {
+			continue
+		}
+		//gofastr:allow(layerprefix) markdown converter detects kit code-block line spans when rendering page HTML to llm.md
+		if strings.EqualFold(c.Data, "span") && hasClassToken(c.Attr, "fui-code-block__line") {
+			return true
+		}
+		if hasCodeBlockLineSpan(c) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasClassToken(attrs []nethtml.Attribute, token string) bool {
+	for _, a := range attrs {
+		if !strings.EqualFold(a.Key, "class") {
+			continue
+		}
+		for _, field := range strings.Fields(a.Val) {
+			if field == token {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func extractPlainText(n *nethtml.Node) string {
+	var b strings.Builder
+	writePlainText(&b, n)
+	return b.String()
+}
+
+func writePlainText(b *strings.Builder, n *nethtml.Node) {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		switch c.Type {
+		case nethtml.TextNode:
+			b.WriteString(c.Data)
+		case nethtml.ElementNode:
+			if !isHiddenChrome(c.Attr) {
+				writePlainText(b, c)
+			}
+		}
 	}
 }
 
-// blockBoundaries are the elements the converter turns into a line or
-// paragraph break, which already separate the text on either side.
-var blockBoundaries = map[string]bool{
-	"p": true, "br": true, "menu": true, "hr": true, "li": true, "ul": true, "ol": true,
-	"dl": true, "dt": true, "dd": true, "table": true, "tr": true, "td": true, "th": true,
-	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "pre": true,
+func subtreeHasBlockBreak(n *nethtml.Node) bool {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type != nethtml.ElementNode || isHiddenChrome(c.Attr) {
+			continue
+		}
+		tag := strings.ToLower(c.Data)
+		if isBlockBoundary(tag) {
+			return true
+		}
+		if subtreeHasBlockBreak(c) {
+			return true
+		}
+	}
+	return false
+}
+
+func findDirectCaption(table *nethtml.Node) *nethtml.Node {
+	for c := table.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == nethtml.ElementNode && strings.EqualFold(c.Data, "caption") && !isHiddenChrome(c.Attr) {
+			return c
+		}
+	}
+	return nil
+}
+
+func collectTableRows(n *nethtml.Node, out *[]*nethtml.Node) {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type != nethtml.ElementNode || isHiddenChrome(c.Attr) {
+			continue
+		}
+		switch strings.ToLower(c.Data) {
+		case "tr":
+			*out = append(*out, c)
+		case "thead", "tbody", "tfoot":
+			collectTableRows(c, out)
+		}
+	}
+}
+
+func collectRowCells(row *nethtml.Node) []*nethtml.Node {
+	var cells []*nethtml.Node
+	for c := row.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type != nethtml.ElementNode || isHiddenChrome(c.Attr) {
+			continue
+		}
+		tag := strings.ToLower(c.Data)
+		if tag == "td" || tag == "th" {
+			cells = append(cells, c)
+		}
+	}
+	return cells
+}
+
+func nextVisibleElement(n *nethtml.Node) string {
+	for s := n.NextSibling; s != nil; s = s.NextSibling {
+		if s.Type == nethtml.TextNode && strings.TrimSpace(s.Data) == "" {
+			continue
+		}
+		if s.Type == nethtml.ElementNode && !isHiddenChrome(s.Attr) {
+			return strings.ToLower(s.Data)
+		}
+		return ""
+	}
+	return ""
+}
+
+func prevVisibleElement(n *nethtml.Node) string {
+	for s := n.PrevSibling; s != nil; s = s.PrevSibling {
+		if s.Type == nethtml.TextNode && strings.TrimSpace(s.Data) == "" {
+			continue
+		}
+		if s.Type == nethtml.ElementNode && !isHiddenChrome(s.Attr) {
+			return strings.ToLower(s.Data)
+		}
+		return ""
+	}
+	return ""
+}
+
+func attrVal(attrs []nethtml.Attribute, key string) (string, bool) {
+	for _, a := range attrs {
+		if a.Key == key {
+			return scrubControls(a.Val), true
+		}
+	}
+	return "", false
 }
 
 func isWordRune(r rune) bool {
@@ -492,360 +1029,78 @@ func isHiddenChrome(attrs []nethtml.Attribute) bool {
 	return false
 }
 
-func tagAttributes(tag string) []nethtml.Attribute {
-	z := nethtml.NewTokenizer(strings.NewReader(tag))
-	z.Next()
-	return z.Token().Attr
-}
-
-func tagAttribute(attrs []nethtml.Attribute, key string) (string, bool) {
-	for _, attr := range attrs {
-		if attr.Key == key {
-			return scrubControls(attr.Val), true
-		}
-	}
-	return "", false
-}
-
-func imageAttributes(tag string) (alt, src string, ok bool) {
-	attrs := tagAttributes(tag)
-	alt, hasAlt := tagAttribute(attrs, "alt")
-	src, hasSrc := tagAttribute(attrs, "src")
-	return alt, src, hasAlt && hasSrc
-}
-
-func convertTables(h string, fences []fencedBlock) string {
-	return reTable.ReplaceAllStringFunc(h, func(table string) string {
-		var b strings.Builder
-		b.WriteString("\n")
-		if caption := reCaption.FindStringSubmatch(table); caption != nil {
-			b.WriteString(caption[1] + "\n\n")
-		}
-		first := true
-		for _, row := range reRow.FindAllString(table, -1) {
-			cells := reCell.FindAllStringSubmatch(row, -1)
-			if len(cells) == 0 {
-				continue
-			}
-			writeTableRow(&b, cells, fences)
-			if first {
-				b.WriteString(strings.Repeat("| --- ", len(cells)) + "|\n")
-				first = false
-			}
-		}
-		b.WriteString("\n")
-		return b.String()
-	})
-}
-
-func writeTableRow(b *strings.Builder, cells [][]string, fences []fencedBlock) {
-	b.WriteString("| ")
-	for _, cell := range cells {
-		b.WriteString(mdTableCellHTML(cell[1], fences) + " | ")
-	}
-	b.WriteString("\n")
-}
-
-func mdTableCellHTML(cellHTML string, fences []fencedBlock) string {
-	var parked []string
-	park := func(md string) string {
-		parked = append(parked, md)
-		return fmt.Sprintf(slotOpen+"a%d"+slotClose, len(parked)-1)
-	}
-	cellHTML = reFenceSlot.ReplaceAllStringFunc(cellHTML, func(m string) string {
-		idx, err := strconv.Atoi(reFenceSlot.FindStringSubmatch(m)[1])
-		if err != nil || idx >= len(fences) {
-			return ""
-		}
-		code := strings.ReplaceAll(textWS.Replace(strings.TrimRight(fences[idx].code, "\r\n")), "|", `\|`)
-		return park(angleParker.Replace(mdCodeSpan(code)))
-	})
-	text := func(v string) string {
-		return strings.ReplaceAll(mdLinkText(stripTags(oneLine(v))), "|", `\|`)
-	}
-	dest := func(v string) string { return strings.ReplaceAll(mdLinkDest(v), "|", "%7C") }
-	image := func(alt, src string) string {
-		return "![" + strings.ReplaceAll(mdImageAlt(alt), "|", `\|`) + "](" + dest(src) + ")"
-	}
-	c := reImg.ReplaceAllStringFunc(cellHTML, func(m string) string {
-		alt, src, ok := imageAttributes(m)
-		if !ok {
-			return m
-		}
-		return park(image(alt, src))
-	})
-	c = reLink.ReplaceAllStringFunc(c, func(m string) string {
-		sub := reLink.FindStringSubmatch(m)
-		href, ok := tagAttribute(tagAttributes(sub[1]), "href")
-		if !ok {
-			return m
-		}
-		return park("[" + strings.TrimSpace(text(sub[2])) + "](" + dest(href) + ")")
-	})
-	c = oneLine(c)
-	c = mdTableCell(strings.TrimSpace(stripTags(c)))
-	return restoreCellSlots(c, parked, len(parked))
-}
-
-func restoreCellSlots(s string, parked []string, limit int) string {
-	return reCellSlot.ReplaceAllStringFunc(s, func(m string) string {
-		idx, err := strconv.Atoi(reCellSlot.FindStringSubmatch(m)[1])
-		if err != nil || idx >= limit {
-			return ""
-		}
-		return restoreCellSlots(parked[idx], parked, idx)
-	})
-}
-
-const maxListIndent = 32
-
-type listWriter struct {
-	b      strings.Builder
-	open   []openList
-	closed bool
-}
-
-type openList struct {
-	marker  string
-	hasItem bool
-}
-
-// convertLists gives each item the marker of the list it is in, indented under the item that list is in.
-func convertLists(s string) string {
-	var w listWriter
-	for {
-		m := reListTag.FindStringSubmatchIndex(s)
-		if m == nil {
-			w.between(s)
-			return w.b.String()
-		}
-		w.between(s[:m[0]])
-		end, ordered, bulleted := m[2] < m[3], m[4] >= 0, m[6] >= 0
-		s = s[m[1]:]
-		switch {
-		case ordered || bulleted:
-			w.list(end, ordered)
-		case !end:
-			w.item()
-			s = s[len(reItemLead.FindString(s)):]
-		}
-	}
-}
-
-func (w *listWriter) between(s string) {
-	if w.closed && strings.TrimSpace(s) != "" {
-		w.b.WriteByte('\n')
-		w.closed = false
-	}
-	w.b.WriteString(s)
-}
-
-func (w *listWriter) list(end, ordered bool) {
-	switch {
-	case !end && ordered:
-		w.open = append(w.open, openList{marker: "1. "})
-	case !end:
-		w.open = append(w.open, openList{marker: "- "})
-	case len(w.open) > 0:
-		w.open = w.open[:len(w.open)-1]
-	}
-	w.closed = end
-}
-
-func (w *listWriter) item() {
-	w.b.WriteByte('\n')
-	w.closed = false
-	if len(w.open) == 0 {
-		w.b.WriteString("- ")
-		return
-	}
-	last := len(w.open) - 1
-	for _, outer := range w.open[:min(last, maxListIndent)] {
-		if outer.hasItem {
-			w.b.WriteString(strings.Repeat(" ", len(outer.marker)))
-		}
-	}
-	w.b.WriteString(w.open[last].marker)
-	w.open[last].hasItem = true
-}
-
-// oneLine turns the tags that break a line into spaces, for a heading, link or table cell, which markdown ends with its line.
-func oneLine(s string) string {
-	if t := reLineBreak.ReplaceAllString(s, " "); t != s {
-		return strings.TrimSpace(t)
-	}
-	return s
-}
-
-func stripTags(s string) string {
-	for range 8 {
-		next := reStripTag.ReplaceAllString(s, "")
-		if next == s {
-			return s
-		}
-		s = next
-	}
-	return ""
-}
-
-func collapseWhitespace(s string) string {
-	lines := strings.Split(s, "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimRight(line, " \t")
-	}
-	s = strings.Join(lines, "\n")
-
-	for strings.Contains(s, "\n\n\n") {
-		s = strings.ReplaceAll(s, "\n\n\n", "\n\n")
-	}
-
-	return s
-}
-
-func scrubControls(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' {
-			return -1
-		}
-		return r
-	}, s)
-}
-
-func decodeEntities(s string) string {
-	return scrubControls(html.UnescapeString(s))
-}
-
-type fencedBlock struct {
-	md, code string
-}
-
-func extractFencedBlocks(s string) (string, []fencedBlock) {
-	var blocks []fencedBlock
-	add := func(content string) string {
-		code := decodeEntities(content)
-		blocks = append(blocks, fencedBlock{md: mdFencedBlock(code), code: code})
-		return fmt.Sprintf(slotOpen+"f%d"+slotClose, len(blocks)-1)
-	}
-	s = rePreBlock.ReplaceAllStringFunc(s, func(m string) string {
-		return add(trimPreNewline(stripTags(rePreBlock.FindStringSubmatch(m)[1])))
-	})
-	s = rePreBare.ReplaceAllStringFunc(s, func(m string) string {
-		inner := rePreBare.FindStringSubmatch(m)[1]
-		content := trimPreNewline(stripTags(inner))
-		if !strings.Contains(strings.TrimRight(content, "\r\n"), "\n") && !reCodeBlockLine.MatchString(inner) {
-			return m
-		}
-		return add(content)
-	})
-	return s, blocks
-}
-
-// trimPreNewline drops the one newline HTML ignores after <pre>, which an
-// HTML parser has already dropped when hidden chrome re-rendered the page.
-func trimPreNewline(s string) string {
-	if t, ok := strings.CutPrefix(s, "\r\n"); ok {
-		return t
-	}
-	return strings.TrimPrefix(s, "\n")
-}
-
-func restoreFences(s string, blocks []fencedBlock) string {
-	if len(blocks) == 0 {
+func collapseSpaces(s string) string {
+	if !strings.Contains(s, "  ") {
 		return s
 	}
 	var b strings.Builder
-	for {
-		m := reFenceSlot.FindStringSubmatchIndex(s)
-		if m == nil {
-			b.WriteString(s)
-			break
+	b.Grow(len(s))
+	prevSpace := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == ' ' {
+			if !prevSpace {
+				b.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
 		}
-		idx, _ := strconv.Atoi(s[m[2]:m[3]])
-		b.WriteString(s[:m[0]])
-		b.WriteString(blocks[idx].md)
-		head, rest := escapeLeadingSplit(s[m[1]:])
-		b.WriteString(head)
+		prevSpace = false
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func collapseWhitespace(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	nlRun := 0
+	for len(s) > 0 {
+		line, rest, hasNL := strings.Cut(s, "\n")
+		trimmed := strings.TrimRight(line, " \t")
+		if trimmed != "" {
+			nlRun = 0
+			b.WriteString(trimmed)
+		}
+		if hasNL {
+			nlRun++
+			if nlRun <= 2 {
+				b.WriteByte('\n')
+			}
+		}
 		s = rest
 	}
 	return b.String()
 }
 
-func escapeQuotedTagGT(s string) string {
-	if !strings.Contains(s, ">") || (!strings.Contains(s, `"`) && !strings.Contains(s, `'`)) {
-		return s
-	}
-	return reQuotedTag.ReplaceAllStringFunc(s, escapeTagAttrGT)
-}
-
-func escapeTagAttrGT(tag string) string {
-	if strings.HasPrefix(tag, "<!") || strings.HasPrefix(tag, "<?") || strings.Count(tag, ">") <= 1 {
-		return tag
-	}
-	var b strings.Builder
-	b.Grow(len(tag) + 8)
-	var quote byte
-	for i := 0; i < len(tag); i++ {
-		c := tag[i]
-		if quote == 0 {
-			if c == '"' || c == '\'' {
-				quote = c
-			}
-			b.WriteByte(c)
-			continue
-		}
-		if c == quote {
-			quote = 0
-			b.WriteByte(c)
-		} else if c == '>' {
-			b.WriteString("&gt;")
-		} else {
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
-}
-
-func decodeTextNodes(s string) string {
-	var b strings.Builder
-	pos := 0
-	for {
-		loc := reQuotedTag.FindStringIndex(s[pos:])
-		if loc == nil {
-			b.WriteString(decodeTextNode(s[pos:]))
+func scrubControls(s string) string {
+	hasCtrl := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 && c != '\t' && c != '\n' && c != '\r' {
+			hasCtrl = true
 			break
 		}
-		b.WriteString(decodeTextNode(s[pos : pos+loc[0]]))
-		b.WriteString(s[pos+loc[0] : pos+loc[1]])
-		pos += loc[1]
+	}
+	if !hasCtrl {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 && c != '\t' && c != '\n' && c != '\r' {
+			continue
+		}
+		b.WriteByte(c)
 	}
 	return b.String()
 }
 
-func decodeTextNode(t string) string {
-	if t == "" {
+func trimPreNewline(s string) string {
+	if t, ok := strings.CutPrefix(s, "\r\n"); ok {
 		return t
 	}
-	d := t
-	if strings.Contains(d, "&") {
-		d = reTagStart.ReplaceAllString(reEntityAmp.ReplaceAllString(decodeAroundFenceSlots(d), "&amp;$1"), "&lt;$1")
-	}
-	d = textWS.Replace(d)
-	head, rest := escapeLeadingSplit(d)
-	return angleParker.Replace(head + rest)
-}
-
-func decodeAroundFenceSlots(t string) string {
-	var b strings.Builder
-	for {
-		loc := reFenceSlot.FindStringIndex(t)
-		if loc == nil {
-			b.WriteString(decodeEntities(t))
-			return b.String()
-		}
-		b.WriteString(decodeEntities(t[:loc[0]]))
-		b.WriteString(t[loc[0]:loc[1]])
-		t = t[loc[1]:]
-	}
+	return strings.TrimPrefix(s, "\n")
 }
 
 func escapeLeadingSplit(s string) (head, rest string) {
@@ -885,7 +1140,23 @@ func mdLinkText(s string) string {
 }
 
 func mdImageAlt(alt string) string {
-	return mdLinkText(reTagStart.ReplaceAllString(alt, "&lt;$1"))
+	return mdLinkText(escapeTagStartsOnly(alt))
+}
+
+func escapeTagStartsOnly(s string) string {
+	if strings.IndexByte(s, '<') < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for i := 0; i < len(s); i++ {
+		if s[i] == '<' && isTagStartAfterLT(s[i+1:]) {
+			b.WriteString("&lt;")
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func mdLinkDest(u string) string {
@@ -956,6 +1227,307 @@ func longestBacktickRun(s string) int {
 	return best
 }
 
-func submatch(m string, re *lazyre.Pattern, n int) string {
-	return re.FindStringSubmatch(m)[n]
+func restoreFencesLinear(s string, fences []string) string {
+	var b strings.Builder
+	b.Grow(len(s) + len(fences)*32)
+	for {
+		start := strings.IndexByte(s, 0)
+		if start < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		end := strings.IndexByte(s[start+1:], 1)
+		if end < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		b.WriteString(s[:start])
+		slot := s[start+1 : start+1+end]
+		if len(slot) > 1 && slot[0] == 'f' {
+			if idx, ok := parseUintASCII(slot[1:]); ok && idx < len(fences) {
+				b.WriteString(fences[idx])
+			}
+		}
+		rest := s[start+1+end+1:]
+		head, tail := escapeLeadingSplit(rest)
+		b.WriteString(head)
+		s = tail
+	}
+}
+
+func parseUintASCII(s string) (int, bool) {
+	if len(s) == 0 {
+		return 0, false
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
+}
+
+type streamLink struct {
+	href  string
+	open  int
+	start int
+}
+
+type streamMD struct {
+	w      mdWriter
+	open   []string
+	skipAt int
+	links  []streamLink
+}
+
+// htmlToMarkdownStreaming is a linear O(n) fallback used only when
+// nethtml.ParseFragment refuses a document deeper than x/net/html's 512-node
+// nesting cap (for example, deeply nested lists).
+func htmlToMarkdownStreaming(s string) string {
+	z := nethtml.NewTokenizer(strings.NewReader(s))
+	st := streamMD{w: mdWriter{lastRune: ' '}, skipAt: -1}
+	st.w.b.Grow(len(s))
+	for {
+		tt := z.Next()
+		if tt == nethtml.ErrorToken {
+			st.open = st.open[:0]
+			st.closeLinks()
+			st.w.releasePending(false)
+			return strings.TrimSpace(collapseWhitespace(st.w.b.String()))
+		}
+		st.handleToken(tt, z)
+	}
+}
+
+func (st *streamMD) skipping() bool {
+	return st.skipAt >= 0
+}
+
+func (st *streamMD) syncSkip() {
+	if st.skipAt >= len(st.open) {
+		st.skipAt = -1
+	}
+}
+
+func (st *streamMD) syncEscMode() {
+	inLink := len(st.links) > 0
+	st.w.oneLine = inLink
+	if inLink {
+		st.w.escMode = escapeLink
+		return
+	}
+	st.w.escMode = escapeNormal
+}
+
+func (st *streamMD) closeLinks() {
+	for n := len(st.links); n > 0 && st.links[n-1].open >= len(st.open); n = len(st.links) {
+		href := st.links[n-1].href
+		st.links = st.links[:n-1]
+		st.w.b.WriteString("](")
+		st.w.b.WriteString(href)
+		st.w.b.WriteByte(')')
+	}
+	st.syncEscMode()
+}
+
+func (st *streamMD) closeUntil(tag string) {
+	for i := len(st.open) - 1; i >= 0; i-- {
+		if st.open[i] == tag {
+			st.open = st.open[:i]
+			st.syncSkip()
+			st.closeLinks()
+			return
+		}
+	}
+}
+
+func (st *streamMD) pushOpen(tag string, tt nethtml.TokenType) {
+	if tt == nethtml.StartTagToken && !isVoidHTMLTag(tag) {
+		st.open = append(st.open, tag)
+	}
+}
+
+func impliedClosesOnStart(tag string) bool {
+	switch tag {
+	case "p", "li", "dt", "dd", "td", "th", "tr", "option",
+		"h1", "h2", "h3", "h4", "h5", "h6":
+		return true
+	}
+	return false
+}
+
+func (st *streamMD) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
+	switch tt {
+	case nethtml.TextToken:
+		if !st.skipping() {
+			st.w.writeTextNode(&nethtml.Node{Type: nethtml.TextNode, Data: z.Token().Data})
+		}
+	case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
+		st.handleStart(tt, z.Token())
+	case nethtml.EndTagToken:
+		tag := strings.ToLower(z.Token().Data)
+		wasSkipping := st.skipping()
+		skipRoot := ""
+		if wasSkipping {
+			skipRoot = st.open[st.skipAt]
+		}
+		st.closeUntil(tag)
+		if !wasSkipping || (!st.skipping() && tag != skipRoot) {
+			st.handleEnd(tag)
+		}
+	}
+}
+
+func isVoidHTMLTag(tag string) bool {
+	switch tag {
+	case "area", "base", "br", "col", "embed", "hr", "img", "input",
+		"link", "meta", "param", "source", "track", "wbr":
+		return true
+	}
+	return false
+}
+
+func (st *streamMD) handleStart(tt nethtml.TokenType, tok nethtml.Token) {
+	tag := strings.ToLower(tok.Data)
+	if tt == nethtml.StartTagToken && impliedClosesOnStart(tag) {
+		st.closeUntil(tag)
+	}
+	if st.skipping() {
+		st.pushOpen(tag, tt)
+		return
+	}
+	if tag == "script" || tag == "style" || isHiddenChrome(tok.Attr) {
+		n := len(st.open)
+		st.pushOpen(tag, tt)
+		if len(st.open) > n {
+			st.skipAt = len(st.open) - 1
+		}
+		return
+	}
+	st.pushOpen(tag, tt)
+	if st.handleInlineStart(tt, tag, tok.Attr) {
+		return
+	}
+	st.handleBlockStart(tag)
+}
+
+func (st *streamMD) handleInlineStart(tt nethtml.TokenType, tag string, attrs []nethtml.Attribute) bool {
+	switch tag {
+	case "a":
+		st.handleStreamLinkStart(tt, attrs)
+	case "img":
+		st.handleStreamImage(attrs)
+	case "strong", "b":
+		st.w.b.WriteString("**")
+	case "em", "i":
+		st.w.b.WriteByte('*')
+	case "code":
+		st.w.b.WriteByte('`')
+	default:
+		return false
+	}
+	return true
+}
+
+func (st *streamMD) handleStreamLinkStart(tt nethtml.TokenType, attrs []nethtml.Attribute) {
+	href, ok := attrVal(attrs, "href")
+	if !ok {
+		return
+	}
+	dest := mdLinkDest(href)
+	if tt == nethtml.SelfClosingTagToken {
+		st.w.b.WriteString("[](")
+		st.w.b.WriteString(dest)
+		st.w.b.WriteByte(')')
+		return
+	}
+	st.w.b.WriteByte('[')
+	st.links = append(st.links, streamLink{href: dest, open: len(st.open) - 1, start: st.w.b.Len()})
+	st.syncEscMode()
+}
+
+func (st *streamMD) handleStreamImage(attrs []nethtml.Attribute) {
+	alt, hasAlt := attrVal(attrs, "alt")
+	src, hasSrc := attrVal(attrs, "src")
+	if !hasAlt || !hasSrc {
+		return
+	}
+	st.w.b.WriteString("![")
+	st.w.b.WriteString(mdImageAlt(alt))
+	st.w.b.WriteString("](")
+	st.w.b.WriteString(mdLinkDest(src))
+	st.w.b.WriteByte(')')
+}
+
+func streamHeadingLevel(tag string) int {
+	if len(tag) == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6' {
+		return int(tag[1] - '0')
+	}
+	return 0
+}
+
+func (st *streamMD) handleBlockStart(tag string) {
+	if n := len(st.links); n > 0 {
+		if isBlockBoundary(tag) && st.w.b.Len() > st.links[n-1].start {
+			st.w.writeOneLineSep()
+		}
+		return
+	}
+	if level := streamHeadingLevel(tag); level > 0 {
+		st.w.b.WriteByte('\n')
+		for range level {
+			st.w.b.WriteByte('#')
+		}
+		st.w.b.WriteByte(' ')
+		return
+	}
+	switch tag {
+	case "ul", "menu":
+		st.w.open = append(st.w.open, openList{marker: "- "})
+		st.w.listClosed = false
+	case "ol":
+		st.w.open = append(st.w.open, openList{marker: "1. "})
+		st.w.listClosed = false
+	case "li":
+		st.w.writeListItemMarker()
+	case "p":
+		if !st.w.itemLead {
+			st.w.b.WriteString("\n\n")
+		}
+	case "br":
+		st.w.b.WriteByte('\n')
+	default:
+		if blockTagSet[tag] && !st.w.itemLead {
+			st.w.b.WriteByte('\n')
+		}
+	}
+}
+
+func (st *streamMD) handleEnd(tag string) {
+	switch tag {
+	case "strong", "b":
+		st.w.b.WriteString("**")
+	case "em", "i":
+		st.w.b.WriteByte('*')
+	case "code":
+		st.w.b.WriteByte('`')
+	case "ul", "ol", "menu":
+		if len(st.w.open) > 0 {
+			st.w.open = st.w.open[:len(st.w.open)-1]
+		}
+		st.w.listClosed = true
+	case "li":
+		st.w.itemLead = false
+	case "p":
+		if len(st.links) == 0 {
+			st.w.b.WriteByte('\n')
+		}
+	default:
+		if len(st.links) == 0 && (blockTagSet[tag] || streamHeadingLevel(tag) > 0) {
+			st.w.b.WriteByte('\n')
+		}
+	}
 }

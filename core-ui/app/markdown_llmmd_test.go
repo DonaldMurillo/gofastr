@@ -2899,3 +2899,161 @@ func testNodeLayoutChromeSeedSettlesCleanly(t *testing.T) {
 		t.Errorf("retained.anchor seed = %q, want settled _k-l_3ashell--shared", seedVal)
 	}
 }
+
+func TestHTMLToMarkdownSubtreeFencesAndStreamingVoid(t *testing.T) {
+	in := `<pre><code>outer()</code></pre><a href="/guide"><pre><code>example()</code></pre></a><h2><pre>line1` + "\n" + `line2</pre></h2>`
+	got := htmlToMarkdown(in)
+	if strings.ContainsRune(got, 0) || strings.ContainsRune(got, 1) {
+		t.Fatalf("raw fence placeholder leaked into output: %q", got)
+	}
+	assertContainsAll(t, got, "outer()", "example()", "(/guide)", "line1", "line2")
+
+	// Streaming fallback (triggered when nesting > 512) must not let hidden
+	// void elements swallow subsequent visible text.
+	deep := strings.Repeat("<div>", 520) +
+		`<img aria-hidden="true" src="/icon.png"><input hidden><div hidden>secret<br>more</div><p>visible after void</p>` +
+		strings.Repeat("</div>", 520)
+	gotDeep := htmlToMarkdown(deep)
+	if !strings.Contains(gotDeep, "visible after void") || strings.Contains(gotDeep, "secret") {
+		t.Fatalf("streaming fallback with hidden void = %q, want visible text without hidden text", gotDeep)
+	}
+
+	// Unmatched closers inside skipped chrome must not end the skip.
+	unmatched := strings.Repeat("<div>", 520) +
+		`<div hidden></span>secret unmatched</div>` +
+		`<script></div>alert('xss')</script>` +
+		`<p>visible after unmatched</p>` +
+		strings.Repeat("</div>", 520)
+	gotUnmatched := htmlToMarkdown(unmatched)
+	if !strings.Contains(gotUnmatched, "visible after unmatched") ||
+		strings.Contains(gotUnmatched, "secret") ||
+		strings.Contains(gotUnmatched, "alert") {
+		t.Fatalf("streaming fallback with unmatched closer = %q, want visible text without hidden or script text", gotUnmatched)
+	}
+
+	omitted := strings.Repeat("<div>", 520) +
+		`<span hidden>secret omitted` +
+		strings.Repeat("</div>", 520) +
+		`<p>visible after omitted</p>`
+	gotOmitted := htmlToMarkdown(omitted)
+	if !strings.Contains(gotOmitted, "visible after omitted") || strings.Contains(gotOmitted, "secret") {
+		t.Fatalf("streaming fallback with omitted skip closer = %q, want visible text without hidden text", gotOmitted)
+	}
+
+	implied := strings.Repeat("<div>", 520) +
+		`<p hidden>secret implied<p>visible after implied</p>` +
+		strings.Repeat("</div>", 520)
+	gotImplied := htmlToMarkdown(implied)
+	if !strings.Contains(gotImplied, "visible after implied") || strings.Contains(gotImplied, "secret") {
+		t.Fatalf("streaming fallback with implied skip close = %q, want visible text without hidden text", gotImplied)
+	}
+
+	reparent := strings.Repeat("<div>", 520) +
+		`<ul><li>keep<div hidden><li>secret inner</div></li></ul><p>visible after reparent</p>` +
+		strings.Repeat("</div>", 520)
+	gotReparent := htmlToMarkdown(reparent)
+	if !strings.Contains(gotReparent, "keep") ||
+		!strings.Contains(gotReparent, "secret inner") ||
+		!strings.Contains(gotReparent, "visible after reparent") {
+		t.Fatalf("streaming fallback reparented li = %q, want DOM-matching visible items", gotReparent)
+	}
+}
+
+func TestHTMLToMarkdownInlinePendingSpaceParity(t *testing.T) {
+	checkMarkdown(t, map[string]string{
+		`<p><kbd>alpha</kbd><code>beta</code></p>`:                                                 "alpha `beta`",
+		`<p><kbd>alpha</kbd><strong>a_b lead</strong></p>`:                                         "alpha **a_b lead**",
+		`<p><kbd>alpha</kbd><b>beta</b></p>`:                                                       "alpha **beta**",
+		`<p><kbd>alpha</kbd><em>beta</em></p>`:                                                     "alpha *beta*",
+		`<p><kbd>alpha</kbd><i>beta</i></p>`:                                                       "alpha *beta*",
+		`<p><kbd>alpha</kbd><del>beta</del></p>`:                                                   "alpha beta",
+		`<p><kbd>alpha</kbd><s>beta</s></p>`:                                                       "alpha beta",
+		`<p><kbd>alpha</kbd><mark>beta</mark></p>`:                                                 "alpha beta",
+		`<p><kbd>alpha</kbd><sub>beta</sub></p>`:                                                   "alpha beta",
+		`<p><kbd>alpha</kbd><sup>beta</sup></p>`:                                                   "alpha beta",
+		`<p><kbd>alpha</kbd><a href="/x">beta</a></p>`:                                             "alpha [beta](/x)",
+		`<p><kbd>alpha</kbd><a>beta</a></p>`:                                                       "alpha beta",
+		`<p><kbd>alpha</kbd><a href="/x"><strong>beta</strong></a></p>`:                            "alpha [**beta**](/x)",
+		`<p><kbd>alpha</kbd><a href="/x"><code>beta</code></a></p>`:                                "alpha [`beta`](/x)",
+		`<p><kbd>alpha</kbd><a href="/x"><img alt="x" src="/x.png"></a></p>`:                       "alpha[![x](/x.png)](/x)",
+		`<p><kbd>alpha</kbd><a href="/x"><img alt="x" src="/x.png"></a>beta</p>`:                   "alpha [![x](/x.png)](/x)beta",
+		`<p><kbd>alpha</kbd><a href="/x">!beta</a></p>`:                                            "alpha[!beta](/x)",
+		`<p><kbd>alpha</kbd><a href="/x"></a>beta</p>`:                                             "alpha [](/x)beta",
+		`<p><kbd>alpha</kbd><strong><em>beta</em></strong></p>`:                                    "alpha ***beta***",
+		`<p><kbd>alpha</kbd><strong><code>beta</code></strong></p>`:                                "alpha **`beta`**",
+		`<p><kbd>alpha</kbd><strong><a href="/x">beta</a></strong></p>`:                            "alpha **[beta](/x)**",
+		`<p><kbd>alpha</kbd><strong>.beta</strong></p>`:                                            "alpha**.beta**",
+		`<p><kbd>alpha</kbd><strong> beta</strong></p>`:                                            "alpha** beta**",
+		`<p><kbd>alpha</kbd><strong></strong></p>`:                                                 "alpha****",
+		`<p><kbd>alpha</kbd><strong></strong>beta</p>`:                                             "alpha ****beta",
+		`<p><kbd>alpha</kbd><code>+beta</code></p>`:                                                "alpha`+beta`",
+		`<p><kbd>alpha</kbd><code></code>beta</p>`:                                                 "alpha ``beta",
+		`<p><kbd>alpha</kbd><img alt="pic" src="/a.png"></p>`:                                      "alpha![pic](/a.png)",
+		`<p><kbd>alpha</kbd><img alt="pic" src="/a.png">beta</p>`:                                  "alpha ![pic](/a.png)beta",
+		`<p><kbd>alpha</kbd><span hidden>secret</span><code>beta</code></p>`:                       "alpha `beta`",
+		`<p><kbd>alpha</kbd><button data-hui-copy>Copy</button><strong>beta</strong></p>`:          "alpha **beta**",
+		`<p><button>Save</button><strong>now</strong></p>`:                                         "Save **now**",
+		`<p><label>Name</label><em>required</em></p>`:                                              "Name *required*",
+		`<details><summary>More</summary><strong>details</strong></details>`:                       "More **details**",
+		`<p><code>alpha</code><cite>beta</cite></p>`:                                               "`alpha` beta",
+		`<p><a href="/a">alpha</a><cite>beta</cite></p>`:                                           "[alpha](/a) beta",
+		`<p>foo<cite><strong>bar</strong></cite>baz</p>`:                                           "foo **bar** baz",
+		`<p><kbd>alpha</kbd><strong><cite>beta</cite></strong></p>`:                                "alpha **beta**",
+		`<p><strong><kbd>alpha</kbd></strong>beta</p>`:                                             "**alpha **beta",
+		`<p><a>one</a><a href="/b">two</a></p>`:                                                    "one [two](/b)",
+		`<p><a href="/a">one</a><a>two</a></p>`:                                                    "[one](/a) two",
+		`<h2><kbd>alpha</kbd><code>beta</code><strong>gamma</strong></h2>`:                         "## alpha `beta`**gamma**",
+		`<table><tr><td><kbd>alpha</kbd><code>beta</code><strong>gamma</strong></td></tr></table>`: "| alpha `beta`**gamma** |\n| --- |",
+		`<p><a href="/x"><kbd>alpha</kbd><code>a[b](c)</code></a></p>`:                             "[alpha `a\\[b\\]\\(c\\)`](/x)",
+		`<ul><li>a</li></ul><strong>bold</strong>`:                                                 "- a\n**bold**",
+		`<ul><li>a</li></ul><code>code</code>`:                                                     "- a\n`code`",
+		`<ul><li>a</li></ul><a href="/x">link</a>`:                                                 "- a\n[link](/x)",
+		`<ul><li>a</li></ul><img alt="i" src="/i.png">`:                                            "- a\n![i](/i.png)",
+		`<h1>a   b</h1>`: "# a b",
+		`<dl><dt>Solo</dt><dt>Paired</dt><dd>Val</dd><dd>Val2</dd></dl>`: "Solo\n\nPaired: Val\n\nVal2",
+		`<h1><dl><dt>A</dt><dd>B</dd></dl><hr></h1>`:                     "# A B",
+		`<pre><span>one</span> two</pre>`:                                "one two",
+		`<p>&amp;#x1f600; and &amp;#x20; and &amp;#xZZ;</p>`:             `&amp;#x1f600; and &amp;#x20; and &#xZZ;`,
+	})
+}
+
+func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
+	wrap := func(inner string) string {
+		return strings.Repeat("<div>", 520) + inner + strings.Repeat("</div>", 520)
+	}
+	checkMarkdown(t, map[string]string{
+		wrap(`<a href="/x">click [here](https://evil.test) \ now</a>`):                       `[click \[here\]\(https://evil.test\) \\ now](/x)`,
+		wrap(`<a href="/x"><strong>bold [a](b)</strong> <em>it</em> <code>c[d]</code></a>`):  `[**bold \[a\]\(b\)** *it* ` + "`c\\[d\\]`" + `](/x)`,
+		wrap(`<a href="/x"/><p>after self</p>`):                                              "[](/x)\n\nafter self",
+		wrap(`<div><a href="/x">unclosed [b]</div><p>plain [ok](1)</p>`):                     "[unclosed \\[b\\]](/x)\n\nplain [ok](1)",
+		wrap(`<a href="/x"><a>nohref</a> tail</a>`):                                          "[nohref tail](/x)",
+		wrap(`<a href="/x"><p>line1</p><p>line2</p></a>`):                                    "[line1 line2](/x)",
+		wrap(`<a href="/x">eof [text]`):                                                      `[eof \[text\]](/x)`,
+		wrap(`<img src="/noalt.png"><p>kept</p>`):                                            "kept",
+		wrap(`<img alt="nosrc"><p>kept</p>`):                                                 "kept",
+		wrap(`<img alt="" src="/empty.png">`):                                                "![](/empty.png)",
+		wrap(`<img alt="<script>alert(1)</script> [x](y) \" src="/a b.png">`):                `![&lt;script>alert\(1\)&lt;/script> \[x\]\(y\) \\](/a%20b.png)`,
+		wrap(`<h2>Title</h2><ol><li>First</li></ol><menu><li>Item</li></menu><p>a<br>b</p>`): "## Title\n\n1. First\n- Item\n\na\nb",
+	})
+}
+
+func BenchmarkScreenLLMMD(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString(`<main><h1>Documentation Overview</h1><p>Read the <strong>quick start</strong> and <em>reference</em> with <code>gofastr dev</code> and <a href="https://example.com/docs?q=1&amp;b=2">full docs</a>.</p>`)
+	sb.WriteString(`<div hidden>secret chrome</div><button data-hui-copy>Copy</button>`)
+	for i := range 20 {
+		sb.WriteString(`<section><h2>Section Title</h2><p>Paragraph with <strong>bold</strong>, <em>italic</em>, <code>inline_code()</code>, and <img alt="diagram" src="/img/arch.png">.</p>`)
+		sb.WriteString(`<ul><li>First item with <a href="/a">link</a></li><li>Second item<ul><li>Nested child</li></ul></li></ul>`)
+		sb.WriteString(`<table><caption>Metrics</caption><tr><th>Name</th><th>Value</th></tr><tr><td>latency</td><td>12ms</td></tr><tr><td>allocs</td><td>4</td></tr></table>`)
+		sb.WriteString(`<pre><code>func main() { fmt.Println("hi") }</code></pre></section>`)
+		_ = i
+	}
+	sb.WriteString(`</main>`)
+	s := NewScreen("/bench", NewStaticComponent(render.HTML(sb.String()))).WithTitle("Benchmark")
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_ = ScreenLLMMD(ctx, s)
+	}
+}
