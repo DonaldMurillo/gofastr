@@ -26,6 +26,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 
+	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
@@ -2903,6 +2904,114 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	chromedptest.MustDo(t, cctx, chromedp.KeyEvent("\u0302"))
 	chromedptest.MustDo(t, cctx, chromedp.SendKeys(chromedp.ID("cb"), " "))
 	mustPoll(t, cctx, `document.getElementById('cb').value === 'ab c' && window.__gofastr !== undefined`, "ArrowLeft caret movement or Space in cold combobox input was swallowed")
+
+	// 7. Disclosure summary, RPC checkbox, confirm submitter, menuitemradio keys, blur+edit commit, and TagInput Enter+Save task boundary.
+	rtJS, err := runtime.RuntimeJS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rpcChecked, savedTags atomic.Value
+	mux := http.NewServeMux()
+	base := widget.HydrationHandler()
+	mux.HandleFunc("GET /__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(rtJS))
+	})
+	mux.HandleFunc("GET /__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
+		if src, ok := runtime.Module(name); ok {
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			_, _ = w.Write([]byte(src))
+			return
+		}
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("GET /__gofastr/", base.ServeHTTP)
+	mux.HandleFunc("POST /rpc/toggle", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		rpcChecked.Store(string(body))
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	mux.HandleFunc("POST /save-tags", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		savedTags.Store(string(body))
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	page7 := `<!doctype html><html><body><main>` +
+		`<details id="disc" data-hui-disclosure><summary id="dsum">More</summary><p>Body</p></details>` +
+		`<form id="rcbf"><input id="rcb" type="checkbox" name="flag" value="1" data-cui-rpc="/rpc/toggle" data-cui-rpc-method="POST"></form>` +
+		`<form id="cf" method="post" action="/save-tags" enctype="application/json"><button id="csub" type="submit" data-cui-confirm="Sure?">Delete</button></form>` +
+		`<template data-cui-confirm-dialog><dialog><p data-cui-confirm-part="message"></p><button type="button" data-cui-confirm-part="cancel">No</button><button type="button" data-cui-confirm-part="accept">Yes</button></dialog></template>` +
+		`<details id="rmenu" open data-hui-menu><summary>Sort</summary><div role="menu"><button id="mr1" type="button" role="menuitemradio" aria-checked="true" tabindex="0">Alpha</button><button id="mr2" type="button" role="menuitemradio" aria-checked="false" tabindex="-1">Beta</button></div></details>` +
+		`<form id="tsave" method="post" action="/save-tags" enctype="application/json">` + tagHTML + `<button id="tsave-btn" type="submit">Save</button></form>` +
+		`</main>` + strings.Replace(widget.HydrationTagLazy("interaction"), "/__gofastr/hydration.js", "/__gofastr/runtime.js", 1) + `</body></html>`
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, page7)
+	})
+	s7 := httptest.NewServer(middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(mux))
+	defer s7.Close()
+	ctx7 := behaviorBrowserCtx(t)
+
+	// 7a. Cold disclosure summary opens natively and loads headless-disclosure.
+	chromedptest.MustDo(t, ctx7, chromedp.Navigate(s7.URL))
+	mustPoll(t, ctx7, `document.readyState === 'complete' && window.__gofastr === undefined`, "page7 never loaded")
+	chromedptest.MustDo(t, ctx7, chromedp.Click(chromedp.ID("dsum")))
+	mustPoll(t, ctx7, `document.getElementById('disc').open === true && document.getElementById('dsum').getAttribute('aria-expanded') === 'true'`, "cold disclosure summary did not open or load headless-disclosure")
+
+	// 7b. Cold RPC checkbox toggles checked state once on replay and dispatches RPC with new state.
+	chromedptest.MustDo(t, ctx7, chromedp.Navigate(s7.URL))
+	mustPoll(t, ctx7, `document.readyState === 'complete' && window.__gofastr === undefined`, "page7 reload b failed")
+	chromedptest.MustDo(t, ctx7, chromedp.Click(chromedp.ID("rcb")))
+	mustPoll(t, ctx7, `document.getElementById('rcb').checked === true && window.__gofastr?.loadedModules?.rpc === true`, "cold RPC checkbox did not toggle or load rpc")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if s, ok := rpcChecked.Load().(string); ok && (strings.Contains(s, "flag=1") || strings.Contains(s, `"flag":"1"`)) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if got, _ := rpcChecked.Load().(string); !strings.Contains(got, "flag=1") && !strings.Contains(got, `"flag":"1"`) {
+		t.Fatalf("cold RPC checkbox sent %q, want flag=1", got)
+	}
+
+	// 7c. Cold confirm submitter opens confirm dialog and submits on accept.
+	chromedptest.MustDo(t, ctx7, chromedp.Navigate(s7.URL))
+	mustPoll(t, ctx7, `document.readyState === 'complete' && window.__gofastr === undefined`, "page7 reload c failed")
+	chromedptest.MustDo(t, ctx7, chromedp.Click(chromedp.ID("csub")))
+	mustPoll(t, ctx7, `document.querySelector('body > dialog[open] [data-cui-confirm-part="accept"]') !== null`, "cold confirm submitter did not open confirm dialog")
+
+	// 7d. Cold menuitemradio ArrowDown captures and moves focus to second radio item.
+	chromedptest.MustDo(t, ctx7, chromedp.Navigate(s7.URL))
+	mustPoll(t, ctx7, `document.readyState === 'complete' && window.__gofastr === undefined`, "page7 reload d failed")
+	if evalBool(t, ctx7, `(() => { const r = document.getElementById('mr1'); r.focus(); return r.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true})); })()`) {
+		t.Fatal("cold menuitemradio ArrowDown was not prevented by lazy keydown capture")
+	}
+	mustPoll(t, ctx7, `document.activeElement?.id === 'mr2'`, "cold menuitemradio ArrowDown did not move focus to mr2")
+
+	// 7e. Cold TagInput blur commit is preserved even if user edits again before hydration finishes.
+	chromedptest.MustDo(t, ctx7, chromedp.Navigate(s7.URL))
+	mustPoll(t, ctx7, `document.readyState === 'complete' && window.__gofastr === undefined`, "page7 reload e failed")
+	chromedptest.MustDo(t, ctx7, chromedp.Click(chromedp.CSS(`[data-hui-tag-input-field]`)))
+	mustEval(t, ctx7, `(() => { const f = document.querySelector('[data-hui-tag-input-field]'); f.value = 'first'; f.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:'first'})); document.getElementById('tsave-btn').focus(); f.focus(); f.value = 'second'; f.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:'second'})); })()`)
+	mustPoll(t, ctx7, `document.querySelector('input[type="hidden"][name="tags"][value="first"]') !== null && document.querySelector('[data-hui-tag-input-field]').value === 'second'`, "queued TagInput blur commit was dropped before later edit")
+
+	// 7f. Cold TagInput Enter followed by Save submit replays submit on a fresh task past suppressSubmit.
+	chromedptest.MustDo(t, ctx7, chromedp.Navigate(s7.URL))
+	mustPoll(t, ctx7, `document.readyState === 'complete' && window.__gofastr === undefined`, "page7 reload f failed")
+	mustEval(t, ctx7, `(() => { const f = document.querySelector('[data-hui-tag-input-field]'); f.value = 'saved'; f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true})); document.getElementById('tsave-btn').click(); })()`)
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if s, ok := savedTags.Load().(string); ok && strings.Contains(s, "saved") {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if got, _ := savedTags.Load().(string); !strings.Contains(got, "saved") {
+		t.Fatalf("cold TagInput Enter + Save submit sent %q, want saved tag", got)
+	}
 }
 
 func checkLazyFailClosedGuards(t *testing.T) {

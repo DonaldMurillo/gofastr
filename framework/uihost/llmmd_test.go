@@ -1828,7 +1828,7 @@ func TestPWARegisterScript(t *testing.T) {
 	w := pwaGet(t, newPWACfgHost(PWAConfig{}), "/__gofastr/pwa/register.js")
 	wantStatus(t, w, http.StatusOK)
 	wantHeaderContains(t, w, "Content-Type", "javascript")
-	wantContains(t, w.Body.String(), `var url = "/service-worker.js"`, "gofastr:pwa-update")
+	wantContains(t, w.Body.String(), `var url = "/service-worker.js"`, "gofastr:pwa-update", "__gofastr_tp", `createPolicy("gofastr"`)
 	wantAbsent(t, w.Body.String(), "skipWaiting")
 }
 

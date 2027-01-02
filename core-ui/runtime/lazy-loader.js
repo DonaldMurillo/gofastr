@@ -59,9 +59,10 @@
   const at = (p, s) => s.split(' ').map((k) => '[' + p + k + ']').join(',');
   const rl = (s) => s.split(' ').map((k) => '[role="' + k + '"]').join(',');
   const ACT = '[data-cui-rpc],[data-kiln-tool],[data-action]';
-  const ROLES = rl('tab menuitem option treeitem');
-  const CSEL = ACT + ',' + at('data-cui-', 'signal-set signal-inc signal-toggle open toast confirm dropdown popover-trigger fill-input intercept-close action') + ',[data-fui-lightbox]';
-  const CTL = ROLES + ',button,summary,' + rl('button switch checkbox radio') + ',[data-hui-table-row-click]';
+  const MROLES = rl('menuitem menuitemradio menuitemcheckbox');
+  const ROLES = rl('tab option treeitem') + ',' + MROLES;
+  const CSEL = ACT + ',' + at('data-cui-', 'signal-set signal-inc signal-toggle open toast dropdown popover-trigger fill-input intercept-close action') + ',[data-fui-lightbox]';
+  const CTL = ROLES + ',button,' + rl('button switch checkbox radio') + ',[data-hui-table-row-click]';
   const HKEY = '[data-cui-clear-on-esc],form[data-cui-submit-on-enter]';
   const KSEL = ROLES + ',' + rl('combobox separator radio') + ',' + at('data-hui-', 'multiselect carousel-track datepicker-grid sortable-handle sortable-item tag-input-field') + ',' + HKEY;
   const KEYS = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter Escape'.split(' ').concat(' ');
@@ -131,7 +132,8 @@
       const m = cl(t, dir);
       if (inSc(sc, m)) { const a = cl(t, 'a[href]'); return a && a !== m && !mt(a, dir) ? null : m; }
       const c = cl(t, CTL);
-      return c && inSc(sc, c) && isBeh(c) ? c : null;
+      if (!c || !inSc(sc, c) || (c.form && mt(c, 'button:not([type]),button[type="submit"]'))) return null;
+      return isBeh(c) ? c : null;
     };
     const addJS = (u) => got.has(u) ? Promise.resolve() : new Promise((ok, bad) => {
       const s = D.createElement('script');
@@ -155,8 +157,13 @@
         const it = items[i], t = it.t;
         if (!conn(t)) continue;
         try {
-          if (it.k === 'submit') { if (sigs.get(t) === it.sig) submitForm(it); continue; }
-          if (it.k === 'blur' && items.slice(i + 1).some((n) => n.t === t && isIC(n.k))) continue;
+          if (it.k === 'submit') {
+            if (sigs.get(t) === it.sig) {
+              if (i > 0) setTimeout(() => { if (conn(t)) submitForm(it); }, 0);
+              else submitForm(it);
+            }
+            continue;
+          }
           const ic = isIC(it.k);
           if (ic || it.k === 'blur') rest(t, it.s);
           let ev;
@@ -235,6 +242,10 @@
       if (e.defaultPrevented) return;
       const m = hit(e.target);
       if (m) cap(e, { k: 'click', t: asEl(e.target) || m, i: mkInit(e, 'detail button buttons clientX clientY') });
+      else {
+        const sum = cl(e.target, 'summary');
+        if (inSc(sc, sum) && isBeh(sum)) load();
+      }
     }, true);
     on('keydown', (e) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
@@ -244,7 +255,7 @@
       if (!inSc(sc, m)) return;
       const tagIn = mt(tgt, '[data-hui-tag-input-field]');
       if (tagIn && e.key === 'Backspace' && !tgt.value) { cap(e, { k: 'keydown', t: tgt, i: mkInit(e, KINIT) }); return; }
-      const ta = e.key.length === 1 && e.key !== ' ' && !(e.ctrlKey || e.metaKey || e.altKey) && mt(tgt, rl('treeitem menuitem'));
+      const ta = e.key.length === 1 && e.key !== ' ' && !(e.ctrlKey || e.metaKey || e.altKey) && mt(tgt, '[role="treeitem"],' + MROLES);
       const pg = (e.key === 'PageUp' || e.key === 'PageDown') && !(e.ctrlKey || e.metaKey || e.altKey) && inSc(sc, cl(tgt, '[data-hui-date]')) && inSc(sc, cl(tgt, '[data-hui-datepicker-calendar]'));
       if (!ta && !pg && !KEYS.includes(e.key)) return;
       if ((e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'button'))) return;
