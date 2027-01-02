@@ -1279,9 +1279,9 @@ func TestCITypeScriptIsPinned(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(workflowSource(t, "ci.yml")), &wf); err != nil {
 		t.Fatalf("parse ci.yml: %v", err)
 	}
-	job, ok := wf.Jobs["test"]
+	job, ok := wf.Jobs["test-shards"]
 	if !ok || job.Env["GOFASTR_REQUIRE_TSC"] != "1" {
-		t.Fatalf("test job missing GOFASTR_REQUIRE_TSC=1")
+		t.Fatalf("test-shards job missing GOFASTR_REQUIRE_TSC=1")
 	}
 	version := job.Env["GOFASTR_TSC_VERSION"]
 	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(version) {

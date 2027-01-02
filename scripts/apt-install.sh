@@ -14,7 +14,7 @@ for attempt in 1 2 3; do
     -o Acquire::https::Timeout=30 \
     -o Acquire::Retries=2 \
     -o DPkg::Lock::Timeout=60 \
-    install -y "$@"; then
+    install -y --no-install-recommends "$@"; then
     exit 0
   fi
   [ "$attempt" -lt 3 ] || break

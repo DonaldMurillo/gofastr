@@ -64,6 +64,8 @@ Outside a test, `axetest.NewBrowserContext(ctx)` starts the same browser. `axete
 
 Use `axetest.ScanSchemes` to scan both schemes on one loaded page. Every successful `Scan` records the final resolved path in `.gofastr/axe-coverage.json` (`framework/axecov`), which `uihost.WithStrict()` checks in dev mode so new screens cannot skip axe coverage (see [Strict mode](strict-mode.md)).
 
+For multi-page browser sweeps, avoid rewriting the manifest on every page by creating a batch with `axetest.NewCoverageBatch(dir)` (pass `""` to target `axecov.DefaultDir()`), passing `axetest.WithCoverageBatch(batch)` to each `Scan`/`ScanSchemes` call, and calling `batch.Flush()` once after all scans complete. When `WithCoverageBatch` is set, coverage entries buffer in memory under the batch's `dir` (taking precedence over `WithCoverageDir`) and do not reach `.gofastr/axe-coverage.json` until `Flush()` succeeds via `axecov.RecordBatch`; check the error returned by `Flush()` (it is a no-op when `GOFASTR_AXE_COVERAGE=0` or no entries were recorded). Harnesses that reuse a tab across many pages can also register `axetest.PreloadScript()` via `Page.addScriptToEvaluateOnNewDocument` so `axe-core` loads once per document instead of being injected on every `Scan`.
+
 ## Common mistakes
 
 - **Omitting `Alt` instead of setting `Alt: ""` on decorative images:** explicit `""` tells screen readers to skip the image; omitting `Alt` fails the static lint.

@@ -79,36 +79,42 @@ fi
 # process substitution.
 if ! chosen=$(
   printf '%s\n' "${pkgs[@]}" | python3 -c '
-import sys
+import os, sys
 
 k, n = int(sys.argv[1]), int(sys.argv[2])
 pkgs = sorted({line.strip() for line in sys.stdin if line.strip()})
+test_all = os.environ.get("GOFASTR_TEST_ALL") == "1"
 
 # Relative duration weights (seconds, from live CI runs) for the heaviest
-# deterministic packages so LPT never stacks two giants on the same shard.
+# deterministic packages so LPT never stacks multiple giants on the same shard.
 weights = {
-    "framework/dev": 270,
-    "cmd/gofastr": 207,
-    "cmd/gofastr/internal/initcmd": 205,
+    "framework/dev": 265,
+    "cmd/gofastr/internal/initcmd": 235,
+    "cmd/gofastr": 210,
     "framework": 202,
-    "cmd/gofastr/internal/appgen": 192,
-    "framework/ui": 150,
-    "core-ui/live": 140,
+    "framework/ui": 198,
+    "cmd/gofastr/internal/desktopcmd": 195,
+    "cmd/gofastr/internal/appgen": 190,
+    "framework/uihost": 168,
+    "cmd/gofastr/internal/generatecmd": 165,
+    "cmd/gofastr/internal/devtoolscmd": 150,
+    "core-ui/live": 149,
     "framework/experimental/canvas/canvaspng": 121,
-    "framework/uihost": 106,
+    "cmd/gofastr/internal/seoaudit": 117,
+    "battery/localfirst": 113,
+    "framework/crud": 95,
     "internal/wasmhost": 82,
     "examples/localfirst": 76,
     "internal/testapps/ecommerce/app": 74,
     "framework/experimental/canvas/board": 74,
-    "cmd/gofastr/internal/devtoolscmd": 64,
+    "internal/primitives": 65,
     "battery/desktop/desktoptest": 61,
     "examples/teamwork": 57,
     "internal/chromedptest": 55,
+    "framework/migrate": 55,
     "battery/service": 50,
-    "battery/localfirst": 50,
     "framework/static": 48,
     "framework/experimental/canvas": 43,
-    "cmd/gofastr/internal/generatecmd": 42,
     "internal/upgrade/examplescan": 41,
     "cmd/check-embed/embedcheck": 39,
     "cmd/primitives": 39,
@@ -118,7 +124,24 @@ weights = {
     "core-ui/check": 37,
     "framework/uie2e": 35,
     "battery/auth": 32,
+    "battery/queue": 30,
+    "battery/admin": 28,
+    "battery/search": 25,
+    "battery/semantic": 25,
+    "framework/contracts/analyzers": 25,
+    "cmd/repolint": 25,
+    "cmd/affected": 25,
+    "internal/claudereview": 50,
+    "cmd/gofastr/internal/devcmd": 35,
+    "cmd/gofastr/internal/verifycmd": 30,
+    "cmd/gofastr/internal/upgradecmd": 25,
+    "cmd/gofastr/internal/appspec": 25,
 }
+
+# VariantBuild tests activate on GOFASTR_TEST_ALL=1 (main/schedule/merge_group).
+if test_all:
+    weights["cmd/gofastr/internal/initcmd"] = 427
+    weights["cmd/gofastr"] = 280  # after TestExampleAppSpecsBoot is sharded across all 4 runners
 
 def weight(p):
     for suffix, w in weights.items():

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,49 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
+
+var (
+	sharedSiteAppOnce sync.Once
+	sharedSiteAppInst *framework.App
+	sharedSiteAppErr  error
+	sharedSiteSrvOnce sync.Once
+	sharedSiteSrvInst *httptest.Server
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if sharedSiteSrvInst != nil {
+		sharedSiteSrvInst.Close()
+	}
+	if sharedSiteAppInst != nil {
+		_ = sharedSiteAppInst.Shutdown(context.Background())
+	}
+	os.Exit(code)
+}
+
+func hasSiteServerOverride() bool {
+	return os.Getenv("SITE_ANALYTICS_FAKE") != "" || os.Getenv("GOFASTR_RADIO_BASE_URL") != "" || siteOrigin != ""
+}
+
+func sharedSiteApp(t *testing.T) *framework.App {
+	t.Helper()
+	if hasSiteServerOverride() {
+		return newTestApp(t)
+	}
+	sharedSiteAppOnce.Do(func() {
+		app := setupServer()
+		if err := app.InitPlugins(); err != nil {
+			_ = app.Shutdown(context.Background())
+			sharedSiteAppErr = err
+			return
+		}
+		sharedSiteAppInst = app
+	})
+	if sharedSiteAppErr != nil {
+		t.Fatal(sharedSiteAppErr)
+	}
+	return sharedSiteAppInst
+}
 
 func skipShort(t *testing.T) {
 	t.Helper()
@@ -57,12 +101,12 @@ func appBody(t *testing.T, app *framework.App, target string) string {
 
 func serve(t *testing.T, method, target string) *httptest.ResponseRecorder {
 	t.Helper()
-	return appServe(newTestApp(t), method, target)
+	return appServe(sharedSiteApp(t), method, target)
 }
 
 func body(t *testing.T, target string) string {
 	t.Helper()
-	return appBody(t, newTestApp(t), target)
+	return appBody(t, sharedSiteApp(t), target)
 }
 
 func mustContain(t *testing.T, label, hay string, needles ...string) {
@@ -85,9 +129,16 @@ func mustNotContain(t *testing.T, label, hay string, needles ...string) {
 
 func siteE2EServer(t *testing.T) string {
 	t.Helper()
-	srv := httptest.NewServer(newTestApp(t).Router())
-	t.Cleanup(srv.Close)
-	return srv.URL
+	if hasSiteServerOverride() {
+		srv := httptest.NewServer(newTestApp(t).Router())
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	app := sharedSiteApp(t)
+	sharedSiteSrvOnce.Do(func() {
+		sharedSiteSrvInst = httptest.NewServer(app.Router())
+	})
+	return sharedSiteSrvInst.URL
 }
 
 func siteBrowserCtx(t *testing.T) context.Context {
@@ -97,7 +148,7 @@ func siteBrowserCtx(t *testing.T) context.Context {
 
 func siteBrowserCtxSize(t *testing.T, w, h int) context.Context {
 	t.Helper()
-	return chromedptest.Context(t, chromedptest.WindowSize(w, h), chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
+	return chromedptest.Context(t, chromedptest.WindowSize(w, h), chromedptest.Timeout(90*time.Second), chromedptest.Reusable())
 }
 
 func freshSiteBrowserCtx(t *testing.T) context.Context {
