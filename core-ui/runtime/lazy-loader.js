@@ -1,21 +1,19 @@
 // GoFastr lazy runtime loader.
 (() => {
   'use strict';
-  const D = document, W = window, el = D.currentScript;
-  if (!el) return;
-  const mode = el.getAttribute('data-cui-lazy') || '';
+  const D = document, W = window, el = D.currentScript, EP = Element.prototype, FP = HTMLFormElement.prototype;
+  const ga = (n, k) => EP.getAttribute.call(n, k);
+  const mode = el && ga(el, 'data-cui-lazy') || '';
   if (!/^(interaction|hover|visible|idle)$/.test(mode)) return;
 
-  const rootID = el.getAttribute('data-cui-hydration-root') || '';
+  const rootID = ga(el, 'data-cui-hydration-root') || '';
   const sameOrigin = (u) => { try { return new URL(u, location.href).origin === location.origin; } catch (_) { return false; } };
   const ownPath = (() => { try { return new URL(el.src, location.href).pathname; } catch (_) { return ''; } })();
   const pfx = ownPath.endsWith('/__gofastr/lazy.js') ? ownPath.slice(0, -7) : '/__gofastr/';
-  const SEG = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.js(?:\?[^"'<>#\s]*)?$/;
-  const DOT = /(?:^|\/)\.\.?(?:\/|$)/;
-  const srcs = (el.getAttribute('data-cui-lazy-scripts') || '').trim().split(/\s+/).filter((u) => {
-    if (!u.startsWith(pfx)) return false;
-    const rel = u.slice(pfx.length);
-    return SEG.test(rel) && !DOT.test(rel.split('?')[0]) && sameOrigin(u);
+  const SEG = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.js(?:\?[^"'<>#\s]*)?$/, DOT = /(?:^|\/)\.\.?(?:\/|$)/;
+  const srcs = (ga(el, 'data-cui-lazy-scripts') || '').trim().split(/\s+/).filter((u) => {
+    const rel = u.startsWith(pfx) ? u.slice(pfx.length) : '';
+    return !!rel && SEG.test(rel) && !DOT.test(rel.split('?')[0]) && sameOrigin(u);
   });
   if (!srcs.length) return;
 
@@ -25,12 +23,13 @@
   }
   const _scriptURL = (u) => _tp?.createScriptURL(u) ?? u;
 
-  const EP = Element.prototype, FP = HTMLFormElement.prototype;
   const isEl = (n) => typeof Element === 'function' && n instanceof Element;
   const asEl = (n) => (isEl(n) ? n : n?.parentElement || null);
   const cl = (n, s) => { const e = asEl(n); return e && s ? EP.closest.call(e, s) : null; };
   const mt = (n, s) => EP.matches.call(n, s);
-  const ga = (n, k) => EP.getAttribute.call(n, k);
+  const qa = (s) => D.querySelectorAll(s);
+  const lo = (s) => (s || '').toLowerCase();
+  const warn = (e) => console.warn('[gofastr/lazy]', e);
   const gp = (P, k, n) => Object.getOwnPropertyDescriptor(P, k).get.call(n);
   const conn = (n) => { try { return gp(Node.prototype, 'isConnected', n); } catch (_) { return !!n?.isConnected; } };
   const json = (id) => { try { return JSON.parse(D.getElementById(id)?.textContent || 'null'); } catch (_) { return null; } };
@@ -40,11 +39,11 @@
     for (; n && inSc(sc, n); n = n.parentElement) if (n.attributes) for (const a of n.attributes) if (a.name.startsWith('data-hui-')) return n;
     return null;
   };
-  const fAttr = (f, sub, k) => (isEl(sub) && sub.hasAttribute('form' + k) ? ga(sub, 'form' + k) : ga(f, k)) || '';
+  const fAttr = (f, sub, k) => (isEl(sub) && ga(sub, 'form' + k) != null ? ga(sub, 'form' + k) : ga(f, k)) || '';
   const isJSONForm = (f, sub) => {
-    const tgt = (fAttr(f, sub, 'target') || D.querySelector('base[target]')?.getAttribute('target') || '').toLowerCase();
-    return (!tgt || tgt === '_self') && fAttr(f, sub, 'method').toLowerCase() !== 'dialog' && sub?.type !== 'image' &&
-      fAttr(f, sub, 'enctype').toLowerCase() === 'application/json' && sameOrigin(fAttr(f, sub, 'action') || location.href);
+    const tgt = lo(fAttr(f, sub, 'target') || D.querySelector('base[target]')?.getAttribute('target'));
+    return (!tgt || tgt === '_self') && lo(fAttr(f, sub, 'method')) !== 'dialog' && sub?.type !== 'image' &&
+      lo(fAttr(f, sub, 'enctype')) === 'application/json' && sameOrigin(fAttr(f, sub, 'action') || location.href);
   };
   const isMSel = (t) => !!(t?.multiple && t.selectedOptions && t.options);
   const fSig = (f) => [...gp(FP, 'elements', f)].map((c) => mt(c, 'input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type) ? c.name + '\0' + c.checked + '\0' + (isMSel(c) ? [...c.selectedOptions].map((o) => o.value).join('\x02') : c.value) : '').join('\x01');
@@ -54,34 +53,26 @@
     else { if (t.type !== 'file' && t.value !== s[0]) t.value = s[0]; if (t.checked !== s[1]) t.checked = s[1]; }
   };
   const sameSnap = (t, s) => (isMSel(t) ? [...t.options].every((o, j) => o.selected === !!s[j]) : (t.type === 'file' || t.value === s[0]) && t.checked === s[1]);
-  const getSel = (t) => {
-    try { return typeof t.selectionStart === 'number' && typeof t.selectionEnd === 'number' ? [t.selectionStart, t.selectionEnd, t.selectionDirection || 'none'] : null; }
-    catch (_) { return null; }
-  };
-  const submitForm = (it) => {
-    const sub = it.s && conn(it.s) && it.s.form === it.t ? it.s : undefined;
-    try { FP.requestSubmit.call(it.t, sub); } catch (_) {}
-  };
+  const getSel = (t) => { try { return typeof t.selectionStart === 'number' && typeof t.selectionEnd === 'number' ? [t.selectionStart, t.selectionEnd, t.selectionDirection || 'none'] : null; } catch (_) { return null; } };
+  const submitForm = (it) => { try { FP.requestSubmit.call(it.t, it.s && conn(it.s) && it.s.form === it.t ? it.s : undefined); } catch (_) {} };
 
   const at = (p, s) => s.split(' ').map((k) => '[' + p + k + ']').join(',');
+  const rl = (s) => s.split(' ').map((k) => '[role="' + k + '"]').join(',');
   const ACT = '[data-cui-rpc],[data-kiln-tool],[data-action]';
-  const ROLES = '[role="tab"],[role="menuitem"],[role="option"],[role="treeitem"]';
+  const ROLES = rl('tab menuitem option treeitem');
   const CSEL = ACT + ',' + at('data-cui-', 'signal-set signal-inc signal-toggle open toast confirm dropdown popover-trigger fill-input intercept-close action') + ',[data-fui-lightbox]';
-  const CTL = ROLES + ',button,summary,[role="button"],[role="switch"],[role="checkbox"],[role="radio"],[data-hui-table-row-click]';
+  const CTL = ROLES + ',button,summary,' + rl('button switch checkbox radio') + ',[data-hui-table-row-click]';
   const HKEY = '[data-cui-clear-on-esc],form[data-cui-submit-on-enter]';
-  const KSEL = ROLES + ',[role="combobox"],[role="separator"],[role="radio"],[data-hui-multiselect],[data-hui-carousel-track],[data-hui-datepicker-grid],[data-hui-sortable-handle],[data-hui-sortable-item],' + HKEY;
+  const KSEL = ROLES + ',' + rl('combobox separator radio') + ',' + at('data-hui-', 'multiselect carousel-track datepicker-grid sortable-handle sortable-item') + ',' + HKEY;
   const KEYS = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter Escape'.split(' ').concat(' ');
-  const SSEL = ACT + ',[data-cui-spa],[data-cui-confirm],[data-action-submit],[data-action-type="submit"],[data-fui-local-form]';
-  const ISEL = '[data-bind],[data-action-input],[data-action-change],[data-action-type="input"],[data-action-type="change"],[data-cui-rpc][data-cui-rpc-trigger="input"],' +
-    at('data-hui-', 'when combobox-input field choice otp slider range-slider');
-  const MODS = [
-    ['dropdown', '[data-cui-dropdown-wrap]'],
-    ['popover', '[data-cui-popover-anchor]'],
-    ['widgets', '[data-cui-widget],[data-cui-open],[data-cui-action]'],
-    ['widgethelpers', '[data-cui-fill-input],' + HKEY],
-    ['intercept', '[data-cui-intercept-close]'],
-  ];
-  const BASE = { bubbles: true, cancelable: true, composed: true };
+  const SSEL = ACT + ',' + at('data-cui-', 'spa confirm') + ',' + at('data-action-', 'submit type="submit"') + ',[data-fui-local-form]';
+  const ISEL = '[data-bind],' + at('data-action-', 'input change type="input" type="change"') + ',[data-cui-rpc][data-cui-rpc-trigger="input"],' + at('data-hui-', 'when combobox-input field choice otp slider range-slider');
+  const PSEL = '[role="separator"],' + at('data-hui-', 'resizable-handle sortable-handle sortable-item carousel-track');
+  const SHORT = at('data-hui-shortcut-', 'focus click');
+  const CBOX = rl('tree tablist menu menubar listbox');
+  const TXTR = rl('textbox searchbox combobox');
+  const MODS = [['dropdown', '[data-cui-dropdown-wrap]'], ['popover', '[data-cui-popover-anchor]'], ['widgets', at('data-cui-', 'widget open action')], ['widgethelpers', '[data-cui-fill-input],' + HKEY], ['intercept', '[data-cui-intercept-close]']];
+  const BASE = { bubbles: true, cancelable: true, composed: true }, KINIT = 'key code location repeat';
   const isIC = (k) => k === 'input' || k === 'change';
   const mkInit = (evt, ks) => {
     const init = { ...BASE };
@@ -89,11 +80,37 @@
     for (const k of (ks + ' ctrlKey altKey shiftKey metaKey').split(' ')) init[k] = evt[k];
     return init;
   };
+  const matchChord = (e, c) => {
+    let k = '', m = 0, s = 0, a = 0;
+    for (const r of c.split('+')) {
+      const p = lo(r.trim());
+      if (/^(mod|meta|ctrl|control|cmd)$/.test(p)) m = 1;
+      else if (p === 'shift') s = 1;
+      else if (/^(alt|option|opt)$/.test(p)) a = 1;
+      else if (/^(up|down|left|right)$/.test(p)) k = 'arrow' + p;
+      else if (p) k = ({ esc: 'escape', return: 'enter', space: ' ' })[p] || p;
+    }
+    if (!k) return 0;
+    const cm = a && e.altKey && /^(?:Key|Digit)(.)$/.exec(e.code || '');
+    if (lo(e.key) !== k && !(cm && lo(cm[1]) === k)) return 0;
+    if (!!m !== !!(e.metaKey || e.ctrlKey) || !!a !== !!e.altKey) return 0;
+    if (s ? !e.shiftKey : (e.shiftKey && (k.length > 1 || k.toUpperCase() !== k))) return 0;
+    const x = D.activeElement;
+    return m || a || !(x && (/^(INPUT|TEXTAREA|SELECT)$/.test(x.tagName) || x.isContentEditable || cl(x, TXTR)));
+  };
+  const findSC = (e) => {
+    if (rootID) return null;
+    for (const n of qa(SHORT)) {
+      if (!conn(n) || cl(n, '[inert]')) continue;
+      for (const a of ['focus', 'click']) { const v = ga(n, 'data-hui-shortcut-' + a); if (v && matchChord(e, v)) return n; }
+    }
+    return null;
+  };
 
   function start() {
     let sc = D;
     if (rootID) {
-      const els = D.querySelectorAll('#' + CSS.escape(rootID));
+      const els = qa('#' + CSS.escape(rootID));
       if (els.length !== 1) return;
       sc = els[0];
     } else if (W.__gofastr) return;
@@ -108,15 +125,13 @@
     let busy = null, done = false, tid = 0, raf = false, io = null;
 
     const on = (t, fn, o) => { sc.addEventListener(t, fn, o); off.push(() => sc.removeEventListener(t, fn, o)); };
-    const stop = () => {
-      if (tid) { (raf && typeof cancelIdleCallback === 'function' ? cancelIdleCallback : clearTimeout)(tid); tid = 0; }
-      if (io) { io.disconnect(); io = null; }
-    };
+    const stop = () => { if (tid) { (raf && typeof cancelIdleCallback === 'function' ? cancelIdleCallback : clearTimeout)(tid); tid = 0; } if (io) { io.disconnect(); io = null; } };
+    const isBeh = (n) => !!(hasHUI(n, sc) || inSc(sc, cl(n, ex)));
     const hit = (t) => {
       const m = cl(t, dir);
       if (inSc(sc, m)) { const a = cl(t, 'a[href]'); return a && a !== m && !mt(a, dir) ? null : m; }
       const c = cl(t, CTL);
-      return c && inSc(sc, c) && (hasHUI(c, sc) || inSc(sc, cl(c, ex))) ? c : null;
+      return c && inSc(sc, c) && isBeh(c) ? c : null;
     };
     const addJS = (u) => got.has(u) ? Promise.resolve() : new Promise((ok, bad) => {
       const s = D.createElement('script');
@@ -129,18 +144,10 @@
       D.head.appendChild(s);
     });
     const NKEYS = new Set([' ', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
-    const CBOX = '[role="tree"],[role="tablist"],[role="menu"],[role="menubar"],[role="listbox"]';
-    const sameCtl = (a, b) => {
-      const ca = cl(a, CBOX), cb = cl(b, CBOX);
-      return !!(ca && cb && (ca === cb || ca.contains(cb) || cb.contains(ca)));
-    };
+    const sameCtl = (a, b) => { const ca = cl(a, CBOX), cb = cl(b, CBOX); return !!(ca && cb && (ca === cb || ca.contains(cb) || cb.contains(ca))); };
     const replayAll = () => {
       const items = q.splice(0), fin = new Map(), sel = new Map();
-      for (const it of items) if (isIC(it.k) && !fin.has(it.t)) {
-        fin.set(it.t, snap(it.t));
-        const sr = getSel(it.t);
-        if (sr) sel.set(it.t, sr);
-      }
+      for (const it of items) if (isIC(it.k) && !fin.has(it.t)) { fin.set(it.t, snap(it.t)); const sr = getSel(it.t); if (sr) sel.set(it.t, sr); }
       for (let i = 0; i < items.length; i++) {
         const it = items[i], t = it.t;
         if (!conn(t)) continue;
@@ -152,8 +159,7 @@
           try { ev = it.k === 'click' ? new MouseEvent('click', it.i) : it.k === 'keydown' ? new KeyboardEvent('keydown', it.i) : new Event(it.k, BASE); }
           catch (_) { ev = new Event(it.k, BASE); }
           const act = D.activeElement;
-          const dt = it.k === 'keydown' && mt(t, ROLES) && isEl(act) && conn(act) && inSc(sc, act) && mt(act, ROLES) && sameCtl(t, act) ? act : t;
-          dt.dispatchEvent(ev);
+          (it.k === 'keydown' && mt(t, ROLES) && isEl(act) && conn(act) && inSc(sc, act) && mt(act, ROLES) && sameCtl(t, act) ? act : t).dispatchEvent(ev);
           if (ic && !items.slice(i + 1).some((n) => n.t === t && isIC(n.k))) {
             const f = fin.get(t);
             if (f && sameSnap(t, it.s)) {
@@ -162,7 +168,7 @@
               if (sr && D.activeElement === t) try { t.setSelectionRange(sr[0], sr[1], sr[2]); } catch (_) {}
             }
           }
-        } catch (err) { console.warn('[gofastr/lazy]', err); }
+        } catch (err) { warn(err); }
       }
     };
     const finish = () => { done = true; stop(); while (off.length) off.pop()(); replayAll(); };
@@ -174,11 +180,11 @@
       return (busy = (async () => {
         const res = await Promise.allSettled(srcs.map(addJS));
         const errs = res.filter((r) => r.status === 'rejected').map((r) => r.reason);
-        for (const err of errs) console.warn('[gofastr/lazy]', err);
+        for (const err of errs) warn(err);
         if (errs.length && !booted()) throw errs[0];
         const G = W.__gofastr;
         if (!rootID && !D.__fuiStaticDispatch && G?.trigger && srcs.some((u) => got.has(u) && /\/(widget\/|actions\.js)/.test(u))) {
-          for (const m of D.querySelectorAll('[data-action-mount]')) {
+          for (const m of qa('[data-action-mount]')) {
             const act = ga(m, 'data-action-mount'), own = cl(m, '[data-component],[data-widget]');
             const id = own && (ga(own, 'data-component') || ga(own, 'data-widget'));
             if (!act || !id || !Object.hasOwn(G.handlers || {}, id)) continue;
@@ -192,13 +198,15 @@
         for (; G?.loadModule && q.length;) {
           const ns = new Set(), b = behs();
           for (const it of q) {
-            if (!conn(it.t)) continue;
-            const h = hasHUI(it.t, sc);
-            for (const [n, v] of Object.entries(b)) {
-              const sel = Array.isArray(v?.s) ? v.s.join(',') : '';
-              if (sel && (inSc(sc, cl(it.t, sel)) || !!(h && h.querySelector(sel)))) ns.add(n);
+            for (const node of it.m ? [it.t, it.m] : [it.t]) {
+              if (!conn(node)) continue;
+              const h = hasHUI(node, sc);
+              for (const [n, v] of Object.entries(b)) {
+                const sel = Array.isArray(v?.s) ? v.s.join(',') : '';
+                if (sel && (inSc(sc, cl(node, sel)) || !!(h && h.querySelector(sel)))) ns.add(n);
+              }
+              if (!rootID) for (const [n, s] of MODS) if (cl(node, s)) ns.add(n);
             }
-            if (!rootID) for (const [n, s] of MODS) if (cl(it.t, s)) ns.add(n);
           }
           const next = [...ns].filter((n) => !tried.has(n));
           if (!next.length) break;
@@ -208,10 +216,10 @@
         finish();
       })().catch((e) => {
         busy = null;
-        if (booted()) { console.warn('[gofastr/lazy]', e); finish(); return; }
+        if (booted()) { warn(e); finish(); return; }
         for (const it of q.splice(0)) {
           if (it.k !== 'submit' || !conn(it.t) || fSig(it.t) !== it.sig || mt(it.t, '[data-cui-rpc],[data-kiln-tool],[data-cui-confirm]') ||
-              (isEl(it.s) && it.s.hasAttribute('data-cui-confirm')) || isJSONForm(it.t, it.s)) continue;
+              (isEl(it.s) && ga(it.s, 'data-cui-confirm') != null) || isJSONForm(it.t, it.s)) continue;
           it.t._cuiLazyNative = true;
           try { submitForm(it); } finally { delete it.t._cuiLazyNative; }
         }
@@ -226,25 +234,27 @@
     }, true);
     on('keydown', (e) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      const sn = findSC(e);
+      if (sn) { cap(e, { k: 'keydown', t: asEl(e.target) || D.body || D.documentElement, m: sn, i: mkInit(e, KINIT) }); return; }
       const m = cl(e.target, KSEL), tgt = asEl(e.target) || m;
       if (!inSc(sc, m)) return;
-      const ta = e.key.length === 1 && e.key !== ' ' && !(e.ctrlKey || e.metaKey || e.altKey) && mt(tgt, '[role="treeitem"],[role="menuitem"]');
+      const ta = e.key.length === 1 && e.key !== ' ' && !(e.ctrlKey || e.metaKey || e.altKey) && mt(tgt, rl('treeitem menuitem'));
       if (!ta && !KEYS.includes(e.key)) return;
       if ((e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'button'))) return;
       if (mt(tgt, 'input,textarea') && (NKEYS.has(e.key) || (e.shiftKey && (e.key.startsWith('Arrow') || (e.key === 'Enter' && mt(tgt, 'textarea')))))) {
-        if (hasHUI(m, sc) || inSc(sc, cl(m, ex))) load();
+        if (isBeh(m)) load();
         return;
       }
       const want = mt(m, HKEY)
         ? (e.key === 'Escape' && mt(tgt, '[data-cui-clear-on-esc]')) || (e.key === 'Enter' && !e.shiftKey && mt(tgt, 'textarea') && inSc(sc, cl(tgt, 'form[data-cui-submit-on-enter]')))
-        : (hasHUI(m, sc) || inSc(sc, cl(m, ex)));
-      if (want) cap(e, { k: 'keydown', t: tgt, i: mkInit(e, 'key code location repeat') });
+        : isBeh(m);
+      if (want) cap(e, { k: 'keydown', t: tgt, i: mkInit(e, KINIT) });
     }, true);
     on('submit', (e) => {
       if (e.defaultPrevented) return;
       const f = e.target instanceof HTMLFormElement ? e.target : cl(e.target, 'form');
       if (!inSc(sc, f) || f._cuiLazyNative) return;
-      if ((isEl(e.submitter) && e.submitter.hasAttribute('data-cui-confirm')) || mt(f, SSEL) || isJSONForm(f, e.submitter)) {
+      if ((isEl(e.submitter) && ga(e.submitter, 'data-cui-confirm') != null) || mt(f, SSEL) || isJSONForm(f, e.submitter)) {
         cap(e, { k: 'submit', t: f, s: e.submitter || null, sig: fSig(f) });
       }
     }, true);
@@ -257,6 +267,9 @@
         load();
       }, true);
     }
+    const warmPtr = (e) => { if (inSc(sc, cl(e.target, PSEL))) load(); };
+    on('pointerdown', warmPtr, { capture: true, passive: true });
+    if (mode !== 'hover') on('pointerover', warmPtr, { capture: true, passive: true });
 
     if (mode === 'hover') {
       const warm = (e) => { if (rootID || hit(e.target) || inSc(sc, cl(e.target, wSel))) load(); };
@@ -267,8 +280,8 @@
         io = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) load(); }, { rootMargin: '200px' });
         if (rootID) io.observe(sc);
         else {
-          const ts = [...D.querySelectorAll(wSel)];
-          for (const n of D.querySelectorAll('*')) if (n.attributes && [...n.attributes].some((a) => a.name.startsWith('data-hui-'))) ts.push(n);
+          const ts = [...qa(wSel)];
+          for (const n of qa('*')) if (n.attributes && [...n.attributes].some((a) => a.name.startsWith('data-hui-'))) ts.push(n);
           for (const n of new Set(ts)) io.observe(n);
         }
       } else tid = setTimeout(load, 200);

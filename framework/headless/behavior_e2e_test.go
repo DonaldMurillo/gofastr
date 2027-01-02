@@ -2813,7 +2813,7 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	mustEval(t, sctx, `const el = document.getElementById('vol'); el.value = '75'; el.dispatchEvent(new Event('input', {bubbles:true}));`)
 	mustPoll(t, sctx, `document.querySelector('[data-hui-slider-output]')?.textContent === '75'`, "cold Slider input did not hydrate and sync output")
 
-	// 3. Cold headless.Resizable separator Home key hydrates and sets --hui-resizable-size to Min.
+	// 3. Cold headless.Resizable separator Home key and pointerdown both hydrate.
 	rzHTML := string(Resizable(ResizableProps{ID: "rz", Axis: "vertical", Label: "Pane", Min: 200, Max: 600, Initial: 300, Step: 24}, nil, render.Raw("<p>Body</p>")))
 	var rHits sync.Map
 	rSrv := lazyHydrationServer(t, `<main>`+rzHTML+`</main>`+widget.HydrationTagLazy("interaction"), &rHits)
@@ -2824,7 +2824,22 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	dispatchKey(t, rctx, "", "Home")
 	mustPoll(t, rctx, `document.querySelector('[data-hui-resizable-pane]')?.style.getPropertyValue('--hui-resizable-size') === '200px'`, "cold Resizable separator Home did not hydrate and resize")
 
-	// 4. IME composition, ArrowLeft caret movement, Space in cold combobox, and Enter in textarea[data-cui-clear-on-esc].
+	pctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, pctx, chromedp.Navigate(rSrv.URL))
+	mustPoll(t, pctx, `document.readyState === 'complete'`, "resizable pointer page never loaded")
+	mustEval(t, pctx, `document.querySelector('[role="separator"]').dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));`)
+	mustPoll(t, pctx, `window.__gofastr?.loadedModules?.['headless-resizable'] === true`, "cold Resizable separator pointerdown did not hydrate")
+
+	// 4. Document-wide global shortcut (data-hui-shortcut-focus="/") hydrates and focuses target from body.
+	var scHits sync.Map
+	scSrv := lazyHydrationServer(t, `<main><input id="gsearch" type="search" data-hui-shortcut-focus="/"></main>`+widget.HydrationTagLazy("interaction"), &scHits)
+	scCtx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, scCtx, chromedp.Navigate(scSrv.URL))
+	mustPoll(t, scCtx, `document.readyState === 'complete'`, "shortcut page never loaded")
+	mustEval(t, scCtx, `document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'/', bubbles:true, cancelable:true}));`)
+	mustPoll(t, scCtx, `document.activeElement?.id === 'gsearch'`, "global shortcut '/' on cold page did not hydrate and focus target")
+
+	// 5. IME composition, ArrowLeft caret movement, Space in cold combobox, and Enter in textarea[data-cui-clear-on-esc].
 	var cHits sync.Map
 	cSrv := lazyHydrationServer(t, `<main><div data-hui-combobox><input id="cb" role="combobox" data-hui-combobox-input value="abc"></div><textarea id="cl-ta" data-cui-clear-on-esc>hi</textarea></main>`+widget.HydrationTagLazy("interaction"), &cHits)
 	cctx := behaviorBrowserCtx(t)
