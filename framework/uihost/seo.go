@@ -424,9 +424,7 @@ func sanitizeRobotsValue(s string) string {
 
 func writeRobotsRules(b *strings.Builder, directive string, paths []string) {
 	for _, p := range paths {
-		if clean := sanitizeRobotsValue(p); clean != "" {
-			fmt.Fprintf(b, "%s: %s\n", directive, clean)
-		}
+		fmt.Fprintf(b, "%s: %s\n", directive, p)
 	}
 }
 

@@ -195,6 +195,20 @@ func TestBridgeRegistersAndExecutesTools(t *testing.T) {
 	if dbg != "http_500" {
 		t.Fatalf("debug lastStatus = %q, want http_500", dbg)
 	}
+	checkStaticPageGetsNoBridge(t, ctx)
+}
+
+func checkStaticPageGetsNoBridge(t *testing.T, ctx context.Context) {
+	t.Helper()
+	var src string
+	must(t, evalAwait(ctx, `fetch([...document.scripts].find((s) => s.src.includes("webmcp")).src).then((r) => r.text())`, &src))
+	for attr, want := range map[string]string{"data-other": "object", "data-cui-static": "undefined"} {
+		var got string
+		must(t, chromedp.Do(ctx, chromedptest.EvalInto(`document.documentElement.setAttribute("`+attr+`", ""); delete window.__gofastrWebMCP; `+src+`; document.documentElement.removeAttribute("`+attr+`"); typeof window.__gofastrWebMCP`, &got)))
+		if got != want {
+			t.Fatalf("bridge on a page with %s: debug state is %s, want %s", attr, got, want)
+		}
+	}
 }
 
 func TestStandalonePolyfill(t *testing.T) {
