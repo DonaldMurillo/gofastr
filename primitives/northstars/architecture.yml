@@ -18,6 +18,7 @@ covers:
   - bom
   - flatepool
   - gzembed
+  - jwskey
   - lazyre
   - mountpath
   - settle

@@ -137,6 +137,7 @@ func setupServer() *framework.App {
 				Name:        "GoFastr",
 				Description: "Framework docs and tools for the GoFastr docs site, served over MCP.",
 				MCPEndpoint: "/mcp",
+				SigningKeys: siteAgentCardSigningKeys(),
 			},
 		}),
 		uihost.WithExtraScripts("/__site/livedash-reducers.js"),
@@ -162,6 +163,13 @@ func setupServer() *framework.App {
 		framework.WithMCPTools(mcptools.Register),
 		framework.WithMCP(),
 		framework.WithAgentSkills(agentSkills()),
+		framework.WithDIDWeb(siteDIDWebConfig()),
+		framework.WithAgentPlugin(siteAgentPluginConfig()),
+		framework.WithRSL(siteRSLConfig()),
+		framework.WithNLWeb(siteNLWebConfig(search)),
+		framework.WithAuthMD(siteAuthMDConfig()),
+		framework.WithAPICatalog(siteAPICatalog()...),
+		framework.WithARD(ardConfig()),
 	)
 	fwApp.RegisterPlugin(gflog.New(gflog.Config{}))
 	fwApp.RegisterReadiness("docs-embed", func(context.Context) error {
@@ -176,6 +184,7 @@ func setupServer() *framework.App {
 	})
 
 	r := fwApp.Router()
+	mountSiteWebMCP(r, host)
 	widget.MountBuilder(r, paletteBuilder)
 	for _, b := range []framework.Battery{
 		search,

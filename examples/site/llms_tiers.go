@@ -110,13 +110,24 @@ func (*llmsExport) ExportPage(string, string) error   { return nil }
 
 func (e *llmsExport) ExportFiles(ctx context.Context) (map[string][]byte, error) {
 	files := map[string][]byte{}
-	for _, p := range []string{"/llms.txt", "/llms-full.txt", "/.well-known/agent-card.json"} {
+	for _, p := range []string{
+		"/llms.txt",
+		"/llms-full.txt",
+		"/.well-known/agent-card.json",
+		hostSkillPath,
+	} {
 		rec := httptest.NewRecorder()
 		e.handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil))
 		if rec.Code != http.StatusOK {
 			return nil, fmt.Errorf("site: GET %s answered %d", p, rec.Code)
 		}
 		files[p] = rec.Body.Bytes()
+	}
+	// Include /.well-known/jwks.json when agent-card signing keys are active.
+	jwksRec := httptest.NewRecorder()
+	e.handler.ServeHTTP(jwksRec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/.well-known/jwks.json", nil))
+	if jwksRec.Code == http.StatusOK {
+		files["/.well-known/jwks.json"] = jwksRec.Body.Bytes()
 	}
 	files["/llms.txt"] = rewriteRootRelativeLinks(files["/llms.txt"], "", "./")
 	topics, err := docs.List()

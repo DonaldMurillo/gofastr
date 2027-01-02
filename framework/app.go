@@ -335,6 +335,7 @@ type App struct {
 	liveAdminHTTPMounted       atomic.Bool
 	localRunInfo               LocalRunInfo
 	mcpRegistrars              []func(*mcp.Server) error
+	mcpRegistrarsRan           bool
 	mcpApps                    []mcp.AppConfig
 	mcpMountDevImplied         bool
 	mcpIntrospectionDevImplied bool
@@ -358,6 +359,23 @@ type App struct {
 	webBotAuthVerifier         interface{ MaxValidity() time.Duration }
 	ucp                        *UCPConfig
 	acp                        *ACPConfig
+	ard                        *ARDConfig
+	ardSigner                  *resolvedARDSigner
+	ardSigned                  ardSignedCache
+	ardMounted                 bool
+	didWeb                     *resolvedDIDWeb
+	didWebMounted              bool
+	agentPlugin                *AgentPluginConfig
+	agentPluginCache           agentPluginArchiveCache
+	agentPluginMounted         bool
+	rsl                        *RSLConfig
+	rslMounted                 bool
+	nlweb                      *NLWebConfig
+	nlwebMounted               bool
+	apiCatalogMounted          bool
+	authMDMounted              bool
+	mcpDiscoveryMounted        bool
+	agentSkillsMounted         bool
 
 	startupOutput io.Writer
 
@@ -943,6 +961,26 @@ func (a *App) Mount(m Mountable) *App {
 	if a.localePrefixes {
 		if pl, ok := m.(interface{ SetPathLocales(i18n.PathLocales) }); ok {
 			pl.SetPathLocales(a.pathLocales)
+		}
+	}
+	if a.Config.BaseURL != "" {
+		if discovery, ok := m.(interface{ SetAppBaseURL(string) }); ok {
+			discovery.SetAppBaseURL(a.Config.BaseURL)
+		}
+	}
+	if a.mcpAutoMount && !a.mcpMountDevImplied {
+		if discovery, ok := m.(interface{ SetMCPManifestPath(string) }); ok {
+			discovery.SetMCPManifestPath("/.well-known/mcp.json")
+		}
+	}
+	if a.ard != nil {
+		if discovery, ok := m.(interface{ SetARDManifestPaths(string, string) }); ok {
+			discovery.SetARDManifestPaths(ARDCatalogPath, ARDManifestPath)
+		}
+	}
+	if a.rsl != nil {
+		if discovery, ok := m.(interface{ SetRSLPath(string) }); ok {
+			discovery.SetRSLPath(a.rsl.routePath())
 		}
 	}
 	m.Mount(a.router)
@@ -2884,17 +2922,58 @@ func (a *App) mountWellKnownRoutes(hasAPI bool) {
 			a.router.Get(p, http.HandlerFunc(a.handleOAuthProtectedResource))
 		}
 	}
-	if hasAPI || len(a.apiCatalog) > 0 {
+	if (hasAPI || len(a.apiCatalog) > 0) && !a.apiCatalogMounted {
+		a.apiCatalogMounted = true
 		a.router.Get("/.well-known/api-catalog", http.HandlerFunc(a.handleAPICatalog))
 	}
 	if a.mcpAutoMount {
 		a.mountMCPWellKnownDiscovery()
 	}
-	a.router.Get("/.well-known/agent-skills/index.json", http.HandlerFunc(a.handleAgentSkillsIndex))
+	if !a.agentSkillsMounted {
+		a.agentSkillsMounted = true
+		a.router.Get("/.well-known/agent-skills/index.json", http.HandlerFunc(a.handleAgentSkillsIndex))
+	}
+	a.mountARD()
+	a.mountDIDWeb()
+	a.mountAgentPlugin()
+	a.mountRSL()
+	a.mountNLWeb()
 	a.mountOptionalWellKnownRoutes()
 }
 
+func (a *App) mountStaticExportDiscovery() error {
+	a.routesFinalizedMu.Lock()
+	defer a.routesFinalizedMu.Unlock()
+	if err := a.runMCPRegistrars(); err != nil {
+		return err
+	}
+	if (len(a.apiCatalog) > 0 || len(a.Registry.All()) > 0) && !a.apiCatalogMounted {
+		a.apiCatalogMounted = true
+		a.router.Get("/.well-known/api-catalog", http.HandlerFunc(a.handleAPICatalog))
+	}
+	if a.authMD != nil && !a.authMDMounted {
+		a.authMDMounted = true
+		a.router.Get("/auth.md", http.HandlerFunc(a.handleAuthMD))
+	}
+	if a.mcpAutoMount && !a.mcpMountDevImplied {
+		a.mountMCPWellKnownDiscovery()
+	}
+	if !a.agentSkillsMounted {
+		a.agentSkillsMounted = true
+		a.router.Get("/.well-known/agent-skills/index.json", http.HandlerFunc(a.handleAgentSkillsIndex))
+	}
+	a.mountARD()
+	a.mountDIDWeb()
+	a.mountAgentPlugin()
+	a.mountRSL()
+	return nil
+}
+
 func (a *App) mountMCPWellKnownDiscovery() {
+	if a.mcpDiscoveryMounted {
+		return
+	}
+	a.mcpDiscoveryMounted = true
 	a.router.Get("/.well-known/mcp/server-card.json", http.HandlerFunc(a.handleMCPServerCard))
 	a.router.Get("/.well-known/mcp.json", http.HandlerFunc(a.handleMCPManifest))
 	for _, mountable := range a.mountables {
@@ -2912,12 +2991,15 @@ func (a *App) mountOptionalWellKnownRoutes() {
 	}{
 		{a.openAIAppsChallenge != "", "/.well-known/openai-apps-challenge", a.handleOpenAIAppsChallenge},
 		{a.oauthAuthServer != nil, "/.well-known/oauth-authorization-server", a.handleOAuthAuthorizationServer},
-		{a.authMD != nil, "/auth.md", a.handleAuthMD},
+		{a.authMD != nil && !a.authMDMounted, "/auth.md", a.handleAuthMD},
 		{a.webBotAuth != nil, "/.well-known/http-message-signatures-directory", a.handleWebBotAuthDirectory},
 		{a.ucp != nil, "/.well-known/ucp", a.handleUCP},
 		{a.acp != nil, "/.well-known/acp.json", a.handleACP},
 	} {
 		if r.on {
+			if r.path == "/auth.md" {
+				a.authMDMounted = true
+			}
 			a.router.Get(r.path, r.h)
 		}
 	}

@@ -356,7 +356,7 @@ gofastr dev`,
 			{
 				Title: "Discovery endpoints", RefSlug: "agent-ready",
 				Body: []render.HTML{hubP("Turn on the agent-ready host options and your app serves the files agent scanners look for, an llms.txt and the .well-known endpoints, so an agent can find what your app does.")},
-				Code: "GET /llms.txt\nGET /.well-known/agent-card.json",
+				Code: "GET /llms.txt\nGET /.well-known/agent-card.json\nGET /.well-known/ai-catalog.json\nGET /.well-known/ard.json",
 			},
 			goConcept("Local semantic search", "battery/semantic indexes a corpus locally and answers similarity queries. No external API key, works offline.",
 				"search.go", `idx, _ := semantic.Open(semantic.Options{

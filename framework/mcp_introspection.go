@@ -339,11 +339,22 @@ func (a *App) probeRoutineLiveness(ctx context.Context, name string, dialect mig
 	}
 }
 
-func (a *App) initMCPTools() error {
+func (a *App) runMCPRegistrars() error {
+	if a.mcpRegistrarsRan {
+		return nil
+	}
 	for _, register := range a.mcpRegistrars {
 		if err := register(a.MCP); err != nil {
 			return fmt.Errorf("register MCP tools: %w", err)
 		}
+	}
+	a.mcpRegistrarsRan = true
+	return nil
+}
+
+func (a *App) initMCPTools() error {
+	if err := a.runMCPRegistrars(); err != nil {
+		return err
 	}
 	if err := a.registerAddedDevTools(); err != nil {
 		return err

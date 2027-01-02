@@ -10,6 +10,7 @@
 // Document first and fall back.
 (function () {
   'use strict';
+  if (document.documentElement && document.documentElement.hasAttribute('data-cui-static')) return;
   // Debug state is BOUNDED and OPT-IN: the server replaces this
   // placeholder with true only for mounts that asked (WithBridgeDebug).
   // It carries feature support, registration counts, failure names, and

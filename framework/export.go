@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 
 	"github.com/DonaldMurillo/gofastr/framework/static"
@@ -53,6 +55,9 @@ func (a *App) exportStaticPages(ctx context.Context, dir, basePath string) (int,
 }
 
 func (a *App) exportStatic(ctx context.Context, dir, basePath string) (static.Result, error) {
+	if err := a.mountStaticExportDiscovery(); err != nil {
+		return static.Result{}, err
+	}
 	for _, m := range a.Mountables() {
 		if host, ok := m.(*uihost.UIHost); ok {
 			var contributors []static.Contributor
@@ -61,6 +66,7 @@ func (a *App) exportStatic(ctx context.Context, dir, basePath string) (static.Re
 					contributors = append(contributors, c)
 				}
 			}
+			contributors = append(contributors, &appDiscoveryExportContributor{app: a})
 			return (&static.Builder{
 				Host: host, OutDir: dir, BasePath: basePath, Handler: a.router, Contributors: contributors,
 				ContentSecurityPolicy: a.Config.SecurityHeaders.ContentSecurityPolicy,
@@ -72,4 +78,57 @@ func (a *App) exportStatic(ctx context.Context, dir, basePath string) (static.Re
 		}
 	}
 	return static.Result{}, fmt.Errorf("framework: ExportStatic requires a mounted uihost.UIHost")
+}
+
+type appDiscoveryExportContributor struct {
+	app *App
+}
+
+func (*appDiscoveryExportContributor) ExportStart(context.Context) error { return nil }
+func (*appDiscoveryExportContributor) ExportPage(string, string) error   { return nil }
+
+func (c *appDiscoveryExportContributor) ExportFiles(ctx context.Context) (map[string][]byte, error) {
+	a := c.app
+	var paths []string
+	if a.ard != nil {
+		paths = append(paths, ARDCatalogPath, ARDManifestPath)
+	}
+	if a.didWeb != nil || (a.ard != nil && a.ardSigner != nil) {
+		paths = append(paths, DIDWebPath)
+	}
+	if a.rsl != nil {
+		paths = append(paths, a.rsl.routePath())
+	}
+	if a.agentPlugin != nil {
+		paths = append(paths, AgentPluginManifestPath)
+		if a.hasAgentPluginMCP() {
+			paths = append(paths, AgentPluginMCPPath)
+		}
+		paths = append(paths, a.agentPlugin.archivePath())
+	}
+	if a.authMD != nil {
+		paths = append(paths, "/auth.md")
+	}
+	if len(a.apiCatalog) > 0 || len(a.Registry.All()) > 0 {
+		paths = append(paths, "/.well-known/api-catalog")
+	}
+	if a.mcpAutoMount && !a.mcpMountDevImplied {
+		paths = append(paths, "/.well-known/mcp/server-card.json", "/.well-known/mcp.json")
+	}
+	if len(a.agentSkills) > 0 {
+		paths = append(paths, "/.well-known/agent-skills/index.json")
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	files := make(map[string][]byte, len(paths))
+	for _, p := range paths {
+		rec := httptest.NewRecorder()
+		a.router.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil))
+		if rec.Code != http.StatusOK {
+			return nil, fmt.Errorf("framework: static export GET %s answered %d", p, rec.Code)
+		}
+		files[p] = rec.Body.Bytes()
+	}
+	return files, nil
 }

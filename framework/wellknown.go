@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -81,12 +82,16 @@ func WithAPICatalog(entries ...APICatalogEntry) AppOption {
 }
 
 func validateCatalogURL(field, raw string) {
+	validateWellKnownURL("framework.WithAPICatalog", field, raw)
+}
+
+func validateWellKnownURL(optName, field, raw string) {
 	if raw == "" {
 		return
 	}
 	for i := 0; i < len(raw); i++ {
 		if raw[i] <= ' ' || raw[i] == 0x7f {
-			panic("framework.WithAPICatalog: " + field + " contains whitespace or control bytes")
+			panic(optName + ": " + field + " contains whitespace or control bytes")
 		}
 	}
 	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
@@ -95,11 +100,26 @@ func validateCatalogURL(field, raw string) {
 	u, err := url.Parse(raw)
 	if err == nil && (strings.EqualFold(u.Scheme, "https") || strings.EqualFold(u.Scheme, "http")) {
 		if u.Host == "" || u.Hostname() == "" {
-			panic("framework.WithAPICatalog: " + field + " must be a valid http(s) URL with a non-empty host")
+			panic(optName + ": " + field + " must be a valid http(s) URL with a non-empty host")
 		}
 		return
 	}
-	panic("framework.WithAPICatalog: " + field + " must be a root-relative path or http(s) URL")
+	panic(optName + ": " + field + " must be a root-relative path or http(s) URL")
+}
+
+func validateWellKnownRoutePath(optName, field, raw string) {
+	if raw == "" {
+		return
+	}
+	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		panic(optName + ": " + field + " must be a root-relative path starting with '/'")
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c <= ' ' || c == 0x7f || strings.ContainsRune("?#{}<>;,\"", rune(c)) {
+			panic(optName + ": " + field + " contains disallowed characters")
+		}
+	}
 }
 
 func resolveCatalogURL(base, raw string) string {
@@ -211,6 +231,11 @@ type AgentSkillEntry struct {
 // host's published Agent Skills; an empty list is a valid index.
 func WithAgentSkills(skills []AgentSkillEntry) AppOption {
 	skills = slices.Clone(skills)
+	for i, sk := range skills {
+		if sk.URL != "" {
+			validateWellKnownURL("framework.WithAgentSkills", "skills["+strconv.Itoa(i)+"].URL", sk.URL)
+		}
+	}
 	return func(a *App) { a.agentSkills = skills }
 }
 

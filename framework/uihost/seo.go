@@ -63,6 +63,12 @@ type RobotsConfig struct {
 	Disallow []string
 	// SitemapURL is the sitemap's absolute URL; empty derives it from WithSitemap's BaseURL.
 	SitemapURL string
+	// AgentmapURL is the ARD §5.1 Agentmap directive URL; empty derives it from
+	// the pinned BaseURL when framework.WithARD is mounted.
+	AgentmapURL string
+	// LicenseURL is the RSL 1.0 License directive URL; empty derives it from
+	// the pinned BaseURL when framework.WithRSL is mounted.
+	LicenseURL string
 	// CrawlDelay is seconds between requests; zero omits the directive.
 	CrawlDelay int
 }
@@ -360,8 +366,8 @@ func (ds *UIHost) robotsPaths(paths []string) []string {
 }
 
 // RobotsTXT returns /robots.txt, for the live handler and the static
-// exporter. basePath changes only the derived Sitemap URL; with path
-// locales each Allow and Disallow prefix repeats under every prefixed
+// exporter. basePath changes the derived Sitemap, Agentmap, and License URLs;
+// with path locales each Allow and Disallow prefix repeats under every prefixed
 // locale. ok is false without WithRobots.
 func (ds *UIHost) RobotsTXT(basePath string) (string, bool) {
 	if ds.robotsTXTFn == nil {
@@ -375,7 +381,7 @@ func (ds *UIHost) buildRobotsTXT(basePath string) (string, bool) {
 		return "", false
 	}
 	cfg := ds.robotsConfig
-	ua := cmp.Or(cfg.UserAgent, "*")
+	ua := sanitizeRobotsValue(cmp.Or(cfg.UserAgent, "*"))
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "User-agent: %s\n", ua)
@@ -388,19 +394,46 @@ func (ds *UIHost) buildRobotsTXT(basePath string) (string, bool) {
 	if cfg.CrawlDelay > 0 {
 		fmt.Fprintf(&b, "Crawl-delay: %d\n", cfg.CrawlDelay)
 	}
-	ds.writeDisallowedAIBots(&b)
-	if sm := ds.robotsSitemapURL(cfg, basePath); sm != "" {
+	wroteBotBlocks := ds.writeDisallowedAIBots(&b)
+	sm := sanitizeRobotsValue(ds.robotsSitemapURL(cfg, basePath))
+	am := sanitizeRobotsValue(ds.robotsAgentmapURL(cfg, basePath))
+	lic := sanitizeRobotsValue(ds.robotsLicenseURL(cfg, basePath))
+	cs := ""
+	if ds.agentReady != nil {
+		cs = sanitizeRobotsValue(ds.agentReady.contentSignals)
+	}
+	if wroteBotBlocks && (sm != "" || am != "" || lic != "" || cs != "") {
+		b.WriteByte('\n')
+	}
+	if sm != "" {
 		fmt.Fprintf(&b, "Sitemap: %s\n", sm)
 	}
-	if ds.agentReady != nil && ds.agentReady.contentSignals != "" {
-		fmt.Fprintf(&b, "Content-Signal: %s\n", ds.agentReady.contentSignals)
+	if am != "" {
+		fmt.Fprintf(&b, "Agentmap: %s\n", am)
+	}
+	if lic != "" {
+		fmt.Fprintf(&b, "License: %s\n", lic)
+	}
+	if cs != "" {
+		fmt.Fprintf(&b, "Content-Signal: %s\n", cs)
 	}
 	return b.String(), true
 }
 
+func sanitizeRobotsValue(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return s[:i]
+		}
+	}
+	return s
+}
+
 func writeRobotsRules(b *strings.Builder, directive string, paths []string) {
 	for _, p := range paths {
-		fmt.Fprintf(b, "%s: %s\n", directive, p)
+		if clean := sanitizeRobotsValue(p); clean != "" {
+			fmt.Fprintf(b, "%s: %s\n", directive, clean)
+		}
 	}
 }
 
@@ -413,13 +446,14 @@ func (ds *UIHost) writeAllowedAIBots(b *strings.Builder) {
 	}
 }
 
-func (ds *UIHost) writeDisallowedAIBots(b *strings.Builder) {
+func (ds *UIHost) writeDisallowedAIBots(b *strings.Builder) bool {
 	if ds.agentReady == nil || ds.agentReady.allowAIBots == nil || *ds.agentReady.allowAIBots {
-		return
+		return false
 	}
 	for _, bot := range aiBotUserAgents() {
 		fmt.Fprintf(b, "\nUser-agent: %s\nDisallow: /\n", bot)
 	}
+	return true
 }
 
 func (ds *UIHost) robotsSitemapURL(cfg *RobotsConfig, basePath string) string {
@@ -428,6 +462,42 @@ func (ds *UIHost) robotsSitemapURL(cfg *RobotsConfig, basePath string) string {
 	}
 	if ds.sitemapConfig != nil {
 		return joinBaseURL(ds.sitemapConfig.BaseURL, basePath) + "/sitemap.xml"
+	}
+	return ""
+}
+
+func (ds *UIHost) robotsDiscoveryBaseURL() string {
+	if base := ds.pinnedBaseURL(); base != "" {
+		return base
+	}
+	return strings.TrimRight(ds.getAppBaseURL(), "/")
+}
+
+func (ds *UIHost) robotsAgentmapURL(cfg *RobotsConfig, basePath string) string {
+	if cfg.AgentmapURL != "" {
+		return cfg.AgentmapURL
+	}
+	catPath, ardPath := ds.getARDManifestPaths()
+	path := cmp.Or(catPath, ardPath)
+	if path == "" {
+		return ""
+	}
+	if base := ds.robotsDiscoveryBaseURL(); base != "" {
+		return joinBaseURL(base, basePath) + path
+	}
+	return ""
+}
+
+func (ds *UIHost) robotsLicenseURL(cfg *RobotsConfig, basePath string) string {
+	if cfg.LicenseURL != "" {
+		return cfg.LicenseURL
+	}
+	rslPath := ds.getRSLPath()
+	if rslPath == "" {
+		return ""
+	}
+	if base := ds.robotsDiscoveryBaseURL(); base != "" {
+		return joinBaseURL(base, basePath) + rslPath
 	}
 	return ""
 }

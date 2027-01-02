@@ -4,20 +4,18 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
-	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"math/big"
 	"net/http"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/jcs"
+	"github.com/DonaldMurillo/gofastr/internal/jwskey"
 )
 
 // AgentCardSigningKey is one key that signs the agent card; each key adds
@@ -65,69 +63,19 @@ func resolveSigningKeys(keys []AgentCardSigningKey) ([]resolvedSigningKey, error
 }
 
 func resolveSigningKey(k AgentCardSigningKey) (resolvedSigningKey, error) {
-	alg, crv, size, err := algorithmFor(k.Signer.Public())
+	jwk, alg, _, err := jwskey.PublicKeyToJWK(k.Signer.Public())
 	if err != nil {
+		if k.KeyID != "" {
+			return resolvedSigningKey{}, fmt.Errorf("key %q: %w", k.KeyID, err)
+		}
 		return resolvedSigningKey{}, err
-	}
-	var jwk map[string]any
-	switch pub := k.Signer.Public().(type) {
-	case *ecdsa.PublicKey:
-		if pub.X == nil || pub.Y == nil {
-			return resolvedSigningKey{}, fmt.Errorf("EC key %q has no public coordinates", k.KeyID)
-		}
-		if _, err := pub.ECDH(); err != nil {
-			return resolvedSigningKey{}, fmt.Errorf("EC key %q is not a valid point on %s: %w", k.KeyID, crv, err)
-		}
-		xb, yb := make([]byte, size), make([]byte, size)
-		pub.X.FillBytes(xb)
-		pub.Y.FillBytes(yb)
-		jwk = map[string]any{"kty": "EC", "crv": crv, "x": base64URL(xb), "y": base64URL(yb)}
-	case ed25519.PublicKey:
-		jwk = map[string]any{"kty": "OKP", "crv": crv, "x": base64URL(pub)}
-	default:
-		return resolvedSigningKey{}, fmt.Errorf("unsupported public key type %T", k.Signer.Public())
 	}
 	kid := k.KeyID
 	if kid == "" {
-		kid = jwkThumbprint(jwk)
+		kid = jwskey.Thumbprint(jwk)
 	}
 	jwk["kid"], jwk["alg"], jwk["use"] = kid, alg, "sig"
 	return resolvedSigningKey{alg: alg, kid: kid, signer: k.Signer, jwk: jwk}, nil
-}
-
-func algorithmFor(pub any) (alg, crv string, coordSize int, err error) {
-	switch k := pub.(type) {
-	case *ecdsa.PublicKey:
-		switch k.Curve {
-		case elliptic.P256():
-			return "ES256", "P-256", 32, nil
-		case elliptic.P384():
-			return "ES384", "P-384", 48, nil
-		case elliptic.P521():
-			return "ES512", "P-521", 66, nil
-		case nil:
-			return "", "", 0, fmt.Errorf("EC key has no curve (want P-256, P-384, or P-521)")
-		default:
-			return "", "", 0, fmt.Errorf("unsupported EC curve %s (want P-256, P-384, or P-521)", k.Curve.Params().Name)
-		}
-	case ed25519.PublicKey:
-		return "EdDSA", "Ed25519", 32, nil
-	default:
-		return "", "", 0, fmt.Errorf("unsupported key type %T (want *ecdsa.PrivateKey or ed25519.PrivateKey)", pub)
-	}
-}
-
-func jwkThumbprint(pub map[string]any) string {
-	members := map[string]any{"crv": pub["crv"], "kty": pub["kty"], "x": pub["x"]}
-	if pub["kty"] == "EC" {
-		members["y"] = pub["y"]
-	}
-	canonical, err := jcs.Canonicalize(members)
-	if err != nil {
-		panic(fmt.Sprintf("jcs: canonicalizing JWK thumbprint members: %v", err))
-	}
-	sum := sha256.Sum256(canonical)
-	return base64URL(sum[:])
 }
 
 func base64URL(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -176,15 +124,7 @@ func signJWSInput(key resolvedSigningKey, input []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		var rs struct{ R, S *big.Int }
-		if _, err := asn1.Unmarshal(der, &rs); err != nil {
-			return nil, fmt.Errorf("decoding own ECDSA signature: %w", err)
-		}
-		size := (pub.Curve.Params().BitSize + 7) / 8
-		jose := make([]byte, 2*size)
-		rs.R.FillBytes(jose[:size])
-		rs.S.FillBytes(jose[size:])
-		return jose, nil
+		return jwskey.ECDSADERToJOSE(der, pub.Curve)
 	case ed25519.PublicKey:
 		return key.signer.Sign(rand.Reader, input, crypto.Hash(0))
 	default:

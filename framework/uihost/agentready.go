@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	stdhtml "html"
 	"log"
 	"log/slog"
 	"mime"
@@ -258,9 +259,91 @@ func WithAgentLinkHeaders() Option {
 	return func(ds *UIHost) { ds.ensureAgentReady().linkHeaders = true }
 }
 
+// SetAppBaseURL forwards framework.AppConfig.BaseURL as a fallback pinned origin
+// for robots.txt and discovery headers when UIHost has no explicit BaseURL.
+func (ds *UIHost) SetAppBaseURL(base string) {
+	ds.discoveryMu.Lock()
+	ds.appBaseURL = base
+	ds.discoveryMu.Unlock()
+}
+
+func (ds *UIHost) getAppBaseURL() string {
+	ds.discoveryMu.RLock()
+	defer ds.discoveryMu.RUnlock()
+	return ds.appBaseURL
+}
+
 // SetMCPManifestPath names the served MCP manifest for the discovery
 // links; an empty path omits the link.
-func (ds *UIHost) SetMCPManifestPath(path string) { ds.mcpManifestPath = path }
+func (ds *UIHost) SetMCPManifestPath(path string) {
+	ds.discoveryMu.Lock()
+	ds.mcpManifestPath = path
+	ds.discoveryMu.Unlock()
+}
+
+func (ds *UIHost) getMCPManifestPath() string {
+	ds.discoveryMu.RLock()
+	defer ds.discoveryMu.RUnlock()
+	return ds.mcpManifestPath
+}
+
+// SetARDManifestPaths names the served ARD v1.0 well-known paths (typically
+// "/.well-known/ai-catalog.json" and "/.well-known/ard.json") so the host
+// emits rel="ai-catalog" and rel="ard" Link headers, HTML <link> elements,
+// and the robots.txt Agentmap directive when configured.
+func (ds *UIHost) SetARDManifestPaths(aiCatalogPath, ardPath string) {
+	ds.discoveryMu.Lock()
+	ds.ardCatalogPath = aiCatalogPath
+	ds.ardPath = ardPath
+	ds.discoveryMu.Unlock()
+}
+
+func (ds *UIHost) getARDManifestPaths() (string, string) {
+	ds.discoveryMu.RLock()
+	defer ds.discoveryMu.RUnlock()
+	return ds.ardCatalogPath, ds.ardPath
+}
+
+// SetRSLPath names the served RSL 1.0 XML license path (typically
+// "/license.xml") so the host emits rel="license" Link headers, HTML <link>
+// elements, and the robots.txt License directive when configured.
+func (ds *UIHost) SetRSLPath(path string) {
+	ds.discoveryMu.Lock()
+	ds.rslPath = path
+	ds.discoveryMu.Unlock()
+}
+
+func (ds *UIHost) getRSLPath() string {
+	ds.discoveryMu.RLock()
+	defer ds.discoveryMu.RUnlock()
+	return ds.rslPath
+}
+
+// AgentCardSummary reports the configured A2A agent card's metadata for
+// cross-layer discovery (such as framework.WithARD).
+func (ds *UIHost) AgentCardSummary() (name, desc, version string, ok bool) {
+	if ds.agentReady == nil || ds.agentReady.card == nil {
+		return "", "", "", false
+	}
+	c := ds.agentReady.card
+	return cmp.Or(c.Name, "GoFastr Agent"), c.Description, cmp.Or(c.Version, "1.0.0"), true
+}
+
+func (ds *UIHost) ardHeadLinks() []string {
+	catPath, ardPath := ds.getARDManifestPaths()
+	rslPath := ds.getRSLPath()
+	var out []string
+	if catPath != "" && isSafeHeadURL(catPath) {
+		out = append(out, fmt.Sprintf(`<link rel="ai-catalog" type="application/ai-catalog+json" href="%s">`, stdhtml.EscapeString(catPath)))
+	}
+	if ardPath != "" && isSafeHeadURL(ardPath) {
+		out = append(out, fmt.Sprintf(`<link rel="ard" type="application/ai-catalog+json" href="%s">`, stdhtml.EscapeString(ardPath)))
+	}
+	if rslPath != "" && isSafeHeadURL(rslPath) {
+		out = append(out, fmt.Sprintf(`<link rel="license" type="application/rsl+xml" href="%s">`, stdhtml.EscapeString(rslPath)))
+	}
+	return out
+}
 
 type agentReadyConfig struct {
 	baseURL        string
@@ -398,8 +481,8 @@ func renderLLMsTxt(cfg *llmsCfg, ds *UIHost) string {
 			!strings.Contains(b.String(), ds.agentReady.card.MCPEndpoint) {
 			fmt.Fprintf(&b, "## MCP\n\n- [MCP endpoint](%s): Streamable HTTP JSON-RPC tool surface\n",
 				ds.agentReady.card.MCPEndpoint)
-			if ds.mcpManifestPath != "" && !strings.Contains(b.String(), ds.mcpManifestPath) {
-				fmt.Fprintf(&b, "- [MCP manifest](%s): well-known discovery manifest\n", ds.mcpManifestPath)
+			if mcpManifest := ds.getMCPManifestPath(); mcpManifest != "" && !strings.Contains(b.String(), mcpManifest) {
+				fmt.Fprintf(&b, "- [MCP manifest](%s): well-known discovery manifest\n", mcpManifest)
 			}
 			b.WriteString("\n")
 		}
@@ -600,11 +683,38 @@ func acceptsProblemJSON(r *http.Request) bool {
 	return readAcceptPreferences(r).prefersProblemJSON(false)
 }
 
+func safeLinkTarget(base, target string) string {
+	if target == "" {
+		return ""
+	}
+	for i := 0; i < len(target); i++ {
+		c := target[i]
+		if c <= 0x20 || c == 0x7f || c == '<' || c == '>' || c == ';' || c == ',' || c == '"' {
+			return ""
+		}
+	}
+	if strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "//") {
+		return base + target
+	}
+	if isSafeHeadURL(target) &&
+		((len(target) >= 8 && strings.EqualFold(target[:8], "https://")) ||
+			(len(target) >= 7 && strings.EqualFold(target[:7], "http://"))) {
+		return target
+	}
+	return ""
+}
+
 func (ds *UIHost) writeAgentLinkHeaders(ctx context.Context, w http.ResponseWriter, req *http.Request) {
 	if ds.agentReady == nil || !ds.agentReady.linkHeaders {
 		return
 	}
 	base := ds.resolveBaseURL(req)
+	for i := 0; i < len(base); i++ {
+		c := base[i]
+		if c <= 0x20 || c == 0x7f || c == '<' || c == '>' || c == ';' || c == ',' || c == '"' {
+			return
+		}
+	}
 	var links []string
 	if ds.sitemapConfig != nil {
 		links = append(links, fmt.Sprintf(`<%s/sitemap.xml>; rel="sitemap"; type="application/xml"`, base))
@@ -615,11 +725,23 @@ func (ds *UIHost) writeAgentLinkHeaders(ctx context.Context, w http.ResponseWrit
 	if ds.agentReady.card != nil {
 		links = append(links, fmt.Sprintf(`<%s/.well-known/agent-card.json>; rel="agent-card"; type="application/json"`, base))
 	}
-	if ds.agentReady.card != nil && ds.agentReady.card.MCPEndpoint != "" {
-		links = append(links, fmt.Sprintf(`<%s%s>; rel="service"`, base, ds.agentReady.card.MCPEndpoint))
+	catPath, ardPath := ds.getARDManifestPaths()
+	if u := safeLinkTarget(base, catPath); u != "" {
+		links = append(links, fmt.Sprintf(`<%s>; rel="ai-catalog"; type="application/ai-catalog+json"`, u))
 	}
-	if ds.agentReady.openAPI != "" {
-		links = append(links, fmt.Sprintf(`<%s%s>; rel="service-desc"; type="application/json"`, base, ds.agentReady.openAPI))
+	if u := safeLinkTarget(base, ardPath); u != "" {
+		links = append(links, fmt.Sprintf(`<%s>; rel="ard"; type="application/ai-catalog+json"`, u))
+	}
+	if u := safeLinkTarget(base, ds.getRSLPath()); u != "" {
+		links = append(links, fmt.Sprintf(`<%s>; rel="license"; type="application/rsl+xml"`, u))
+	}
+	if ds.agentReady.card != nil {
+		if u := safeLinkTarget(base, ds.agentReady.card.MCPEndpoint); u != "" {
+			links = append(links, fmt.Sprintf(`<%s>; rel="service"`, u))
+		}
+	}
+	if u := safeLinkTarget(base, ds.agentReady.openAPI); u != "" {
+		links = append(links, fmt.Sprintf(`<%s>; rel="service-desc"; type="application/json"`, u))
 	}
 	if ds.pageDocsOn() && !routeMetaOff(ctx) {
 		if scr, _, ok := ds.App.Router.Resolve(routePath(req)); ok && !scr.NoLLMMD {
@@ -649,7 +771,7 @@ func markdownAlternate(path string) string {
 	var b strings.Builder
 	b.Grow(len(path))
 	for i := range len(path) {
-		if c := path[i]; c >= 0x20 || c == '\t' {
+		if c := path[i]; c >= 0x20 && c != 0x7f {
 			b.WriteByte(c)
 		}
 	}
