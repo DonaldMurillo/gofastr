@@ -182,8 +182,10 @@
     if (ev.isComposing || ev.keyCode === 229) return;
     if (ev.key === 'Enter') {
       ev.preventDefault();
-      suppressSubmit = true;
-      setTimeout(function () { suppressSubmit = false; }, 0);
+      if (ev.isTrusted) {
+        suppressSubmit = true;
+        setTimeout(function () { suppressSubmit = false; }, 0);
+      }
       commit(t);
       return;
     }

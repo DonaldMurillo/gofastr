@@ -46,14 +46,16 @@
       lo(fAttr(f, sub, 'enctype')) === 'application/json' && so(fAttr(f, sub, 'action') || location.href);
   };
   const isMS = (t) => !!(t?.multiple && t.selectedOptions && t.options);
-  const fSig = (f) => [...gp(FP, 'elements', f)].map((c) => mt(c, 'input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type) ? c.name + '\0' + c.checked + '\0' + (isMS(c) ? [...c.selectedOptions].map((o) => o.value).join('\x02') : c.value) : '').join('\x01');
+  const fEls = (f) => [...gp(FP, 'elements', f)].filter((c) => mt(c, 'input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type));
   const snap = (t) => (isMS(t) ? [...t.options].map((o) => o.selected) : [t.value, t.checked]);
+  const fSnap = (f) => new Map(fEls(f).map((c) => [c, snap(c)]));
+  const eqV = (a, b) => a && b && a.length === b.length && a.every((v, j) => v === b[j]);
   const rest = (t, s) => {
     if (isMS(t)) [...t.options].forEach((o, j) => { o.selected = !!s[j]; });
     else { if (t.type !== 'file' && t.value !== s[0]) t.value = s[0]; if (t.checked !== s[1]) t.checked = s[1]; }
   };
-  const eqS = (t, s) => (isMS(t) ? [...t.options].every((o, j) => o.selected === !!s[j]) : (t.type === 'file' || t.value === s[0]) && t.checked === s[1]);
-  const gSel = (t) => { try { return typeof t.selectionStart === 'number' && typeof t.selectionEnd === 'number' ? [t.selectionStart, t.selectionEnd, t.selectionDirection || 'none'] : null; } catch (_) { return null; } };
+  const gSel = (t) => { try { return t.selectionStart != null && t.selectionEnd != null ? [t.selectionStart, t.selectionEnd, t.selectionDirection || 'none'] : null; } catch (_) { return null; } };
+  const rSel = (t, sr) => { if (sr && D.activeElement === t) try { t.setSelectionRange(...sr); } catch (_) {} };
   const subF = (it) => { try { FP.requestSubmit.call(it.t, it.s && conn(it.s) && it.s.form === it.t ? it.s : undefined); } catch (_) {} };
 
   const at = (p, s) => s.split(' ').map((k) => '[' + p + k + ']').join(',');
@@ -68,7 +70,7 @@
   const KY = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter Escape'.split(' ').concat(' ');
   const SS = ACT + ',' + at('data-cui-', 'spa confirm') + ',' + at('data-action-', 'submit type="submit"') + ',[data-fui-local-form]';
   const IS = '[data-bind],' + at('data-action-', 'input change type="input" type="change"') + ',[data-cui-rpc][data-cui-rpc-trigger="input"]';
-  const PS = '[role="separator"],' + at('data-hui-', 'resizable-handle sortable-handle sortable-item carousel-track');
+  const PS = '[role="separator"],' + at('data-hui-', 'resizable-handle sortable-handle sortable-item carousel-track copy');
   const SH = at('data-hui-shortcut-', 'focus click');
   const NR = RL + ',[role="radio"],[data-hui-date]';
   const CB = rl('tree tablist menu menubar listbox radiogroup') + ',[data-hui-datepicker-calendar],[data-hui-theme-picker]';
@@ -124,10 +126,9 @@
     }
     const ex = exL.join(','), dir = dirL.join(','), wSel = [dir, SS, IS, ex].filter(Boolean).join(',');
     const q = [], got = new Set(), off = [];
-    let busy = null, done = 0, rp = 0, tid = 0, raf = 0, io = null;
+    let busy = null, done = 0, tid = 0, raf = 0, io = null;
 
-    const on = (t, fn, o) => { const w = (e) => { if (!rp) fn(e); }; sc.addEventListener(t, w, o); off.push(() => sc.removeEventListener(t, w, o)); };
-    const run = (fn) => { rp = 1; try { fn(); } finally { rp = 0; } };
+    const on = (t, fn, o) => { sc.addEventListener(t, fn, o); off.push(() => sc.removeEventListener(t, fn, o)); };
     const stop = () => { if (tid) { (raf && typeof cancelIdleCallback === 'function' ? cancelIdleCallback : clearTimeout)(tid); tid = 0; } if (io) { io.disconnect(); io = null; } };
     const isB = (n) => !!(hasHUI(n, sc) || inSc(sc, cl(n, ex)));
     const hit = (t) => {
@@ -143,15 +144,16 @@
       if (rid) s.setAttribute('data-cui-hydration-root', rid);
       s.src = _su(u);
       s.onload = () => { delete s._cuiLazyPending; got.add(u); ok(); };
-      s.onerror = () => { delete s._cuiLazyPending; s.remove(); bad(new Error('lazy script failed: ' + u)); };
+      s.onerror = () => { delete s._cuiLazyPending; s.remove(); bad(new Error(u)); };
       D.head.appendChild(s);
     });
     const NK = new Set([' ', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
     const eqC = (a, b) => { const ca = cl(a, CB), cb = cl(b, CB); return !!(ca && cb && (ca === cb || ca.contains(cb) || cb.contains(ca))); };
-    const rep = async () => {
-      const items = q.splice(0), fin = new Map(), sel = new Map(), sigs = new Map();
+    const EV = { click: 'MouseEvent', keydown: 'KeyboardEvent', input: 'InputEvent', blur: 'FocusEvent' };
+    const rep = () => {
+      const items = q.splice(0), fin = new Map(), sel = new Map(), fCur = new Map();
       for (const it of items) {
-        if (it.k === 'submit' && !sigs.has(it.t) && conn(it.t)) sigs.set(it.t, fSig(it.t));
+        if (it.k === 'submit' && !fCur.has(it.t) && conn(it.t)) fCur.set(it.t, fSnap(it.t));
         if (isIC(it.k) && !fin.has(it.t)) { fin.set(it.t, snap(it.t)); const sr = gSel(it.t); if (sr) sel.set(it.t, sr); }
       }
       for (let i = 0; i < items.length; i++) {
@@ -159,59 +161,34 @@
         if (!conn(t)) continue;
         try {
           if (it.k === 'submit') {
-            if (sigs.get(t) === it.sig) {
-              if (i > 0) await new Promise((r) => setTimeout(r, 0));
-              if (conn(t)) run(() => subF(it));
+            const cur = fCur.get(t), bak = [];
+            let bf = 0;
+            for (const [c, old] of it.fv) {
+              if (!conn(c)) continue;
+              const d = cur && !eqV(cur.get(c), old);
+              if (c.type === 'file') { if (d) { bf = 1; break; } }
+              else if (d) { bak.push([c, snap(c), gSel(c)]); rest(c, old); }
+            }
+            try { if (!bf) subF(it); } finally {
+              for (const [c, s, sr] of bak) { rest(c, s); rSel(c, sr); }
             }
             continue;
           }
-          const ic = isIC(it.k);
-          if (ic || it.k === 'blur') rest(t, it.s);
+          const ic = isIC(it.k), b0 = it.k === 'blur';
+          if (ic || b0) rest(t, it.s);
           let ev;
-          try { ev = it.k === 'click' ? new MouseEvent('click', it.i) : it.k === 'keydown' ? new KeyboardEvent('keydown', it.i) : it.k === 'input' && it.i ? new InputEvent('input', it.i) : it.k === 'blur' ? new FocusEvent('blur', B0) : new Event(it.k, B1); }
-          catch (_) { ev = new Event(it.k, it.k === 'blur' ? B0 : B1); }
-          const act = D.activeElement, dst = it.k === 'keydown' && mt(t, NR) && isEl(act) && conn(act) && inSc(sc, act) && mt(act, NR) && eqC(t, act) ? act : t;
-          run(() => dst.dispatchEvent(ev));
+          try { ev = new (W[EV[it.k]] || Event)(it.k, b0 ? B0 : it.i || B1); }
+          catch (_) { ev = new Event(it.k, b0 ? B0 : B1); }
+          const act = D.activeElement;
+          (it.k === 'keydown' && mt(t, NR) && isEl(act) && conn(act) && inSc(sc, act) && mt(act, NR) && eqC(t, act) ? act : t).dispatchEvent(ev);
           if (ic && !items.slice(i + 1).some((n) => n.t === t && isIC(n.k))) {
             const f = fin.get(t);
-            if (f && eqS(t, it.s)) {
-              rest(t, f);
-              const sr = sel.get(t);
-              if (sr && D.activeElement === t) try { t.setSelectionRange(sr[0], sr[1], sr[2]); } catch (_) {}
-            }
+            if (f && (t.type === 'file' || eqV(snap(t), it.s))) { rest(t, f); rSel(t, sel.get(t)); }
           }
         } catch (err) { warn(err); }
       }
     };
-    const fin = async (tried = new Set()) => {
-      stop();
-      try {
-        for (const G = W.__gofastr; q.length;) {
-          for (; G?.loadModule && q.length;) {
-            const ns = new Set(), b = behs();
-            for (const it of q) {
-              for (const node of it.m ? [it.t, it.m] : [it.t]) {
-                if (!conn(node)) continue;
-                const h = hasHUI(node, sc);
-                for (const [n, v] of Object.entries(b)) {
-                  const sel = [...(v?.s || []), ...(v?.x || []).map((x) => x?.selector).filter(Boolean)].join(',');
-                  if (sel && (inSc(sc, cl(node, sel)) || !!(h && h.querySelector(sel)))) ns.add(n);
-                }
-                if (!rid) for (const [n, s] of MD) if (cl(node, s)) ns.add(n);
-              }
-            }
-            const next = [...ns].filter((n) => !tried.has(n));
-            if (!next.length) break;
-            for (const n of next) tried.add(n);
-            await Promise.all(next.map((n) => G.loadModule(n).catch(() => {})));
-          }
-          await rep();
-        }
-      } finally {
-        done = 1;
-        while (off.length) off.pop()();
-      }
-    };
+    const fin = () => { done = 1; stop(); while (off.length) off.pop()(); rep(); };
     const okB = () => (rid ? W.__gofastr?.root === sc : !!W.__gofastr);
     const load = () => {
       if (done) return Promise.resolve();
@@ -234,12 +211,32 @@
             G.trigger(id, act, p);
           }
         }
-        await fin();
-      })().catch(async (e) => {
+        const tried = new Set();
+        for (; G?.loadModule && q.length;) {
+          const ns = new Set(), b = behs();
+          for (const it of q) {
+            for (const node of it.m ? [it.t, it.m] : [it.t]) {
+              if (!conn(node)) continue;
+              const h = hasHUI(node, sc);
+              for (const [n, v] of Object.entries(b)) {
+                const sel = [...(v?.s || []), ...(v?.x || []).map((x) => x?.selector).filter(Boolean)].join(',');
+                if (sel && (inSc(sc, cl(node, sel)) || !!(h && h.querySelector(sel)))) ns.add(n);
+              }
+              if (!rid) for (const [n, s] of MD) if (cl(node, s)) ns.add(n);
+            }
+          }
+          const next = [...ns].filter((n) => !tried.has(n));
+          if (!next.length) break;
+          for (const n of next) tried.add(n);
+          await Promise.all(next.map((n) => G.loadModule(n).catch(() => {})));
+        }
+        fin();
+      })().catch((e) => {
         busy = null;
-        if (okB()) { warn(e); await fin(); return; }
+        if (okB()) { warn(e); fin(); return; }
         for (const it of q.splice(0)) {
-          if (it.k !== 'submit' || !conn(it.t) || fSig(it.t) !== it.sig || mt(it.t, '[data-cui-rpc],[data-kiln-tool],[data-cui-confirm]') ||
+          const cur = it.k === 'submit' && conn(it.t) ? fSnap(it.t) : null;
+          if (!cur || cur.size !== it.fv.size || ![...it.fv].every(([c, s]) => eqV(cur.get(c), s)) || mt(it.t, '[data-cui-rpc],[data-kiln-tool],[data-cui-confirm]') ||
               (isEl(it.s) && ga(it.s, 'data-cui-confirm') != null) || isJF(it.t, it.s)) continue;
           it.t._cuiLazyNative = true;
           try { subF(it); } finally { delete it.t._cuiLazyNative; }
@@ -283,7 +280,7 @@
       const f = e.target instanceof HTMLFormElement ? e.target : cl(e.target, 'form');
       if (!inSc(sc, f) || f._cuiLazyNative) return;
       if ((isEl(e.submitter) && ga(e.submitter, 'data-cui-confirm') != null) || mt(f, SS) || isJF(f, e.submitter)) {
-        cap(e, { k: 'submit', t: f, s: e.submitter || null, sig: fSig(f) });
+        cap(e, { k: 'submit', t: f, s: e.submitter || null, fv: fSnap(f) });
       }
     }, true);
     for (const k of ['input', 'change']) {

@@ -3019,19 +3019,41 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 	mustEval(t, ctx7, `(() => { const f = document.querySelector('[data-hui-tag-input-field]'); f.value = 'saved'; f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true})); document.getElementById('tsave-btn').click(); })()`)
 	waitAtomicContains(t, &savedTags, []string{"saved"}, "cold TagInput Enter + Save submit")
 
-	// 7g. Deferred submit pauses replay so a later fill-input click runs after submit, not before.
+	// 7g. Synchronous submit replay sends BEFORE and runs a later queued fill-input click afterwards.
 	savedTags.Store("")
 	reload("page7 reload g failed")
 	mustEval(t, ctx7, `(() => { document.getElementById('warm-sig').click(); document.getElementById('tsave-btn').click(); document.getElementById('fill-after').click(); })()`)
-	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "deferred submit must send BEFORE, not post-submit AFTER")
-	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'AFTER'`, "post-submit fill-input click did not resume after deferred submit")
+	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "submit must send BEFORE, not post-submit AFTER")
+	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'AFTER'`, "post-submit fill-input click did not run after submit")
 
-	// 7h. A live click arriving during the deferred-submit timer gap is queued behind the pending submit.
+	// 7h. Live edit scheduled after submit must not leak into Save while remaining in the field.
 	savedTags.Store("")
-	reload("page7 reload h failed")
-	mustEval(t, ctx7, `(() => { document.getElementById('warm-sig').addEventListener('click', () => queueMicrotask(() => document.getElementById('fill-after').click()), {once:true}); document.getElementById('warm-sig').click(); document.getElementById('tsave-btn').click(); })()`)
-	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "live click during deferred-submit gap jumped ahead of submit")
-	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'AFTER'`, "live click queued during deferred-submit gap did not drain after submit")
+	reload("live edit")
+	mustEval(t, ctx7, `(() => {
+		const warm = document.getElementById('warm-sig');
+		const note = document.getElementById('tsave-note');
+		note.setAttribute('data-bind', 'note');
+		warm.addEventListener('click', () => setTimeout(() => {
+			note.value = 'LIVE';
+			note.dispatchEvent(new InputEvent('input', {bubbles:true}));
+		}, 0), {once:true});
+		warm.click();
+		document.getElementById('tsave-btn').click();
+	})()`)
+	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "save must exclude edits made after submit")
+	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'LIVE'`, "post-submit live edit did not stay in field")
+
+	// 7i. Native edit made after clicking Save while scripts load still submits BEFORE and keeps LATER in field.
+	savedTags.Store("")
+	reload("post-submit cold edit")
+	mustEval(t, ctx7, `(() => {
+		const note = document.getElementById('tsave-note');
+		document.getElementById('tsave-btn').click();
+		note.value = 'LATER';
+		note.dispatchEvent(new InputEvent('input', {bubbles:true}));
+	})()`)
+	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "post-submit cold edit must not drop or alter Save")
+	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'LATER'`, "post-submit cold edit did not remain in field")
 }
 
 func checkLazyFailClosedGuards(t *testing.T) {
