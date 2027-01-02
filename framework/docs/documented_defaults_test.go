@@ -78,6 +78,9 @@ func TestDocumentedDefaultsMatchTheCode(t *testing.T) {
 		{"shared-pages", "`s-maxage` of at most 60 seconds", "framework/uihost/pagecdn.go", "edgeMaxAgeFailing = time.Minute", "framework/uihost.TestPurgerDefaults"},
 		{"audit-ui", "table_clip_min_viewport_px: 768 # default 1024;", "internal/uiaudit/custom_rules.go", "if t.TableClipMinViewportPx > 0 { return t.TableClipMinViewportPx } return 1024", "internal/uiaudit.TestDefaultAuditThresholds"},
 		{"audit-ui", "max_controls_fold_ratio: 0.35 # default 0.42", "internal/uiaudit/custom_rules.go", "if t.MaxControlsFoldRatio > 0 { return t.MaxControlsFoldRatio } return 0.42", "internal/uiaudit.TestDefaultAuditThresholds"},
+		{"temporal-testing", "`NoHorizontalOverflow(2)`", "framework/testkit/temporal/browser/properties.go", "NoHorizontalOverflow(2)", "framework/testkit/temporal/browser.TestGoFastrDefaultsLimits"},
+		{"temporal-testing", "`BoundedEventListeners(3000)`", "framework/testkit/temporal/browser/properties.go", "BoundedEventListeners(3000)", "framework/testkit/temporal/browser.TestGoFastrDefaultsLimits"},
+		{"temporal-testing", "`BoundedLiveDOMNodes(10000)`", "framework/testkit/temporal/browser/properties.go", "BoundedLiveDOMNodes(10000)", "framework/testkit/temporal/browser.TestGoFastrDefaultsLimits"},
 	} {
 		body, err := Get(c.page)
 		if err != nil {

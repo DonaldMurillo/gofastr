@@ -2725,6 +2725,31 @@ func checkLazyInputSequenceReplay(t *testing.T) {
 	}
 	releaseJS()
 	mustPoll(t, ctx, `window.__seen.join(',') === 'a,ab' && document.getElementById('seq').value === 'ab'`, "queued input sequence did not replay preserved values")
+	checkLazyMountActionFiresOnce(t)
+}
+
+func checkLazyMountActionFiresOnce(t *testing.T) {
+	base := widget.HydrationHandler()
+	mux := http.NewServeMux()
+	mux.Handle("GET /__gofastr/", base)
+	mux.HandleFunc("GET /__gofastr/widget/mountprobe.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		fmt.Fprint(w, `window.__mounted=[];window.__gofastr.register('mountprobe',{init(p){window.__mounted.push(p.tag);}});`)
+	})
+	scripts := `/__gofastr/hydration.js /__gofastr/widget/mountprobe.js`
+	body := `<div data-component="mountprobe"><div data-action-mount="init" data-param-tag="ok"></div><button id="go" data-cui-signal-inc="n">Go</button></div>` +
+		`<script defer src="/__gofastr/lazy.js?v=` + widget.LazyHash() + `" data-cui-lazy="interaction" data-cui-lazy-scripts="` + scripts + `"></script>`
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><title>lazy-mount</title></head><body>`+body+`</body></html>`)
+	})
+	srv := httptest.NewServer(middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(mux))
+	t.Cleanup(srv.Close)
+	ctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, `document.readyState === 'complete'`, "mount page never loaded")
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("go")))
+	mustPoll(t, ctx, `Array.isArray(window.__mounted) && window.__mounted.length === 1 && window.__mounted[0] === 'ok'`, "deferred data-action-mount did not fire once")
 }
 
 func checkLazyFailClosedGuards(t *testing.T) {

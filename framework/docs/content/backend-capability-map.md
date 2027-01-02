@@ -71,6 +71,7 @@ Note: `/openapi.json` and `/api/llm.md` answer `401` by default (pass `framework
 | Health & readiness probes | wired by `Start` | `curl localhost:8080/healthz` | [Health checks](health-checks.md) |
 | Multiple replicas | `framework.WithFanout` for SSE/presence | two processes sharing one DB + secret | [Scaling](scaling.md) |
 | Integration tests | `framework.TestHarness`, `framework.AutoMigrate`, `framework/factory` | `go test ./...` | [Testkit](testkit.md), [Factories](factories.md) |
+| Temporal property tests | `framework/testkit/temporal`, `framework/testkit/temporal/browser` | `go test ./...` | [Temporal property testing](temporal-testing.md) |
 
 ## What not to hand-write
 

@@ -26,3 +26,10 @@ func killTestProcessTree(cmd *exec.Cmd) error {
 	}
 	return cmd.Process.Kill()
 }
+
+func livereloadBinaryPath(path string) string {
+	if filepath.Ext(path) == "" {
+		return path + ".exe"
+	}
+	return path
+}

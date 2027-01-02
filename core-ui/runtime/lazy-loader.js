@@ -105,7 +105,7 @@
       if (rootID) s.setAttribute('data-cui-hydration-root', rootID);
       s.src = _scriptURL(u);
       s.onload = () => { got.add(u); ok(); };
-      s.onerror = () => bad(new Error('lazy script failed: ' + u));
+      s.onerror = () => { s.remove(); bad(new Error('lazy script failed: ' + u)); };
       D.head.appendChild(s);
     });
     const replayAll = () => {
@@ -133,8 +133,19 @@
       if (busy) return busy;
       stop();
       return (busy = (async () => {
-        for (const u of srcs) await addJS(u);
+        await Promise.all(srcs.map(addJS));
         const G = W.__gofastr;
+        if (!rootID && !D.__fuiStaticDispatch && G?.trigger && srcs.some((u) => /\/(widget\/|actions\.js)/.test(u))) {
+          for (const m of D.querySelectorAll('[data-action-mount]')) {
+            const act = EP.getAttribute.call(m, 'data-action-mount');
+            const own = cl(m, '[data-component],[data-widget]');
+            const id = own && (EP.getAttribute.call(own, 'data-component') || EP.getAttribute.call(own, 'data-widget'));
+            if (!act || !id || !Object.hasOwn(G.handlers || {}, id)) continue;
+            const p = {};
+            for (const a of m.attributes) if (a.name.startsWith('data-param-')) p[a.name.slice(11)] = a.value;
+            G.trigger(id, act, p);
+          }
+        }
         if (G?.loadModule && q.length) {
           const ns = new Set(), b = behs();
           for (const it of q) {
@@ -185,6 +196,7 @@
     for (const k of ['input', 'change']) {
       on(k, (e) => {
         if (!inSc(sc, cl(e.target, ISEL))) return;
+        e.stopImmediatePropagation();
         const t = asEl(e.target) || e.target;
         q.push({ k, t, v: t.value, c: t.checked });
         load();

@@ -389,6 +389,16 @@ go run ./examples/meridian # run the SaaS example locally
 
 Postgres tests (`make test-pg`), race detection (`make test-race`), and git hooks live in [CONTRIBUTING.md](CONTRIBUTING.md); contributor process rules, analyzers, and architecture conventions live in [docs/contributing.md](docs/contributing.md).
 
+## Inspirations & credits
+
+Ideas and design patterns from open-source projects that shaped parts of GoFastr:
+
+- **[Astro](https://github.com/withastro/astro)** (MIT) — HTML-first, zero-JS-by-default rendering, islands architecture, and static export (`core-ui/island`, `framework/uihost`).
+- **[Angular](https://github.com/angular/angular)** (MIT) — batteries-included structure, fine-grained signals, dependency injection, and first-class CLI workflows (`core-ui/store`, `core-ui/di`, `cmd/gofastr`).
+- **[Payload CMS](https://github.com/payloadcms/payload)** (MIT) — code-first entity declarations that drive CRUD APIs, access control, lifecycle hooks, and an integrated admin panel (`framework/entity`, `framework/crud`, `battery/admin`).
+- **[Tauri](https://github.com/tauri-apps/tauri)** (MIT / Apache-2.0) — lightweight native desktop apps pairing a compiled backend with the OS webview and scoped capabilities (`battery/desktop`).
+- **[Bombadil](https://github.com/antithesishq/bombadil)** (Antithesis, MIT) — autonomous linear temporal logic (LTL) property testing, weighted action trees, media-query viewport exploration, and trace shrinking that inspired [`framework/testkit/temporal`](framework/testkit/temporal) and [`framework/testkit/temporal/browser`](framework/testkit/temporal/browser).
+
 ## License
 
 [MIT](LICENSE)
