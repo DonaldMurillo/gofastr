@@ -4,35 +4,10 @@ package effect
 import (
 	"context"
 	"fmt"
-	"sync"
-	"sync/atomic"
 
 	"github.com/DonaldMurillo/gofastr/kiln/expr"
 	"github.com/DonaldMurillo/gofastr/kiln/world"
 )
-
-const exprCacheLimit = 4096
-
-var (
-	exprCache     sync.Map
-	exprCacheSize atomic.Int64
-)
-
-func compileExpr(src string) (*expr.Expression, error) {
-	if cached, ok := exprCache.Load(src); ok {
-		return cached.(*expr.Expression), nil
-	}
-	e, err := expr.Compile(src)
-	if err != nil {
-		return nil, err
-	}
-	if exprCacheSize.Load() < exprCacheLimit {
-		if _, loaded := exprCache.LoadOrStore(src, e); !loaded {
-			exprCacheSize.Add(1)
-		}
-	}
-	return e, nil
-}
 
 // Scope is the runtime context an action sees.
 type Scope struct {
@@ -82,7 +57,7 @@ func RunHook(ctx context.Context, h *world.Hook, scope Scope) error {
 		return nil
 	}
 	if h.Condition != "" {
-		ok, err := evalBool(h.Condition, scope)
+		ok, err := expr.EvalBool(h.Condition, exprScope(scope), nil)
 		if err != nil {
 			return fmt.Errorf("hook %q condition: %w", h.ID, err)
 		}
@@ -122,7 +97,7 @@ func runValidate(a world.Action, s Scope) error {
 	if src == "" {
 		return fmt.Errorf("validate: missing expression")
 	}
-	ok, err := evalBool(src, s)
+	ok, err := expr.EvalBool(src, exprScope(s), nil)
 	if err != nil {
 		return fmt.Errorf("validate: %w", err)
 	}
@@ -200,21 +175,9 @@ func runEmit(a world.Action, s Scope) error {
 }
 
 func evalExpr(src string, s Scope) (any, error) {
-	e, err := compileExpr(src)
+	e, err := expr.Compile(src)
 	if err != nil {
 		return nil, err
 	}
 	return e.Eval(exprScope(s), nil)
-}
-
-func evalBool(src string, s Scope) (bool, error) {
-	v, err := evalExpr(src, s)
-	if err != nil {
-		return false, err
-	}
-	b, ok := v.(bool)
-	if !ok {
-		return false, fmt.Errorf("expr: expected bool result, got %T", v)
-	}
-	return b, nil
 }
