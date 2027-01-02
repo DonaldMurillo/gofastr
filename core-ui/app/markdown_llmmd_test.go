@@ -2941,7 +2941,9 @@ func TestHTMLToMarkdownSubtreeFencesAndStreamingVoid(t *testing.T) {
 	implied := strings.Repeat("<div>", 520) +
 		`<p hidden>secret implied<p>after implied</p>` +
 		strings.Repeat("</div>", 520)
-	assertLacksAll(t, htmlToMarkdown(implied), "secret")
+	gotImplied := htmlToMarkdown(implied)
+	assertContainsAll(t, gotImplied, "after implied")
+	assertLacksAll(t, gotImplied, "secret")
 
 	reparent := strings.Repeat("<div>", 520) +
 		`<ul><li>keep<div hidden><li>secret inner</div></li></ul><p>visible after reparent</p>` +
@@ -3046,6 +3048,12 @@ func TestHTMLToMarkdownInlinePendingSpaceParity(t *testing.T) {
 		`<table><tr><td><a href="/x"><code>a](b)|c</code></a></td></tr></table>`:                  "| [`a\\]\\(b\\)\\|c`](/x) |\n| --- |",
 		`<pre><span hidden><span class="fui-code-block__line">x</span></span>only line</pre>`:     "only line",
 		`<div>a <a href="/x">hi<div hidden>no</div></a> b</div>`:                                  "a [hi](/x) b",
+		`<a href="/x"><pre><code>a</code></pre><pre><code>b</code></pre></a>`:                     "[`a` `b`](/x)",
+		`<h2>hello<pre><code>world</code></pre>tail</h2>`:                                         "## hello `world` tail",
+		`<a href="/x"><pre><code></code></pre></a>`:                                               "[](/x)",
+		`<h2><pre><code></code></pre></h2>`:                                                       "##",
+		`<ul><li><h2>Title</h2><p>Body</p></li></ul>`:                                             "- ## Title\n\nBody",
+		`<ul><li><p>First</p><h2>Title</h2></li></ul>`:                                            "- First\n\n## Title",
 	})
 }
 
@@ -3069,11 +3077,14 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		wrap(`<table><tr><td>a</td><td>b</td></tr></table>`):                                 "a\n\nb",
 		wrap(`x<hr>y`):                     "x\n\ny",
 		wrap(`<div># not a heading</div>`): `\# not a heading`,
-		// Inline runs stay together; runEnds tags keep word boundaries.
+		// Inline runs stay together; runEnds, links, and options keep word boundaries.
 		wrap(`<span>Mark</span><span>down</span>`):                                   "Markdown",
 		wrap(`<p>a <strong>bold</strong> <em>italic</em></p>`):                       "a bold italic",
 		wrap(`<button>Save</button><button>Cancel</button>`):                         "Save Cancel",
 		wrap(`<select><option>All groups</option><option>Buttons</option></select>`): "All groups Buttons",
+		wrap(`<select><option>A<option>B</select>`):                                  "A B",
+		wrap(`<a href="/a">A</a><a href="/b">B</a>`):                                 "A B",
+		wrap(`<a href="/x">link</a>s`):                                               "links",
 		wrap(`<p><kbd>alpha</kbd><code>beta</code></p>`):                             "alpha beta",
 		wrap(`<svg><text>10</text><text>20</text></svg>`):                            "10 20",
 		// Hidden, script, style, template, noscript, and SVG title subtrees are dropped.
@@ -3090,6 +3101,26 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		wrap(`<svg><rect hidden/>visible</svg>`):                                              "visible",
 		wrap(`<svg><title>Chart</title><text>10</text></svg>`):                                "10",
 		wrap(`<svg><rect><title>Open: 4</title></rect><text>4</text><text>Open</text></svg>`): "4 Open",
+		// Implied closes of hidden elements honor nested containers and container end tags.
+		wrap(`<li hidden>x<ul><li>SECRET</li></ul></li>`):               "",
+		wrap(`<td hidden><table><tr><td>SECRET</td></tr></table></td>`): "",
+		wrap(`<dl><dt hidden>x<dl><dd>SECRET</dd></dl></dt></dl>`):      "",
+		wrap(`<ul><li hidden>x<li>a</li><li>b</li></ul>`):               "- a\n- b",
+		wrap(`<p hidden>x<p>y</p>`):                                     "y",
+		wrap(`<ul><li hidden>x</ul><p>after</p>`):                       "after",
+		wrap(`<dl><dt hidden>x<dd>y</dd></dl>`):                         "y",
+		wrap(`<dl><dt hidden>x</dl><p>after</p>`):                       "after",
+		wrap(`<table><tr><td hidden>x<th>y</th></tr></table>`):          "y",
+		wrap(`<table><tr><td hidden>x</tr><tr><td>y</td></tr></table>`): "y",
+		wrap(`<table><tr hidden><td>x</td></table><p>after</p>`):        "after",
+		wrap(`<select><option hidden>x<option>y</select>`):              "y",
+		wrap(`<select><option hidden>x</select><p>after</p>`):           "after",
+		// SVG and MathML foreign content disables raw-text mode and tracks self-closing tags.
+		wrap(`<svg><title/></svg><div hidden>SECRET1</div><script>SECRET2()</script><p>visible</p>`): "visible",
+		wrap(`<svg><script/></svg><p>visible</p>`):                                                   "visible",
+		wrap(`<svg><style/></svg><p>visible</p>`):                                                    "visible",
+		wrap(`<math><mi hidden/><mi>visible</mi></math>`):                                            "visible",
+		wrap(`<a hidden><svg><a/></svg></a><p>visible</p>`):                                          "visible",
 		// Forged markup from raw-text elements and noscript is always HTML-escaped.
 		deepTags(`<textarea><a href="https://evil.test">FORGED</a></textarea>`):                                                    forgedRaw,
 		deepTags(`<title><a href="https://evil.test">FORGED</a></title>`):                                                          forgedRaw,
