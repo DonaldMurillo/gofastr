@@ -123,9 +123,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: &go-mod-cache
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: go-mod-tidy-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-mod-${{ runner.os }}-
+            go-mod-tidy-${{ runner.os }}-
 
       - &setup-test-go
         name: Set up Go
@@ -445,9 +445,12 @@ jobs:
 
       - name: Populate Go module cache on miss
         # Offline scaffold/generate tests run `GOPROXY=off go mod tidy` against
-        # GOMODCACHE; ensure every module in go.mod is downloaded on a cold key.
+        # GOMODCACHE. Tidy also reads the modules our dependencies' tests
+        # import (testify, go-cmp), which `go mod download` leaves out.
         if: (needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true') && steps.go-mod-cache.outputs.cache-hit != 'true'
-        run: go mod download
+        run: |
+          go mod download
+          go mod tidy -diff
 
       - name: Coverage manifest directory
         if: needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true'
@@ -810,6 +813,7 @@ jobs:
         if: &save-mod github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'
         run: |
           go mod download
+          go mod tidy -diff
           chmod -R u+w ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
           rm -rf ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
 
@@ -818,7 +822,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: go-mod-tidy-${{ runner.os }}-${{ hashFiles('go.sum') }}
 
   test:
     name: build · vet · test (blocking)
@@ -1562,9 +1566,11 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         run: go test -count=1 -v ./internal/testapps/processmodule-demo/...
 
-      - name: Slim macOS Go module cache (main only)
+      - name: Populate and slim macOS Go module cache (main only)
         if: &save-mod-macos github.ref == 'refs/heads/main' && runner.os == 'macOS' && steps.go-mod-cache.outputs.cache-hit != 'true'
         run: |
+          go mod download
+          go mod tidy -diff
           chmod -R u+w ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
           rm -rf ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
 
@@ -1573,7 +1579,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: go-mod-tidy-${{ runner.os }}-${{ hashFiles('go.sum') }}
 
       - name: Sandbox denials (macOS, on failure)
         # What sandbox-exec refused, by operation and path: the probe
@@ -1810,6 +1816,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Restore shared Go module cache
+        id: go-mod-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: *go-mod-cache
 
@@ -1818,6 +1825,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      - name: Populate Go module cache on miss
+        # This job runs the offline tests too; see the test shards' step.
+        if: steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: |
+          go mod download
+          go mod tidy -diff
 
       - name: Check Chrome dependencies
         id: chrome_deps
