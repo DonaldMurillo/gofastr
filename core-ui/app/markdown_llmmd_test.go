@@ -2899,3 +2899,24 @@ func testNodeLayoutChromeSeedSettlesCleanly(t *testing.T) {
 		t.Errorf("retained.anchor seed = %q, want settled _k-l_3ashell--shared", seedVal)
 	}
 }
+
+func BenchmarkScreenLLMMD(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString(`<main><h1>Documentation Overview</h1><p>Read the <strong>quick start</strong> and <em>reference</em> with <code>gofastr dev</code> and <a href="https://example.com/docs?q=1&amp;b=2">full docs</a>.</p>`)
+	sb.WriteString(`<div hidden>secret chrome</div><button data-hui-copy>Copy</button>`)
+	for i := range 20 {
+		sb.WriteString(`<section><h2>Section Title</h2><p>Paragraph with <strong>bold</strong>, <em>italic</em>, <code>inline_code()</code>, and <img alt="diagram" src="/img/arch.png">.</p>`)
+		sb.WriteString(`<ul><li>First item with <a href="/a">link</a></li><li>Second item<ul><li>Nested child</li></ul></li></ul>`)
+		sb.WriteString(`<table><caption>Metrics</caption><tr><th>Name</th><th>Value</th></tr><tr><td>latency</td><td>12ms</td></tr><tr><td>allocs</td><td>4</td></tr></table>`)
+		sb.WriteString(`<pre><code>func main() { fmt.Println("hi") }</code></pre></section>`)
+		_ = i
+	}
+	sb.WriteString(`</main>`)
+	s := NewScreen("/bench", NewStaticComponent(render.HTML(sb.String()))).WithTitle("Benchmark")
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_ = ScreenLLMMD(ctx, s)
+	}
+}

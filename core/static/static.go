@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
@@ -185,25 +186,31 @@ func isAssetPath(p string) bool {
 	return ext != "" && slices.Contains(assetExtensions, ext)
 }
 
-type rootBinding struct {
-	mu       sync.Mutex
-	bound    bool
+type rootBound struct {
 	resolved string
 	identity fs.FileInfo
 }
 
+type rootBinding struct {
+	state atomic.Pointer[rootBound]
+	mu    sync.Mutex
+}
+
 func (b *rootBinding) load(fsys fs.FS) (string, fs.FileInfo) {
+	if s := b.state.Load(); s != nil {
+		return s.resolved, s.identity
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.bound {
-		return b.resolved, b.identity
+	if s := b.state.Load(); s != nil {
+		return s.resolved, s.identity
 	}
 	resolved, known := resolveFSRoot(fsys)
 	if !known {
 		return "", nil
 	}
 	if resolved == "" {
-		b.bound = true
+		b.state.Store(&rootBound{})
 		return "", nil
 	}
 	root, err := os.OpenRoot(resolved)
@@ -215,17 +222,12 @@ func (b *rootBinding) load(fsys fs.FS) (string, fs.FileInfo) {
 	if err != nil {
 		return resolved, nil
 	}
-	b.bound, b.resolved, b.identity = true, resolved, identity
+	b.state.Store(&rootBound{resolved: resolved, identity: identity})
 	return resolved, identity
 }
 
 func openedRootInfo(root *os.Root) (os.FileInfo, error) {
-	f, err := root.Open(".")
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return f.Stat()
+	return root.Stat(".")
 }
 
 func serveNotFoundFile(w http.ResponseWriter, r *http.Request, config Config) bool {

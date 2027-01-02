@@ -226,8 +226,14 @@ func (s *SQLStore) ensureTables() error {
 	return normalizeSQLiteTimes(s.db, s.delTable, "next_attempt_at", "created_at", "updated_at")
 }
 
+type sqliteTimeRewrite struct {
+	id  string
+	fix query.TimeFix
+}
+
 func normalizeSQLiteTimes(db *sql.DB, table string, columns ...string) error {
-	layout := query.ProbeSQLiteBindLayout(context.Background(), db)
+	ctx := context.Background()
+	layout := query.ProbeSQLiteBindLayout(ctx, db)
 	reads := []string{"id"}
 	stored := make([]query.StoredTime, len(columns))
 	var id string
@@ -237,15 +243,12 @@ func normalizeSQLiteTimes(db *sql.DB, table string, columns ...string) error {
 		stored[i].Col = column
 		dest = append(dest, &stored[i].Raw)
 	}
-	rows, err := db.Query(fmt.Sprintf("SELECT %s FROM %s", strings.Join(reads, ", "), table))
+	where := query.SQLiteNonCanonicalTimePredicate(layout, columns...)
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s", strings.Join(reads, ", "), table, where))
 	if err != nil {
 		return err
 	}
-	type rewrite struct {
-		id  string
-		fix query.TimeFix
-	}
-	var todo []rewrite
+	var todo []sqliteTimeRewrite
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
@@ -257,7 +260,7 @@ func normalizeSQLiteTimes(db *sql.DB, table string, columns ...string) error {
 			return fmt.Errorf("normalize times in %s: %w", table, err)
 		}
 		for _, fix := range fixes {
-			todo = append(todo, rewrite{id, fix})
+			todo = append(todo, sqliteTimeRewrite{id, fix})
 		}
 	}
 	if err := rows.Close(); err != nil {
@@ -266,16 +269,36 @@ func normalizeSQLiteTimes(db *sql.DB, table string, columns ...string) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	return applySQLiteTimeRewrites(ctx, db, table, todo)
+}
+
+func applySQLiteTimeRewrites(ctx context.Context, db *sql.DB, table string, todo []sqliteTimeRewrite) error {
+	if len(todo) == 0 {
+		return nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	for _, change := range todo {
-		if err := rewriteSQLiteTime(db, table, change.id, change.fix); err != nil {
+		if err := rewriteSQLiteTimeExec(ctx, tx, table, change.id, change.fix); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
+}
+
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
 func rewriteSQLiteTime(db *sql.DB, table, id string, fix query.TimeFix) error {
-	_, err := db.Exec(fmt.Sprintf(`UPDATE %[1]s SET %[2]s = ? WHERE id = ? AND CAST(%[2]s AS TEXT) = ?`,
+	return rewriteSQLiteTimeExec(context.Background(), db, table, id, fix)
+}
+
+func rewriteSQLiteTimeExec(ctx context.Context, exec sqlExecer, table, id string, fix query.TimeFix) error {
+	_, err := exec.ExecContext(ctx, fmt.Sprintf(`UPDATE %[1]s SET %[2]s = ? WHERE id = ? AND CAST(%[2]s AS TEXT) = ?`,
 		table, fix.Col), fix.At, id, fix.Read)
 	return err
 }

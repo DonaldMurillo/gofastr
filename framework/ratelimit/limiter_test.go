@@ -110,11 +110,46 @@ func TestLimiterBoundsRetainedKeyBytes(t *testing.T) {
 		t.Fatal("first request was denied")
 	}
 
-	rl.mu.Lock()
-	_, retainedRawKey := rl.states[key]
-	rl.mu.Unlock()
-	if retainedRawKey {
+	if testHasState(rl, key) {
 		t.Fatalf("limiter retained an attacker-controlled %d-byte map key", len(key))
+	}
+}
+
+func testHasState(rl *Limiter, key string) bool {
+	s := &rl.shards[shardIndex(key)]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.states[key]
+	return ok
+}
+
+func testStateCount(rl *Limiter) int {
+	total := 0
+	for i := range rl.shards {
+		s := &rl.shards[i]
+		s.mu.Lock()
+		total += len(s.states)
+		s.mu.Unlock()
+	}
+	return total
+}
+
+func testPutState(rl *Limiter, key string, st *rlState) {
+	s := &rl.shards[shardIndex(key)]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st.key = key
+	st.heapSlot = -1
+	s.states[key] = st
+	s.trackDeadlineLocked(st, stateDeadline(st, rl.cfg.Window))
+}
+
+func testEvictAll(rl *Limiter, now time.Time) {
+	for i := range rl.shards {
+		s := &rl.shards[i]
+		s.mu.Lock()
+		s.evictLocked(now)
+		s.mu.Unlock()
 	}
 }
 
@@ -166,32 +201,30 @@ func TestElapsedBlockIsReclaimed(t *testing.T) {
 
 	// Elapsed block, but with an attempt still inside Window so the idle
 	// sweep sees a busy key rather than an idle one.
-	rl.states["stale"] = &rlState{
+	testPutState(rl, "stale", &rlState{
 		attempts:     []time.Time{now.Add(-time.Minute)},
 		blockedUntil: now.Add(-time.Minute),
 		blockOrder:   1,
-	}
+	})
 	// A genuinely live lockout.
-	rl.states["victim"] = &rlState{
+	testPutState(rl, "victim", &rlState{
 		attempts:     []time.Time{now},
 		blockedUntil: now.Add(time.Hour),
 		blockOrder:   2,
-	}
+	})
 
-	rl.mu.Lock()
-	rl.evictLocked(now)
-	rl.mu.Unlock()
+	testEvictAll(rl, now)
 
-	if _, ok := rl.states["stale"]; ok {
+	if testHasState(rl, "stale") {
 		t.Error("an elapsed block was retained and ranked among active blocks")
 	}
-	if _, ok := rl.states["victim"]; !ok {
+	if !testHasState(rl, "victim") {
 		t.Error("eviction dropped a live block")
 	}
 }
 
 // These tests travel with the limiter internals (the map cap + eviction
-// machinery): they poke the unexported mu/states fields directly. They moved
+// machinery): they poke the unexported shard fields directly. They moved
 // here from battery/auth when the limiter was promoted to framework/ratelimit.
 
 // Property: the rate limiter must not let attacker-chosen keys grow process
@@ -210,9 +243,7 @@ func TestLimiter_BoundedUnderKeyFlood(t *testing.T) {
 		rl.Allow(uniqueKey(i))
 	}
 
-	rl.mu.Lock()
-	n := len(rl.states)
-	rl.mu.Unlock()
+	n := testStateCount(rl)
 
 	if n >= flood {
 		t.Fatalf("limiter map grew unbounded: %d entries for %d distinct keys", n, flood)
@@ -240,9 +271,7 @@ func TestLimiter_EvictsIdleStates(t *testing.T) {
 	// A single fresh call triggers the lazy sweep; the stale singletons go.
 	rl.Allow("trigger-sweep")
 
-	rl.mu.Lock()
-	n := len(rl.states)
-	rl.mu.Unlock()
+	n := testStateCount(rl)
 
 	if n > 50 {
 		t.Fatalf("idle states not reclaimed: %d entries remain after window elapsed", n)
@@ -752,11 +781,9 @@ func TestWindowDropsOnlyStaleAttempts(t *testing.T) {
 func TestEvictKeepsBlockOutlastingWindow(t *testing.T) {
 	rl := NewLimiter(Config{MaxAttempts: 1, Window: time.Minute, BlockDuration: time.Hour})
 	now := time.Now()
-	rl.states["victim"] = &rlState{attempts: []time.Time{now.Add(-time.Hour)}, blockedUntil: now.Add(time.Hour), blockOrder: 1}
-	rl.mu.Lock()
-	rl.evictLocked(now)
-	rl.mu.Unlock()
-	if _, ok := rl.states["victim"]; !ok {
+	testPutState(rl, "victim", &rlState{attempts: []time.Time{now.Add(-time.Hour)}, blockedUntil: now.Add(time.Hour), blockOrder: 1})
+	testEvictAll(rl, now)
+	if !testHasState(rl, "victim") {
 		t.Fatal("eviction dropped an active block whose attempts left the window")
 	}
 }
@@ -765,18 +792,28 @@ func TestShedBreaksExpiryTiesNewestFirstDownToLowWater(t *testing.T) {
 	rl := NewLimiter(Config{MaxAttempts: 1, Window: time.Minute, BlockDuration: time.Hour})
 	now := time.Now()
 	until := now.Add(time.Hour)
-	for i := range maxKeys {
-		rl.states[uniqueKey(i)] = &rlState{blockedUntil: until, blockOrder: uint64(i + 2)}
+	s := &rl.shards[0]
+	s.mu.Lock()
+	for i := range s.cap {
+		k := uniqueKey(i)
+		order := uint64(i + 2)
+		if i == 0 {
+			order = 1
+		}
+		st := &rlState{key: k, blockedUntil: until, blockOrder: order, heapSlot: -1}
+		s.states[k] = st
+		s.trackDeadlineLocked(st, until)
 	}
-	rl.states[uniqueKey(0)].blockOrder = 1
-	rl.mu.Lock()
-	rl.evictLocked(now)
-	rl.mu.Unlock()
-	if _, ok := rl.states[uniqueKey(0)]; !ok {
+	s.evictLocked(now)
+	_, keptOldest := s.states[uniqueKey(0)]
+	got := len(s.states)
+	wantLow := s.lowWater
+	s.mu.Unlock()
+	if !keptOldest {
 		t.Fatal("a same-tick tie shed the oldest block")
 	}
-	if got := len(rl.states); got != maxKeys*9/10 {
-		t.Fatalf("shed left %d entries, want the low-water mark %d", got, maxKeys*9/10)
+	if got != wantLow {
+		t.Fatalf("shed left %d entries, want the low-water mark %d", got, wantLow)
 	}
 }
 

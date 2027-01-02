@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -98,4 +99,34 @@ func SQLiteTimeFixes(layout string, cols []StoredTime) ([]TimeFix, error) {
 		fixes = append(fixes, TimeFix{Col: c.Col, Read: read, At: parsed.UTC()})
 	}
 	return fixes, nil
+}
+
+// SQLiteNonCanonicalTimePredicate returns a SQLite WHERE predicate matching
+// rows where at least one of cols is non-NULL and not already stored as
+// canonical UTC text in layout. Modern databases with zero legacy rows match
+// nothing, avoiding full-table reads into Go memory on startup.
+func SQLiteNonCanonicalTimePredicate(layout string, cols ...string) string {
+	if len(cols) == 0 {
+		return "0"
+	}
+	var exactGlob, fracGlob string
+	var maxFracLen int
+	switch layout {
+	case "2006-01-02 15:04:05.999999999-07:00":
+		exactGlob = "[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9]:[0-5][0-9]+00:00"
+		fracGlob = "[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9]*[1-9]+00:00"
+		maxFracLen = 35
+	default:
+		exactGlob = "[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z"
+		fracGlob = "[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9]*[1-9]Z"
+		maxFracLen = 30
+	}
+	parts := make([]string, len(cols))
+	for i, col := range cols {
+		parts[i] = fmt.Sprintf(
+			"(%s IS NOT NULL AND (typeof(%s) <> 'text' OR NOT (CAST(%s AS TEXT) GLOB '%s' OR (CAST(%s AS TEXT) GLOB '%s' AND length(CAST(%s AS TEXT)) <= %d))))",
+			col, col, col, exactGlob, col, fracGlob, col, maxFracLen,
+		)
+	}
+	return strings.Join(parts, " OR ")
 }

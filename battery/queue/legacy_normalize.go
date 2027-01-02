@@ -36,14 +36,20 @@ type legacyTimeRow struct {
 	vals []any
 }
 
+type queuePendingFix struct {
+	key string
+	fix query.TimeFix
+}
+
 func (q *DBQueue) normalizeTimesFor(ctx context.Context, layout, table, keyCol string, timeCols ...string) error {
 	if !q.queueTableExists(ctx, table) {
 		return nil
 	}
-	collected, err := q.readLegacyTimeRows(ctx, table, keyCol, timeCols)
-	if err != nil {
+	collected, err := q.readLegacyTimeRows(ctx, layout, table, keyCol, timeCols)
+	if err != nil || len(collected) == 0 {
 		return err
 	}
+	var all []queuePendingFix
 	for _, r := range collected {
 		cols := make([]query.StoredTime, len(timeCols))
 		for i, name := range timeCols {
@@ -53,20 +59,47 @@ func (q *DBQueue) normalizeTimesFor(ctx context.Context, layout, table, keyCol s
 		if err != nil {
 			return fmt.Errorf("queue: %w", err)
 		}
-		if err := q.applyTimeFixes(ctx, table, keyCol, r.key, fixes); err != nil {
+		for _, f := range fixes {
+			all = append(all, queuePendingFix{key: r.key, fix: f})
+		}
+	}
+	return q.applyTimeFixesTx(ctx, table, keyCol, all)
+}
+
+func (q *DBQueue) applyTimeFixes(ctx context.Context, table, keyCol, key string, fixes []query.TimeFix) error {
+	all := make([]queuePendingFix, len(fixes))
+	for i, f := range fixes {
+		all[i] = queuePendingFix{key: key, fix: f}
+	}
+	return q.applyTimeFixesTx(ctx, table, keyCol, all)
+}
+
+func (q *DBQueue) applyTimeFixesTx(ctx context.Context, table, keyCol string, all []queuePendingFix) error {
+	if len(all) == 0 {
+		return nil
+	}
+	tx, err := q.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, p := range all {
+		stmt := fmt.Sprintf(`UPDATE %s SET %s=$1 WHERE %s=$2 AND CAST(%s AS TEXT)=$3`, table, p.fix.Col, keyCol, p.fix.Col)
+		if _, err := tx.ExecContext(ctx, stmt, p.fix.At, p.key, p.fix.Read); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
-func (q *DBQueue) readLegacyTimeRows(ctx context.Context, table, keyCol string, timeCols []string) ([]legacyTimeRow, error) {
+func (q *DBQueue) readLegacyTimeRows(ctx context.Context, layout, table, keyCol string, timeCols []string) ([]legacyTimeRow, error) {
 	selectCols := make([]string, 0, len(timeCols)+1)
 	selectCols = append(selectCols, keyCol)
 	for _, col := range timeCols {
 		selectCols = append(selectCols, fmt.Sprintf("CAST(%s AS TEXT)", col))
 	}
-	rows, err := q.db.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM %s`, strings.Join(selectCols, ", "), table))
+	where := query.SQLiteNonCanonicalTimePredicate(layout, timeCols...)
+	rows, err := q.db.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE %s`, strings.Join(selectCols, ", "), table, where))
 	if err != nil {
 		return nil, err
 	}
@@ -85,16 +118,6 @@ func (q *DBQueue) readLegacyTimeRows(ctx context.Context, table, keyCol string, 
 		collected = append(collected, r)
 	}
 	return collected, rows.Err()
-}
-
-func (q *DBQueue) applyTimeFixes(ctx context.Context, table, keyCol, key string, fixes []query.TimeFix) error {
-	for _, f := range fixes {
-		stmt := fmt.Sprintf(`UPDATE %s SET %s=$1 WHERE %s=$2 AND CAST(%s AS TEXT)=$3`, table, f.Col, keyCol, f.Col)
-		if _, err := q.db.ExecContext(ctx, stmt, f.At, key, f.Read); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (q *DBQueue) queueTableExists(ctx context.Context, quotedTable string) bool {

@@ -23,7 +23,7 @@ func (c *Cache) limit() int {
 	if c.MaxIdle > 0 {
 		return c.MaxIdle
 	}
-	return max(1, min(runtime.GOMAXPROCS(0), 8))
+	return max(runtime.GOMAXPROCS(0)*2, 16)
 }
 
 func (c *Cache) Get() *flate.Writer {

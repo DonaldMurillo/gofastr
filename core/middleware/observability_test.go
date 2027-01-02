@@ -1099,13 +1099,12 @@ func TestMetricsBoundsMethodCardinality(t *testing.T) {
 		req.Method = "M" + strings.Repeat("z", i%7) + string(rune('A'+i%26)) + string(rune('0'+i%10))
 		serveReq(h, req)
 	}
-	m.mu.Lock()
-	keys := len(m.counters)
+	snap := m.snap.Load()
+	keys := len(snap.counters)
 	methods := map[string]struct{}{}
-	for k := range m.counters {
+	for k := range snap.counters {
 		methods[k.Method] = struct{}{}
 	}
-	m.mu.Unlock()
 	if _, ok := methods["other"]; !ok || len(methods) > 2 || keys > 4 {
 		t.Fatalf("unbounded method cardinality: keys=%d methods=%v", keys, methods)
 	}

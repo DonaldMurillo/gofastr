@@ -68,8 +68,9 @@ func (s *ProcessModuleSupervisor) serveProxy(name, routeID string, w http.Respon
 	defer release()
 
 	params, err := buildHTTPRequestParams(r, name, routeID, fmt.Sprintf("%s-%d", name, callID), handle, sl.callDeadline())
-	if err == nil && !moduleHTTPFrameFits(params, sl.frameBytes()) {
-		err = errModuleBodyTooLarge
+	var paramsRaw json.RawMessage
+	if err == nil {
+		paramsRaw, err = encodeHTTPParamsIfFits(params, sl.frameBytes())
 	}
 	if errors.Is(err, errModuleBodyTooLarge) {
 		i18n.HTTPError(w, r, http.StatusRequestEntityTooLarge, i18n.StatusPhrase(http.StatusRequestEntityTooLarge))
@@ -81,7 +82,7 @@ func (s *ProcessModuleSupervisor) serveProxy(name, routeID string, w http.Respon
 	}
 	callCtx, cancel := context.WithDeadline(r.Context(), time.UnixMilli(params.DeadlineUnixMs))
 	defer cancel()
-	raw, err := peer.CallWithID(callCtx, moduleproto.MethodHTTP, params, func(frameID uint64) {
+	raw, err := peer.CallWithID(callCtx, moduleproto.MethodHTTP, paramsRaw, func(frameID uint64) {
 		go s.watchCancel(peer, frameID, callCtx)
 	})
 	var res moduleproto.HTTPResponseResult
@@ -133,11 +134,17 @@ func buildHTTPRequestParams(r *http.Request, moduleName, routeID, requestID, del
 			headers[k] = v
 		}
 	}
-	query := make(map[string]string, len(r.URL.Query()))
-	for k, vs := range r.URL.Query() {
-		if len(vs) > 0 {
-			query[k] = vs[0]
+	var query map[string]string
+	if r.URL != nil && r.URL.RawQuery != "" {
+		rawQuery := r.URL.Query()
+		query = make(map[string]string, len(rawQuery))
+		for k, vs := range rawQuery {
+			if len(vs) > 0 {
+				query[k] = vs[0]
+			}
 		}
+	} else {
+		query = make(map[string]string)
 	}
 	return moduleproto.HTTPRequestParams{
 		RequestID: requestID, RouteID: routeID, Method: moduleproto.HTTPMethod(r.Method),
@@ -159,13 +166,28 @@ func subjectFromRequest(r *http.Request) string {
 
 const maxModuleHTTPBodyBytes = 1024 * 1024
 
-func moduleHTTPFrameFits(params moduleproto.HTTPRequestParams, frameBytes int) bool {
+var httpFrameMaxOverhead = func() int {
+	id := uint64(math.MaxUint64)
+	body, err := json.Marshal(&moduleproto.Frame{JSONRPC: "2.0", ID: &id, Method: moduleproto.MethodHTTP, Params: json.RawMessage("null")})
+	if err != nil {
+		panic(err)
+	}
+	return len(body) - len("null")
+}()
+
+func encodeHTTPParamsIfFits(params moduleproto.HTTPRequestParams, frameBytes int) (json.RawMessage, error) {
 	raw, err := json.Marshal(params)
 	if err != nil {
-		return false
+		return nil, errModuleBodyTooLarge
 	}
-	id := uint64(math.MaxUint64)
-	_, err = moduleproto.EncodeFrame(&moduleproto.Frame{JSONRPC: "2.0", ID: &id, Method: moduleproto.MethodHTTP, Params: raw}, frameBytes)
+	if len(raw)+httpFrameMaxOverhead > frameBytes {
+		return nil, errModuleBodyTooLarge
+	}
+	return json.RawMessage(raw), nil
+}
+
+func moduleHTTPFrameFits(params moduleproto.HTTPRequestParams, frameBytes int) bool {
+	_, err := encodeHTTPParamsIfFits(params, frameBytes)
 	return err == nil
 }
 

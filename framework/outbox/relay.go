@@ -81,7 +81,7 @@ func (o *Outbox) pump(ctx context.Context) int {
 		o.logClaimErr(ctx, "sweep parents", err)
 		return 0
 	}
-	if err := o.purgeExpired(ctx); err != nil {
+	if err := o.purgeExpiredIfDue(ctx); err != nil {
 		o.logClaimErr(ctx, "purge expired", err)
 		return 0
 	}

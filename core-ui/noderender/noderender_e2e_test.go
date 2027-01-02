@@ -413,3 +413,31 @@ func TestRenderNodeStripsActionAttrsCaseInsensitive(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkRenderNode(b *testing.B) {
+	rows := make([]node.Node, 30)
+	for i := range rows {
+		rows[i] = node.Node{Kind: "tr", Children: []node.Node{
+			{Kind: "td", Props: map[string]any{"class": "cell", "text": "Widget"}},
+			{Kind: "td", Props: map[string]any{"class": "cell"}, Children: []node.Node{
+				{Kind: "link", Props: map[string]any{"href": "/items/1", "text": "Open"}},
+			}},
+			{Kind: "td", Props: map[string]any{"class": "cell"}, Children: []node.Node{
+				{Kind: "button", Props: map[string]any{"label": "Edit", "class": "btn"}},
+			}},
+		}}
+	}
+	tree := node.Node{Kind: "main", Props: map[string]any{"class": "page"}, Children: []node.Node{
+		{Kind: "heading", Props: map[string]any{"level": 1, "text": "Inventory"}},
+		{Kind: "section", Props: map[string]any{"label": "Items"}, Children: []node.Node{
+			{Kind: "table", Props: map[string]any{"class": "tbl"}, Children: []node.Node{
+				{Kind: "tbody", Children: rows},
+			}},
+		}},
+	}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_ = RenderNode(tree)
+	}
+}

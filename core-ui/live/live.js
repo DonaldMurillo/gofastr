@@ -31,7 +31,7 @@
   // cg counts clears, gen the streams admitted. lim (regions and values)
   // and rb (record bytes) bound a sync until the next stream, and so
   // does solo, set when each kind goes alone (the next is solo % 3).
-  let pj = [], denied = new Set(), sk = new Set(), allR = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, rb = RB, solo = 0, runs = 0, setT = 0, setG = false, cg = 0, gen = 0;
+  let pj = [], denied = new Set(), sk = new Set(), allR = false, need = false, busy = false, timer = 0, end = 0, retry = 0, lim = MAX, rb = RB, solo = 0, runs = 0, setT = 0, setG = false, setP = 0, cg = 0, gen = 0;
 
   // Staleness. st: the addresses the stream says wait for a check that got
   // no answer; bad: regions whose last sync failed. A region in either
@@ -60,17 +60,20 @@
 
   // here is every address the page's content follows, in document order.
   const here = () => {
-    const a = [];
-    for (const el of document.querySelectorAll('[' + CH + ']')) for (const x of chs(el)) if (!a.includes(x)) a.push(x);
-    return a;
+    const a = new Set();
+    for (const el of document.querySelectorAll('[' + CH + ']')) for (const x of chs(el)) a.add(x);
+    return [...a];
   };
   // The first JN addresses whose encoding fits JB join; the rest are
   // skipped and refresh on reconnect, focus and the page's own writes.
   const fit = (a) => {
     const j = [];
-    let s = '';
-    for (const x of a.slice(0, JN)) { const t = enc([...j, x]); if (t.length > JB) break; j.push(x); s = t; }
-    return [j, s];
+    let n = 1;
+    for (const x of a.slice(0, JN)) {
+      if ((n += 1 + JSON.stringify(x).length) * 4 > JB * 3) break;
+      j.push(x);
+    }
+    return [j, j[0] ? enc(j) : ''];
   };
 
   // differ compares the joinable addresses with what the newest stream
@@ -82,13 +85,14 @@
   const fire = () => { setT = 0; if (differ().some(Boolean)) NS.sseRejoin?.(); };
   // setChange, after a DOM change: a new address rejoins after 25 ms, a
   // set that only shrank after 2 s, the same set not at all.
-  function setChange() {
-    const [grow, shrink] = differ();
-    if (!grow && !shrink || setT && (setG || !grow)) return;
+  const setChange = () => setP ||= setTimeout(() => {
+    setP = 0;
+    const [g, s] = differ();
+    if (!g && !s || setT && (setG || !g)) return;
     clearTimeout(setT);
-    setG = grow;
-    setT = setTimeout(fire, grow ? 25 : 2e3);
-  }
+    setG = g;
+    setT = setTimeout(fire, g ? 25 : 2e3);
+  }, 0);
 
   // NS._liveJ is the j parameter of a new stream.
   NS._liveJ = () => {

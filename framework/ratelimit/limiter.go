@@ -13,12 +13,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
+	"github.com/DonaldMurillo/gofastr/internal/expiryheap"
 )
 
 // NamespaceScope escapes "%" and "|" in a Store scope so the scope/key boundary stays unambiguous.
@@ -47,7 +49,10 @@ type Store interface {
 	Allow(ctx context.Context, key string, cfg Config) (allowed bool, retryAfter time.Duration, err error)
 }
 
-const maxKeys = 100_000
+const (
+	maxKeys   = 100_000
+	numShards = 64
+)
 
 const storeErrRetryAfter = 30 * time.Second
 
@@ -55,17 +60,30 @@ const storeErrRetryAfter = 30 * time.Second
 type Limiter struct {
 	cfg       Config
 	proxies   clientip.Proxies
-	mu        sync.Mutex
-	states    map[string]*rlState
-	lastSweep time.Time
-	blockSeq  uint64
+	shards    [numShards]rlShard
+	lastSweep atomic.Int64
+	blockSeq  atomic.Uint64
+}
+
+type rlShard struct {
+	mu       sync.Mutex
+	states   map[string]*rlState
+	heap     expiryheap.Heap[*rlState]
+	cap      int
+	lowWater int
 }
 
 type rlState struct {
+	key          string
 	attempts     []time.Time
 	blockedUntil time.Time
 	blockOrder   uint64
+	deadline     time.Time
+	heapSlot     int
 }
+
+func (s *rlState) Deadline() time.Time { return s.deadline }
+func (s *rlState) Slot() *int          { return &s.heapSlot }
 
 func (s *rlState) expireBlock(now time.Time) {
 	if !s.blockedUntil.IsZero() && !now.Before(s.blockedUntil) {
@@ -73,6 +91,35 @@ func (s *rlState) expireBlock(now time.Time) {
 		s.attempts = s.attempts[:0]
 		s.blockOrder = 0
 	}
+}
+
+func stateDeadline(st *rlState, window time.Duration) time.Time {
+	if !st.blockedUntil.IsZero() {
+		return st.blockedUntil
+	}
+	var latest time.Time
+	for _, t := range st.attempts {
+		if t.After(latest) {
+			latest = t
+		}
+	}
+	if latest.IsZero() {
+		return time.Time{}
+	}
+	return latest.Add(window)
+}
+
+func shardIndex(key string) uint {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	var h uint64 = offset64
+	for i := 0; i < len(key); i++ {
+		h ^= uint64(key[i])
+		h *= prime64
+	}
+	return uint(h & (numShards - 1))
 }
 
 // NewLimiter constructs a Limiter, filling zero Config fields with their defaults.
@@ -86,7 +133,28 @@ func NewLimiter(cfg Config) *Limiter {
 	if cfg.BlockDuration <= 0 {
 		cfg.BlockDuration = 30 * time.Minute
 	}
-	return &Limiter{cfg: cfg, proxies: clientip.MustParseProxies("ratelimit: Config.TrustedProxies", cfg.TrustedProxies), states: make(map[string]*rlState)}
+	rl := &Limiter{
+		cfg:     cfg,
+		proxies: clientip.MustParseProxies("ratelimit: Config.TrustedProxies", cfg.TrustedProxies),
+	}
+	rl.lastSweep.Store(time.Now().UnixNano())
+	totalLow := maxKeys * 9 / 10
+	for i := range rl.shards {
+		c := maxKeys / numShards
+		if i < maxKeys%numShards {
+			c++
+		}
+		lw := totalLow / numShards
+		if i < totalLow%numShards {
+			lw++
+		}
+		rl.shards[i] = rlShard{
+			states:   make(map[string]*rlState),
+			cap:      c,
+			lowWater: lw,
+		}
+	}
+	return rl
 }
 
 // Allow is AllowContext with a background context.
@@ -139,20 +207,40 @@ func (rl *Limiter) Admit(ctx context.Context, key string) (allowed bool, retryAf
 		return ok, retry, nil
 	}
 
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
-
 	now := time.Now()
+	rl.sweepIfDue(now)
+	return rl.admitShard(&rl.shards[shardIndex(key)], key, now)
+}
 
-	if len(rl.states) >= maxKeys || now.Sub(rl.lastSweep) >= rl.cfg.Window {
-		rl.evictLocked(now)
-		rl.lastSweep = now
+func (rl *Limiter) sweepIfDue(now time.Time) {
+	nowNano := now.UnixNano()
+	prev := rl.lastSweep.Load()
+	if nowNano-prev < int64(rl.cfg.Window) {
+		return
+	}
+	if !rl.lastSweep.CompareAndSwap(prev, nowNano) {
+		return
+	}
+	for i := range rl.shards {
+		s := &rl.shards[i]
+		s.mu.Lock()
+		s.drainExpiredLocked(now)
+		s.mu.Unlock()
+	}
+}
+
+func (rl *Limiter) admitShard(s *rlShard, key string, now time.Time) (bool, time.Duration, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(s.states) >= s.cap {
+		s.evictLocked(now)
 	}
 
-	state, ok := rl.states[key]
+	state, ok := s.states[key]
 	if !ok {
-		state = &rlState{}
-		rl.states[key] = state
+		state = &rlState{key: key, heapSlot: -1}
+		s.states[key] = state
 	}
 
 	state.expireBlock(now)
@@ -171,64 +259,65 @@ func (rl *Limiter) Admit(ctx context.Context, key string) (allowed bool, retryAf
 
 	if len(state.attempts) >= rl.cfg.MaxAttempts {
 		state.blockedUntil = now.Add(rl.cfg.BlockDuration)
-		rl.blockSeq++
-		state.blockOrder = rl.blockSeq
+		state.blockOrder = rl.blockSeq.Add(1)
+		s.trackDeadlineLocked(state, state.blockedUntil)
 		return false, rl.cfg.BlockDuration, nil
 	}
 
 	state.attempts = append(state.attempts, now)
+	s.trackDeadlineLocked(state, now.Add(rl.cfg.Window))
 	return true, 0, nil
 }
 
-func (rl *Limiter) evictLocked(now time.Time) {
-	cutoff := now.Add(-rl.cfg.Window)
-	for key, st := range rl.states {
-		st.expireBlock(now)
-		if !st.blockedUntil.IsZero() {
-			continue
-		}
-		hasRecent := false
-		for _, t := range st.attempts {
-			if t.After(cutoff) {
-				hasRecent = true
-				break
-			}
-		}
-		if !hasRecent {
-			delete(rl.states, key)
-		}
+func (s *rlShard) trackDeadlineLocked(st *rlState, deadline time.Time) {
+	st.deadline = deadline
+	if st.heapSlot < 0 {
+		s.heap.Push(st)
+		return
 	}
+	s.heap.Fix(st)
+}
 
-	if len(rl.states) < maxKeys {
+func (s *rlShard) drainExpiredLocked(now time.Time) {
+	s.heap.Drain(func(st *rlState) bool {
+		return !st.deadline.After(now)
+	}, func(st *rlState) {
+		delete(s.states, st.key)
+	})
+}
+
+func (s *rlShard) evictLocked(now time.Time) {
+	s.drainExpiredLocked(now)
+	if len(s.states) < s.cap {
 		return
 	}
 
-	lowWater := maxKeys * 9 / 10
-	type expiring struct {
-		key   string
-		at    time.Time
-		order uint64
-	}
-	pending := make([]expiring, 0, len(rl.states))
-	for key, st := range rl.states {
-		pending = append(pending, expiring{key: key, at: st.blockedUntil, order: st.blockOrder})
+	pending := make([]*rlState, 0, len(s.states))
+	for _, st := range s.states {
+		pending = append(pending, st)
 	}
 	sort.Slice(pending, func(i, j int) bool {
-		iBlocked, jBlocked := !pending[i].at.IsZero(), !pending[j].at.IsZero()
-		if iBlocked != jBlocked {
-			return !iBlocked
-		}
-		if !iBlocked {
-			return false
-		}
-		if !pending[i].at.Equal(pending[j].at) {
-			return pending[i].at.After(pending[j].at)
-		}
-		return pending[i].order > pending[j].order
+		return shedBefore(pending[i], pending[j])
 	})
-	for i := 0; i < len(pending) && len(rl.states) > lowWater; i++ {
-		delete(rl.states, pending[i].key)
+	for i := 0; i < len(pending) && len(s.states) > s.lowWater; i++ {
+		st := pending[i]
+		s.heap.Remove(st)
+		delete(s.states, st.key)
 	}
+}
+
+func shedBefore(a, b *rlState) bool {
+	aBlocked, bBlocked := !a.blockedUntil.IsZero(), !b.blockedUntil.IsZero()
+	if aBlocked != bBlocked {
+		return !aBlocked
+	}
+	if !aBlocked {
+		return false
+	}
+	if !a.blockedUntil.Equal(b.blockedUntil) {
+		return a.blockedUntil.After(b.blockedUntil)
+	}
+	return a.blockOrder > b.blockOrder
 }
 
 // Middleware rate-limits by ClientKey, answering a blocked request 429 with Retry-After.

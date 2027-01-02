@@ -378,12 +378,49 @@ type taggedField struct {
 
 const tagOptionEmpty = "empty"
 
-func taggedFields(t reflect.Type, key string) ([]taggedField, error) {
+type bindPlan struct {
+	headers []taggedField
+	queries []taggedField
+	paths   []taggedField
+	hdrErr  error
+	qryErr  error
+	pathErr error
+}
+
+var bindPlanCache sync.Map
+
+func bindPlanOf(t reflect.Type) *bindPlan {
+	if cached, ok := bindPlanCache.Load(t); ok {
+		return cached.(*bindPlan)
+	}
+	p := &bindPlan{}
+	p.headers, p.hdrErr = collectTaggedList(t, "header")
+	p.queries, p.qryErr = collectTaggedList(t, "query")
+	p.paths, p.pathErr = collectTaggedList(t, "path")
+	actual, _ := bindPlanCache.LoadOrStore(t, p)
+	return actual.(*bindPlan)
+}
+
+func collectTaggedList(t reflect.Type, key string) ([]taggedField, error) {
 	var out []taggedField
 	if err := collectTagged(t, key, nil, map[reflect.Type]bool{}, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func taggedFields(t reflect.Type, key string) ([]taggedField, error) {
+	p := bindPlanOf(t)
+	switch key {
+	case "header":
+		return p.headers, p.hdrErr
+	case "query":
+		return p.queries, p.qryErr
+	case "path":
+		return p.paths, p.pathErr
+	default:
+		return collectTaggedList(t, key)
+	}
 }
 
 func collectTagged(t reflect.Type, key string, prefix []int, active map[reflect.Type]bool, out *[]taggedField) error {
@@ -458,13 +495,15 @@ func settableField(rv reflect.Value, index []int) reflect.Value {
 }
 
 func bindQuery(r *http.Request, rv reflect.Value, st reflect.Type) error {
-	q := r.URL.Query()
-
-	fields, err := taggedFields(st, "query")
-	if err != nil {
-		return err
+	p := bindPlanOf(st)
+	if p.qryErr != nil {
+		return p.qryErr
 	}
-	for _, tf := range fields {
+	if len(p.queries) == 0 || r.URL == nil || r.URL.RawQuery == "" {
+		return nil
+	}
+	q := r.URL.Query()
+	for _, tf := range p.queries {
 		values, ok := q[tf.name]
 		if !ok || len(values) == 0 {
 			continue
@@ -478,16 +517,18 @@ func bindQuery(r *http.Request, rv reflect.Value, st reflect.Type) error {
 }
 
 func bindPath(r *http.Request, rv reflect.Value, st reflect.Type) error {
+	p := bindPlanOf(st)
+	if p.pathErr != nil {
+		return p.pathErr
+	}
+	if len(p.paths) == 0 {
+		return nil
+	}
 	var declared map[string]string
 	if r.Pattern != "" {
 		declared = router.Params(r)
 	}
-
-	fields, err := taggedFields(st, "path")
-	if err != nil {
-		return err
-	}
-	for _, tf := range fields {
+	for _, tf := range p.paths {
 		var value string
 		if declared != nil {
 			value = declared[tf.name]
@@ -506,11 +547,14 @@ func bindPath(r *http.Request, rv reflect.Value, st reflect.Type) error {
 }
 
 func bindHeaders(r *http.Request, rv reflect.Value, st reflect.Type) error {
-	fields, err := taggedFields(st, "header")
-	if err != nil {
-		return err
+	p := bindPlanOf(st)
+	if p.hdrErr != nil {
+		return p.hdrErr
 	}
-	for _, tf := range fields {
+	if len(p.headers) == 0 {
+		return nil
+	}
+	for _, tf := range p.headers {
 		values := r.Header.Values(tf.name)
 		if len(values) == 0 || tf.absent(values[0]) {
 			continue

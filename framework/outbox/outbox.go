@@ -59,6 +59,7 @@ type Outbox struct {
 	handlerTimeout     time.Duration
 	settleTimeout      time.Duration
 	retention          time.Duration
+	lastPurge          time.Time
 }
 
 func leaseFloor(handlerTimeout, settleTimeout time.Duration) time.Duration {

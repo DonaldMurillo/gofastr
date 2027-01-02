@@ -4,19 +4,23 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework/entity"
 	"github.com/DonaldMurillo/gofastr/framework/event"
+	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 	"github.com/DonaldMurillo/gofastr/internal/casing"
 	"github.com/DonaldMurillo/gofastr/internal/jsonexact"
 )
@@ -280,6 +284,49 @@ func MarshalEntity(src any) (map[string]any, error) {
 }
 
 func unmarshalRowToStruct(m map[string]any, dest any) error {
+	if len(m) == 0 {
+		return nil
+	}
+	target, ok := derefStructTarget(dest)
+	if !ok {
+		return unmarshalRowFallback(m, dest)
+	}
+	plan := getRowStructPlan(target.Type())
+	if plan.fallback {
+		return unmarshalRowFallback(m, dest)
+	}
+	var saved reflect.Value
+	hadState := !target.IsZero()
+	if hadState {
+		saved = reflect.New(target.Type()).Elem()
+		saved.Set(target)
+	}
+	if populateStructWithPlan(m, target, plan) {
+		return nil
+	}
+	if hadState {
+		target.Set(saved)
+	} else {
+		target.SetZero()
+	}
+	return unmarshalRowFallback(m, dest)
+}
+
+func derefStructTarget(dest any) (reflect.Value, bool) {
+	rv := reflect.ValueOf(dest)
+	if !rv.IsValid() || rv.Kind() != reflect.Pointer {
+		return reflect.Value{}, false
+	}
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return reflect.Value{}, false
+		}
+		rv = rv.Elem()
+	}
+	return rv, rv.Kind() == reflect.Struct
+}
+
+func unmarshalRowFallback(m map[string]any, dest any) error {
 	camel := casing.MapToCamel(m)
 	if t := reflect.TypeOf(dest); t != nil {
 		camel, _ = widenDates(camel, t).(map[string]any)
@@ -293,7 +340,508 @@ func unmarshalRowToStruct(m map[string]any, dest any) error {
 	})
 }
 
-var timeType = reflect.TypeOf(time.Time{})
+var (
+	timeType            = reflect.TypeOf(time.Time{})
+	jsonUnmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
+	rowPlanCache        sync.Map // reflect.Type -> *rowStructPlan
+)
+
+type rowFieldKind uint8
+
+const (
+	rowFieldFallback rowFieldKind = iota
+	rowFieldString
+	rowFieldBool
+	rowFieldInt
+	rowFieldUint
+	rowFieldFloat
+	rowFieldTime
+	rowFieldStruct
+	rowFieldStructSlice
+	rowFieldStringSlice
+)
+
+type rowFieldPlan struct {
+	index        []int
+	elemType     reflect.Type
+	sliceElemPtr bool
+	isPtr        bool
+	kind         rowFieldKind
+}
+
+type rowStructPlan struct {
+	fallback bool
+	byExact  map[string]*rowFieldPlan
+	byLower  map[string]*rowFieldPlan
+}
+
+func getRowStructPlan(t reflect.Type) *rowStructPlan {
+	if v, ok := rowPlanCache.Load(t); ok {
+		return v.(*rowStructPlan)
+	}
+	p := buildRowStructPlan(t)
+	actual, _ := rowPlanCache.LoadOrStore(t, p)
+	return actual.(*rowStructPlan)
+}
+
+func hasCustomUnmarshaler(t reflect.Type) bool {
+	if t == timeType || (t.Kind() == reflect.Pointer && t.Elem() == timeType) {
+		return false
+	}
+	pt := t
+	if pt.Kind() != reflect.Pointer {
+		pt = reflect.PointerTo(t)
+	}
+	return pt.Implements(jsonUnmarshalerType) || pt.Implements(textUnmarshalerType)
+}
+
+func buildRowStructPlan(t reflect.Type) *rowStructPlan {
+	if hasCustomUnmarshaler(t) {
+		return &rowStructPlan{fallback: true}
+	}
+	p := &rowStructPlan{
+		byExact: make(map[string]*rowFieldPlan, t.NumField()*2),
+		byLower: make(map[string]*rowFieldPlan, t.NumField()*2),
+	}
+	if !collectRowFields(t, nil, p, map[reflect.Type]bool{}) {
+		return &rowStructPlan{fallback: true}
+	}
+	return p
+}
+
+func collectRowFields(t reflect.Type, prefix []int, p *rowStructPlan, seen map[reflect.Type]bool) bool {
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	defer delete(seen, t)
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "-" && opts == "" {
+			continue
+		}
+		idx := append(append([]int(nil), prefix...), i)
+		if f.Anonymous && name == "" {
+			if !collectEmbeddedRowField(f, idx, p, seen) {
+				return false
+			}
+			continue
+		}
+		registerNamedRowField(f, name, opts, idx, p)
+	}
+	return true
+}
+
+func registerNamedRowField(f reflect.StructField, name, opts string, idx []int, p *rowStructPlan) {
+	if !f.IsExported() {
+		return
+	}
+	if name == "" {
+		name = f.Name
+	}
+	registerRowField(p, name, buildRowFieldPlan(idx, f.Type, hasJSONStringOpt(opts)))
+}
+
+func collectEmbeddedRowField(f reflect.StructField, idx []int, p *rowStructPlan, seen map[reflect.Type]bool) bool {
+	ft := f.Type
+	if ft.Kind() == reflect.Pointer {
+		return false
+	}
+	if ft.Kind() == reflect.Struct && ft != timeType {
+		return collectRowFields(ft, idx, p, seen)
+	}
+	if f.IsExported() {
+		registerRowField(p, f.Name, buildRowFieldPlan(idx, f.Type, false))
+	}
+	return true
+}
+
+func hasJSONStringOpt(opts string) bool {
+	for opts != "" {
+		var tok string
+		tok, opts, _ = strings.Cut(opts, ",")
+		if tok == "string" {
+			return true
+		}
+	}
+	return false
+}
+
+func buildRowFieldPlan(idx []int, ft reflect.Type, stringOpt bool) *rowFieldPlan {
+	fp := &rowFieldPlan{index: idx}
+	if stringOpt || hasCustomUnmarshaler(ft) {
+		return fp
+	}
+	if ft.Kind() == reflect.Pointer {
+		fp.isPtr = true
+		ft = ft.Elem()
+		if ft.Kind() == reflect.Pointer || hasCustomUnmarshaler(ft) {
+			return fp
+		}
+	}
+	fp.elemType = ft
+	fp.kind, fp.sliceElemPtr = classifyRowFieldType(ft)
+	return fp
+}
+
+func classifyRowFieldType(ft reflect.Type) (rowFieldKind, bool) {
+	if ft == timeType {
+		return rowFieldTime, false
+	}
+	switch ft.Kind() {
+	case reflect.String:
+		return rowFieldString, false
+	case reflect.Bool:
+		return rowFieldBool, false
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return rowFieldInt, false
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return rowFieldUint, false
+	case reflect.Float32, reflect.Float64:
+		return rowFieldFloat, false
+	case reflect.Struct:
+		return rowFieldStruct, false
+	case reflect.Slice:
+		return classifyRowSliceType(ft.Elem())
+	default:
+		return rowFieldFallback, false
+	}
+}
+
+func classifyRowSliceType(elem reflect.Type) (rowFieldKind, bool) {
+	if elem.Kind() == reflect.String && !hasCustomUnmarshaler(elem) {
+		return rowFieldStringSlice, false
+	}
+	isPtr := false
+	if elem.Kind() == reflect.Pointer {
+		isPtr = true
+		elem = elem.Elem()
+	}
+	if elem.Kind() == reflect.Struct && elem != timeType && !hasCustomUnmarshaler(elem) {
+		return rowFieldStructSlice, isPtr
+	}
+	return rowFieldFallback, false
+}
+
+func registerRowField(p *rowStructPlan, jsonName string, fp *rowFieldPlan) {
+	snake := casing.ToSnake(jsonName)
+	if _, exists := p.byExact[jsonName]; !exists {
+		p.byExact[jsonName] = fp
+	}
+	if _, exists := p.byExact[snake]; !exists {
+		p.byExact[snake] = fp
+	}
+	for _, k := range []string{asciicase.Lower(jsonName), asciicase.Lower(snake)} {
+		if _, exists := p.byLower[k]; !exists {
+			p.byLower[k] = fp
+		}
+	}
+}
+
+func isASCIIKey(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *rowStructPlan) lookup(key string) (*rowFieldPlan, bool) {
+	if fp, ok := p.byExact[key]; ok {
+		return fp, true
+	}
+	if !isASCIIKey(key) {
+		return nil, false
+	}
+	if fp, ok := p.byLower[asciicase.Lower(key)]; ok {
+		return fp, true
+	}
+	camel := casing.ToCamel(key)
+	if camel != key {
+		return p.byLower[asciicase.Lower(camel)], true
+	}
+	return nil, true
+}
+
+func populateStructFast(m map[string]any, dst reflect.Value) bool {
+	plan := getRowStructPlan(dst.Type())
+	if plan.fallback {
+		return false
+	}
+	return populateStructWithPlan(m, dst, plan)
+}
+
+func populateStructWithPlan(m map[string]any, dst reflect.Value, plan *rowStructPlan) bool {
+	for k, v := range m {
+		fp, ok := plan.lookup(k)
+		if !ok {
+			return false
+		}
+		if fp == nil || v == nil {
+			continue
+		}
+		if fp.kind == rowFieldFallback {
+			return false
+		}
+		fv := dst.FieldByIndex(fp.index)
+		if !assignRowField(fv, fp, v) {
+			return false
+		}
+	}
+	return true
+}
+
+func assignRowField(fv reflect.Value, fp *rowFieldPlan, v any) bool {
+	target := fv
+	var alloc reflect.Value
+	if fp.isPtr {
+		alloc = reflect.New(fp.elemType)
+		target = alloc.Elem()
+	}
+	if !assignRowElem(target, fp, v) {
+		return false
+	}
+	if fp.isPtr {
+		fv.Set(alloc)
+	}
+	return true
+}
+
+func assignRowElem(target reflect.Value, fp *rowFieldPlan, v any) bool {
+	switch fp.kind {
+	case rowFieldString:
+		s, ok := v.(string)
+		if ok {
+			target.SetString(s)
+		}
+		return ok
+	case rowFieldBool:
+		b, ok := v.(bool)
+		if ok {
+			target.SetBool(b)
+		}
+		return ok
+	case rowFieldInt, rowFieldUint, rowFieldFloat:
+		return assignRowNumeric(target, fp.kind, v)
+	case rowFieldTime:
+		tm, ok := toTimeValue(v)
+		if ok {
+			target.Set(reflect.ValueOf(tm))
+		}
+		return ok
+	case rowFieldStruct:
+		sub, ok := v.(map[string]any)
+		return ok && populateStructFast(sub, target)
+	case rowFieldStructSlice:
+		return assignStructSlice(target, fp, v)
+	case rowFieldStringSlice:
+		return assignStringSlice(target, v)
+	default:
+		return false
+	}
+}
+
+func assignRowNumeric(target reflect.Value, kind rowFieldKind, v any) bool {
+	switch kind {
+	case rowFieldInt:
+		n, ok := toExactInt64(v)
+		if !ok || target.OverflowInt(n) {
+			return false
+		}
+		target.SetInt(n)
+		return true
+	case rowFieldUint:
+		u, ok := toExactUint64(v)
+		if !ok || target.OverflowUint(u) {
+			return false
+		}
+		target.SetUint(u)
+		return true
+	default:
+		f, ok := toFloat64(v)
+		if !ok || target.OverflowFloat(f) {
+			return false
+		}
+		target.SetFloat(f)
+		return true
+	}
+}
+
+func assignStructSlice(target reflect.Value, fp *rowFieldPlan, v any) bool {
+	elemStructType := fp.elemType.Elem()
+	if fp.sliceElemPtr {
+		elemStructType = elemStructType.Elem()
+	}
+	switch items := v.(type) {
+	case []map[string]any:
+		return assignMapStructSlice(target, fp, elemStructType, items)
+	case []any:
+		return assignAnyStructSlice(target, fp, elemStructType, items)
+	default:
+		return false
+	}
+}
+
+func assignMapStructSlice(target reflect.Value, fp *rowFieldPlan, elemStructType reflect.Type, items []map[string]any) bool {
+	sl := reflect.MakeSlice(fp.elemType, len(items), len(items))
+	for i, item := range items {
+		if !populateSliceElem(sl.Index(i), elemStructType, fp.sliceElemPtr, item) {
+			return false
+		}
+	}
+	target.Set(sl)
+	return true
+}
+
+func assignAnyStructSlice(target reflect.Value, fp *rowFieldPlan, elemStructType reflect.Type, items []any) bool {
+	sl := reflect.MakeSlice(fp.elemType, len(items), len(items))
+	for i, raw := range items {
+		if raw == nil && fp.sliceElemPtr {
+			continue
+		}
+		item, ok := raw.(map[string]any)
+		if !ok || !populateSliceElem(sl.Index(i), elemStructType, fp.sliceElemPtr, item) {
+			return false
+		}
+	}
+	target.Set(sl)
+	return true
+}
+
+func populateSliceElem(slot reflect.Value, elemStructType reflect.Type, isPtr bool, item map[string]any) bool {
+	if isPtr {
+		ptr := reflect.New(elemStructType)
+		if !populateStructFast(item, ptr.Elem()) {
+			return false
+		}
+		slot.Set(ptr)
+		return true
+	}
+	return populateStructFast(item, slot)
+}
+
+func assignStringSlice(target reflect.Value, v any) bool {
+	switch items := v.(type) {
+	case []string:
+		sl := reflect.MakeSlice(target.Type(), len(items), len(items))
+		for i, s := range items {
+			sl.Index(i).SetString(s)
+		}
+		target.Set(sl)
+		return true
+	case []any:
+		sl := reflect.MakeSlice(target.Type(), len(items), len(items))
+		for i, raw := range items {
+			s, ok := raw.(string)
+			if !ok {
+				return false
+			}
+			sl.Index(i).SetString(s)
+		}
+		target.Set(sl)
+		return true
+	default:
+		return false
+	}
+}
+
+func toExactInt64(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case int32:
+		return int64(n), true
+	case int16:
+		return int64(n), true
+	case int8:
+		return int64(n), true
+	case uint64:
+		if n > math.MaxInt64 {
+			return 0, false
+		}
+		return int64(n), true
+	case uint:
+		if uint64(n) > math.MaxInt64 {
+			return 0, false
+		}
+		return int64(n), true
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < math.MinInt64 || n >= 9223372036854775808.0 {
+			return 0, false
+		}
+		return int64(n), true
+	case json.Number:
+		i, err := n.Int64()
+		return i, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func toExactUint64(v any) (uint64, bool) {
+	switch n := v.(type) {
+	case uint64:
+		return n, true
+	case uint:
+		return uint64(n), true
+	case int64:
+		return uint64(n), n >= 0
+	case int:
+		return uint64(n), n >= 0
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < 0 || n >= 18446744073709551616.0 {
+			return 0, false
+		}
+		return uint64(n), true
+	case json.Number:
+		i, err := n.Int64()
+		return uint64(i), err == nil && i >= 0
+	default:
+		return 0, false
+	}
+}
+
+func toFloat64(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case uint64:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func toTimeValue(v any) (time.Time, bool) {
+	switch t := v.(type) {
+	case time.Time:
+		return t, true
+	case string:
+		if parsed, err := time.Parse(time.RFC3339Nano, t); err == nil {
+			return parsed, true
+		}
+		if parsed, err := time.Parse(time.DateOnly, t); err == nil {
+			return parsed, true
+		}
+		return time.Time{}, false
+	default:
+		return time.Time{}, false
+	}
+}
 
 // widenDates spells each YYYY-MM-DD string t decodes into a time.Time as RFC 3339 midnight.
 func widenDates(v any, t reflect.Type) any {
@@ -404,11 +952,41 @@ func marshalStructToRow(src any) (map[string]any, error) {
 
 // Exists reports whether at least one row matches the query.
 func (q *TypedQuery[T]) Exists(ctx context.Context) (bool, error) {
-	n, err := q.Count(ctx)
+	if err := q.requireTenantCtx(ctx); err != nil {
+		return false, err
+	}
+	if err := q.requireOwnerCtx(ctx); err != nil {
+		return false, err
+	}
+	if err := q.handler.refuseLegacyTimestampConditions(ctx, q.wheres); err != nil {
+		return false, err
+	}
+	qb := query.Select("1").From(q.handler.Entity.GetTable())
+	if err := q.applyWheres(ctx, func(sql string, args ...any) { qb.Where(sql, args...) }); err != nil {
+		return false, err
+	}
+	req := syntheticRequest(ctx, "GET", "/")
+	q.handler.ApplyTenantScope(qb, req)
+	q.handler.ApplyOwnerScope(qb, req)
+	q.handler.ApplyReadScope(qb, req)
+	applySoftDelete(q.handler, qb, nil, ctx)
+	hookWheres, err := q.handler.runBeforeList(ctx, req)
 	if err != nil {
 		return false, err
 	}
-	return n > 0, nil
+	for _, c := range hookWheres {
+		qb.Where(c.SQL, c.Args...)
+	}
+	qb.Limit(1)
+	sqlStr, args := qb.Build()
+	var one int
+	if err := q.exec(ctx).QueryRowContext(ctx, sqlStr, args...).Scan(&one); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // UpdateAll sets fields on every live row the query matches, under the

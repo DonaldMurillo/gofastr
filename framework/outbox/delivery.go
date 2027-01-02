@@ -238,29 +238,47 @@ func joinPlaceholders(ph []string) string {
 	return out.String()
 }
 
+const (
+	purgeInterval   = 60 * time.Second
+	purgeBatchLimit = 1000
+)
+
+func (o *Outbox) purgeExpiredIfDue(ctx context.Context) error {
+	if o.retention <= 0 {
+		return nil
+	}
+	now := o.now().UTC()
+	if !o.lastPurge.IsZero() && now.Sub(o.lastPurge) < purgeInterval {
+		return nil
+	}
+	if err := o.purgeExpired(ctx); err != nil {
+		return err
+	}
+	o.lastPurge = now
+	return nil
+}
+
 func (o *Outbox) purgeExpired(ctx context.Context) error {
 	if o.retention <= 0 {
 		return nil
 	}
 	cutoff := o.now().UTC().Add(-o.retention)
+	batchSubquery := fmt.Sprintf(`SELECT p.id FROM %s p
+		WHERE p.status='dispatched' AND p.created_at <= $1
+		  AND NOT EXISTS (
+		      SELECT 1 FROM %s d
+		      WHERE d.row_id = p.id AND d.status <> 'dispatched'
+		  )
+		ORDER BY p.created_at ASC, p.id ASC
+		LIMIT %d`, o.qt(), o.qd(), purgeBatchLimit)
 	if _, err := o.db.ExecContext(ctx,
-		fmt.Sprintf(`DELETE FROM %s WHERE row_id IN (
-			SELECT p.id FROM %s p
-			WHERE p.status='dispatched' AND p.created_at <= $1
-			  AND NOT EXISTS (
-			      SELECT 1 FROM %s d
-			      WHERE d.row_id = p.id AND d.status <> 'dispatched'
-			  ))`, o.qd(), o.qt(), o.qd()),
+		fmt.Sprintf(`DELETE FROM %s WHERE row_id IN (%s)`, o.qd(), batchSubquery),
 		cutoff); err != nil {
 		return err
 	}
 	//gofastr:allow(txmultiwrite) child-first retention purge is idempotent and retried on the next relay sweep
 	_, err := o.db.ExecContext(ctx,
-		fmt.Sprintf(`DELETE FROM %s WHERE status='dispatched' AND created_at <= $1
-		  AND NOT EXISTS (
-		      SELECT 1 FROM %s d
-		      WHERE d.row_id = %s.id AND d.status <> 'dispatched'
-		  )`, o.qt(), o.qd(), o.qt()),
+		fmt.Sprintf(`DELETE FROM %s WHERE id IN (%s)`, o.qt(), batchSubquery),
 		cutoff)
 	return err
 }
