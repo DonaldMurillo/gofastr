@@ -2948,14 +2948,14 @@ func TestHTMLToMarkdownSubtreeFencesAndStreamingVoid(t *testing.T) {
 		t.Fatalf("streaming fallback with implied skip close = %q, want visible text without hidden text", gotImplied)
 	}
 
-	scoped := strings.Repeat("<div>", 520) +
-		`<ul><li>keep<div hidden><li>secret inner</div></li></ul><p>visible after scoped</p>` +
+	reparent := strings.Repeat("<div>", 520) +
+		`<ul><li>keep<div hidden><li>secret inner</div></li></ul><p>visible after reparent</p>` +
 		strings.Repeat("</div>", 520)
-	gotScoped := htmlToMarkdown(scoped)
-	if !strings.Contains(gotScoped, "keep") ||
-		!strings.Contains(gotScoped, "visible after scoped") ||
-		strings.Contains(gotScoped, "secret") {
-		t.Fatalf("streaming fallback with inner li in hidden chrome = %q, want outer item without hidden text", gotScoped)
+	gotReparent := htmlToMarkdown(reparent)
+	if !strings.Contains(gotReparent, "keep") ||
+		!strings.Contains(gotReparent, "secret inner") ||
+		!strings.Contains(gotReparent, "visible after reparent") {
+		t.Fatalf("streaming fallback reparented li = %q, want DOM-matching visible items", gotReparent)
 	}
 }
 

@@ -1229,11 +1229,8 @@ func (st *streamMD) syncSkip() {
 	}
 }
 
-func (st *streamMD) closeUntil(tag string, min int) {
-	if min < 0 {
-		min = 0
-	}
-	for i := len(st.open) - 1; i >= min; i-- {
+func (st *streamMD) closeUntil(tag string) {
+	for i := len(st.open) - 1; i >= 0; i-- {
 		if st.open[i] == tag {
 			st.open = st.open[:i]
 			st.syncSkip()
@@ -1272,7 +1269,7 @@ func (st *streamMD) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
 		if wasSkipping {
 			skipRoot = st.open[st.skipAt]
 		}
-		st.closeUntil(tag, 0)
+		st.closeUntil(tag)
 		if !wasSkipping || (!st.skipping() && tag != skipRoot) {
 			st.handleEnd(tag)
 		}
@@ -1291,11 +1288,7 @@ func isVoidHTMLTag(tag string) bool {
 func (st *streamMD) handleStart(tt nethtml.TokenType, tok nethtml.Token) {
 	tag := strings.ToLower(tok.Data)
 	if tt == nethtml.StartTagToken && impliedClosesOnStart(tag) {
-		min := 0
-		if st.skipping() {
-			min = st.skipAt
-		}
-		st.closeUntil(tag, min)
+		st.closeUntil(tag)
 	}
 	if st.skipping() {
 		st.pushOpen(tag, tt)
