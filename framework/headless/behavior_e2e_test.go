@@ -2700,9 +2700,11 @@ func checkLazyInputSequenceReplay(t *testing.T) {
 	})
 	mux.HandleFunc("GET /app.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-		fmt.Fprint(w, `window.__seen=[];document.addEventListener('input',e=>{if(window.__gofastr&&e.target.id==='seq')window.__seen.push(e.target.value);});`)
+		fmt.Fprint(w, `window.__seen=[];window.__fileSeen=0;document.addEventListener('input',e=>{if(window.__gofastr&&e.target.id==='seq')window.__seen.push(e.target.value);});document.addEventListener('change',e=>{if(window.__gofastr&&e.target.id==='up')window.__fileSeen++;});`)
 	})
 	body := `<div data-component="probe"><input id="seq" data-bind="q" data-action-input="type"></div>` +
+		`<div data-hui-field><input id="up" type="file"></div>` +
+		`<button id="after-file" data-cui-signal-inc="n">+</button><output id="n-out" data-cui-signal="n">0</output>` +
 		`<script defer src="/app.js"></script>` + widget.HydrationTagLazy("interaction")
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -2718,6 +2720,11 @@ func checkLazyInputSequenceReplay(t *testing.T) {
 		const el = document.getElementById('seq');
 		el.value = 'a'; el.dispatchEvent(new Event('input', {bubbles:true}));
 		el.value = 'ab'; el.dispatchEvent(new Event('input', {bubbles:true}));
+		const up = document.getElementById('up'), dt = new DataTransfer();
+		dt.items.add(new File(['hi'], 'note.txt', {type:'text/plain'}));
+		up.files = dt.files;
+		up.dispatchEvent(new Event('change', {bubbles:true}));
+		document.getElementById('after-file').click();
 	})()`)
 	select {
 	case <-started:
@@ -2725,7 +2732,7 @@ func checkLazyInputSequenceReplay(t *testing.T) {
 		t.Fatal("hydration.js was never requested on input")
 	}
 	releaseJS()
-	mustPoll(t, ctx, `window.__seen.join(',') === 'a,ab' && document.getElementById('seq').value === 'ab'`, "queued input sequence did not replay preserved values")
+	mustPoll(t, ctx, `window.__seen.join(',') === 'a,ab' && document.getElementById('seq').value === 'ab' && window.__fileSeen === 1 && document.getElementById('n-out').textContent === '1'`, "queued input/file/click sequence did not replay cleanly")
 	checkLazyMountActionFiresOnce(t)
 }
 
@@ -2737,8 +2744,11 @@ func checkLazyMountActionFiresOnce(t *testing.T) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		fmt.Fprint(w, `window.__mounted=[];window.__gofastr.register('mountprobe',{init(p){window.__mounted.push(p.tag);}});`)
 	})
-	scripts := `/__gofastr/hydration.js /__gofastr/widget/mountprobe.js`
-	body := `<div data-component="mountprobe"><div data-action-mount="init" data-param-tag="ok"></div><button id="go" data-cui-signal-inc="n">Go</button></div>` +
+	mux.HandleFunc("GET /__gofastr/widget/missing.js", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "blocked", http.StatusNotFound)
+	})
+	scripts := `/__gofastr/hydration.js /__gofastr/widget/mountprobe.js /__gofastr/widget/missing.js`
+	body := `<div data-component="mountprobe"><div data-action-mount="init" data-param-tag="ok"></div><button id="go" data-cui-signal-inc="n">Go</button><output id="go-out" data-cui-signal="n">0</output></div>` +
 		`<script defer src="/__gofastr/lazy.js?v=` + widget.LazyHash() + `" data-cui-lazy="interaction" data-cui-lazy-scripts="` + scripts + `"></script>`
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -2750,7 +2760,9 @@ func checkLazyMountActionFiresOnce(t *testing.T) {
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
 	mustPoll(t, ctx, `document.readyState === 'complete'`, "mount page never loaded")
 	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("go")))
-	mustPoll(t, ctx, `Array.isArray(window.__mounted) && window.__mounted.length === 1 && window.__mounted[0] === 'ok'`, "deferred data-action-mount did not fire once")
+	mustPoll(t, ctx, `Array.isArray(window.__mounted) && window.__mounted.length === 1 && window.__mounted[0] === 'ok' && document.getElementById('go-out').textContent === '1'`, "deferred data-action-mount or initial click did not run with partial script failure")
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("go")))
+	mustPoll(t, ctx, `document.getElementById('go-out').textContent === '2'`, "capture listeners stayed stuck after one lazy script failed")
 }
 
 func checkLazyTreeSliderAndKeys(t *testing.T) {
@@ -2777,15 +2789,16 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	mustEval(t, sctx, `const el = document.getElementById('vol'); el.value = '75'; el.dispatchEvent(new Event('input', {bubbles:true}));`)
 	mustPoll(t, sctx, `document.querySelector('[data-hui-slider-output]')?.textContent === '75'`, "cold Slider input did not hydrate and sync output")
 
-	// 3. Space in combobox input is not swallowed before hydration.
+	// 3. Space and ArrowLeft caret movement in cold combobox input are not swallowed.
 	var cHits sync.Map
-	cSrv := lazyHydrationServer(t, `<main><div data-hui-combobox><input id="cb" role="combobox" data-hui-combobox-input></div></main>`+widget.HydrationTagLazy("interaction"), &cHits)
+	cSrv := lazyHydrationServer(t, `<main><div data-hui-combobox><input id="cb" role="combobox" data-hui-combobox-input value="abc"></div></main>`+widget.HydrationTagLazy("interaction"), &cHits)
 	cctx := behaviorBrowserCtx(t)
 	chromedptest.MustDo(t, cctx, chromedp.Navigate(cSrv.URL))
 	mustPoll(t, cctx, `document.readyState === 'complete'`, "combobox page never loaded")
-	mustFocus(t, cctx, "#cb")
-	chromedptest.MustDo(t, cctx, chromedp.SendKeys(chromedp.ID("cb"), "a b"))
-	mustPoll(t, cctx, `document.getElementById('cb').value === 'a b'`, "Space in combobox input was swallowed by lazy keydown capture")
+	mustEval(t, cctx, `const cb = document.getElementById('cb'); cb.focus(); cb.setSelectionRange(3, 3);`)
+	chromedptest.MustDo(t, cctx, chromedp.KeyEvent("\u0302"))
+	chromedptest.MustDo(t, cctx, chromedp.SendKeys(chromedp.ID("cb"), " "))
+	mustPoll(t, cctx, `document.getElementById('cb').value === 'ab c' && window.__gofastr !== undefined`, "ArrowLeft caret movement or Space in cold combobox input was swallowed")
 }
 
 func checkLazyFailClosedGuards(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	stdhtml "html"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,28 @@ const (
 	visitorPath       = "/__gofastr/visitor"
 	visitorScriptPath = "/__gofastr/visitor.js"
 )
+
+var (
+	formTagRe      = regexp.MustCompile(`(?i)<form\b`)
+	postFormAttrRe = regexp.MustCompile(`(?i)\b(?:form)?method\s*=\s*(?:"post"|'post'|post\b)`)
+)
+
+// hasNativePostForm reports whether any HTML fragment contains a form and a
+// POST method or formmethod attribute, so shared LazyNever pages keep CSRF.
+func hasNativePostForm(fragments ...string) bool {
+	hasForm, hasPost := false, false
+	for _, s := range fragments {
+		if s == "" {
+			continue
+		}
+		hasForm = hasForm || formTagRe.MatchString(s)
+		hasPost = hasPost || postFormAttrRe.MatchString(s)
+		if hasForm && hasPost {
+			return true
+		}
+	}
+	return false
+}
 
 //go:embed visitor.js
 var visitorSource string
@@ -43,6 +66,14 @@ func (ds *UIHost) writeVisitorChrome(parts chromeParts, extra string) {
 	}
 	parts.headTail.WriteString(`<script defer src="` + ScriptURL(visitorScriptPath, []byte(visitorScript())) +
 		`" data-cui-visitor="` + strings.Join(needs, " ") + `"` + widgets + `></script>` + "\n")
+}
+
+// writeVisitorCSRFOnly emits visitor.js without stream or widget discovery
+// attributes so a shared LazyNever page with a native POST form still gets a
+// CSRF token on submit without eagerly fetching /__gofastr/visitor on load.
+func (ds *UIHost) writeVisitorCSRFOnly(parts chromeParts) {
+	parts.headTail.WriteString(`<script defer src="` + ScriptURL(visitorScriptPath, []byte(visitorScript())) +
+		`" data-cui-visitor=""></script>` + "\n")
 }
 
 type visitorAnswer struct {

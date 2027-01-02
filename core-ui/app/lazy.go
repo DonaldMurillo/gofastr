@@ -16,7 +16,8 @@ const (
 	// while still capturing and replaying earlier interactions.
 	LazyIdle = "idle"
 	// LazyNever omits GoFastr's client runtime and lazy loader altogether,
-	// serving pure SSR HTML with zero framework runtime JS.
+	// serving pure SSR HTML with zero framework runtime JS (shared pages that
+	// contain a native POST form keep a minimal visitor.js for CSRF on submit).
 	LazyNever = "never"
 )
 

@@ -118,34 +118,42 @@
       s.onerror = () => { s.remove(); bad(new Error('lazy script failed: ' + u)); };
       D.head.appendChild(s);
     });
+    const NKEYS = new Set([' ', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
     const replayAll = () => {
       const items = q.splice(0), fin = new Map();
       for (const it of items) if (isIC(it.k) && !fin.has(it.t)) fin.set(it.t, [it.t.value, it.t.checked]);
       for (let i = 0; i < items.length; i++) {
         const it = items[i], t = it.t;
         if (!conn(t)) continue;
-        if (it.k === 'submit') { if (fSig(t) === it.sig) submitForm(it); continue; }
-        const ic = isIC(it.k);
-        if (ic) { t.value = it.v; t.checked = it.c; }
-        let ev;
-        try { ev = it.k === 'click' ? new MouseEvent('click', it.i) : it.k === 'keydown' ? new KeyboardEvent('keydown', it.i) : new Event(it.k, BASE); }
-        catch (_) { ev = new Event(it.k, BASE); }
-        t.dispatchEvent(ev);
-        if (ic && !items.slice(i + 1).some((n) => n.t === t && isIC(n.k))) {
-          const f = fin.get(t);
-          if (f && t.value === it.v) t.value = f[0];
-          if (f && t.checked === it.c) t.checked = f[1];
-        }
+        try {
+          if (it.k === 'submit') { if (fSig(t) === it.sig) submitForm(it); continue; }
+          const ic = isIC(it.k), file = t.type === 'file';
+          if (ic) { if (!file) t.value = it.v; t.checked = it.c; }
+          let ev;
+          try { ev = it.k === 'click' ? new MouseEvent('click', it.i) : it.k === 'keydown' ? new KeyboardEvent('keydown', it.i) : new Event(it.k, BASE); }
+          catch (_) { ev = new Event(it.k, BASE); }
+          t.dispatchEvent(ev);
+          if (ic && !items.slice(i + 1).some((n) => n.t === t && isIC(n.k))) {
+            const f = fin.get(t);
+            if (f && !file && t.value === it.v) t.value = f[0];
+            if (f && t.checked === it.c) t.checked = f[1];
+          }
+        } catch (err) { console.warn('[gofastr/lazy]', err); }
       }
     };
+    const finish = () => { done = true; stop(); while (off.length) off.pop()(); replayAll(); };
+    const booted = () => (rootID ? W.__gofastr?.root === sc : !!W.__gofastr);
     const load = () => {
       if (done) return Promise.resolve();
       if (busy) return busy;
       stop();
       return (busy = (async () => {
-        await Promise.all(srcs.map(addJS));
+        const res = await Promise.allSettled(srcs.map(addJS));
+        const errs = res.filter((r) => r.status === 'rejected').map((r) => r.reason);
+        for (const err of errs) console.warn('[gofastr/lazy]', err);
+        if (errs.length && !booted()) throw errs[0];
         const G = W.__gofastr;
-        if (!rootID && !D.__fuiStaticDispatch && G?.trigger && srcs.some((u) => /\/(widget\/|actions\.js)/.test(u))) {
+        if (!rootID && !D.__fuiStaticDispatch && G?.trigger && srcs.some((u) => got.has(u) && /\/(widget\/|actions\.js)/.test(u))) {
           for (const m of D.querySelectorAll('[data-action-mount]')) {
             const act = ga(m, 'data-action-mount'), own = cl(m, '[data-component],[data-widget]');
             const id = own && (ga(own, 'data-component') || ga(own, 'data-widget'));
@@ -172,13 +180,10 @@
           for (const n of next) tried.add(n);
           await Promise.all(next.map((n) => G.loadModule(n).catch(() => {})));
         }
-        done = true;
-        stop();
-        while (off.length) off.pop()();
-        replayAll();
+        finish();
       })().catch((e) => {
         busy = null;
-        console.warn('[gofastr/lazy]', e);
+        if (booted()) { console.warn('[gofastr/lazy]', e); finish(); return; }
         for (const it of q.splice(0)) {
           if (it.k !== 'submit' || !conn(it.t) || fSig(it.t) !== it.sig || mt(it.t, '[data-cui-rpc],[data-kiln-tool],[data-cui-confirm]') ||
               (isEl(it.s) && it.s.hasAttribute('data-cui-confirm')) || isJSONForm(it.t, it.s)) continue;
@@ -197,7 +202,11 @@
     on('keydown', (e) => {
       if (e.defaultPrevented || !KEYS.includes(e.key)) return;
       const m = cl(e.target, KSEL), tgt = asEl(e.target) || m;
-      if (!inSc(sc, m) || (e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'input,textarea,button'))) return;
+      if (!inSc(sc, m) || (e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'button'))) return;
+      if (mt(tgt, 'input,textarea') && (NKEYS.has(e.key) || (e.shiftKey && (e.key.startsWith('Arrow') || (e.key === 'Enter' && mt(tgt, 'textarea')))))) {
+        if (hasHUI(m, sc) || inSc(sc, cl(m, ex))) load();
+        return;
+      }
       if (mt(m, HKEY) ? (e.key === 'Escape' || e.key === 'Enter') : (hasHUI(m, sc) || inSc(sc, cl(m, ex)))) {
         cap(e, { k: 'keydown', t: tgt, i: mkInit(e, 'key code location repeat') });
       }

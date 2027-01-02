@@ -323,8 +323,12 @@ func (ds *UIHost) writeDocument(w http.ResponseWriter, r *http.Request, ctx cont
 		confirmTpl: confirmTpl,
 	}
 	parts := ds.buildChromeParts(ctx, page, path, who.sessionID, who.presence, true, comp, inline, status)
-	if who.shared && ds.screenLazyJS(path) != app.LazyNever {
-		ds.writeVisitorChrome(parts, confirmTpl+widgets)
+	if who.shared {
+		if ds.screenLazyJS(path) != app.LazyNever {
+			ds.writeVisitorChrome(parts, confirmTpl+widgets)
+		} else if hasNativePostForm(parts.page, widgets) {
+			ds.writeVisitorCSRFOnly(parts)
+		}
 	}
 	headData := headDataBlock(ctx, parts.page, parts.headOpenInsert, parts.headMeta.String(), parts.headAfterComp.String(), confirmTpl, widgets)
 
