@@ -80,10 +80,26 @@ Choose one pair for a page and its server. All three serve behavior modules on d
 | What you need | Mount on the mux | Include once per document |
 | --- | --- | --- |
 | Signals and supported controls inside one container | `widget.HydrationHandler()` | `widget.HydrationTagFor("account")` |
+| Lazy hydration inside one container (e.g. below the fold) | `widget.HydrationHandler()` | `widget.HydrationTagForLazy("account", "visible")` |
 | Controls across an existing page | `widget.HydrationHandler()` | `widget.HydrationTag()` |
+| Lazy hydration across an existing page | `widget.HydrationHandler()` | `widget.HydrationTagLazy("interaction")` |
 | GoFastr navigation and widget discovery | `widget.RuntimeHandler()` | `widget.RuntimeTag()` |
 
 The document-wide hydration tag loads `hydration.js` and the modules for your controls. There is no widget catalog request or idle active-link download. The full runtime also discovers widgets registered in the process. See [Widgets](widgets.md) to mount their endpoints. Mixing handlers and tags causes a 404 for the startup script.
+
+### Defer runtime JavaScript until needed
+
+When visitors mostly read, scroll, or follow links without touching interactive controls, defer GoFastr's runtime with a trigger mode:
+
+- **Full GoFastr screens (`core-ui/app`)**: pass `app.LazyJS(mode)` as a screen option alongside `app.Shared(...)` or `app.AsArticle()`:
+  - `app.LazyInteraction` (`"interaction"`): download `manifest.js` and `runtime.js` only when the user interacts with a GoFastr control.
+  - `app.LazyHover` (`"hover"`): warm on `pointerover` / `focusin` of an interactive control.
+  - `app.LazyVisible` (`"visible"`): load via `IntersectionObserver` (`200px` rootMargin) when an interactive control nears the viewport.
+  - `app.LazyIdle` (`"idle"`): load on `requestIdleCallback` (with a 2 s timeout fallback).
+  - `app.LazyNever` (`"never"`): emit **0 B** of GoFastr runtime JS (no `manifest.js`, `runtime.js`, `lazy.js`, module preloads, or shared-page `visitor.js`).
+- **Standalone Go servers (`core-ui/widget`)**: call `widget.HydrationTagLazy(mode)` or `widget.HydrationTagForLazy(rootID, mode)` with `"interaction"`, `"hover"`, `"visible"`, or `"idle"`. `widget.HydrationHandler()` and `widget.MountRuntime` serve `/__gofastr/lazy.js` automatically.
+
+`/__gofastr/lazy.js` runs as a deferred external script (strict CSP and Trusted Types compatible), captures pre-hydration clicks, composite keyboard navigation (`Arrow*`, `Home`, `End`), GoFastr form submits, and reactive inputs in FIFO order, awaits any matching demand modules after loading, removes its own listeners, and replays the captured events without dropping the first interaction. Plain `<a href>` links, native text selection, and native `<input>` typing stay unblocked.
 
 ### Keep hydration inside one container
 

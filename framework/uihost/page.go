@@ -323,7 +323,7 @@ func (ds *UIHost) writeDocument(w http.ResponseWriter, r *http.Request, ctx cont
 		confirmTpl: confirmTpl,
 	}
 	parts := ds.buildChromeParts(ctx, page, path, who.sessionID, who.presence, true, comp, inline, status)
-	if who.shared {
+	if who.shared && ds.screenLazyJS(path) != app.LazyNever {
 		ds.writeVisitorChrome(parts, confirmTpl+widgets)
 	}
 	headData := headDataBlock(ctx, parts.page, parts.headOpenInsert, parts.headMeta.String(), parts.headAfterComp.String(), confirmTpl, widgets)
@@ -692,6 +692,17 @@ func (ds *UIHost) injectChromeDoc(ctx context.Context, page, pagePath, sessionID
 	return applyChromeParts(parts)
 }
 
+func (ds *UIHost) screenLazyJS(pagePath string) string {
+	if ds.App == nil || ds.App.Router == nil || pagePath == "" {
+		return ""
+	}
+	scr, _, ok := ds.App.Router.Resolve(pagePath)
+	if !ok || scr == nil {
+		return ""
+	}
+	return scr.LazyJS
+}
+
 func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, inline *inlineHead, status int) chromeParts {
 	ds.markServingBegun()
 	page = ds.injectPageLoading(page)
@@ -702,11 +713,12 @@ func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionI
 	headAfterComp := borrowBuilder()
 	headTail := borrowBuilder()
 	scripts := borrowBuilder()
+	lazyMode := ds.screenLazyJS(pagePath)
 
-	ds.writeChromeMeta(ctx, headMeta, pagePath, sessionID, presenceTopic, bundle, comp, status)
+	ds.writeChromeMeta(ctx, headMeta, pagePath, sessionID, presenceTopic, bundle, comp, status, lazyMode)
 	inlined := ds.writeChromeStyles(ctx, headAfterComp, headTail, page, bundle, inline)
-	ds.writeChromeDataAndPreloads(ctx, headTail, page, bundle, inline)
-	ds.writeChromeScripts(ctx, scripts, page, pagePath, bundle)
+	ds.writeChromeDataAndPreloads(ctx, headTail, page, bundle, inline, lazyMode)
+	ds.writeChromeScripts(ctx, scripts, page, pagePath, bundle, lazyMode)
 
 	return chromeParts{
 		page:           page,
@@ -749,8 +761,8 @@ func (ds *UIHost) streamURL(ctx context.Context, sessionID, presenceTopic string
 	return base
 }
 
-func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builder, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, status int) {
-	if sessionID != "" && !ds.noLiveChannel {
+func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builder, pagePath, sessionID, presenceTopic string, bundle bool, comp component.Component, status int, lazyMode string) {
+	if sessionID != "" && !ds.noLiveChannel && lazyMode != app.LazyNever {
 		headClose.WriteString(`<meta name="gofastr-sse" content="`)
 		headClose.WriteString(ds.streamURL(ctx, sessionID, presenceTopic, comp, status))
 		headClose.WriteString("\">\n")
@@ -780,7 +792,7 @@ func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builde
 		headClose.WriteString(strings.Join(headParts, "\n"))
 		headClose.WriteByte('\n')
 	}
-	if !bundle {
+	if !bundle && lazyMode != app.LazyNever {
 		writeLineIf(headClose, routesJSONScript(ctx, ds))
 		writeLineIf(headClose, ds.localesJSONScript())
 	}
@@ -825,13 +837,19 @@ func (ds *UIHost) writeAppCSSTag(b *strings.Builder, inlined *firstPaintPlan, bu
 	b.WriteString("\" id=\"cui-app-css\">\n")
 }
 
-func (ds *UIHost) writeChromeDataAndPreloads(ctx context.Context, headTail *strings.Builder, page string, bundle bool, inline *inlineHead) {
+func (ds *UIHost) writeChromeDataAndPreloads(ctx context.Context, headTail *strings.Builder, page string, bundle bool, inline *inlineHead, lazyMode string) {
+	if lazyMode == app.LazyNever {
+		return
+	}
 	if bundle {
 		writeLineIf(headTail, widget.ComputeManifestScript())
 		writeLineIf(headTail, registry.DataBlocksHTML())
 	} else {
 		writeLineIf(headTail, catalogJSONScript(ds))
 		writeLineIf(headTail, runtimeModuleManifestScript())
+	}
+	if lazyMode != "" {
+		return
 	}
 	skip := ""
 	if IsStaticExport(ctx) {
@@ -844,7 +862,16 @@ func (ds *UIHost) writeChromeDataAndPreloads(ctx context.Context, headTail *stri
 	writeLineIf(headTail, runtimeModulePreloadLinksExtra(page, confirmTpl, skip))
 }
 
-func (ds *UIHost) writeChromeScripts(ctx context.Context, scripts *strings.Builder, page, pagePath string, bundle bool) {
+func (ds *UIHost) writeChromeScripts(ctx context.Context, scripts *strings.Builder, page, pagePath string, bundle bool, lazyMode string) {
+	if lazyMode == app.LazyNever {
+		ds.writeExtraScriptTags(scripts, pagePath)
+		return
+	}
+	if lazyMode != "" {
+		ds.writeLazyChromeScripts(ctx, scripts, page, pagePath, bundle, lazyMode)
+		ds.writeExtraScriptTags(scripts, pagePath)
+		return
+	}
 	runtimeSrc := "/__gofastr/runtime.js"
 	if bundle {
 		_, mHash := ds.manifestJS(ctx)
@@ -865,6 +892,24 @@ func (ds *UIHost) writeChromeScripts(ctx context.Context, scripts *strings.Build
 		scripts.WriteString("<script defer src=\"/__gofastr/actions.js\"></script>\n")
 	}
 	ds.writeExtraScriptTags(scripts, pagePath)
+}
+
+func (ds *UIHost) writeLazyChromeScripts(ctx context.Context, scripts *strings.Builder, page, _ string, bundle bool, lazyMode string) {
+	var deferred []string
+	lazySrc := "/__gofastr/lazy.js"
+	if bundle {
+		_, mHash := ds.manifestJS(ctx)
+		deferred = append(deferred, "/__gofastr/manifest.js?v="+mHash, "/__gofastr/runtime.js?v="+widget.RuntimeHash())
+		deferred = append(deferred, ds.actionScriptURLs(page)...)
+		lazySrc += "?v=" + widget.LazyHash()
+	} else {
+		deferred = append(deferred, "/__gofastr/runtime.js")
+		if ds.HasActions() {
+			deferred = append(deferred, "/__gofastr/actions.js")
+		}
+	}
+	fmt.Fprintf(scripts, `<script defer src="%s" data-cui-lazy="%s" data-cui-lazy-scripts="%s"></script>`+"\n",
+		lazySrc, stdhtml.EscapeString(lazyMode), stdhtml.EscapeString(strings.Join(deferred, " ")))
 }
 
 func (ds *UIHost) writeExtraScriptTags(scripts *strings.Builder, pagePath string) {

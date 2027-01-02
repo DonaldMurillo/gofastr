@@ -1145,3 +1145,23 @@ func TestWidgetBadStateStillWires(t *testing.T) {
 		t.Fatal("widget fetched cross-origin state")
 	}
 }
+
+func TestLazyLoaderSecurityControls(t *testing.T) {
+	js, err := LazyLoaderJS()
+	if err != nil {
+		t.Fatalf("LazyLoaderJS: %v", err)
+	}
+	for _, want := range []string{
+		"createPolicy('gofastr'",
+		"__gofastr_tp",
+		"new URL(u,location.href).origin===location.origin",
+		`/^\/__gofastr\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.js(?:\?[^"'<>#\s]*)?$/`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("SECURITY: [lazy-loader] served lazy.js missing %s", want)
+		}
+	}
+	if strings.Count(js, "createPolicy(") != 1 {
+		t.Errorf("lazy.js must create exactly one Trusted Types policy, got %d", strings.Count(js, "createPolicy("))
+	}
+}

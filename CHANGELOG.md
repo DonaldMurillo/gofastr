@@ -26,6 +26,10 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Added
+
+- **Per-screen and per-root lazy JS loading with `jsaction`-inspired event replay** ([#1402](https://github.com/DonaldMurillo/gofastr/issues/1402)). Added `app.LazyJS(mode)` (`app.LazyInteraction`, `app.LazyHover`, `app.LazyVisible`, `app.LazyIdle`, `app.LazyNever`), `widget.HydrationTagLazy(mode)`, and `widget.HydrationTagForLazy(rootID, mode)` backed by a standalone CSP- and Trusted-Types-safe `/__gofastr/lazy.js` loader (`runtime.LazyLoaderJS()`). On cold full-document loads, screens and scoped hydration containers can ship zero runtime JS (`app.LazyNever`) or defer `manifest.js` + `runtime.js` / `hydration-root.js` until interaction, hover/focus, viewport visibility, or browser idle, capturing and replaying pre-hydration clicks, composite keyboard navigation, GoFastr form submits, and reactive inputs in FIFO order without blocking plain `<a href>` navigation or native typing. Also shared the single `'gofastr'` Trusted Types policy via `window.__gofastr_tp` so lazy loaders and multiple scoped roots coexist under strict `require-trusted-types-for 'script'; trusted-types gofastr`.
+
 ### Changed
 
 - **Shared progressive hydration engine across all runtime bundles** ([#1360](https://github.com/DonaldMurillo/gofastr/issues/1360), [#1400](https://github.com/DonaldMurillo/gofastr/issues/1400)). Extracted marker discovery, scanner activation, `_detach` callbacks, and the single `MutationObserver` into `core-ui/runtime/frag/hydrate.js`, shared verbatim by `runtime.js`, `static`, `embed-runtime.js`, `hydration.js`, and `hydration-root.js`, and moved the scoped module allowlist check to the top of `loadModule` in `frag/loader.js` before the cache lookup. Scoped containers now rescan emptied signal elements, document bundles skip nodes removed in the same mutation batch, and explicit out-of-scope loads reject before consulting the cache.

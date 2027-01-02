@@ -574,3 +574,41 @@ func TestBottomSheetDragHandleCursor(t *testing.T) {
 		t.Errorf("cursor=%q/%q/%q want grab/grabbing/grab", before, during, after)
 	}
 }
+
+func TestHydrationTagLazyAndHandler(t *testing.T) {
+	for _, mode := range []string{"interaction", "hover", "visible", "idle"} {
+		tag := HydrationTagLazy(mode)
+		if !strings.Contains(tag, `/__gofastr/lazy.js?v=`+LazyHash()) ||
+			!strings.Contains(tag, `data-cui-lazy="`+mode+`"`) ||
+			!strings.Contains(tag, `data-cui-lazy-scripts="/__gofastr/hydration.js?v=`) {
+			t.Errorf("HydrationTagLazy(%q) = %s", mode, tag)
+		}
+		root := HydrationTagForLazy("area", mode)
+		if !strings.Contains(root, `/__gofastr/lazy.js?v=`+LazyHash()) ||
+			!strings.Contains(root, `data-cui-lazy="`+mode+`"`) ||
+			!strings.Contains(root, `data-cui-lazy-scripts="/__gofastr/hydration-root.js?v=`) ||
+			!strings.Contains(root, `data-cui-hydration-root="area"`) {
+			t.Errorf("HydrationTagForLazy(area, %q) = %s", mode, root)
+		}
+	}
+	assertPanics := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s did not panic", name)
+			}
+		}()
+		fn()
+	}
+	assertPanics("HydrationTagLazy(never)", func() { HydrationTagLazy("never") })
+	assertPanics("HydrationTagForLazy(blank)", func() { HydrationTagForLazy("  ", "visible") })
+	assertPanics("HydrationTagForLazy(bad)", func() { HydrationTagForLazy("area", "bogus") })
+
+	for name, h := range map[string]http.Handler{"HydrationHandler": HydrationHandler(), "RuntimeHandler": RuntimeHandler()} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/__gofastr/lazy.js?v="+LazyHash(), nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "application/javascript") || !strings.Contains(rec.Body.String(), "data-cui-lazy") {
+			t.Errorf("%s /__gofastr/lazy.js: code=%d ct=%q", name, rec.Code, rec.Header().Get("Content-Type"))
+		}
+	}
+}

@@ -1217,3 +1217,50 @@ func (w *statusCaptureWriter) WriteHeader(code int) {
 	w.code = code
 	w.ResponseWriter.WriteHeader(code)
 }
+
+func TestE2E_LazyJSScreenModes(t *testing.T) {
+	a := app.NewApp("lazy-e2e")
+	a.Register("/never", htmlComp(`<main><h1>Static</h1><a id="go" href="/dest">Go</a></main>`), nil, app.LazyJS(app.LazyNever))
+	a.Register("/dest", htmlComp(`<main><h1 id="arrived">Arrived</h1></main>`), nil, app.LazyJS(app.LazyNever))
+	a.Register("/shared-lazy", htmlComp(`<main><button id="inc" data-cui-signal-inc="n">+</button><output id="val" data-cui-signal="n">0</output></main>`), nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyInteraction))
+
+	ds := New(a)
+	r := router.New()
+	ds.Mount(r)
+	var hits sync.Map
+	wrapped := middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		v, _ := hits.LoadOrStore(req.URL.Path, new(atomic.Int32))
+		v.(*atomic.Int32).Add(1)
+		r.ServeHTTP(w, req)
+	}))
+	srv := e2eServer(t, wrapped)
+
+	ctx := e2eExecCtx(t)
+	chromedptest.MustDof(t, ctx, "open LazyNever page and follow native link",
+		chromedp.Navigate(srv.URL+"/never"),
+		chromedp.WaitVisible(chromedp.ID(`go`)),
+		chromedp.Click(chromedp.ID(`go`)),
+		chromedp.WaitVisible(chromedp.ID(`arrived`)),
+	)
+	for _, forbidden := range []string{"/__gofastr/runtime.js", "/__gofastr/manifest.js", "/__gofastr/lazy.js"} {
+		if v, ok := hits.Load(forbidden); ok && v.(*atomic.Int32).Load() != 0 {
+			t.Fatalf("LazyNever fetched %s", forbidden)
+		}
+	}
+
+	chromedptest.MustDof(t, ctx, "open Shared+LazyInteraction page",
+		chromedp.Navigate(srv.URL+"/shared-lazy"),
+		e2ePoll(`!!document.getElementById('inc') && document.readyState === 'complete'`, 10*time.Second),
+	)
+	time.Sleep(150 * time.Millisecond)
+	if v, ok := hits.Load("/__gofastr/runtime.js"); ok && v.(*atomic.Int32).Load() != 0 {
+		t.Fatal("Shared+LazyInteraction loaded runtime.js before user click")
+	}
+	chromedptest.MustDof(t, ctx, "click signal button to lazy-load and replay",
+		chromedp.Click(chromedp.ID(`inc`)),
+		e2ePoll(`document.getElementById('val')?.textContent === '1'`, 10*time.Second),
+	)
+	if v, ok := hits.Load("/__gofastr/runtime.js"); !ok || v.(*atomic.Int32).Load() != 1 {
+		t.Fatalf("expected exactly 1 runtime.js load after first click")
+	}
+}

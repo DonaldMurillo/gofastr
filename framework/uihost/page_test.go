@@ -2445,3 +2445,38 @@ func TestPurgerDefaults(t *testing.T) {
 		t.Errorf("while purges fail a page is kept for %v, want 60 seconds", got)
 	}
 }
+
+func TestLazyJSScreenChrome(t *testing.T) {
+	a := app.NewApp("lazy-test")
+	tabBody := htmlComp(`<main><div data-hui-tabs><button type="button" role="tab">A</button></div><button data-cui-signal-inc="n">+</button></main>`)
+	a.Register("/never", tabBody, nil, app.LazyJS(app.LazyNever))
+	a.Register("/shared-never", tabBody, nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyNever))
+	a.Register("/lazy", tabBody, nil, app.LazyJS(app.LazyInteraction))
+	a.Register("/shared-lazy", tabBody, nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyHover))
+	ds := New(a)
+	r := router.New()
+	ds.Mount(r)
+
+	for _, path := range []string{"/never", "/shared-never"} {
+		body := getOK(t, r, path)
+		wantAbsent(t, body, `/__gofastr/runtime.js`, `/__gofastr/manifest.js`, `/__gofastr/lazy.js`, `/__gofastr/visitor.js`, `rel="preload"`)
+		wantContains(t, body, `<meta name="color-scheme"`)
+	}
+
+	lazyBody := getOK(t, r, "/lazy")
+	wantContains(t, lazyBody,
+		`<script defer src="/__gofastr/lazy.js?v=`+widget.LazyHash()+`"`,
+		`data-cui-lazy="interaction"`,
+		`data-cui-lazy-scripts="/__gofastr/manifest.js?v=`,
+		`/__gofastr/runtime.js?v=`+widget.RuntimeHash(),
+	)
+	wantAbsent(t, lazyBody, `<script defer src="/__gofastr/runtime.js`, `<script defer src="/__gofastr/manifest.js`, `rel="preload"`)
+
+	sharedLazy := getOK(t, r, "/shared-lazy")
+	wantContains(t, sharedLazy, `/__gofastr/visitor.js?v=`, `data-cui-lazy="hover"`, `/__gofastr/lazy.js?v=`+widget.LazyHash())
+	wantAbsent(t, sharedLazy, `<script defer src="/__gofastr/runtime.js`, `rel="preload"`)
+
+	rec := get(r, "/__gofastr/lazy.js?v="+widget.LazyHash())
+	wantStatus(t, rec, http.StatusOK)
+	wantHeaderContains(t, rec, "Cache-Control", "immutable")
+}

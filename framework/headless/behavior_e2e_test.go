@@ -27,6 +27,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
@@ -2513,5 +2514,154 @@ func TestE2E_ReswappedToastArmsAfresh(t *testing.T) {
 	const gone = `!document.getElementById('toast-b') || document.getElementById('toast-b').hasAttribute('data-hui-toast-leaving')`
 	if !pollTrue(ctx, gone) {
 		t.Fatal("the replacement toast outlived its 1.5 s lifetime: the departed row's record kept it from arming")
+	}
+}
+
+func lazyHydrationServer(t *testing.T, body string, hits *sync.Map) *httptest.Server {
+	t.Helper()
+	base := widget.HydrationHandler()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /__gofastr/", func(w http.ResponseWriter, r *http.Request) {
+		v, _ := hits.LoadOrStore(r.URL.Path, new(atomic.Int32))
+		v.(*atomic.Int32).Add(1)
+		base.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET /spacer.css", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		fmt.Fprint(w, `.spacer{height:2600px;}`)
+	})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><title>lazy</title><link rel="stylesheet" href="/spacer.css"></head><body>`+body+`</body></html>`)
+	})
+	srv := httptest.NewServer(middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(mux))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func hitCount(hits *sync.Map, path string) int32 {
+	if v, ok := hits.Load(path); ok {
+		return v.(*atomic.Int32).Load()
+	}
+	return 0
+}
+
+func TestE2E_LazyHydration(t *testing.T) {
+	t.Run("interaction click and keydown replay under strict CSP and Trusted Types", checkLazyInteractionReplay)
+	t.Run("visible loads below-the-fold scoped root on scroll", checkLazyVisibleBelowFold)
+	t.Run("hover warms scoped root without click", checkLazyHoverWarm)
+	t.Run("idle loads document hydration automatically", checkLazyIdleLoad)
+	t.Run("duplicate root skips startup and foreign scripts are refused", checkLazyFailClosedGuards)
+}
+
+func checkLazyInteractionReplay(t *testing.T) {
+	var hits sync.Map
+	body := `<button id="outside" data-cui-signal-inc="n">Out</button>` +
+		`<main id="area"><a id="plain" href="#plain">Plain</a>` +
+		string(tabsStrip("area", "One", "Two")) +
+		`<button id="inc" data-cui-signal-inc="n">Inc</button><output id="count" data-cui-signal="n">0</output></main>` +
+		widget.HydrationTagForLazy("area", "interaction")
+	srv := lazyHydrationServer(t, body, &hits)
+	ctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, `document.readyState === 'complete'`, "page never loaded")
+	time.Sleep(150 * time.Millisecond)
+
+	if hitCount(&hits, "/__gofastr/hydration-root.js") != 0 || hitCount(&hits, "/__gofastr/runtime/headless-tabs.js") != 0 {
+		t.Fatalf("lazy interaction loaded runtime eagerly: root=%d tabs=%d",
+			hitCount(&hits, "/__gofastr/hydration-root.js"), hitCount(&hits, "/__gofastr/runtime/headless-tabs.js"))
+	}
+	// Outside click and plain <a href> stay unblocked and do not trigger loading.
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("outside")), chromedp.Click(chromedp.ID("plain")))
+	time.Sleep(100 * time.Millisecond)
+	if !evalBool(t, ctx, `location.hash === '#plain'`) {
+		t.Fatal("plain link inside lazy root did not navigate natively")
+	}
+	if hitCount(&hits, "/__gofastr/hydration-root.js") != 0 {
+		t.Fatal("outside button or plain link triggered lazy root load")
+	}
+	// First click on tab-1 loads hydration-root.js + headless-tabs.js and replays the click.
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("area-tab-1")))
+	mustPoll(t, ctx, `document.querySelector('#area-tab-1').getAttribute('aria-selected') === 'true' && !document.querySelector('#area-panel-1').hasAttribute('hidden')`,
+		"first click on lazy tab was not replayed")
+	if hitCount(&hits, "/__gofastr/hydration-root.js") != 1 || hitCount(&hits, "/__gofastr/runtime/headless-tabs.js") != 1 {
+		t.Fatalf("unexpected script counts: root=%d tabs=%d",
+			hitCount(&hits, "/__gofastr/hydration-root.js"), hitCount(&hits, "/__gofastr/runtime/headless-tabs.js"))
+	}
+	// Subsequent signal click increments exactly once (proving listener teardown + shared Trusted Types policy).
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("inc")))
+	mustPoll(t, ctx, `document.querySelector('#count').textContent === '1'`, "signal click after lazy boot failed")
+
+	// Keyboard ArrowRight replay on a fresh lazy root.
+	var keyHits sync.Map
+	keySrv := lazyHydrationServer(t, `<main id="karea">`+string(tabsStrip("karea", "A", "B"))+`</main>`+widget.HydrationTagForLazy("karea", "interaction"), &keyHits)
+	kctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, kctx, chromedp.Navigate(keySrv.URL))
+	mustPoll(t, kctx, `document.readyState === 'complete'`, "key page never loaded")
+	mustFocus(t, kctx, "#karea-tab-0")
+	dispatchKey(t, kctx, "", "ArrowRight")
+	mustPoll(t, kctx, `document.querySelector('#karea-tab-1').getAttribute('aria-selected') === 'true' && !document.querySelector('#karea-panel-1').hasAttribute('hidden')`,
+		"ArrowRight on lazy tab was not replayed")
+}
+
+func checkLazyVisibleBelowFold(t *testing.T) {
+	var hits sync.Map
+	body := `<div class="spacer">Spacer</div><main id="below">` +
+		string(tabsStrip("below", "One", "Two")) + `</main>` +
+		widget.HydrationTagForLazy("below", "visible")
+	srv := lazyHydrationServer(t, body, &hits)
+	ctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, `document.readyState === 'complete'`, "visible page never loaded")
+	time.Sleep(150 * time.Millisecond)
+	if hitCount(&hits, "/__gofastr/hydration-root.js") != 0 {
+		t.Fatal("below-the-fold visible root loaded before scrolling into view")
+	}
+	mustEval(t, ctx, `document.getElementById('below').scrollIntoView()`)
+	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "below-the-fold root never loaded after scroll")
+}
+
+func checkLazyHoverWarm(t *testing.T) {
+	var hits sync.Map
+	body := `<main id="harea">` + string(tabsStrip("harea", "One", "Two")) + `</main>` +
+		widget.HydrationTagForLazy("harea", "hover")
+	srv := lazyHydrationServer(t, body, &hits)
+	ctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, `document.readyState === 'complete'`, "hover page never loaded")
+	time.Sleep(150 * time.Millisecond)
+	if hitCount(&hits, "/__gofastr/hydration-root.js") != 0 {
+		t.Fatal("hover root loaded before pointerover")
+	}
+	mustEval(t, ctx, `document.querySelector('#harea-tab-0').dispatchEvent(new PointerEvent('pointerover', {bubbles:true}))`)
+	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "hover root never warmed on pointerover")
+}
+
+func checkLazyIdleLoad(t *testing.T) {
+	var hits sync.Map
+	body := `<main>` + string(tabsStrip("idle", "One", "Two")) + `</main>` + widget.HydrationTagLazy("idle")
+	srv := lazyHydrationServer(t, body, &hits)
+	ctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, modLoadedExpr(TabsBehaviorName), "idle hydration tag never loaded")
+	if hitCount(&hits, "/__gofastr/hydration.js") != 1 {
+		t.Fatalf("idle hydration.js hits = %d, want 1", hitCount(&hits, "/__gofastr/hydration.js"))
+	}
+}
+
+func checkLazyFailClosedGuards(t *testing.T) {
+	var hits sync.Map
+	body := `<div id="dup"><button id="b1" data-cui-signal-inc="n">+</button></div>` +
+		`<div id="dup"><button id="b2" data-cui-signal-inc="n">+</button></div>` +
+		widget.HydrationTagForLazy("dup", "interaction") +
+		`<script defer src="/__gofastr/lazy.js?v=` + widget.LazyHash() + `" data-cui-lazy="idle" data-cui-lazy-scripts="https://evil.example/__gofastr/runtime.js /__gofastr/../evil.js /evil.js"></script>`
+	srv := lazyHydrationServer(t, body, &hits)
+	ctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, `document.readyState === 'complete'`, "guard page never loaded")
+	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("b1")))
+	time.Sleep(250 * time.Millisecond)
+	if hitCount(&hits, "/__gofastr/hydration-root.js") != 0 || hitCount(&hits, "/__gofastr/runtime.js") != 0 {
+		t.Fatal("duplicate root or untrusted script URL triggered a runtime load")
 	}
 }
