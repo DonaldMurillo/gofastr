@@ -22,7 +22,9 @@ func OrderedList(cfg ListConfig, children ...render.HTML) render.HTML {
 }
 
 func listAttrs(cfg ListConfig) Attrs {
-	return setAttr(buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class), "role", RoleList)
+	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
+	applyList(mapAttrSink{attrs})
+	return attrs
 }
 
 // UnorderedList produces a <ul> element with role="list".

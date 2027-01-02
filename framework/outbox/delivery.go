@@ -251,10 +251,15 @@ func (o *Outbox) purgeExpiredIfDue(ctx context.Context) error {
 	if !o.lastPurge.IsZero() && now.Sub(o.lastPurge) < purgeInterval {
 		return nil
 	}
-	if err := o.purgeExpired(ctx); err != nil {
+	deleted, err := o.purgeExpiredBatch(ctx)
+	if err != nil {
 		return err
 	}
-	o.lastPurge = now
+	// Apply the 60s throttle only after the expired backlog is drained; when
+	// a batch hits purgeBatchLimit, let subsequent pumps keep draining.
+	if deleted < purgeBatchLimit {
+		o.lastPurge = now
+	}
 	return nil
 }
 
@@ -262,6 +267,18 @@ func (o *Outbox) purgeExpired(ctx context.Context) error {
 	if o.retention <= 0 {
 		return nil
 	}
+	for {
+		deleted, err := o.purgeExpiredBatch(ctx)
+		if err != nil || deleted < purgeBatchLimit {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+}
+
+func (o *Outbox) purgeExpiredBatch(ctx context.Context) (int64, error) {
 	cutoff := o.now().UTC().Add(-o.retention)
 	batchSubquery := fmt.Sprintf(`SELECT p.id FROM %s p
 		WHERE p.status='dispatched' AND p.created_at <= $1
@@ -274,13 +291,17 @@ func (o *Outbox) purgeExpired(ctx context.Context) error {
 	if _, err := o.db.ExecContext(ctx,
 		fmt.Sprintf(`DELETE FROM %s WHERE row_id IN (%s)`, o.qd(), batchSubquery),
 		cutoff); err != nil {
-		return err
+		return 0, err
 	}
 	//gofastr:allow(txmultiwrite) child-first retention purge is idempotent and retried on the next relay sweep
-	_, err := o.db.ExecContext(ctx,
+	res, err := o.db.ExecContext(ctx,
 		fmt.Sprintf(`DELETE FROM %s WHERE id IN (%s)`, o.qt(), batchSubquery),
 		cutoff)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 func (o *Outbox) completeParent(ctx context.Context, rowID, eventType string) {

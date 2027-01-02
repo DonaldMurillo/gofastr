@@ -138,6 +138,9 @@ func testPutState(rl *Limiter, key string, st *rlState) {
 	s := &rl.shards[shardIndex(key)]
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, exists := s.states[key]; !exists {
+		rl.totalKeys.Add(1)
+	}
 	st.key = key
 	st.heapSlot = -1
 	s.states[key] = st
@@ -145,12 +148,7 @@ func testPutState(rl *Limiter, key string, st *rlState) {
 }
 
 func testEvictAll(rl *Limiter, now time.Time) {
-	for i := range rl.shards {
-		s := &rl.shards[i]
-		s.mu.Lock()
-		s.evictLocked(now)
-		s.mu.Unlock()
-	}
+	rl.evictGlobal(now)
 }
 
 func TestKeyFloodKeepsActiveBlocks(t *testing.T) {
@@ -792,28 +790,37 @@ func TestShedBreaksExpiryTiesNewestFirstDownToLowWater(t *testing.T) {
 	rl := NewLimiter(Config{MaxAttempts: 1, Window: time.Minute, BlockDuration: time.Hour})
 	now := time.Now()
 	until := now.Add(time.Hour)
-	s := &rl.shards[0]
-	s.mu.Lock()
-	for i := range s.cap {
-		k := uniqueKey(i)
+	for i := range maxKeys {
 		order := uint64(i + 2)
 		if i == 0 {
 			order = 1
 		}
-		st := &rlState{key: k, blockedUntil: until, blockOrder: order, heapSlot: -1}
-		s.states[k] = st
-		s.trackDeadlineLocked(st, until)
+		testPutState(rl, uniqueKey(i), &rlState{blockedUntil: until, blockOrder: order})
 	}
-	s.evictLocked(now)
-	_, keptOldest := s.states[uniqueKey(0)]
-	got := len(s.states)
-	wantLow := s.lowWater
-	s.mu.Unlock()
-	if !keptOldest {
+	testEvictAll(rl, now)
+	if !testHasState(rl, uniqueKey(0)) {
 		t.Fatal("a same-tick tie shed the oldest block")
 	}
-	if got != wantLow {
-		t.Fatalf("shed left %d entries, want the low-water mark %d", got, wantLow)
+	if got := testStateCount(rl); got != maxKeys*9/10 {
+		t.Fatalf("shed left %d entries, want the low-water mark %d", got, maxKeys*9/10)
+	}
+}
+
+func TestSingleShardFloodDoesNotShedBelowGlobalCap(t *testing.T) {
+	rl := NewLimiter(Config{MaxAttempts: 5, Window: time.Hour, BlockDuration: time.Hour})
+	const targetShard = 0
+	const want = (maxKeys / numShards) + 500
+	added := 0
+	for i := 0; added < want; i++ {
+		k := uniqueKey(i)
+		if shardIndex(k) != targetShard {
+			continue
+		}
+		rl.Allow(k)
+		added++
+	}
+	if got := testStateCount(rl); got != want {
+		t.Fatalf("single-shard flood shed keys below global cap: got %d, want %d", got, want)
 	}
 }
 

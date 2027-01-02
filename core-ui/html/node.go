@@ -68,7 +68,7 @@ func HeadingNode(cfg HeadingConfig, text string) render.Node {
 	tag := fmt.Sprintf("h%d", level)
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
 	if !hasAttr(attrs, "id") {
-		if id := slugify(render.Escape(text)); id != "" {
+		if id := HeadingSlug(render.Escape(text)); id != "" {
 			setAttr(attrs, "id", "heading-"+id)
 		}
 	}

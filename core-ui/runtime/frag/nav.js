@@ -323,8 +323,8 @@
   let _visitorLoad;
   const adoptVisitor = (pd) => {
     const vs = pd?.querySelector('script[data-cui-visitor]'), src = vs?.getAttribute('src');
-    if (!vs || !src || !/^\/__gofastr\/visitor\.js(\?[^"'<>]*)?$/.test(src) || _one('script[data-cui-visitor]')) return;
-    if (_visitorLoad) return _visitorLoad;
+    if (!vs || !src || !/^\/__gofastr\/visitor\.js(\?[^"'<>]*)?$/.test(src)) return;
+    if (_visitorLoad || _one('script[data-cui-visitor]')) return _visitorLoad;
     return (_visitorLoad = new Promise((done) => {
       const s = D.createElement('script');
       const fin = (ok) => {

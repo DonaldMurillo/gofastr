@@ -46,13 +46,7 @@ func Image(cfg ImageConfig) render.HTML {
 		panic("html: Image requires Src")
 	}
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	attrs = setURLAttr(attrs, "src", cfg.Src, urlsafe.ImageSource)
-	attrs = setAttr(attrs, "alt", cfg.Alt)
-	if cfg.Alt == "" {
-		if _, ok := attrs["role"]; !ok {
-			setAttr(attrs, "role", "presentation")
-		}
-	}
+	applyImage(mapAttrSink{attrs}, cfg.Src, cfg.Alt)
 	return render.VoidTag("img", attrs)
 }
 

@@ -2900,6 +2900,25 @@ func testNodeLayoutChromeSeedSettlesCleanly(t *testing.T) {
 	}
 }
 
+func TestHTMLToMarkdownSubtreeFencesAndStreamingVoid(t *testing.T) {
+	in := `<pre><code>outer()</code></pre><a href="/guide"><pre><code>example()</code></pre></a><h2><pre>line1` + "\n" + `line2</pre></h2>`
+	got := htmlToMarkdown(in)
+	if strings.ContainsRune(got, 0) || strings.ContainsRune(got, 1) {
+		t.Fatalf("raw fence placeholder leaked into output: %q", got)
+	}
+	assertContainsAll(t, got, "outer()", "example()", "(/guide)", "line1", "line2")
+
+	// Streaming fallback (triggered when nesting > 512) must not let hidden
+	// void elements swallow subsequent visible text.
+	deep := strings.Repeat("<div>", 520) +
+		`<img aria-hidden="true" src="/icon.png"><input hidden><div hidden>secret<br>more</div><p>visible after void</p>` +
+		strings.Repeat("</div>", 520)
+	gotDeep := htmlToMarkdown(deep)
+	if !strings.Contains(gotDeep, "visible after void") || strings.Contains(gotDeep, "secret") {
+		t.Fatalf("streaming fallback with hidden void = %q, want visible text without hidden text", gotDeep)
+	}
+}
+
 func BenchmarkScreenLLMMD(b *testing.B) {
 	var sb strings.Builder
 	sb.WriteString(`<main><h1>Documentation Overview</h1><p>Read the <strong>quick start</strong> and <em>reference</em> with <code>gofastr dev</code> and <a href="https://example.com/docs?q=1&amp;b=2">full docs</a>.</p>`)

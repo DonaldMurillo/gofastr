@@ -43,7 +43,9 @@ func isSlugAlnum(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
 }
 
-func slugify(s string) string {
+// HeadingSlug derives a deterministic, 64-byte-capped ASCII slug from heading
+// text (after unescaping HTML entities) for auto-generated heading IDs.
+func HeadingSlug(s string) string {
 	s = strings.ToLower(strings.TrimSpace(html.UnescapeString(s)))
 	var b strings.Builder
 	b.Grow(min(len(s), 64))
@@ -81,7 +83,7 @@ func Heading(cfg HeadingConfig, children ...render.HTML) render.HTML {
 		for _, c := range children {
 			text.WriteString(string(c))
 		}
-		id := slugify(text.String())
+		id := HeadingSlug(text.String())
 		if id != "" {
 			setAttr(attrs, "id", "heading-"+id)
 		}

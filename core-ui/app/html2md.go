@@ -24,14 +24,17 @@ var runEnds = map[string]bool{
 	"button": true, "summary": true, "label": true, "cite": true,
 }
 
-var blockBoundaries = map[string]bool{
-	"p": true, "br": true, "menu": true, "hr": true, "li": true, "ul": true, "ol": true,
-	"dl": true, "dt": true, "dd": true, "table": true, "tr": true, "td": true, "th": true,
-	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "pre": true,
-	"address": true, "article": true, "aside": true, "blockquote": true, "details": true,
-	"dialog": true, "div": true, "fieldset": true, "figcaption": true, "figure": true,
-	"footer": true, "form": true, "header": true, "hgroup": true, "legend": true,
-	"main": true, "nav": true, "search": true, "section": true,
+func isBlockBoundary(tag string) bool {
+	if blockTagSet[tag] {
+		return true
+	}
+	switch tag {
+	case "p", "br", "menu", "hr", "li", "ul", "ol",
+		"dl", "dt", "dd", "table", "tr", "td", "th",
+		"h1", "h2", "h3", "h4", "h5", "h6", "pre":
+		return true
+	}
+	return false
 }
 
 var (
@@ -59,7 +62,7 @@ const (
 
 type mdWriter struct {
 	b              strings.Builder
-	fences         []string
+	fences         *[]string
 	open           []openList
 	listClosed     bool
 	itemLead       bool
@@ -87,12 +90,13 @@ func htmlToMarkdown(h string) string {
 	for _, n := range nodes {
 		root.AppendChild(n)
 	}
-	w := mdWriter{lastRune: ' '}
+	var fences []string
+	w := mdWriter{fences: &fences, lastRune: ' '}
 	w.b.Grow(len(s))
 	w.walkChildren(root)
 	out := collapseWhitespace(w.b.String())
-	if len(w.fences) > 0 {
-		out = restoreFencesLinear(out, w.fences)
+	if len(fences) > 0 {
+		out = restoreFencesLinear(out, fences)
 	}
 	return strings.TrimSpace(out)
 }
@@ -198,7 +202,7 @@ func (w *mdWriter) walkGenericElement(n *nethtml.Node, tag string) {
 	if tag == "cite" && w.inPre == 0 {
 		w.pendingSpace = true
 	}
-	if blockBoundaries[tag] {
+	if isBlockBoundary(tag) {
 		w.pendingSpace = false
 	}
 	w.walkChildren(n)
@@ -249,8 +253,8 @@ func (w *mdWriter) emitFenced(code string) {
 	}
 	w.itemLead = false
 	w.listClosed = false
-	idx := len(w.fences)
-	w.fences = append(w.fences, mdFencedBlock(code))
+	idx := len(*w.fences)
+	*w.fences = append(*w.fences, mdFencedBlock(code))
 	w.b.WriteByte(0)
 	w.b.WriteString(fmt.Sprintf("f%d", idx))
 	w.b.WriteByte(1)
@@ -431,6 +435,12 @@ func (w *mdWriter) writeListItem(n *nethtml.Node) {
 		w.writeOneLineSep()
 		return
 	}
+	w.writeListItemMarker()
+	w.walkChildren(n)
+	w.itemLead = false
+}
+
+func (w *mdWriter) writeListItemMarker() {
 	w.b.WriteByte('\n')
 	w.listClosed = false
 	if len(w.open) == 0 {
@@ -446,8 +456,6 @@ func (w *mdWriter) writeListItem(n *nethtml.Node) {
 		w.open[last].hasItem = true
 	}
 	w.itemLead = true
-	w.walkChildren(n)
-	w.itemLead = false
 }
 
 func (w *mdWriter) writeDL(n *nethtml.Node, tag string) {
@@ -554,6 +562,7 @@ func (w *mdWriter) writeTable(n *nethtml.Node) {
 
 func (w *mdWriter) renderSubtree(n *nethtml.Node, oneLine bool, mode textEscapeMode) string {
 	sub := mdWriter{
+		fences:        w.fences,
 		inSVGWithText: w.inSVGWithText,
 		inPre:         w.inPre,
 		oneLine:       oneLine,
@@ -784,6 +793,7 @@ func hasCodeBlockLineSpan(n *nethtml.Node) bool {
 		if c.Type != nethtml.ElementNode {
 			continue
 		}
+		//gofastr:allow(layerprefix) markdown converter detects kit code-block line spans when rendering page HTML to llm.md
 		if strings.EqualFold(c.Data, "span") && hasClassToken(c.Attr, "fui-code-block__line") {
 			return true
 		}
@@ -833,7 +843,7 @@ func subtreeHasBlockBreak(n *nethtml.Node) bool {
 			continue
 		}
 		tag := strings.ToLower(c.Data)
-		if blockBoundaries[tag] {
+		if isBlockBoundary(tag) {
 			return true
 		}
 		if subtreeHasBlockBreak(c) {
@@ -1213,10 +1223,19 @@ func (w *mdWriter) handleStreamToken(tt nethtml.TokenType, z *nethtml.Tokenizer,
 	return skipDepth
 }
 
+func isVoidHTMLTag(tag string) bool {
+	switch tag {
+	case "area", "base", "br", "col", "embed", "hr", "img", "input",
+		"link", "meta", "param", "source", "track", "wbr":
+		return true
+	}
+	return false
+}
+
 func (w *mdWriter) handleStreamStart(tt nethtml.TokenType, tok nethtml.Token, skipDepth int) int {
 	tag := strings.ToLower(tok.Data)
 	if skipDepth > 0 || tag == "script" || tag == "style" || isHiddenChrome(tok.Attr) {
-		if tt == nethtml.StartTagToken {
+		if tt == nethtml.StartTagToken && !isVoidHTMLTag(tag) {
 			return skipDepth + 1
 		}
 		return skipDepth
@@ -1234,7 +1253,7 @@ func (w *mdWriter) streamStartTag(tag string) {
 		w.open = append(w.open, openList{marker: "1. "})
 		w.listClosed = false
 	case "li":
-		w.streamListItem()
+		w.writeListItemMarker()
 	case "p":
 		if !w.itemLead {
 			w.b.WriteString("\n\n")
@@ -1246,24 +1265,6 @@ func (w *mdWriter) streamStartTag(tag string) {
 			w.b.WriteByte('\n')
 		}
 	}
-}
-
-func (w *mdWriter) streamListItem() {
-	w.b.WriteByte('\n')
-	w.listClosed = false
-	if len(w.open) == 0 {
-		w.b.WriteString("- ")
-	} else {
-		last := len(w.open) - 1
-		for _, outer := range w.open[:min(last, maxListIndent)] {
-			if outer.hasItem {
-				w.b.WriteString(strings.Repeat(" ", len(outer.marker)))
-			}
-		}
-		w.b.WriteString(w.open[last].marker)
-		w.open[last].hasItem = true
-	}
-	w.itemLead = true
 }
 
 func (w *mdWriter) streamEndTag(tag string) {

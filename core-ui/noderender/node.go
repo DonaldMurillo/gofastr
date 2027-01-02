@@ -1,17 +1,13 @@
 package noderender
 
 import (
-	"cmp"
 	"fmt"
-	stdhtml "html"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/node"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
-	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -28,7 +24,7 @@ func RenderTrustedNode(n node.Node) render.HTML {
 func renderTree(n node.Node, trusted bool) render.HTML {
 	w := render.AcquireBuf(256)
 	r := nodeRenderer{w: w, trusted: trusted}
-	r.attrs.items = r.attrs.buf[:0]
+	r.attrs.Reset()
 	r.writeNode(n)
 	out := w.HTML()
 	render.ReleaseBuf(w)
@@ -48,7 +44,7 @@ func RenderTrustedKind(kind string, props map[string]any, children []render.HTML
 func renderKindHTML(kind string, props map[string]any, children []render.HTML, trusted bool) render.HTML {
 	w := render.AcquireBuf(256)
 	r := nodeRenderer{w: w, trusted: trusted}
-	r.attrs.items = r.attrs.buf[:0]
+	r.attrs.Reset()
 	r.writeKind(kind, props, childSource{htmls: children})
 	out := w.HTML()
 	render.ReleaseBuf(w)
@@ -57,7 +53,7 @@ func renderKindHTML(kind string, props map[string]any, children []render.HTML, t
 
 type nodeRenderer struct {
 	w       *render.Buf
-	attrs   attrList
+	attrs   html.AttrList
 	trusted bool
 }
 
@@ -108,119 +104,32 @@ func (r *nodeRenderer) writeListItems(c childSource) {
 	}
 }
 
-type attrKV struct {
-	key string
-	val string
-}
-
-type attrList struct {
-	buf   [16]attrKV
-	items []attrKV
-}
-
-func (a *attrList) reset() {
-	a.items = a.items[:0]
-}
-
-func (a *attrList) set(key, val string) {
-	n := 0
-	for _, kv := range a.items {
-		if strings.EqualFold(kv.key, key) {
-			continue
-		}
-		a.items[n] = kv
-		n++
-	}
-	a.items = append(a.items[:n], attrKV{key: key, val: val})
-}
-
-func (a *attrList) setIDClass(props map[string]any) {
+func (r *nodeRenderer) setIDClass(props map[string]any) {
 	if id := propString(props, "id"); id != "" {
-		a.setExact("id", id)
+		r.attrs.SetExact("id", id)
 	}
 	if class := propString(props, "class"); class != "" {
-		a.setExact("class", class)
+		r.attrs.SetExact("class", class)
 	}
 }
 
-func (a *attrList) setExact(key, val string) {
-	for i := range a.items {
-		if a.items[i].key == key {
-			a.items[i].val = val
-			return
-		}
-	}
-	a.items = append(a.items, attrKV{key: key, val: val})
-}
-
-func (a *attrList) setURL(key, val string, policy urlsafe.Policy) {
-	n := 0
-	for _, kv := range a.items {
-		if strings.EqualFold(kv.key, key) {
-			continue
-		}
-		a.items[n] = kv
-		n++
-	}
-	a.items = a.items[:n]
-	if urlsafe.OK(val, policy) {
-		a.items = append(a.items, attrKV{key: key, val: val})
-	}
-}
-
-func (a *attrList) hasExact(key string) bool {
-	for _, kv := range a.items {
-		if kv.key == key {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *attrList) getExact(key string) string {
-	for _, kv := range a.items {
-		if kv.key == key {
-			return kv.val
-		}
-	}
-	return ""
-}
-
-func (a *attrList) hasFold(key string) bool {
-	for _, kv := range a.items {
-		if strings.EqualFold(kv.key, key) {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *attrList) hasNonEmptyFold(key string) bool {
-	for _, kv := range a.items {
-		if strings.EqualFold(kv.key, key) && strings.TrimSpace(kv.val) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *attrList) collectExtra(props map[string]any, trusted bool, skip ...string) {
+func (r *nodeRenderer) collectExtra(props map[string]any, skip ...string) {
 	for k, v := range props {
-		if v == nil || keyInFold(k, skip) || (!trusted && isActionAttr(k)) || !attrAllowed(k) {
+		if v == nil || keyInFold(k, skip) || (!r.trusted && isActionAttr(k)) || !attrAllowed(k) {
 			continue
 		}
 		if val, keep := attributeValue(k, v); keep {
-			a.items = append(a.items, attrKV{key: k, val: val})
+			r.attrs.Append(k, val)
 		}
 	}
 }
 
-func (a *attrList) collectKnown(props map[string]any, trusted bool, keys ...string) {
+func (r *nodeRenderer) collectKnown(props map[string]any, keys ...string) {
 	if len(props) == 0 {
 		return
 	}
 	for _, k := range keys {
-		if !trusted && isActionAttr(k) {
+		if !r.trusted && isActionAttr(k) {
 			continue
 		}
 		v, ok := props[k]
@@ -228,24 +137,8 @@ func (a *attrList) collectKnown(props map[string]any, trusted bool, keys ...stri
 			continue
 		}
 		if val, keep := attributeValue(k, v); keep {
-			a.items = append(a.items, attrKV{key: k, val: val})
+			r.attrs.Append(k, val)
 		}
-	}
-}
-
-func (a *attrList) writeTo(w *render.Buf) {
-	switch len(a.items) {
-	case 0:
-		return
-	case 1:
-		w.WriteAttr(a.items[0].key, a.items[0].val)
-		return
-	}
-	slices.SortFunc(a.items, func(x, y attrKV) int {
-		return cmp.Compare(x.key, y.key)
-	})
-	for _, kv := range a.items {
-		w.WriteAttr(kv.key, kv.val)
 	}
 }
 
@@ -269,7 +162,7 @@ func isActionAttr(k string) bool {
 func (r *nodeRenderer) writeOpenTag(tag string) {
 	r.w.PutByte('<')
 	r.w.WriteString(tag)
-	r.attrs.writeTo(r.w)
+	r.attrs.WriteTo(r.w)
 	r.w.PutByte('>')
 }
 
@@ -327,30 +220,24 @@ func (r *nodeRenderer) writeStructureKind(kind string, props map[string]any, cs 
 		r.writeLandmarkKind("aside", html.RoleComplementary, "Aside", props, cs)
 		return
 	}
-	r.attrs.reset()
+	r.attrs.Reset()
 	switch kind {
 	case "div":
-		r.attrs.collectExtra(props, r.trusted, "id", "class", "role", "aria-label")
-		r.attrs.setIDClass(props)
+		r.collectExtra(props, "id", "class", "role", "aria-label")
+		r.setIDClass(props)
 		if role := propString(props, "role"); role != "" {
-			r.attrs.set("role", role)
+			r.attrs.Set("role", role)
 		}
 		if al := propString(props, "aria-label"); al != "" {
-			r.attrs.set("aria-label", al)
+			r.attrs.Set("aria-label", al)
 		}
 	case "article", "header", "footer":
-		r.attrs.collectExtra(props, r.trusted, "id", "class")
-		r.attrs.setIDClass(props)
+		r.collectExtra(props, "id", "class")
+		r.setIDClass(props)
 	case "main":
-		r.attrs.collectExtra(props, r.trusted, "id", "class")
-		r.attrs.setIDClass(props)
-		r.attrs.set("role", html.RoleMain)
-		if !r.attrs.hasExact("id") {
-			r.attrs.setExact("id", "main-content")
-		}
-		if !r.attrs.hasExact("tabindex") {
-			r.attrs.setExact("tabindex", "-1")
-		}
+		r.collectExtra(props, "id", "class")
+		r.setIDClass(props)
+		html.ApplyMainAttrs(&r.attrs)
 	}
 	r.writeOpenTag(kind)
 	r.writeAll(cs)
@@ -366,18 +253,10 @@ func sectionFallback(props map[string]any) string {
 
 func (r *nodeRenderer) writeLandmarkKind(tag, role, fallback string, props map[string]any, cs childSource) {
 	label, labelledBy := landmarkLabel(props, fallback)
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "label", "labelledby", "aria-label", "aria-labelledby")
-	r.attrs.setIDClass(props)
-	if label != "" {
-		r.attrs.set("aria-label", label)
-	}
-	if labelledBy != "" {
-		r.attrs.set("aria-labelledby", labelledBy)
-	}
-	if !r.attrs.hasNonEmptyFold("role") {
-		r.attrs.set("role", role)
-	}
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "label", "labelledby", "aria-label", "aria-labelledby")
+	r.setIDClass(props)
+	html.ApplyLandmarkAttrs(&r.attrs, role, label, labelledBy)
 	r.writeOpenTag(tag)
 	r.writeAll(cs)
 	r.writeCloseTag(tag)
@@ -394,9 +273,9 @@ func (r *nodeRenderer) writeTypoKind(kind string, props map[string]any, cs child
 	if tag == "paragraph" {
 		tag = "p"
 	}
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "text")
-	r.attrs.setIDClass(props)
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "text")
+	r.setIDClass(props)
 	r.writeOpenTag(tag)
 	r.writeWithText(props, cs)
 	r.writeCloseTag(tag)
@@ -405,10 +284,10 @@ func (r *nodeRenderer) writeTypoKind(kind string, props map[string]any, cs child
 func (r *nodeRenderer) writeHeadingKind(props map[string]any, cs childSource) {
 	level := min(max(propInt(props, "level", 1), 1), 6)
 	tag := headingTags[level]
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "level", "text")
-	r.attrs.setIDClass(props)
-	if r.attrs.hasFold("id") {
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "level", "text")
+	r.setIDClass(props)
+	if r.attrs.HasFold("id") {
 		r.writeOpenTag(tag)
 		r.writeWithText(props, cs)
 		r.writeCloseTag(tag)
@@ -419,11 +298,11 @@ func (r *nodeRenderer) writeHeadingKind(props map[string]any, cs childSource) {
 	r.w = sub
 	r.writeWithText(props, cs)
 	r.w = prev
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "level", "text")
-	r.attrs.setIDClass(props)
-	if id := slugify(string(sub.Bytes())); id != "" {
-		r.attrs.set("id", "heading-"+id)
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "level", "text")
+	r.setIDClass(props)
+	if id := html.HeadingSlug(string(sub.Bytes())); id != "" {
+		r.attrs.Set("id", "heading-"+id)
 	}
 	r.writeOpenTag(tag)
 	r.w.WriteBytes(sub.Bytes())
@@ -459,19 +338,14 @@ func (r *nodeRenderer) writeButtonKind(props map[string]any) {
 	if label == "" {
 		label = propString(props, "text")
 	}
-	typ := propString(props, "type")
-	if typ == "" {
-		typ = "button"
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "label", "text", "type")
+	r.setIDClass(props)
+	ariaLabel := ""
+	if label == "" && r.attrs.GetExact("aria-label") == "" {
+		ariaLabel = "button"
 	}
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "label", "text", "type")
-	r.attrs.setIDClass(props)
-	r.attrs.set("type", typ)
-	if label != "" {
-		r.attrs.set("aria-label", label)
-	} else if r.attrs.getExact("aria-label") == "" {
-		r.attrs.setExact("aria-label", "button")
-	}
+	html.ApplyButtonAttrs(&r.attrs, propString(props, "type"), label, ariaLabel)
 	r.writeOpenTag("button")
 	r.w.WriteEscaped(label)
 	r.writeCloseTag("button")
@@ -488,21 +362,21 @@ func (r *nodeRenderer) writeLinkKind(props map[string]any, cs childSource) {
 	r.w = sub
 	r.writeWithText(props, cs)
 	r.w = prev
-	r.attrs.reset()
+	r.attrs.Reset()
 	if strings.TrimSpace(string(sub.Bytes())) == "" &&
 		strings.TrimSpace(propString(props, "aria-label")) == "" &&
 		strings.TrimSpace(propString(props, "aria-labelledby")) == "" {
-		r.attrs.collectExtra(props, r.trusted, "id", "class", "text")
-		r.attrs.setIDClass(props)
+		r.collectExtra(props, "id", "class", "text")
+		r.setIDClass(props)
 		r.writeOpenTag("span")
 		r.w.WriteBytes(sub.Bytes())
 		r.writeCloseTag("span")
 		render.ReleaseBuf(sub)
 		return
 	}
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "href", "text")
-	r.attrs.setIDClass(props)
-	r.attrs.setURL("href", href, urlsafe.Anchor)
+	r.collectExtra(props, "id", "class", "href", "text")
+	r.setIDClass(props)
+	html.ApplyLinkAttrs(&r.attrs, href)
 	r.writeOpenTag("a")
 	r.w.WriteBytes(sub.Bytes())
 	r.writeCloseTag("a")
@@ -510,9 +384,9 @@ func (r *nodeRenderer) writeLinkKind(props map[string]any, cs childSource) {
 }
 
 func (r *nodeRenderer) writeFallbackSpan(props map[string]any, cs childSource) {
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "text")
-	r.attrs.setIDClass(props)
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "text")
+	r.setIDClass(props)
 	r.writeOpenTag("span")
 	r.writeWithText(props, cs)
 	r.writeCloseTag("span")
@@ -530,22 +404,22 @@ func (r *nodeRenderer) writeInputKind(props map[string]any) {
 	if name == "" {
 		name = "field"
 	}
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "type", "name")
-	r.attrs.setIDClass(props)
-	r.attrs.set("type", typ)
-	r.attrs.set("name", name)
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "type", "name")
+	r.setIDClass(props)
+	r.attrs.Set("type", typ)
+	r.attrs.Set("name", name)
 	r.writeOpenTag("input")
 }
 
 func (r *nodeRenderer) writeLabelKind(props map[string]any, cs childSource) {
 	text := propString(props, "text")
 	forAttr := propString(props, "for")
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "for", "text")
-	r.attrs.setIDClass(props)
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "for", "text")
+	r.setIDClass(props)
 	if forAttr != "" {
-		r.attrs.set("for", forAttr)
+		r.attrs.Set("for", forAttr)
 	}
 	r.writeOpenTag("label")
 	if text != "" {
@@ -560,24 +434,21 @@ func (r *nodeRenderer) writeFormKind(props map[string]any, cs childSource) {
 	if method == "" {
 		method = "POST"
 	}
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "method", "action")
-	if !r.attrs.hasExact("enctype") {
-		r.attrs.setExact("enctype", "application/json")
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "method", "action")
+	if !r.attrs.HasExact("enctype") {
+		r.attrs.SetExact("enctype", "application/json")
 	}
-	r.attrs.setIDClass(props)
-	r.attrs.set("method", method)
-	if action := propString(props, "action"); action != "" {
-		r.attrs.setURL("action", action, urlsafe.Anchor)
-	}
+	r.setIDClass(props)
+	html.ApplyFormAttrs(&r.attrs, method, propString(props, "action"))
 	r.writeOpenTag("form")
 	r.writeAll(cs)
 	r.writeCloseTag("form")
 }
 
 func (r *nodeRenderer) writeSelectKind(props map[string]any, cs childSource) {
-	r.attrs.reset()
-	r.attrs.collectKnown(props, r.trusted, "id", "class", "name", "required", "multiple")
+	r.attrs.Reset()
+	r.collectKnown(props, "id", "class", "name", "required", "multiple")
 	r.writeOpenTag("select")
 	r.writeAll(cs)
 	r.writeCloseTag("select")
@@ -589,10 +460,10 @@ func (r *nodeRenderer) writeOptionKind(props map[string]any) {
 	if v, ok := props["value"]; ok && v != nil {
 		value = propString(props, "value")
 	}
-	r.attrs.reset()
-	r.attrs.setExact("value", value)
+	r.attrs.Reset()
+	r.attrs.SetExact("value", value)
 	if propBool(props, "selected") {
-		r.attrs.setExact("selected", "selected")
+		r.attrs.SetExact("selected", "selected")
 	}
 	r.writeOpenTag("option")
 	r.w.WriteEscaped(text)
@@ -605,10 +476,10 @@ func (r *nodeRenderer) writeTextAreaKind(props map[string]any) {
 		name = "field"
 	}
 	content := textContentProp(props)
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "name", "value")
-	r.attrs.setIDClass(props)
-	r.attrs.set("name", name)
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "name", "value")
+	r.setIDClass(props)
+	r.attrs.Set("name", name)
 	r.writeOpenTag("textarea")
 	if content != "" {
 		r.w.WriteEscaped(html.TextAreaContent(content))
@@ -618,16 +489,16 @@ func (r *nodeRenderer) writeTextAreaKind(props map[string]any) {
 
 func (r *nodeRenderer) writeFieldSetKind(props map[string]any, cs childSource) {
 	legend := propString(props, "legend")
-	r.attrs.reset()
+	r.attrs.Reset()
 	if legend == "" {
-		r.attrs.collectKnown(props, r.trusted, "id", "class")
+		r.collectKnown(props, "id", "class")
 		r.writeOpenTag("fieldset")
 		r.writeAll(cs)
 		r.writeCloseTag("fieldset")
 		return
 	}
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "legend")
-	r.attrs.setIDClass(props)
+	r.collectExtra(props, "id", "class", "legend")
+	r.setIDClass(props)
 	r.writeOpenTag("fieldset")
 	r.w.WriteString("<legend>")
 	r.w.WriteEscaped(legend)
@@ -642,22 +513,18 @@ func (r *nodeRenderer) writeImageKind(props map[string]any) {
 		return
 	}
 	alt := propString(props, "alt")
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "src", "alt")
-	r.attrs.setIDClass(props)
-	r.attrs.setURL("src", src, urlsafe.ImageSource)
-	r.attrs.set("alt", alt)
-	if alt == "" && !r.attrs.hasExact("role") {
-		r.attrs.set("role", "presentation")
-	}
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "src", "alt")
+	r.setIDClass(props)
+	html.ApplyImageAttrs(&r.attrs, src, alt)
 	r.writeOpenTag("img")
 }
 
 func (r *nodeRenderer) writeListKind(kind string, props map[string]any, cs childSource) {
-	r.attrs.reset()
+	r.attrs.Reset()
 	if kind == "li" {
-		r.attrs.collectExtra(props, r.trusted, "id", "class")
-		r.attrs.setIDClass(props)
+		r.collectExtra(props, "id", "class")
+		r.setIDClass(props)
 		r.writeOpenTag("li")
 		r.writeAll(cs)
 		r.writeCloseTag("li")
@@ -668,12 +535,12 @@ func (r *nodeRenderer) writeListKind(kind string, props map[string]any, cs child
 		tag = "ol"
 	}
 	if kind == "list" {
-		r.attrs.collectExtra(props, r.trusted, "id", "class", "ordered")
+		r.collectExtra(props, "id", "class", "ordered")
 	} else {
-		r.attrs.collectExtra(props, r.trusted, "id", "class")
+		r.collectExtra(props, "id", "class")
 	}
-	r.attrs.setIDClass(props)
-	r.attrs.set("role", html.RoleList)
+	r.setIDClass(props)
+	html.ApplyListAttrs(&r.attrs)
 	r.writeOpenTag(tag)
 	r.writeListItems(cs)
 	r.writeCloseTag(tag)
@@ -684,24 +551,24 @@ func (r *nodeRenderer) writeTableKind(kind string, props map[string]any, cs chil
 		r.writeTHKind(props, cs)
 		return
 	}
-	r.attrs.reset()
+	r.attrs.Reset()
 	switch kind {
 	case "table":
-		r.attrs.collectExtra(props, r.trusted, "id", "class", "role")
-		r.attrs.setIDClass(props)
-		r.attrs.set("role", html.RoleTable)
+		r.collectExtra(props, "id", "class", "role")
+		r.setIDClass(props)
+		html.ApplyTableAttrs(&r.attrs)
 	case "thead", "tbody":
-		r.attrs.collectExtra(props, r.trusted, "id", "class", "role")
-		r.attrs.setIDClass(props)
-		r.attrs.set("role", html.RoleRowGroup)
+		r.collectExtra(props, "id", "class", "role")
+		r.setIDClass(props)
+		html.ApplyTableSectionAttrs(&r.attrs)
 	case "tr":
-		r.attrs.collectExtra(props, r.trusted, "id", "class", "role")
-		r.attrs.setIDClass(props)
-		r.attrs.set("role", html.RoleRow)
+		r.collectExtra(props, "id", "class", "role")
+		r.setIDClass(props)
+		html.ApplyTableRowAttrs(&r.attrs)
 	case "td":
-		r.attrs.collectExtra(props, r.trusted, "id", "class", "role", "text")
-		r.attrs.setIDClass(props)
-		r.attrs.set("role", "cell")
+		r.collectExtra(props, "id", "class", "role", "text")
+		r.setIDClass(props)
+		html.ApplyTDAttrs(&r.attrs)
 		r.writeOpenTag("td")
 		r.writeWithText(props, cs)
 		r.writeCloseTag("td")
@@ -713,45 +580,13 @@ func (r *nodeRenderer) writeTableKind(kind string, props map[string]any, cs chil
 }
 
 func (r *nodeRenderer) writeTHKind(props map[string]any, cs childSource) {
-	r.attrs.reset()
-	r.attrs.collectExtra(props, r.trusted, "id", "class", "scope", "role", "text")
-	r.attrs.setIDClass(props)
-	scope := strings.ToLower(propString(props, "scope"))
-	if scope == "" {
-		scope = "col"
-	}
-	r.attrs.set("scope", scope)
-	if scope == "row" || scope == "rowgroup" {
-		r.attrs.set("role", "rowheader")
-	} else {
-		r.attrs.set("role", "columnheader")
-	}
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "scope", "role", "text")
+	r.setIDClass(props)
+	html.ApplyTHAttrs(&r.attrs, propString(props, "scope"))
 	r.writeOpenTag("th")
 	r.writeWithText(props, cs)
 	r.writeCloseTag("th")
-}
-
-func slugify(s string) string {
-	s = strings.ToLower(strings.TrimSpace(stdhtml.UnescapeString(s)))
-	var b strings.Builder
-	b.Grow(min(len(s), 64))
-	inSep := false
-	for i := 0; i < len(s) && b.Len() < 64; i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
-			inSep = true
-			continue
-		}
-		if inSep && b.Len() > 0 {
-			if b.Len()+2 > 64 {
-				break
-			}
-			b.WriteByte('-')
-		}
-		inSep = false
-		b.WriteByte(c)
-	}
-	return b.String()
 }
 
 func textContentProp(props map[string]any) string {

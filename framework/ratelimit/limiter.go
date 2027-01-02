@@ -61,16 +61,15 @@ type Limiter struct {
 	cfg       Config
 	proxies   clientip.Proxies
 	shards    [numShards]rlShard
+	totalKeys atomic.Int64
 	lastSweep atomic.Int64
 	blockSeq  atomic.Uint64
 }
 
 type rlShard struct {
-	mu       sync.Mutex
-	states   map[string]*rlState
-	heap     expiryheap.Heap[*rlState]
-	cap      int
-	lowWater int
+	mu     sync.Mutex
+	states map[string]*rlState
+	heap   expiryheap.Heap[*rlState]
 }
 
 type rlState struct {
@@ -138,20 +137,9 @@ func NewLimiter(cfg Config) *Limiter {
 		proxies: clientip.MustParseProxies("ratelimit: Config.TrustedProxies", cfg.TrustedProxies),
 	}
 	rl.lastSweep.Store(time.Now().UnixNano())
-	totalLow := maxKeys * 9 / 10
 	for i := range rl.shards {
-		c := maxKeys / numShards
-		if i < maxKeys%numShards {
-			c++
-		}
-		lw := totalLow / numShards
-		if i < totalLow%numShards {
-			lw++
-		}
 		rl.shards[i] = rlShard{
-			states:   make(map[string]*rlState),
-			cap:      c,
-			lowWater: lw,
+			states: make(map[string]*rlState),
 		}
 	}
 	return rl
@@ -221,26 +209,46 @@ func (rl *Limiter) sweepIfDue(now time.Time) {
 	if !rl.lastSweep.CompareAndSwap(prev, nowNano) {
 		return
 	}
+	rl.drainAllShards(now)
+}
+
+func (rl *Limiter) drainAllShards(now time.Time) {
 	for i := range rl.shards {
 		s := &rl.shards[i]
 		s.mu.Lock()
-		s.drainExpiredLocked(now)
+		removed := s.drainExpiredLocked(now)
 		s.mu.Unlock()
+		if removed > 0 {
+			rl.totalKeys.Add(-int64(removed))
+		}
+	}
+}
+
+func (rl *Limiter) lockAllShards() {
+	for i := range rl.shards {
+		rl.shards[i].mu.Lock()
+	}
+}
+
+func (rl *Limiter) unlockAllShards() {
+	for i := len(rl.shards) - 1; i >= 0; i-- {
+		rl.shards[i].mu.Unlock()
 	}
 }
 
 func (rl *Limiter) admitShard(s *rlShard, key string, now time.Time) (bool, time.Duration, error) {
+	if rl.totalKeys.Load() >= maxKeys {
+		rl.evictGlobal(now)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	if len(s.states) >= s.cap {
-		s.evictLocked(now)
-	}
 
 	state, ok := s.states[key]
 	if !ok {
 		state = &rlState{key: key, heapSlot: -1}
 		s.states[key] = state
+		rl.totalKeys.Add(1)
 	}
 
 	state.expireBlock(now)
@@ -278,31 +286,59 @@ func (s *rlShard) trackDeadlineLocked(st *rlState, deadline time.Time) {
 	s.heap.Fix(st)
 }
 
-func (s *rlShard) drainExpiredLocked(now time.Time) {
+func (s *rlShard) drainExpiredLocked(now time.Time) int {
+	removed := 0
 	s.heap.Drain(func(st *rlState) bool {
 		return !st.deadline.After(now)
 	}, func(st *rlState) {
 		delete(s.states, st.key)
+		removed++
 	})
+	return removed
 }
 
-func (s *rlShard) evictLocked(now time.Time) {
-	s.drainExpiredLocked(now)
-	if len(s.states) < s.cap {
+func (rl *Limiter) evictGlobal(now time.Time) {
+	rl.drainAllShards(now)
+	if rl.totalKeys.Load() < maxKeys {
 		return
 	}
+	rl.lockAllShards()
+	defer rl.unlockAllShards()
+	rl.evictAllLocked(now)
+}
 
-	pending := make([]*rlState, 0, len(s.states))
-	for _, st := range s.states {
-		pending = append(pending, st)
+func (rl *Limiter) evictAllLocked(now time.Time) {
+	total := 0
+	for i := range rl.shards {
+		s := &rl.shards[i]
+		if removed := s.drainExpiredLocked(now); removed > 0 {
+			rl.totalKeys.Add(-int64(removed))
+		}
+		total += len(s.states)
+	}
+	if total < maxKeys {
+		return
+	}
+	lowWater := maxKeys * 9 / 10
+	pending := make([]*rlState, 0, total)
+	for i := range rl.shards {
+		for _, st := range rl.shards[i].states {
+			pending = append(pending, st)
+		}
 	}
 	sort.Slice(pending, func(i, j int) bool {
 		return shedBefore(pending[i], pending[j])
 	})
-	for i := 0; i < len(pending) && len(s.states) > s.lowWater; i++ {
+	removed := 0
+	for i := 0; i < len(pending) && total-removed > lowWater; i++ {
 		st := pending[i]
+		s := &rl.shards[shardIndex(st.key)]
 		s.heap.Remove(st)
 		delete(s.states, st.key)
+		removed++
+	}
+	if removed > 0 {
+		rl.totalKeys.Add(-int64(removed))
 	}
 }
 

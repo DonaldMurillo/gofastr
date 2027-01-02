@@ -8,7 +8,6 @@ import (
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
-	"github.com/DonaldMurillo/gofastr/core-ui/urlsafe"
 	"github.com/DonaldMurillo/gofastr/core/render"
 )
 
@@ -131,16 +130,7 @@ func Button(cfg ButtonConfig) render.HTML {
 		panic("html: Button requires Label (or AriaLabel / an aria-label in ExtraAttrs for icon-only buttons)")
 	}
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	btnType := cfg.Type
-	if btnType == "" {
-		btnType = "button"
-	}
-	setAttr(attrs, "type", btnType)
-	if cfg.AriaLabel != "" {
-		setAttr(attrs, "aria-label", cfg.AriaLabel)
-	} else if cfg.Label != "" {
-		setAttr(attrs, "aria-label", cfg.Label)
-	}
+	applyButton(mapAttrSink{attrs}, cfg.Type, cfg.Label, cfg.AriaLabel)
 	return render.Tag("button", attrs, render.Text(cfg.Label))
 }
 
@@ -239,7 +229,7 @@ func Link(cfg LinkConfig) render.HTML {
 		panic("html: Link requires Text")
 	}
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	attrs = setURLAttr(attrs, "href", cfg.Href, urlsafe.Anchor)
+	applyLink(mapAttrSink{attrs}, cfg.Href)
 	return render.Tag("a", attrs, render.Text(cfg.Text))
 }
 
@@ -249,7 +239,7 @@ func LinkHTML(cfg LinkHTMLConfig) render.HTML {
 		panic("html: LinkHTML requires Href")
 	}
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	attrs = setURLAttr(attrs, "href", cfg.Href, urlsafe.Anchor)
+	applyLink(mapAttrSink{attrs}, cfg.Href)
 	return render.Tag("a", attrs, cfg.Content)
 }
 
@@ -259,10 +249,7 @@ func Form(cfg FormConfig, children ...render.HTML) render.HTML {
 		panic("html: Form requires Method")
 	}
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	setAttr(attrs, "method", cfg.Method)
-	if cfg.Action != "" {
-		attrs = setURLAttr(attrs, "action", cfg.Action, urlsafe.Anchor)
-	}
+	applyForm(mapAttrSink{attrs}, cfg.Method, cfg.Action)
 	return render.Tag("form", attrs, children...)
 }
 

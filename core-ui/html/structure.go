@@ -158,28 +158,14 @@ func labelledLandmark(tag, role, elem string, cfg landmark, children ...render.H
 		panic("html: " + elem + " requires Label or LabelledBy")
 	}
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	if cfg.Label != "" {
-		setAttr(attrs, "aria-label", cfg.Label)
-	}
-	if cfg.LabelledBy != "" {
-		setAttr(attrs, "aria-labelledby", cfg.LabelledBy)
-	}
-	if !hasNonEmptyAttr(attrs, "role") {
-		setAttr(attrs, "role", role)
-	}
+	applyLandmark(mapAttrSink{attrs}, role, cfg.Label, cfg.LabelledBy)
 	return render.Tag(tag, attrs, children...)
 }
 
 // Main produces a <main> element with role="main" and id="main-content" for skip-navigation links.
 func Main(cfg MainConfig, children ...render.HTML) render.HTML {
 	attrs := buildAttrs(cfg.ExtraAttrs, cfg.ID, cfg.Class)
-	setAttr(attrs, "role", RoleMain)
-	if _, ok := attrs["id"]; !ok {
-		attrs["id"] = "main-content"
-	}
-	if _, ok := attrs["tabindex"]; !ok {
-		attrs["tabindex"] = "-1"
-	}
+	applyMain(mapAttrSink{attrs})
 	return render.Tag("main", attrs, children...)
 }
 

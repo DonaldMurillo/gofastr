@@ -2,6 +2,7 @@ package crud
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding"
@@ -12,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -396,21 +398,30 @@ func hasCustomUnmarshaler(t reflect.Type) bool {
 	return pt.Implements(jsonUnmarshalerType) || pt.Implements(textUnmarshalerType)
 }
 
+type rowFieldCandidate struct {
+	name   string
+	tagged bool
+	plan   *rowFieldPlan
+}
+
 func buildRowStructPlan(t reflect.Type) *rowStructPlan {
 	if hasCustomUnmarshaler(t) {
 		return &rowStructPlan{fallback: true}
 	}
-	p := &rowStructPlan{
-		byExact: make(map[string]*rowFieldPlan, t.NumField()*2),
-		byLower: make(map[string]*rowFieldPlan, t.NumField()*2),
-	}
-	if !collectRowFields(t, nil, p, map[reflect.Type]bool{}) {
+	var cands []rowFieldCandidate
+	if !collectRowFields(t, nil, &cands, map[reflect.Type]bool{}) {
 		return &rowStructPlan{fallback: true}
 	}
+	dominant := resolveDominantRowFields(cands)
+	p := &rowStructPlan{
+		byExact: make(map[string]*rowFieldPlan, len(dominant)*2),
+		byLower: make(map[string]*rowFieldPlan, len(dominant)*2),
+	}
+	registerDominantRowFields(p, dominant)
 	return p
 }
 
-func collectRowFields(t reflect.Type, prefix []int, p *rowStructPlan, seen map[reflect.Type]bool) bool {
+func collectRowFields(t reflect.Type, prefix []int, out *[]rowFieldCandidate, seen map[reflect.Type]bool) bool {
 	if seen[t] {
 		return false
 	}
@@ -424,38 +435,116 @@ func collectRowFields(t reflect.Type, prefix []int, p *rowStructPlan, seen map[r
 		}
 		idx := append(append([]int(nil), prefix...), i)
 		if f.Anonymous && name == "" {
-			if !collectEmbeddedRowField(f, idx, p, seen) {
+			if !collectEmbeddedRowField(f, idx, out, seen) {
 				return false
 			}
 			continue
 		}
-		registerNamedRowField(f, name, opts, idx, p)
+		appendNamedRowField(f, name, opts, idx, out)
 	}
 	return true
 }
 
-func registerNamedRowField(f reflect.StructField, name, opts string, idx []int, p *rowStructPlan) {
+func appendNamedRowField(f reflect.StructField, name, opts string, idx []int, out *[]rowFieldCandidate) {
 	if !f.IsExported() {
 		return
 	}
-	if name == "" {
+	tagged := name != ""
+	if !tagged {
 		name = f.Name
 	}
-	registerRowField(p, name, buildRowFieldPlan(idx, f.Type, hasJSONStringOpt(opts)))
+	*out = append(*out, rowFieldCandidate{
+		name:   name,
+		tagged: tagged,
+		plan:   buildRowFieldPlan(idx, f.Type, hasJSONStringOpt(opts)),
+	})
 }
 
-func collectEmbeddedRowField(f reflect.StructField, idx []int, p *rowStructPlan, seen map[reflect.Type]bool) bool {
+func collectEmbeddedRowField(f reflect.StructField, idx []int, out *[]rowFieldCandidate, seen map[reflect.Type]bool) bool {
 	ft := f.Type
 	if ft.Kind() == reflect.Pointer {
 		return false
 	}
 	if ft.Kind() == reflect.Struct && ft != timeType {
-		return collectRowFields(ft, idx, p, seen)
+		return collectRowFields(ft, idx, out, seen)
 	}
 	if f.IsExported() {
-		registerRowField(p, f.Name, buildRowFieldPlan(idx, f.Type, false))
+		*out = append(*out, rowFieldCandidate{
+			name: f.Name,
+			plan: buildRowFieldPlan(idx, f.Type, false),
+		})
 	}
 	return true
+}
+
+func resolveDominantRowFields(cands []rowFieldCandidate) []rowFieldCandidate {
+	slices.SortFunc(cands, compareRowFieldByNameAndDominance)
+	out := make([]rowFieldCandidate, 0, len(cands))
+	for i := 0; i < len(cands); {
+		j := i + 1
+		for j < len(cands) && cands[j].name == cands[i].name {
+			j++
+		}
+		if winner, ok := pickDominantCandidate(cands[i:j]); ok {
+			out = append(out, winner)
+		}
+		i = j
+	}
+	slices.SortFunc(out, compareRowFieldPrecedence)
+	return out
+}
+
+func compareRowFieldByNameAndDominance(a, b rowFieldCandidate) int {
+	if c := cmp.Compare(a.name, b.name); c != 0 {
+		return c
+	}
+	return compareRowFieldPrecedence(a, b)
+}
+
+func compareRowFieldPrecedence(a, b rowFieldCandidate) int {
+	if c := cmp.Compare(len(a.plan.index), len(b.plan.index)); c != 0 {
+		return c
+	}
+	if a.tagged != b.tagged {
+		if a.tagged {
+			return -1
+		}
+		return 1
+	}
+	return slices.Compare(a.plan.index, b.plan.index)
+}
+
+func pickDominantCandidate(group []rowFieldCandidate) (rowFieldCandidate, bool) {
+	if len(group) == 1 {
+		return group[0], true
+	}
+	// Group is sorted by (depth ASC, tagged DESC): group[0] has minimal depth
+	// and highest tag priority. It wins iff group[1] is strictly dominated.
+	first, second := group[0], group[1]
+	if len(first.plan.index) < len(second.plan.index) {
+		return first, true
+	}
+	if first.tagged && !second.tagged {
+		return first, true
+	}
+	return rowFieldCandidate{}, false
+}
+
+func registerDominantRowFields(p *rowStructPlan, fields []rowFieldCandidate) {
+	for _, c := range fields {
+		p.byExact[c.name] = c.plan
+	}
+	for _, c := range fields {
+		snake := casing.ToSnake(c.name)
+		if _, exists := p.byExact[snake]; !exists {
+			p.byExact[snake] = c.plan
+		}
+		for _, k := range []string{asciicase.Lower(c.name), asciicase.Lower(snake)} {
+			if _, exists := p.byLower[k]; !exists {
+				p.byLower[k] = c.plan
+			}
+		}
+	}
 }
 
 func hasJSONStringOpt(opts string) bool {
@@ -525,21 +614,6 @@ func classifyRowSliceType(elem reflect.Type) (rowFieldKind, bool) {
 	return rowFieldFallback, false
 }
 
-func registerRowField(p *rowStructPlan, jsonName string, fp *rowFieldPlan) {
-	snake := casing.ToSnake(jsonName)
-	if _, exists := p.byExact[jsonName]; !exists {
-		p.byExact[jsonName] = fp
-	}
-	if _, exists := p.byExact[snake]; !exists {
-		p.byExact[snake] = fp
-	}
-	for _, k := range []string{asciicase.Lower(jsonName), asciicase.Lower(snake)} {
-		if _, exists := p.byLower[k]; !exists {
-			p.byLower[k] = fp
-		}
-	}
-}
-
 func isASCIIKey(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= 0x80 {
@@ -580,18 +654,29 @@ func populateStructWithPlan(m map[string]any, dst reflect.Value, plan *rowStruct
 		if !ok {
 			return false
 		}
-		if fp == nil || v == nil {
+		if fp == nil {
 			continue
 		}
 		if fp.kind == rowFieldFallback {
 			return false
 		}
 		fv := dst.FieldByIndex(fp.index)
+		if v == nil {
+			clearNullableField(fv)
+			continue
+		}
 		if !assignRowField(fv, fp, v) {
 			return false
 		}
 	}
 	return true
+}
+
+func clearNullableField(fv reflect.Value) {
+	switch fv.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
+		fv.SetZero()
+	}
 }
 
 func assignRowField(fv reflect.Value, fp *rowFieldPlan, v any) bool {
