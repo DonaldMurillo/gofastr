@@ -3033,6 +3033,13 @@ func TestHTMLToMarkdownInlinePendingSpaceParity(t *testing.T) {
 		`<p><code>shown<script>unwanted()</script><style>.x{}</style></code></p>`: "`shown`",
 		`<pre><button data-hui-copy>Copy</button><code>single()</code></pre>`:     "````\nsingle()\n````",
 		"<pre>line1<script>unwanted()</script>\nline2</pre>":                      "````\nline1\nline2\n````",
+		`<noscript><p>table</p></noscript>`:                                       "table",
+		`<noscript>R&amp;D</noscript>`:                                            "R&D",
+		`<noscript><script>bad()</script><p>ok</p></noscript>`:                    "ok",
+		`<noscript hidden><p>secret</p></noscript><p>ok</p>`:                      "ok",
+		"<pre>\n\nonly line</pre>":                                                "````\n\nonly line\n````",
+		"<pre>\n\nline1\nline2</pre>":                                             "````\n\nline1\nline2\n````",
+		"<pre>\n<span>one</span> two</pre>":                                       "one two",
 	})
 }
 
@@ -3057,6 +3064,7 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		wrap("<pre><code>first\nsecond</code></pre>"):                                               "````\nfirst\nsecond\n````",
 		wrap("<pre><code>```\nhello\n```</code></pre>"):                                             "````\n\t```\nhello\n\t```\n````",
 		wrap("<pre>line1\nline2</pre>"):                                                             "````\nline1\nline2\n````",
+		wrap("<pre>\n\nonly line</pre>"):                                                            "````\n\nonly line\n````",
 		wrap(`<pre><span class="fui-code-block__line">x := 1</span></pre>`):                         "````\nx := 1\n````",
 		wrap(`<pre>only line</pre>`):                                                                "only line",
 		wrap(`<pre><button data-hui-copy>Copy</button><code>ok<script>bad()</script></code></pre>`): "````\nok\n````",
@@ -3071,7 +3079,25 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		wrap(`<table><caption>Sales</caption><tr><th>M</th><th>N</th></tr><tr><td>a|b</td><td><p>x</p><p>y</p></td></tr></table>`): "Sales\n\n| M | N |\n| --- | --- |\n| a\\|b | x y |",
 		wrap("<table>\n  <tr>\n    <td>a<td>b\n  <tr>\n    <td>c<td>d\n</table>"):                                                  "| a | b |\n| --- | --- |\n| c | d |",
 		wrap(`<table><tr><td hidden>Gone<td><a href="/u?a=1|2">k|v</a></td><td><img alt="p|q" src="/i|j.png"></td><td><code>c|d</code></td><td><pre><code>e|f</code></pre></td></tr></table>`): "| [k\\|v](/u?a=1%7C2) | ![p\\|q](/i%7Cj.png) | `c\\|d` | `e\\|f` |\n| --- | --- | --- | --- |",
-		wrap(`<tr><td>a</td><td>b</td></tr>after`): "a\n\nb\n\nafter",
+		wrap(`<tr><td>a</td><td>b</td></tr>after`):                                   "a\n\nb\n\nafter",
+		wrap(`<noscript><p>table</p></noscript>`):                                    "table",
+		wrap(`<noscript>R&amp;D</noscript>`):                                         "R&D",
+		wrap(`<noscript><script>bad()</script><p>ok</p></noscript>`):                 "ok",
+		wrap(`<noscript hidden><p>secret</p></noscript><p>ok</p>`):                   "ok",
+		wrap(`<button>Save</button><button>Cancel</button>`):                         "Save Cancel",
+		wrap(`<select><option>All groups</option><option>Buttons</option></select>`): "All groups Buttons",
+		wrap(`<select><option>All groups<option>Buttons</select>`):                   "All groups Buttons",
+		wrap(`<select><option hidden>Gone<option>Kept</select>`):                     "Kept",
+		wrap(`<svg><text>10</text><text>20</text></svg>`):                            "10 20",
+		wrap(`<p><kbd>alpha</kbd><code>beta</code></p>`):                             "alpha `beta`",
+		wrap(`<p><kbd>alpha</kbd><strong>a_b lead</strong></p>`):                     "alpha **a_b lead**",
+		wrap(`<kbd>Ctrl</kbd>+<kbd>K</kbd>`):                                         `Ctrl\+K`,
+		wrap(`<p>Press <kbd>Esc</kbd>.</p>`):                                         "Press Esc.",
+		wrap(`<div><button>Go</button></div><p>Next</p>`):                            "Go\n\nNext",
+		wrap(`<a href="/a">A</a><a href="/b">B</a>`):                                 "[A](/a) [B](/b)",
+		wrap(`<a href="/x">link</a>s`):                                               "[link](/x)s",
+		wrap(`<p>foo<cite><strong>bar</strong></cite>baz</p>`):                       "foo **bar** baz",
+		wrap(`<span>Mark</span><span>down</span>`):                                   "Markdown",
 	})
 }
 
