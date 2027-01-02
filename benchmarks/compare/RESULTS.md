@@ -45,9 +45,9 @@ All benchmark tables in Sections 3, 4, and 5 come verbatim from the committed re
 | **Suite 1: Barebones** | 3-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`results/2026-12-28-docker-1vcpu-1gib/`](results/2026-12-28-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
 | **Suite 2: Full-UI** | 4-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`full-ui/results/2026-12-28-docker-1vcpu-1gib/`](full-ui/results/2026-12-28-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
 | **Suite 3: DB + Markdown SSR** | 4-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`db-ssr/results/2026-12-28-docker-1vcpu-1gib/`](db-ssr/results/2026-12-28-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
-| **Suite 1: Barebones** | 3-stack post-10x performance pass (`gofastr`, `htmx`, `nextjs`, Docker `linux/amd64`) | 2027-01-02 | `03431edc5` | [`REPORT.md`](results/2027-01-02-docker-1vcpu-1gib/REPORT.md) / [Section 3.7](#37-post-10x-performance-pass-2027-01-02-docker-linuxamd64) | [`results/2027-01-02-docker-1vcpu-1gib/`](results/2027-01-02-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
-| **Suite 2: Full-UI** | 4-stack post-10x performance pass (`gofastr`, `htmx`, `nextjs`, `astro`, Docker `linux/amd64`) | 2027-01-02 | `03431edc5` | [`REPORT.md`](full-ui/results/2027-01-02-docker-1vcpu-1gib/REPORT.md) / [Section 3.7](#37-post-10x-performance-pass-2027-01-02-docker-linuxamd64) | [`full-ui/results/2027-01-02-docker-1vcpu-1gib/`](full-ui/results/2027-01-02-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
-| **Suite 3: DB + Markdown SSR** | 4-stack post-10x performance pass (`gofastr`, `htmx`, `nextjs`, `astro`, Docker `linux/amd64`) | 2027-01-02 | `03431edc5` | [`REPORT.md`](db-ssr/results/2027-01-02-docker-1vcpu-1gib/REPORT.md) / [Section 3.7](#37-post-10x-performance-pass-2027-01-02-docker-linuxamd64) | [`db-ssr/results/2027-01-02-docker-1vcpu-1gib/`](db-ssr/results/2027-01-02-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
+| **Suite 1: Barebones** | 3-stack post-10x performance pass (`gofastr`, `htmx`, `nextjs`, Docker `linux/amd64`) | 2027-01-02 | `03431edc5` | [Section 3.7](#37-post-10x-performance-pass-2027-01-02-docker-linuxamd64) | [`results/2027-01-02-docker-1vcpu-1gib/`](results/2027-01-02-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
+| **Suite 2: Full-UI** | 4-stack post-10x performance pass (`gofastr`, `htmx`, `nextjs`, `astro`, Docker `linux/amd64`) | 2027-01-02 | `03431edc5` | [Section 3.7](#37-post-10x-performance-pass-2027-01-02-docker-linuxamd64) | [`full-ui/results/2027-01-02-docker-1vcpu-1gib/`](full-ui/results/2027-01-02-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
+| **Suite 3: DB + Markdown SSR** | 4-stack post-10x performance pass (`gofastr`, `htmx`, `nextjs`, `astro`, Docker `linux/amd64`) | 2027-01-02 | `03431edc5` | [Section 3.7](#37-post-10x-performance-pass-2027-01-02-docker-linuxamd64) | [`db-ssr/results/2027-01-02-docker-1vcpu-1gib/`](db-ssr/results/2027-01-02-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
 
 *\*Transparency note on recorded `HEAD` provenance:* Each capture's `env.json` / `REPORT.md` stamps `git rev-parse --short HEAD` at the moment the benchmark ran, while the corresponding benchmark suite or optimization work was still uncommitted in the working tree before being committed later on this branch:
 - `6e6dc10b8` was `HEAD` when Suites 1 and 2 were authored and captured (committed together in `55125a5f5`).
@@ -232,7 +232,7 @@ All three suites re-run on merged `main` (`03431edc5`, after Waves 1–3 perform
 | `interactive_settings` | **12,009.2** (`0.50 ms` p50) | 28,941.9 | 506.7 | **23.7×** |
 | **Peak RSS (`VmHWM`)** | **38.26 MiB** | 31.02 MiB | 136.14 MiB | **3.6×** lower |
 
-**DB-SSR sustained load (req/s, 16 workers, 0 errors)**
+**DB-SSR sustained load (req/s, 16 workers, 0 errors; captured `2027-01-02T15:36:45Z`)**
 
 | Workload | GoFastr | HTMX + Go | Astro SSR | Next.js 15 | GoFastr vs Next.js / Astro |
 |---|---:|---:|---:|---:|---:|
@@ -251,7 +251,7 @@ All three suites re-run on merged `main` (`03431edc5`, after Waves 1–3 perform
 | **Astro + React Islands** | 91.6 KiB | 101.7 KiB | 400 ms | 33.9 ms | 2.26 MiB | 1,702 ms | 146.7 KiB (`28r`) |
 | **Next.js 15 + Radix + TW4** | 135.5 KiB | 148.6 KiB | 412 ms | 66.0 ms | 3.05 MiB | 2,548 ms | 230.7 KiB (`78r`) |
 
-Committed reports and raw JSON captures: [`results/2027-01-02-docker-1vcpu-1gib/REPORT.md`](results/2027-01-02-docker-1vcpu-1gib/REPORT.md), [`full-ui/results/2027-01-02-docker-1vcpu-1gib/REPORT.md`](full-ui/results/2027-01-02-docker-1vcpu-1gib/REPORT.md), and [`db-ssr/results/2027-01-02-docker-1vcpu-1gib/REPORT.md`](db-ssr/results/2027-01-02-docker-1vcpu-1gib/REPORT.md).
+Raw JSON captures: [`results/2027-01-02-docker-1vcpu-1gib/`](results/2027-01-02-docker-1vcpu-1gib/), [`full-ui/results/2027-01-02-docker-1vcpu-1gib/`](full-ui/results/2027-01-02-docker-1vcpu-1gib/), and [`db-ssr/results/2027-01-02-docker-1vcpu-1gib/`](db-ssr/results/2027-01-02-docker-1vcpu-1gib/).
 
 ---
 
