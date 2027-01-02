@@ -2570,6 +2570,7 @@ func TestE2E_LazyHydration(t *testing.T) {
 		})
 	})
 	t.Run("duplicate root skips startup and foreign scripts are refused", checkLazyFailClosedGuards)
+	t.Run("registered keydown interaction specs and standalone input helpers", checkLazyRegisteredKeyAndInputHelpers)
 }
 
 func checkLazyInteractionReplay(t *testing.T) {
@@ -3466,4 +3467,43 @@ func checkLazyFailClosedGuards(t *testing.T) {
 		_ = chromedp.Do(ctx, chromedptest.EvalInto(`window.__added`, &got))
 		t.Fatalf("unexpected inserted scripts = %v, want only [/__gofastr/widget/orders.v2.js]", got)
 	}
+}
+
+func checkLazyRegisteredKeyAndInputHelpers(t *testing.T) {
+	base := widget.HydrationHandler()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /__gofastr/runtime/custom-ia.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		fmt.Fprint(w, `(() => { document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && document.querySelector('[data-ia-scope]')) window.__iaKey = e.key; }); window.__gofastr.loadedModules['custom-ia'] = true; })();`)
+	})
+	mux.HandleFunc("GET /__gofastr/", base.ServeHTTP)
+	tag := strings.Replace(widget.HydrationTagLazy("interaction"), `id="gofastr-behaviors">{`, `id="gofastr-behaviors">{"custom-ia":{"s":["[data-ia-scope]"],"x":[{"event":"keydown","keys":["Enter"],"scope":"[data-ia-scope]"}]},`, 1)
+	page := `<!doctype html><html><head><title>lazy-helpers</title></head><body><main>` +
+		`<div data-ia-scope><span id="ia-target" tabindex="0">Scope</span></div>` +
+		`<textarea id="draft" data-cui-persist-storage="lazy-draft"></textarea>` +
+		`<textarea id="grow" data-cui-autogrow></textarea>` +
+		`</main>` + tag + `</body></html>`
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, page)
+	})
+	srv := httptest.NewServer(middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(mux))
+	t.Cleanup(srv.Close)
+	ctx := behaviorBrowserCtx(t)
+	reload := func(label string) {
+		chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+		mustPoll(t, ctx, `document.readyState === 'complete' && window.__gofastr === undefined`, label)
+	}
+
+	reload("custom keydown spec page never loaded")
+	mustEval(t, ctx, `(() => { const el = document.getElementById('ia-target'); el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true})); })()`)
+	mustPoll(t, ctx, `window.__gofastr?.loadedModules?.['custom-ia'] === true && window.__iaKey === 'Enter'`, "registered keydown interaction spec did not hydrate and replay Enter")
+
+	reload("persist-storage page never loaded")
+	mustEval(t, ctx, `(() => { localStorage.clear(); const d = document.getElementById('draft'); d.value = 'saved draft'; d.dispatchEvent(new InputEvent('input', {bubbles:true, data:'saved draft', inputType:'insertText'})); })()`)
+	mustPoll(t, ctx, `window.__gofastr?.loadedModules?.widgethelpers === true && localStorage.getItem('gofastr.persist.lazy-draft') === 'saved draft'`, "standalone data-cui-persist-storage textarea did not hydrate widgethelpers and persist draft")
+
+	reload("autogrow page never loaded")
+	mustEval(t, ctx, `(() => { const g = document.getElementById('grow'); g.value = 'line1\nline2\nline3'; g.dispatchEvent(new InputEvent('input', {bubbles:true})); })()`)
+	mustPoll(t, ctx, `window.__gofastr?.loadedModules?.textarea === true`, "standalone data-cui-autogrow textarea did not hydrate textarea module")
 }
