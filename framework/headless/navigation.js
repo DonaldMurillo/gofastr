@@ -199,7 +199,7 @@
   }
 
   D.addEventListener('keydown', (e) => {
-    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.isComposing || NS._modKey?.(e)) return;
     const opt = closest(e, '[data-hui-theme-pick],[data-hui-theme-option]');
     const group = opt?.closest('[data-hui-theme-picker],[data-hui-theme-toggle][role="radiogroup"]');
     if (!group) return;

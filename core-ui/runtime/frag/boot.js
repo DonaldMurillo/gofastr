@@ -223,7 +223,7 @@
   const _interactionNode = (e, spec) => {
     try {
       if (spec.event === 'keydown') {
-        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+        if (_G._modKey(e) || e.shiftKey ||
             !spec.keys?.includes(e.key) ||
             !document.querySelector(spec.scope || '')) return null;
         return e.target?.dispatchEvent ? e.target : document.body;

@@ -118,6 +118,7 @@
   let typeBuf = '', typeAt = 0;
 
   document.addEventListener('keydown', (e) => {
+    if (e.isComposing || NS._modKey?.(e)) return;
     // Tab from a trigger closes its menu before focus moves on: a
     // caller-owned trigger's wrapper names its menu, and the native
     // summary is its menu's own child. Menuitems are tabindex=-1, so
@@ -204,7 +205,7 @@
     // Type-ahead: a printable single-character key jumps to the next
     // item whose label starts with the accumulated prefix; the same
     // letter again moves to the next item starting with it.
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key.length === 1) {
       const now = Date.now();
       if (now - typeAt > 800) typeBuf = '';
       typeAt = now;

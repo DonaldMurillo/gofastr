@@ -2015,6 +2015,98 @@ func TestE2E_TabsKeyboardContract(t *testing.T) {
 	}
 }
 
+func dispatchModKeyPrevented(t *testing.T, ctx context.Context, selector, key, mod string) bool {
+	t.Helper()
+	target := `document.activeElement`
+	if selector != "" {
+		target = fmt.Sprintf(`document.querySelector(%q)`, selector)
+	}
+	return evalInto[bool](t, ctx, fmt.Sprintf(
+		`(() => { const e = new KeyboardEvent('keydown', { key: %q, %s: true, bubbles: true, cancelable: true }); %s.dispatchEvent(e); return e.defaultPrevented; })()`,
+		key, mod, target))
+}
+
+func assertModsIgnored(t *testing.T, ctx context.Context, selector string, keys ...string) {
+	t.Helper()
+	for _, mod := range []string{"altKey", "ctrlKey", "metaKey"} {
+		for _, key := range keys {
+			if dispatchModKeyPrevented(t, ctx, selector, key, mod) {
+				t.Errorf("%s+%s was prevented", mod, key)
+			}
+		}
+	}
+}
+
+func TestE2E_ModifiedArrowKeysIgnoredByControls(t *testing.T) {
+	t.Run("tabs", func(t *testing.T) {
+		ctx := openBehavior(t, string(tabsStrip("mod", "General", "Secrets", "Advanced")), TabsBehaviorName)
+		mustEval(t, ctx, `document.querySelector('[data-hui-tabs] [role="tab"][tabindex="0"]').focus()`)
+		assertModsIgnored(t, ctx, "", "ArrowLeft", "ArrowRight", "Home", "End")
+		if got := evalString(t, ctx, `document.querySelector('[data-hui-tabs] [aria-selected="true"]').textContent`); got != "General" {
+			t.Fatalf("modified arrow changed tab to %q", got)
+		}
+	})
+	t.Run("tree", func(t *testing.T) {
+		tree := Tree(TreeProps{ID: "mt", Label: "Tree", Nodes: []TreeNode{
+			{ID: "a", Label: "alpha", Expanded: true, Children: []TreeNode{{ID: "a1", Label: "beta"}}},
+			{ID: "b", Label: "delta"},
+		}}, nil)
+		ctx := openBehavior(t, string(tree), TreeBehaviorName)
+		mustEval(t, ctx, `document.getElementById('a').focus()`)
+		assertModsIgnored(t, ctx, "", "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Home", "End")
+		if got := evalString(t, ctx, `document.activeElement.id + ':' + document.getElementById('a').getAttribute('aria-expanded')`); got != "a:true" {
+			t.Fatalf("modified arrow changed tree state to %q", got)
+		}
+	})
+	t.Run("menu", func(t *testing.T) {
+		ctx := openBehavior(t, string(Menu(MenuProps{ID: "mm", Label: "Account", Items: menuE2EItems()}, nil)), MenuBehaviorName, DisclosureBehaviorName)
+		mustEval(t, ctx, `document.querySelector('details[data-hui-menu="mm"] > summary').click()`)
+		mustPoll(t, ctx, `document.activeElement?.getAttribute('role') === 'menuitem'`, "menu did not focus first item")
+		menuSteps(t, ctx, "ArrowDown", "ArrowRight")
+		assertModsIgnored(t, ctx, "", "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Home", "End")
+		if !evalBool(t, ctx, `document.querySelector('details[data-hui-menu="mm-panel-sub-1"]').open`) || menuFocused(t, ctx) != "Light" {
+			t.Fatalf("modified arrow changed menu submenu state: focus=%q", menuFocused(t, ctx))
+		}
+	})
+	t.Run("resizable", func(t *testing.T) {
+		ctx := openBehavior(t, resizableE2EMarkup(), "headless-resizable")
+		mustPoll(t, ctx, `document.querySelector('#rz [data-hui-resizable-size]')?.textContent === '780px'`, "initial size != 780px")
+		mustClick(t, ctx, `#rz [data-hui-resizable-preset="320"]`)
+		mustPoll(t, ctx, `document.querySelector('#rz [data-hui-resizable-size]')?.textContent === '320px'`, "preset 320px failed")
+		assertModsIgnored(t, ctx, `#rz [data-hui-resizable-handle]`, "ArrowLeft", "ArrowRight", "Home", "End")
+		if got := evalString(t, ctx, `document.querySelector('#rz [data-hui-resizable-size]').textContent`); got != "320px" {
+			t.Fatalf("modified arrow resized pane to %q", got)
+		}
+		if !dispatchModKeyPrevented(t, ctx, `#rz [data-hui-resizable-handle]`, "ArrowRight", "shiftKey") {
+			t.Fatal("Shift+ArrowRight was not handled by resizable")
+		}
+		mustPoll(t, ctx, `document.querySelector('#rz [data-hui-resizable-size]')?.textContent === '480px'`, "Shift+ArrowRight did not resize by 4x step")
+	})
+	t.Run("sortablelist", func(t *testing.T) {
+		body := string(SortableList(SortableListProps{ID: "ms", Label: "Order", Items: []SortableItem{
+			{Key: "a", Label: "Alpha"}, {Key: "b", Label: "Beta"},
+		}}, nil))
+		ctx := openBehavior(t, body, SortableListBehaviorName)
+		mustEval(t, ctx, `document.querySelector('[data-hui-sort-key="a"]').focus()`)
+		dispatchKey(t, ctx, "", " ")
+		mustPoll(t, ctx, `document.querySelector('[data-hui-sort-key="a"]').classList.contains('is-grabbed')`, "Space did not grab item")
+		assertModsIgnored(t, ctx, "", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight")
+		if got := evalString(t, ctx, `[...document.querySelectorAll('[data-hui-sortable-item]')].map(e => e.getAttribute('data-hui-sort-key')).join(',')`); got != "a,b" {
+			t.Fatalf("modified arrow reordered list to %q", got)
+		}
+	})
+	t.Run("combobox", func(t *testing.T) {
+		box := Combobox(ComboboxProps{ID: "mc", Name: "q", Label: "Search", Options: []ComboboxOption{{Label: "Alpha"}, {Label: "Beta"}}}, nil)
+		ctx := openBehavior(t, string(box), ComboboxBehaviorName)
+		mustClick(t, ctx, `#mc`)
+		mustPoll(t, ctx, `document.getElementById('mc').getAttribute('aria-expanded') === 'true'`, "combobox did not open")
+		assertModsIgnored(t, ctx, `#mc`, "ArrowDown", "ArrowUp", "Home", "End")
+		if got := evalString(t, ctx, `document.getElementById('mc').getAttribute('aria-activedescendant') || ''`); got != "" {
+			t.Fatalf("modified arrow highlighted option %q", got)
+		}
+	})
+}
+
 func TestE2E_TabsArrowsSwapInRTL(t *testing.T) {
 	ctx := openBehavior(t, `<div dir="rtl">`+string(tabsStrip("rtl", "One", "Two"))+`</div>`, TabsBehaviorName)
 	chromedptest.MustDo(t, ctx, chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-hui-tabs] [role="tab"][tabindex="0"]').focus()`), pressKey("ArrowLeft"))

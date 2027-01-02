@@ -379,7 +379,7 @@
     return !!el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
   }
   document.addEventListener('keydown', function (e) {
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.defaultPrevented || NS._modKey?.(e) || e.shiftKey) return;
     const track = e.target && e.target.closest && e.target.closest('[data-hui-carousel-track]');
     if (!track) return;
     const root = track.closest('[data-hui-carousel]');

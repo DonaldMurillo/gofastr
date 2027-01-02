@@ -50,6 +50,7 @@
 
   let buf = '', at = 0;
   on('keydown', (e) => {
+    if (e.isComposing || NS._modKey?.(e)) return;
     const it = cl(e.target, T), tr = cl(it, R);
     if (!tr) return;
     const rows = rowsOf(tr), idx = rows.indexOf(it);
@@ -73,7 +74,7 @@
       if (k === 'Enter' && rl) return rl.click();
       return exp ? flip(exp !== 'true') : qs(it, 'a,button')?.click();
     }
-    if (k.length === 1 && !(e.ctrlKey || e.metaKey || e.altKey)) {
+    if (k.length === 1) {
       const now = Date.now(), lo = k.toLowerCase();
       buf = now - at > 800 ? lo : buf + lo;
       at = now;

@@ -213,6 +213,7 @@
   // ─── the keyboard contract ───────────────────────────────────────
 
   root.addEventListener('keydown', function (e) {
+    if (e.isComposing || NS._modKey?.(e)) return;
     const tab = e.target && e.target.closest && e.target.closest('[data-hui-tabs] [role="tab"]');
     if (!tab) return;
     const wrapper = tab.closest('[data-hui-tabs]');

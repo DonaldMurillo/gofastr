@@ -172,7 +172,7 @@
 
   doc.addEventListener('keydown', (e) => {
     const input = eventInput(e);
-    if (!input || e.isComposing || e.keyCode === 229) return;
+    if (!input || e.isComposing || e.keyCode === 229 || NS._modKey?.(e)) return;
     const lb = lbOf(input);
     if (!lb) return;
     const opts = options(lb), activeIdx = opts.findIndex((o) => o.id === input.getAttribute('aria-activedescendant')), isOpen = !lb.hidden;
@@ -220,7 +220,7 @@
 
   // Click-to-pick, delegated so island-swapped options are covered.
   doc.addEventListener('click', (e) => {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (e.button !== 0 || NS._modKey?.(e) || e.shiftKey) return;
     const opt = closest(e.target, '[role="option"]');
     if (!opt || opt.getAttribute('aria-disabled') === 'true') return;
     const lb = opt.closest(LIST);

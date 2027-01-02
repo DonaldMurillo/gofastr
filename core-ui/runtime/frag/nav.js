@@ -663,7 +663,7 @@
 
   document.addEventListener('click', (e) => {
     if (e.defaultPrevented && !e._cuiSig) return;
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (_G._modKey(e) || e.shiftKey) return;
     const anchor = _navLink(e.target);
     if (!anchor) return;
     const href = anchor.getAttribute('href');
