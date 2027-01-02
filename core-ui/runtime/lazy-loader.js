@@ -46,7 +46,7 @@
       lo(fAttr(f, sub, 'enctype')) === 'application/json' && so(fAttr(f, sub, 'action') || location.href);
   };
   const isMS = (t) => t.type === 'select-multiple';
-  const fEls = (f) => [...gp(FP, 'elements', f)].filter((c) => mt(c, 'input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type));
+  const fEls = (n) => [...(n instanceof HTMLFormElement ? gp(FP, 'elements', n) : n.querySelectorAll('*'))].filter((c) => mt(c, 'input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type));
   const snap = (t) => (isMS(t) ? [...t.options].map((o) => o.selected) : t.type === 'file' ? [...t.files] : [t.value, t.checked]);
   const snaps = (els) => new Map(els.map((c) => [c, snap(c)]));
   const fSnap = (f) => snaps(fEls(f));
@@ -63,7 +63,7 @@
 
   const at = (p, s) => s.split(' ').map((k) => '[' + p + k + ']').join(',');
   const rl = (s) => at('role=', s);
-  const ACT = '[data-cui-rpc],[data-kiln-tool],[data-action]', TAG = '[data-hui-tag-input-field]';
+  const RP = '[data-cui-rpc],[data-kiln-tool]', RC = ':is(' + RP + '):not(form)', ACT = RP + ',[data-action]', TAG = '[data-hui-tag-input-field]';
   const MR = rl('menuitem menuitemradio menuitemcheckbox');
   const RL = rl('tab option treeitem') + ',' + MR;
   const CS = ACT + ',' + at('data-cui-', 'signal-set signal-inc signal-toggle open toast dropdown popover-trigger fill-input intercept-close action') + ',[data-fui-lightbox]';
@@ -128,10 +128,10 @@
     }
     const ex = exL.join(','), dir = dirL.join(','), wSel = [dir, SS, IS, ex].filter(Boolean).join(',');
     const q = [], got = new Set(), off = [];
-    let busy = null, done = 0, tid = 0, raf = 0, io = null;
+    let busy, tid, io;
 
     const on = (t, fn, o = true) => { sc.addEventListener(t, fn, o); off.push(() => sc.removeEventListener(t, fn, o)); };
-    const stop = () => { if (tid) { (raf ? cancelIdleCallback : clearTimeout)(tid); tid = 0; } if (io) { io.disconnect(); io = null; } };
+    const stop = () => { (W.cancelIdleCallback || clearTimeout)(tid); io?.disconnect(); };
     const isB = (n) => !!(hasHUI(n, sc) || inSc(sc, cl(n, ex)));
     const hit = (t) => {
       const m = cl(t, dir);
@@ -164,19 +164,18 @@
           usr.set(c, s);
         }
       };
-      // A confirm reads the form when it is answered, so an item that can ask
-      // holds the next one until then. A GET form can ask through the leave
-      // guard. A field edited meanwhile keeps that edit.
+      // An RPC control reads its form once the rpc module is in, and a confirm
+      // when it is answered, so the next item waits for that. A GET form can
+      // ask through the leave guard. A field edited meanwhile keeps that edit.
       const G = W.__gofastr;
-      let ask;
-      const can = (k, s) => on(k, (e) => { ask ||= isCf(e.submitter) || cl(e.target, CF + s); });
-      can('click', ':not(form)');
-      can('submit', ',[method=get]');
+      let ask, rpc;
+      on('click', (e) => { ask ||= cl(e.target, CF + ':not(form)'); rpc ||= cl(e.target, RC); });
+      on('submit', (e) => { ask ||= isCf(e.submitter) || cl(e.target, CF + ',[method=get]'); });
       const asked = async () => {
         const was = snaps([...end.keys()]);
         let p = G._asked;
-        await Promise.allSettled(['rpc', 'confirm'].map((n) => G.loadModule(n)));
-        while (await new Promise((r) => setTimeout(r)), p !== G._asked) await (p = G._asked);
+        await Promise.allSettled(['rpc', 'confirm'].slice(D.__fuiStaticDispatch ? 1 : 0, ask ? 2 : 1).map((n) => G.loadModule(n)));
+        while (ask && (await new Promise((r) => setTimeout(r)), p !== G._asked)) await (p = G._asked);
         for (const [c, s] of was) if (!eqV(snap(c), s)) end.delete(c);
       };
       for (const it of items) for (const [c, s] of it.fv || []) if (!usr.has(c)) { end.set(c, snap(c)); usr.set(c, s); }
@@ -185,16 +184,16 @@
         const t = it.t;
         put(it.fv || []);
         if (!conn(t)) continue;
-        ask = 0;
         try {
           // A script cannot put a file back, so a Save whose file changed is not sent.
           if (it.f && [...it.fv].some(([c, s]) => c.type === 'file' && !eqV(s, end.get(c)))) continue;
           if (it.k === 'submit') subF(it);
           else {
             const i = it.k === 'blur' ? B0 : it.i || B1, act = D.activeElement;
-            (it.k === 'keydown' && mt(t, NR) && isEl(act) && conn(act) && inSc(sc, act) && mt(act, NR) && eqC(t, act) ? act : t).dispatchEvent(new (W[EV[it.k]] || Event)(it.k, i));
+            (it.k === 'keydown' && mt(t, NR) && inSc(sc, act) && mt(act, NR) && eqC(t, act) ? act : t).dispatchEvent(new (W[EV[it.k]] || Event)(it.k, i));
           }
-          if (ask || G?._leaveGuard?.asking()) await asked();
+          ask ||= G?._leaveGuard?.asking();
+          if (ask || rpc) await asked();
         } catch (err) { warn(err); }
       }
       clr();
@@ -202,13 +201,12 @@
       if (end.has(foc) && foc === D.activeElement && eqV(snap(foc), end.get(foc))) try { foc.setSelectionRange(...sel); } catch (_) {}
     };
     const clr = () => { while (off.length) off.pop()(); };
-    const fin = () => { done = 1; stop(); clr(); rep(); };
+    const fin = () => { stop(); clr(); rep(); };
     const okB = () => (rid ? W.__gofastr?.root === sc : !!W.__gofastr);
     const load = () => {
-      if (done) return Promise.resolve();
-      if (busy) return busy;
+      if (busy) return;
       stop();
-      return (busy = (async () => {
+      busy = (async () => {
         const res = await Promise.allSettled(srcs.map(add));
         const errs = res.filter((r) => r.status === 'rejected').map((r) => r.reason);
         for (const err of errs) warn(err);
@@ -218,7 +216,7 @@
           for (const m of qa('[data-action-mount]')) {
             const act = ga(m, 'data-action-mount'), own = cl(m, '[data-component],[data-widget]');
             const id = own && (ga(own, 'data-component') || ga(own, 'data-widget'));
-            if (!act || !id || !Object.hasOwn(G.handlers || {}, id)) continue;
+            if (!act || !Object.hasOwn(G.handlers || {}, id)) continue;
             m._cuiM = 1;
             const p = {};
             for (const a of m.attributes) if (a.name.startsWith('data-param-')) p[a.name.slice(11)] = a.value;
@@ -230,7 +228,7 @@
           const b = behs();
           had = ns.size;
           for (const it of q) {
-            for (const node of it.m ? [it.t, it.m] : [it.t]) {
+            for (const node of [it.t, it.m || it.t]) {
               if (!conn(node)) continue;
               const h = hasHUI(node, sc);
               for (const [n, v] of Object.entries(b)) {
@@ -244,49 +242,57 @@
         }
         fin();
       })().catch((e) => {
-        busy = null;
         if (okB()) { warn(e); fin(); return; }
+        busy = 0;
         for (const it of q.splice(0)) {
           const cur = it.k === 'submit' && conn(it.t) ? fSnap(it.t) : null;
-          if (!cur || cur.size !== it.fv.size || ![...it.fv].every(([c, s]) => eqV(cur.get(c), s)) || mt(it.t, '[data-cui-rpc],[data-kiln-tool]') ||
+          if (!cur || cur.size !== it.fv.size || ![...it.fv].every(([c, s]) => eqV(cur.get(c), s)) || mt(it.t, RP) ||
               isCf(it.f) || isCf(it.s) || isJF(it.t, it.s)) continue;
           it.t._cuiLazyNative = true;
           try { subF(it); } finally { delete it.t._cuiLazyNative; }
         }
-      }));
+      });
     };
 
-    // A captured press is a Save too: an RPC control sends its form. What the
-    // press itself ticked is left out, since the page already shows it ticked.
-    const sav = (s) => s?.form && { f: s.type === 'submit' || mt(s, ACT) ? s.form : 0, fv: [...fSnap(s.form)].filter(([c]) => c.type !== s.type || c.name !== s.name) };
+    // A captured press is a Save too: an RPC control sends its form, or the
+    // fields inside it. What the press itself ticked is left out, since the
+    // page already shows it ticked.
+    const sav = (n) => {
+      const s = cl(n, RC) || cl(n, 'button,input');
+      return s && { f: s.type === 'submit' || mt(s, ACT), fv: [...fSnap(s.form || s)].filter(([c]) => c.type !== n.type || c.name !== n.name) };
+    };
     const cap = (e, item) => { e.preventDefault(); e.stopImmediatePropagation(); q.push(item); load(); };
     on('click', (e) => {
       if (e.defaultPrevented) return;
       const m = hit(e.target);
-      if (m) cap(e, { k: 'click', t: asEl(e.target) || m, i: mkI(e, 'detail button buttons clientX clientY'), ...sav(cl(e.target, 'button,input')) });
+      if (m) cap(e, { k: 'click', t: asEl(e.target) || m, i: mkI(e, 'detail button buttons clientX clientY'), ...sav(e.target) });
       else { const sum = cl(e.target, 'summary'); if (inSc(sc, sum) && isB(sum)) load(); }
     });
     on('keydown', (e) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const sn = fsc(e);
-      if (sn) { cap(e, { k: 'keydown', t: asEl(e.target) || D.body || D.documentElement, m: sn, i: mkI(e, KI) }); return; }
+      if (sn) {
+        const to = ga(sn, 'data-hui-shortcut-target');
+        cap(e, { k: 'keydown', t: asEl(e.target) || D.body, m: sn, i: mkI(e, KI), ...sav(to && (sn.querySelector(to) || D.querySelector(to)) || sn) });
+        return;
+      }
       const m = cl(e.target, KS), tgt = asEl(e.target) || m;
       if (!inSc(sc, m)) return;
       const tagIn = mt(tgt, TAG), nomod = !(e.ctrlKey || e.metaKey || e.altKey);
-      if (tagIn && e.key === 'Backspace' && !tgt.value) { cap(e, { k: 'keydown', t: tgt, i: mkI(e, KI) }); return; }
+      const bs = tagIn && e.key === 'Backspace' && !tgt.value;
       const ta = e.key.length === 1 && e.key !== ' ' && nomod && mt(tgt, '[role=treeitem],' + MR);
       const pg = (e.key === 'PageUp' || e.key === 'PageDown') && nomod && inSc(sc, cl(tgt, '[data-hui-date]')) && inSc(sc, cl(tgt, '[data-hui-datepicker-calendar]'));
-      if (!ta && !pg && !KY.includes(e.key)) return;
+      if (!ta && !pg && !bs && !KY.includes(e.key)) return;
       if ((e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'button'))) return;
       if (mt(tgt, 'input,textarea') && (NK.has(e.key) || (e.shiftKey && (e.key.startsWith('Arrow') || (e.key === 'Enter' && mt(tgt, 'textarea')))))) {
         if (isB(m)) load();
         return;
       }
       const f = e.key === 'Enter' && !e.shiftKey && mt(tgt, 'textarea') && cl(tgt, 'form[data-cui-submit-on-enter]');
-      const want = tagIn ? e.key === 'Enter' : mt(m, HK)
+      const want = tagIn ? bs || e.key === 'Enter' : mt(m, HK)
         ? (e.key === 'Escape' && mt(tgt, '[data-cui-clear-on-esc]')) || inSc(sc, f || null)
         : isB(m);
-      if (want) cap(e, { k: 'keydown', t: tgt, i: mkI(e, KI), ...(f && { f, fv: fSnap(f) }) });
+      if (want) cap(e, { k: 'keydown', t: tgt, i: mkI(e, KI), ...(f ? { f, fv: fSnap(f) } : sav(tgt)) });
     });
     on('keypress', (e) => {
       if (e.key === 'Enter' && !e.isComposing && inSc(sc, cl(e.target, TAG))) e.preventDefault();
@@ -304,7 +310,7 @@
         const t = asEl(e.target);
         if (!inSc(sc, cl(t, IS)) && !hasHUI(t, sc)) return;
         e.stopImmediatePropagation();
-        q.push(k === 'input' ? { k, t, fv: tSnap(t), i: { ...B1, data: e.data ?? null, inputType: e.inputType || '', isComposing: !!e.isComposing } } : { k, t, fv: tSnap(t) });
+        q.push({ k, t, fv: tSnap(t), i: { ...B1, data: e.data ?? null, inputType: e.inputType || '', isComposing: !!e.isComposing } });
         load();
       });
     }
@@ -329,8 +335,7 @@
       if (rid) io.observe(sc);
       else for (const n of qa('*')) if (mt(n, wSel) || hasHUI(n, n)) io.observe(n);
     } else if (mode === 'idle') {
-      if (W.requestIdleCallback) { raf = 1; tid = requestIdleCallback(() => load(), { timeout: 2000 }); }
-      else tid = setTimeout(load, 200);
+      tid = W.requestIdleCallback ? requestIdleCallback(load, { timeout: 2000 }) : setTimeout(load, 200);
     }
   }
 

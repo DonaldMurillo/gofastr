@@ -2935,7 +2935,7 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	tagHTML := string(TagInput(TagInputProps{ID: "tags", Name: "tags", Label: "Tags"}, nil))
-	var rpcChecked, savedTags atomic.Value
+	var rpcChecked, savedTags, slow, missing atomic.Value
 	mux := http.NewServeMux()
 	base := widget.HydrationHandler()
 	mux.HandleFunc("GET /__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
@@ -2944,6 +2944,13 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 	})
 	mux.HandleFunc("GET /__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
+		if name == slow.Load() {
+			time.Sleep(300 * time.Millisecond)
+		}
+		if name == missing.Load() {
+			http.NotFound(w, r)
+			return
+		}
 		if src, ok := runtime.Module(name); ok {
 			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 			_, _ = w.Write([]byte(src))
@@ -2958,12 +2965,14 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"ok":true}`)
 	})
-	mux.HandleFunc("POST /save-tags", func(w http.ResponseWriter, r *http.Request) {
+	saveTags := func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		savedTags.Store(string(body))
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"ok":true}`)
-	})
+	}
+	mux.HandleFunc("POST /save-tags", saveTags)
+	mux.HandleFunc("POST /kiln/tool/save", saveTags)
 	page7 := `<!doctype html><html><body><main>` +
 		`<details id="disc" data-hui-disclosure><summary id="dsum">More</summary><p>Body</p></details>` +
 		`<form id="rcbf"><input id="rcb" type="checkbox" name="flag" value="1" data-cui-rpc="/rpc/toggle" data-cui-rpc-method="POST"></form>` +
@@ -3056,13 +3065,13 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "post-submit cold edit must not drop or alter Save")
 	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'LATER'`, "post-submit cold edit did not remain in field")
 
-	checkLazySaveFollowsUserOrder(t, ctx7, reload, &savedTags)
+	checkLazySaveFollowsUserOrder(t, ctx7, reload, &savedTags, &slow, &missing)
 }
 
 // checkLazySaveFollowsUserOrder holds replay to the order the user acted in:
 // a Save sends the form as it stood at Save, earlier queued actions included
 // and later edits left out, and the later edits stay on the page.
-func checkLazySaveFollowsUserOrder(t *testing.T, ctx context.Context, reload func(string), saved *atomic.Value) {
+func checkLazySaveFollowsUserOrder(t *testing.T, ctx context.Context, reload func(string), saved, slow, missing *atomic.Value) {
 	t.Helper()
 	start := func(label, js string) {
 		t.Helper()
@@ -3113,6 +3122,7 @@ func checkLazySaveFollowsUserOrder(t *testing.T, ctx context.Context, reload fun
 	}
 
 	checkLazyQuestionsHoldReplay(t, ctx, start, saved)
+	checkLazyRPCReadsItsFormFirst(t, ctx, start, saved, slow, missing)
 
 	for _, tc := range []struct{ name, control string }{
 		{"Save", ``},
@@ -3175,7 +3185,6 @@ func checkLazyQuestionsHoldReplay(t *testing.T, ctx context.Context, start func(
 	const post = `data-cui-rpc="/save-tags" data-cui-rpc-method="POST" `
 	const sure = `data-cui-confirm="Sure?" `
 	const note = `<input id="ask-note" name="note" value="BEFORE">`
-	const key = `const key = (id, init) => document.getElementById(id).dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, ...init}));`
 	const routes = `<script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/away"}]</script>`
 	const guarded = routes + `<form data-hui-leave-guard data-hui-leave-guard-message="Leave?"><input id="ask-guard" name="g"></form>`
 	for _, tc := range []lazyQuestion{
@@ -3184,17 +3193,75 @@ func checkLazyQuestionsHoldReplay(t *testing.T, ctx context.Context, start func(
 		{"checkbox", `<form>` + note + `<input id="ask" type="checkbox" name="flag" value="ON" ` + post + sure + `></form>`, `press('ask')`, "ON"},
 		{"Enter in a submit-on-enter form", `<form ` + post + sure + `data-cui-submit-on-enter>` + note + `<textarea id="ask" name="t">TEXT</textarea></form>`, `key('ask', {key:'Enter'})`, "BEFORE"},
 		{"shortcut", note + `<button type="button" data-hui-shortcut-click="mod+k" ` + post + `data-cui-rpc-body='{"a":"BODY"}' ` + sure + `>x</button>`, `key('warm-sig', {key:'k', ctrlKey:true})`, "BODY"},
+		{"shortcut on a button in a form", `<form>` + note + `<button type="button" data-hui-shortcut-click="mod+k" ` + post + sure + `>x</button></form>`, `key('warm-sig', {key:'k', ctrlKey:true})`, "BEFORE"},
 		{"row click past a leave guard", guarded + note + `<div data-hui-table data-hui-table-row-click><div data-hui-table-scroll><table><tbody><tr><td id="ask">x</td><td><a href="/away">y</a></td></tr></tbody></table></div></div>`, `type('ask-guard', 'DIRTY'); press('ask')`, ""},
 		{"GET form past a leave guard", guarded + note + `<form method="get" action="/away" data-cui-spa><button id="ask">x</button></form>`, `type('ask-guard', 'DIRTY'); press('ask')`, ""},
 	} {
 		for _, answer := range []string{"accept", "cancel"} {
-			start(tc.name+", "+answer, key+`
-				const box = document.createElement('div');
-				box.innerHTML = window.__gofastr_tp.createHTML(`+strconv.Quote(tc.html)+`);
-				document.querySelector('main').append(box);
-				`+tc.act+`; type('ask-note', 'LATER'); press('fill-after');`)
+			start(tc.name+", "+answer, tc.script())
 			tc.answer(t, ctx, answer, saved)
 		}
+	}
+}
+
+func (tc lazyQuestion) script() string {
+	return `
+		const key = (id, init) => document.getElementById(id).dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, ...init}));
+		const box = document.createElement('div');
+		box.innerHTML = window.__gofastr_tp.createHTML(` + strconv.Quote(tc.html) + `);
+		document.querySelector('main').append(box);
+		` + tc.act + `; type('ask-note', 'LATER'); press('fill-after');`
+}
+
+// checkLazyRPCReadsItsFormFirst checks that a later edit and click stay out
+// of the request of a control that asks nothing, whether or not the rpc
+// module is in when replay starts, and that replay goes on without it.
+func checkLazyRPCReadsItsFormFirst(t *testing.T, ctx context.Context, start func(label, js string), saved, slow, missing *atomic.Value) {
+	t.Helper()
+	const post = `data-cui-rpc="/save-tags" data-cui-rpc-method="POST" `
+	const note = `<input id="ask-note" name="note" value="BEFORE">`
+	const chord = `key('warm-sig', {key:'k', ctrlKey:true})`
+	plain := lazyQuestion{"plain button", `<form>` + note + `<button id="ask" type="button" ` + post + `>x</button></form>`, `press('ask')`, "BEFORE"}
+	for _, tc := range []lazyQuestion{
+		plain,
+		{"icon in a plain button", `<form>` + note + `<button type="button" ` + post + `><b id="ask">x</b></button></form>`, `press('ask')`, "BEFORE"},
+		{"checkbox", `<form>` + note + `<input id="ask" type="checkbox" name="flag" value="ON" ` + post + `></form>`, `press('ask')`, `"note":"BEFORE","flag":"ON"`},
+		{"control around its fields", `<div ` + post + `>` + note + `<b id="ask">x</b></div>`, `press('ask')`, "BEFORE"},
+		{"kiln button", `<form data-cui-trusted>` + note + `<button id="ask" type="button" data-kiln-tool="save">x</button></form>`, `press('ask')`, "BEFORE"},
+		{"shortcut on a button", `<form>` + note + `<button type="button" data-hui-shortcut-click="mod+k" ` + post + `>x</button></form>`, chord, "BEFORE"},
+		{"shortcut that names its button", `<form>` + note + `<button id="ask" type="button" ` + post + `>x</button></form><i data-hui-shortcut-click="mod+k" data-hui-shortcut-target="#ask"></i>`, chord, "BEFORE"},
+		{"shortcut on a submit button", `<form method="post" action="/save-tags" enctype="application/json">` + note + `<button data-hui-shortcut-click="mod+k">x</button></form>`, chord, "BEFORE"},
+		{"shortcut that focuses a field", `<form>` + note + `<input data-hui-shortcut-focus="mod+k"></form>`, chord, ""},
+	} {
+		for _, module := range []string{"rpc", "widgethelpers"} {
+			slow.Store(module)
+			label := tc.name + ", slow " + module
+			start(label, tc.script())
+			tc.settled(t, ctx, label, saved)
+		}
+	}
+	slow.Store("")
+	missing.Store("rpc")
+	start("no rpc module", plain.script())
+	plain.sent = ""
+	plain.settled(t, ctx, "no rpc module", saved)
+	missing.Store("")
+
+	start("static export", `document.__fuiStaticDispatch = true;`+plain.script())
+	plain.settled(t, ctx, "static export", saved)
+	if evalBool(t, ctx, `performance.getEntriesByType('resource').some((r) => r.name.includes('/runtime/rpc.js'))`) {
+		t.Fatal("replay asked a static export for the rpc module")
+	}
+}
+
+func (tc lazyQuestion) settled(t *testing.T, ctx context.Context, label string, saved *atomic.Value) {
+	t.Helper()
+	mustPoll(t, ctx, `document.getElementById('ask-note').value === 'LATER' && document.getElementById('tsave-note').value === 'AFTER'`, "replay did not end on the latest values: "+label)
+	if tc.sent != "" {
+		waitAtomicContains(t, saved, []string{tc.sent}, label)
+	}
+	if got, _ := saved.Load().(string); strings.Contains(got, "LATER") {
+		t.Fatalf("%s: sent %q", label, got)
 	}
 }
 
