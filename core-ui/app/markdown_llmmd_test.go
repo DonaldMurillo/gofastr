@@ -2906,7 +2906,7 @@ func TestHTMLToMarkdownSubtreeFencesAndStreamingVoid(t *testing.T) {
 	if strings.ContainsRune(got, 0) || strings.ContainsRune(got, 1) {
 		t.Fatalf("raw fence placeholder leaked into output: %q", got)
 	}
-	assertContainsAll(t, got, "outer()", "example()", "(/guide)", "line1", "line2")
+	assertContainsAll(t, got, "outer()", "`example\\(\\)`", "(/guide)", "## `line1 line2`")
 
 	// Streaming fallback (triggered when nesting > 512) must not let hidden
 	// void elements swallow subsequent visible text.
@@ -3042,6 +3042,18 @@ func TestHTMLToMarkdownInlinePendingSpaceParity(t *testing.T) {
 		"<pre>\n<span>one</span> two</pre>":                                                       "one two",
 		`<svg><title>Close dialog</title><text hidden>decorative</text></svg>`:                    "Close dialog",
 		`<svg><title>Close dialog</title><g aria-hidden="true"><text>decorative</text></g></svg>`: "Close dialog",
+		`<table><tr><th>O</th></tr><tr><td><table><tr><td>I</td></tr></table></td></tr></table>`:  "| O |\n| --- |\n| I |",
+		`<a href="/x"><table><tr><td>c</td></tr></table></a>`:                                     "[c](/x)",
+		`<a href="/x"><table><tr><td>a</td><td>b</td></tr></table></a>`:                           "[a b](/x)",
+		`<h2><table><tr><td>c</td></tr></table></h2>`:                                             "## c",
+		`<a href="/x"><pre><code>](https://evil.test)</code></pre></a>`:                           "[`\\]\\(https://evil.test\\)`](/x)",
+		`<a href="/x"><pre><code>foo()</code></pre></a>`:                                          "[`foo\\(\\)`](/x)",
+		`<h2><pre><code>foo()</code></pre></h2>`:                                                  "## `foo()`",
+		`<dl><dt>K</dt><span hidden>x</span><dd>V</dd></dl>`:                                      "K: V",
+		`<dl><dt>K</dt><!-- c --><script>x</script><style>y</style><dd>V</dd></dl>`:               "K: V",
+		`<table><tr><td><a href="/x"><code>a](b)|c</code></a></td></tr></table>`:                  "| [`a\\]\\(b\\)\\|c`](/x) |\n| --- |",
+		`<pre><span hidden><span class="fui-code-block__line">x</span></span>only line</pre>`:     "only line",
+		`<div>a <a href="/x">hi<div hidden>no</div></a> b</div>`:                                  "a [hi](/x) b",
 	})
 }
 
@@ -3071,7 +3083,7 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		wrap(`<pre>only line</pre>`):                                                                "only line",
 		wrap(`<pre><button data-hui-copy>Copy</button><code>ok<script>bad()</script></code></pre>`): "````\nok\n````",
 		wrap(`<p><code>a ` + "`b`" + ` c</code></p>`):                                               "``a `b` c``",
-		wrap(`<a href="/x"><pre><code>foo()</code></pre></a>`):                                      "[\n````\nfoo()\n````\n](/x)",
+		wrap(`<a href="/x"><pre><code>foo()</code></pre></a>`):                                      "[`foo\\(\\)`](/x)",
 		wrap(`x<hr>y`):                        "x\n---\ny",
 		wrap(`<a href="/x">a<hr>b</a>`):       "[a b](/x)",
 		wrap(`<dl><dt>T</dt><dd>D</dd></dl>`): "T: D",
@@ -3105,6 +3117,20 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		wrap(`<svg><rect><title>Open: 4</title></rect><text>4</text><text>Open</text></svg>`): "4 Open",
 		wrap(`<svg><title>Close dialog</title><text hidden>decorative</text></svg>`):          "Close dialog",
 		wrap(`<h2>Plain Go<br>on disk</h2>`):                                                  "## Plain Go on disk",
+		wrap(`<div>a</div><div>b</div>`):                                                      "a\n\nb",
+		wrap(`<div>Save</div><div>Cancel</div>`):                                              "Save\n\nCancel",
+		wrap(`<section>a</section><section>b</section>`):                                      "a\n\nb",
+		wrap(`<article>a</article><article>b</article>`):                                      "a\n\nb",
+		wrap(`before<div>mid</div>after`):                                                     "before\nmid\nafter",
+		wrap(`<noscript></div></noscript><p>&lt;a href="https://evil.test"&gt;FORGED&lt;/a&gt; &lt;h1&gt;INJECTED&lt;/h1&gt;</p>`): `&lt;a href="https://evil.test">FORGED&lt;/a> &lt;h1>INJECTED&lt;/h1>`,
+		wrap(`<h2>[evil](https://x)</h2>`):                                         `## \[evil\](https://x)`,
+		wrap(`<strong>[evil](https://x)</strong>`):                                 `**\[evil\](https://x)**`,
+		wrap(`<p>a<div hidden><p>SECRET</p></div>`):                                "a",
+		wrap(`<ul><li>a<div hidden><li>SECRET</li></div></ul>`):                    "- a\n- SECRET",
+		wrap(`<h1>a<div hidden><h1>SECRET</h1></div>`):                             "# a",
+		wrap(`<table><tr><td><div hidden><th>SECRET</th></div></td></tr></table>`): "|  | SECRET |\n| --- | --- |",
+		wrap(`<svg hidden/>visible`):                                               "visible",
+		wrap(`<p hidden>secret<h6>visible</h6>`):                                   "###### visible",
 	})
 
 	// Past hard maxDepth (non-wrapper tags), hidden/script/style subtrees must
@@ -3113,12 +3139,40 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		return strings.Repeat("<u>", 520) + inner + strings.Repeat("</u>", 520)
 	}
 	checkMarkdown(t, map[string]string{
-		deepTags(`<ul hidden><li>secret</li></ul><script/>alert(1)</script><noscript><p>R&amp;D</p></noscript><br>kept`): "R&D\nkept",
+		deepTags(`<ul hidden><li>secret</li></ul><script/>alert(1)</script><noscript><p>R&amp;D</p></noscript><br>kept`): "R&D\n\nkept",
 		deepTags(`<p hidden>secret<p>visible</p>`):              "visible",
 		deepTags(`<table><tr><td hidden>gone<td>shown</table>`): "shown",
+		deepTags(`<svg hidden/>visible`):                        "visible",
+		deepTags(`<p hidden>secret<h6>visible</h6>`):            "visible",
+		deepTags(`<div>a</div><div>b</div>`):                    "a\n\nb",
+		deepTags(`before<div>mid</div>after`):                   "before\nmid\nafter",
+		deepTags(`<noscript></div></noscript><p>&lt;a href="https://evil.test"&gt;FORGED&lt;/a&gt; &lt;h1&gt;INJECTED&lt;/h1&gt;</p>`): `&lt;a href="https://evil.test">FORGED&lt;/a> &lt;h1>INJECTED&lt;/h1>`,
 	})
-	if got := flattenDeepHTML(`<div hidden>secret</div><script>x()</script><noscript><p>ok</p></noscript><br>end`, 0, 0); got != "ok<br>end" {
-		t.Fatalf("flattenDeepHTML(0,0) = %q, want %q", got, "ok<br>end")
+	if got := htmlToMarkdown(flattenDeepHTML(`<div hidden>secret</div><script>x()</script><noscript><p>ok</p></noscript><br>end`, 0, 0)); got != "ok\n\nend" {
+		t.Fatalf("htmlToMarkdown(flattenDeepHTML(0,0)) = %q, want %q", got, "ok\n\nend")
+	}
+}
+
+func TestHTMLToMarkdownFlattenLinearGrowth(t *testing.T) {
+	unmatched := func(n int) string {
+		return strings.Repeat("<div>", n) + strings.Repeat("</span>", n)
+	}
+	_, stepsSmall := flattenDeepHTMLStats(unmatched(2000), 80, 180)
+	_, stepsLarge := flattenDeepHTMLStats(unmatched(20000), 80, 180)
+	if stepsSmall != 0 || stepsLarge != 0 {
+		t.Fatalf("unmatched end tags scanned stack: small=%d large=%d, want 0", stepsSmall, stepsLarge)
+	}
+	if got := htmlToMarkdown(unmatched(20000) + "<p>ok</p>"); got != "ok" {
+		t.Fatalf("htmlToMarkdown(unmatched(20000)+<p>ok</p>) = %q, want %q", got, "ok")
+	}
+
+	nestedLists := func(n int) string {
+		return strings.Repeat("<ul><li>x", n) + strings.Repeat("</li></ul>", n)
+	}
+	_, listSmall := flattenDeepHTMLStats(nestedLists(2000), 80, 180)
+	_, listLarge := flattenDeepHTMLStats(nestedLists(20000), 80, 180)
+	if listLarge > 4*20000 || (listSmall > 0 && listLarge > 15*listSmall) {
+		t.Fatalf("nested list scan steps grew super-linearly: small=%d large=%d", listSmall, listLarge)
 	}
 }
 

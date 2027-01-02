@@ -58,7 +58,12 @@ const (
 	escapeInline
 	escapeLink
 	escapeCell
+	escapeCellLink
 )
+
+func isCellMode(m textEscapeMode) bool {
+	return m == escapeCell || m == escapeCellLink
+}
 
 type mdWriter struct {
 	b                     strings.Builder
@@ -300,9 +305,9 @@ func (w *mdWriter) writePre(n *nethtml.Node) {
 }
 
 func (w *mdWriter) emitFenced(code string) {
-	if w.escMode == escapeCell {
-		flat := strings.ReplaceAll(textWS.Replace(strings.TrimRight(code, "\r\n")), "|", `\|`)
-		w.b.WriteString(mdCodeSpan(flat))
+	if w.oneLine || isCellMode(w.escMode) {
+		flat := textWS.Replace(strings.TrimRight(code, "\r\n"))
+		w.b.WriteString(mdCodeSpan(escapeCodeContent(flat, w.escMode)))
 		return
 	}
 	w.itemLead = false
@@ -312,6 +317,19 @@ func (w *mdWriter) emitFenced(code string) {
 	w.b.WriteByte(0)
 	w.b.WriteString(fmt.Sprintf("f%d", idx))
 	w.b.WriteByte(1)
+}
+
+func escapeCodeContent(content string, mode textEscapeMode) string {
+	switch mode {
+	case escapeLink:
+		return mdLinkTextEscaper.Replace(content)
+	case escapeCell:
+		return strings.ReplaceAll(content, "|", `\|`)
+	case escapeCellLink:
+		return mdCellEscaper.Replace(content)
+	default:
+		return content
+	}
 }
 
 func (w *mdWriter) flushClosedList() {
@@ -330,12 +348,7 @@ func (w *mdWriter) writeInlineCode(n *nethtml.Node) {
 	w.afterLink = false
 	content := textWS.Replace(scrubControls(extractPlainText(n)))
 	w.noteText(content)
-	switch w.escMode {
-	case escapeLink:
-		content = mdLinkTextEscaper.Replace(content)
-	case escapeCell:
-		content = strings.ReplaceAll(content, "|", `\|`)
-	}
+	content = escapeCodeContent(content, w.escMode)
 	w.out().WriteString(mdCodeSpan(content))
 }
 
@@ -344,7 +357,7 @@ func (w *mdWriter) writeHeading(n *nethtml.Node, level int) {
 	w.itemLead = false
 	w.listClosed = false
 	mode := escapeInline
-	if w.escMode == escapeCell || w.escMode == escapeLink {
+	if isCellMode(w.escMode) || w.escMode == escapeLink {
 		mode = w.escMode
 	}
 	body := w.renderSubtree(n, true, mode)
@@ -415,13 +428,13 @@ func (w *mdWriter) writeLink(n *nethtml.Node) {
 	w.stripLeadSpace = false
 	hasBlocks := subtreeHasBlockBreak(n)
 	mode := escapeLink
-	if w.escMode == escapeCell {
-		mode = escapeCell
+	if isCellMode(w.escMode) {
+		mode = escapeCellLink
 	}
 	text, sub := w.renderSubtreeMeta(n, hasBlocks || w.oneLine, mode)
 	w.applySubtreeTextMeta(&sub)
 	dest := mdLinkDest(href)
-	if w.escMode == escapeCell {
+	if isCellMode(w.escMode) {
 		text = strings.TrimSpace(text)
 		dest = strings.ReplaceAll(dest, "|", "%7C")
 	}
@@ -456,7 +469,7 @@ func (w *mdWriter) writeImage(n *nethtml.Node) {
 	w.afterLink = false
 	altMD := mdImageAlt(alt)
 	dest := mdLinkDest(src)
-	if w.escMode == escapeCell {
+	if isCellMode(w.escMode) {
 		altMD = strings.ReplaceAll(altMD, "|", `\|`)
 		dest = strings.ReplaceAll(dest, "|", "%7C")
 	}
@@ -600,6 +613,10 @@ func (w *mdWriter) writeBlock(n *nethtml.Node) {
 
 func (w *mdWriter) writeTable(n *nethtml.Node) {
 	w.breakBoundary()
+	if w.oneLine {
+		w.writeTableOneLine(n)
+		return
+	}
 	w.itemLead = false
 	w.listClosed = false
 	w.b.WriteByte('\n')
@@ -631,6 +648,24 @@ func (w *mdWriter) writeTable(n *nethtml.Node) {
 		}
 	}
 	w.b.WriteByte('\n')
+}
+
+func (w *mdWriter) writeTableOneLine(n *nethtml.Node) {
+	w.writeOneLineSep()
+	if capNode := findDirectCaption(n); capNode != nil {
+		w.walkChildren(capNode)
+		w.breakBoundary()
+		w.writeOneLineSep()
+	}
+	var rows []*nethtml.Node
+	collectTableRows(n, &rows)
+	for _, row := range rows {
+		for _, cell := range collectRowCells(row) {
+			w.walkChildren(cell)
+			w.breakBoundary()
+			w.writeOneLineSep()
+		}
+	}
 }
 
 func (w *mdWriter) renderSubtree(n *nethtml.Node, oneLine bool, mode textEscapeMode) string {
@@ -713,7 +748,7 @@ func escapeTextNode(t string, mode textEscapeMode, trailingPreLT bool) string {
 		return mdTextEscaper.Replace(s)
 	case escapeLink:
 		return mdLinkTextEscaper.Replace(s)
-	case escapeCell:
+	case escapeCell, escapeCellLink:
 		return mdCellEscaper.Replace(s)
 	default:
 		return s
@@ -965,10 +1000,10 @@ func collectRowCells(row *nethtml.Node) []*nethtml.Node {
 
 func nextVisibleElement(n *nethtml.Node) string {
 	for s := n.NextSibling; s != nil; s = s.NextSibling {
-		if s.Type == nethtml.TextNode && strings.TrimSpace(s.Data) == "" {
+		if isIgnoredSibling(s) {
 			continue
 		}
-		if s.Type == nethtml.ElementNode && !isHiddenChrome(s.Attr) {
+		if s.Type == nethtml.ElementNode {
 			return strings.ToLower(s.Data)
 		}
 		return ""
@@ -978,15 +1013,27 @@ func nextVisibleElement(n *nethtml.Node) string {
 
 func prevVisibleElement(n *nethtml.Node) string {
 	for s := n.PrevSibling; s != nil; s = s.PrevSibling {
-		if s.Type == nethtml.TextNode && strings.TrimSpace(s.Data) == "" {
+		if isIgnoredSibling(s) {
 			continue
 		}
-		if s.Type == nethtml.ElementNode && !isHiddenChrome(s.Attr) {
+		if s.Type == nethtml.ElementNode {
 			return strings.ToLower(s.Data)
 		}
 		return ""
 	}
 	return ""
+}
+
+func isIgnoredSibling(s *nethtml.Node) bool {
+	switch s.Type {
+	case nethtml.TextNode:
+		return strings.TrimSpace(s.Data) == ""
+	case nethtml.CommentNode:
+		return true
+	case nethtml.ElementNode:
+		return isSkippedElement(s)
+	}
+	return false
 }
 
 func attrVal(attrs []nethtml.Attribute, key string) (string, bool) {
@@ -1289,28 +1336,40 @@ type flatElem struct {
 type htmlFlattener struct {
 	b              strings.Builder
 	stack          []flatElem
-	emittedDepth   int
+	emittedTags    []string
+	openCounts     map[string]int
+	emittedLists   int
 	skipAt         int
 	noscriptAt     int
 	inNoscriptBody bool
 	svgDepth       int
+	preDepth       int
+	breakCount     int
+	scanSteps      int
 	softDepth      int
 	maxDepth       int
 }
 
 // flattenDeepHTML trims excess nesting so nethtml.ParseFragmentWithOptions
 // accepts documents deeper than x/net/html's 512-node cap while preserving
-// text, void elements, and hidden/script/style suppression.
+// text, void elements, block boundaries, and hidden/script/style suppression.
 func flattenDeepHTML(s string, softDepth, maxDepth int) string {
+	out, _ := flattenDeepHTMLStats(s, softDepth, maxDepth)
+	return out
+}
+
+func flattenDeepHTMLStats(s string, softDepth, maxDepth int) (string, int) {
 	f := htmlFlattener{
+		openCounts: make(map[string]int, 16),
 		skipAt:     -1,
 		noscriptAt: -1,
+		breakCount: 2,
 		softDepth:  softDepth,
 		maxDepth:   maxDepth,
 	}
 	f.b.Grow(len(s))
 	f.flattenRaw(s)
-	return f.b.String()
+	return f.b.String(), f.scanSteps
 }
 
 func (f *htmlFlattener) flattenRaw(s string) {
@@ -1337,21 +1396,82 @@ func (f *htmlFlattener) syncSkip() {
 	}
 }
 
+func isListTag(tag string) bool {
+	return tag == "ul" || tag == "ol" || tag == "menu"
+}
+
+func (f *htmlFlattener) pushStack(tag string, emitted bool) {
+	f.stack = append(f.stack, flatElem{tag: tag, emitted: emitted})
+	f.openCounts[tag]++
+	if tag == "svg" {
+		f.svgDepth++
+	}
+	if tag == "pre" {
+		f.preDepth++
+	}
+	if emitted {
+		f.emittedTags = append(f.emittedTags, tag)
+		if isListTag(tag) {
+			f.emittedLists++
+		}
+	}
+}
+
+func (f *htmlFlattener) canEmitBlockBreak() bool {
+	if f.preDepth > 0 || f.svgDepth > 0 {
+		return false
+	}
+	if n := len(f.emittedTags); n > 0 {
+		switch f.emittedTags[n-1] {
+		case "table", "thead", "tbody", "tfoot", "tr", "ul", "ol", "menu":
+			return false
+		}
+	}
+	return true
+}
+
+func (f *htmlFlattener) emitBlockBreak() {
+	if f.breakCount >= 2 || !f.canEmitBlockBreak() {
+		return
+	}
+	f.b.WriteString("<br>")
+	f.breakCount++
+}
+
 func (f *htmlFlattener) popTo(idx int) {
+	wasSkipping := f.skipping()
 	for i := len(f.stack) - 1; i >= idx; i-- {
 		el := f.stack[i]
-		if el.emitted {
-			f.emittedDepth--
-			if el.tag == "svg" {
-				f.svgDepth--
-			}
-			f.b.WriteString("</")
-			f.b.WriteString(el.tag)
-			f.b.WriteByte('>')
-		}
+		f.popElem(el, wasSkipping)
 	}
 	f.stack = f.stack[:idx]
 	f.syncSkip()
+}
+
+func (f *htmlFlattener) popElem(el flatElem, wasSkipping bool) {
+	f.openCounts[el.tag]--
+	if el.tag == "svg" {
+		f.svgDepth--
+	}
+	if el.tag == "pre" {
+		f.preDepth--
+	}
+	if el.emitted {
+		f.emittedTags = f.emittedTags[:len(f.emittedTags)-1]
+		if isListTag(el.tag) {
+			f.emittedLists--
+		}
+		f.b.WriteString("</")
+		f.b.WriteString(el.tag)
+		f.b.WriteByte('>')
+		if isBlockBoundary(el.tag) {
+			f.breakCount = 2
+		}
+		return
+	}
+	if !wasSkipping && isBlockBoundary(el.tag) && !isListTag(el.tag) {
+		f.emitBlockBreak()
+	}
 }
 
 func (f *htmlFlattener) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
@@ -1366,6 +1486,9 @@ func (f *htmlFlattener) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) 
 			return
 		}
 		f.b.Write(raw)
+		if strings.TrimSpace(string(raw)) != "" {
+			f.breakCount = 0
+		}
 	case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
 		raw := append([]byte(nil), z.Raw()...)
 		f.handleStart(tt, z.Token(), raw)
@@ -1381,40 +1504,68 @@ func (f *htmlFlattener) flattenNoscript(raw string) {
 	f.flattenRaw(raw)
 	f.inNoscriptBody = false
 	f.noscriptAt = prev
+	f.syncSkip()
+}
+
+func (f *htmlFlattener) isSelfClosingLeaf(tt nethtml.TokenType, tag string) bool {
+	if isVoidHTMLTag(tag) {
+		return true
+	}
+	if tt != nethtml.SelfClosingTagToken {
+		return false
+	}
+	return tag == "svg" || tag == "math" || (f.svgDepth > 0 && tag != "script" && tag != "style")
+}
+
+func (f *htmlFlattener) handleSelfClosingLeaf(tag string, attrs []nethtml.Attribute, raw []byte) {
+	if tag == "hr" {
+		f.closeScoped(isPScopeStop, "p", "")
+	}
+	if f.skipping() || isHiddenChrome(attrs) {
+		return
+	}
+	f.b.Write(raw)
+	if tag == "br" || tag == "hr" {
+		f.breakCount = 2
+	} else {
+		f.breakCount = 0
+	}
 }
 
 func (f *htmlFlattener) handleStart(tt nethtml.TokenType, tok nethtml.Token, raw []byte) {
 	tag := strings.ToLower(tok.Data)
-	if isVoidHTMLTag(tag) || (f.svgDepth > 0 && tt == nethtml.SelfClosingTagToken && tag != "script" && tag != "style") {
-		if !f.skipping() && !isHiddenChrome(tok.Attr) {
-			f.b.Write(raw)
-		}
+	if f.isSelfClosingLeaf(tt, tag) {
+		f.handleSelfClosingLeaf(tag, tok.Attr, raw)
 		return
 	}
 	f.closeImplied(tag)
 	if f.skipping() {
-		f.stack = append(f.stack, flatElem{tag: tag})
+		f.pushStack(tag, false)
 		return
 	}
 	isHidden := tag == "script" || tag == "style" || isHiddenChrome(tok.Attr)
-	if f.emittedDepth >= f.maxDepth {
+	if len(f.emittedTags) >= f.maxDepth {
 		f.pushOmitted(tag, isHidden)
 		return
 	}
-	if !isHidden && f.emittedDepth >= f.softDepth && f.shouldFlattenWrapper(tag, tok.Attr) {
-		f.stack = append(f.stack, flatElem{tag: tag})
+	if !isHidden && len(f.emittedTags) >= f.softDepth && f.shouldFlattenWrapper(tag, tok.Attr) {
+		f.pushOmitted(tag, false)
 		return
 	}
 	f.b.Write(raw)
-	f.stack = append(f.stack, flatElem{tag: tag, emitted: true})
-	f.emittedDepth++
-	if tag == "svg" {
-		f.svgDepth++
+	f.pushStack(tag, true)
+	if isBlockBoundary(tag) {
+		f.breakCount = 2
+	} else {
+		f.breakCount = 0
 	}
 }
 
 func (f *htmlFlattener) pushOmitted(tag string, isHidden bool) {
-	f.stack = append(f.stack, flatElem{tag: tag})
+	if !isHidden && isBlockBoundary(tag) && !isListTag(tag) {
+		f.emitBlockBreak()
+	}
+	f.pushStack(tag, false)
 	if isHidden {
 		f.skipAt = len(f.stack) - 1
 	} else if tag == "noscript" && !f.inNoscriptBody {
@@ -1423,7 +1574,11 @@ func (f *htmlFlattener) pushOmitted(tag string, isHidden bool) {
 }
 
 func (f *htmlFlattener) handleEnd(tag string) {
+	if f.openCounts[tag] == 0 {
+		return
+	}
 	for i := len(f.stack) - 1; i >= 0; i-- {
+		f.scanSteps++
 		if f.stack[i].tag == tag {
 			f.popTo(i)
 			return
@@ -1439,23 +1594,27 @@ func (f *htmlFlattener) shouldFlattenWrapper(tag string, attrs []nethtml.Attribu
 	if blockTagSet[tag] {
 		return true
 	}
-	if tag == "ul" || tag == "ol" || tag == "menu" {
-		return f.hasEmittedList()
+	if isListTag(tag) {
+		return f.emittedLists > 0
 	}
 	return false
 }
 
-func (f *htmlFlattener) hasEmittedList() bool {
-	for i := len(f.stack) - 1; i >= 0; i-- {
-		el := f.stack[i]
-		if el.emitted && (el.tag == "ul" || el.tag == "ol" || el.tag == "menu") {
-			return true
-		}
+func closesParagraph(tag string) bool {
+	if blockTagSet[tag] {
+		return true
+	}
+	switch tag {
+	case "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "menu", "dl", "pre", "table":
+		return true
 	}
 	return false
 }
 
 func (f *htmlFlattener) closeImplied(tag string) {
+	if closesParagraph(tag) {
+		f.closeScoped(isPScopeStop, "p", "")
+	}
 	switch tag {
 	case "li":
 		f.closeScoped(isListScopeStop, "li", "")
@@ -1467,13 +1626,15 @@ func (f *htmlFlattener) closeImplied(tag string) {
 		f.closeScoped(isDLScopeStop, "dt", "dd")
 	case "option":
 		f.closeScoped(isSelectScopeStop, "option", "")
-	case "p":
-		f.closeScoped(isPScopeStop, "p", "")
 	}
 }
 
 func (f *htmlFlattener) closeScoped(stop func(flatElem, bool) bool, matchA, matchB string) {
+	if f.openCounts[matchA] == 0 && (matchB == "" || f.openCounts[matchB] == 0) {
+		return
+	}
 	for i := len(f.stack) - 1; i >= 0; i-- {
+		f.scanSteps++
 		el := f.stack[i]
 		if el.tag == matchA || (matchB != "" && el.tag == matchB) {
 			f.popTo(i)
