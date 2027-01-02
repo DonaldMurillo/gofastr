@@ -2839,10 +2839,10 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	mustEval(t, scCtx, `document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'/', bubbles:true, cancelable:true}));`)
 	mustPoll(t, scCtx, `document.activeElement?.id === 'gsearch'`, "global shortcut '/' on cold page did not hydrate and focus target")
 
-	// 5. Cold headless.TagInput Enter commits chip without submitting enclosing form.
+	// 5. Cold headless.TagInput Enter, paste, IME composition, and blur commit without submitting enclosing form.
 	tagHTML := string(TagInput(TagInputProps{ID: "tags", Name: "tags", Label: "Tags"}, nil))
 	var tagHits sync.Map
-	tagSrv := lazyHydrationServer(t, `<main><form id="tform" action="/never-submit">`+tagHTML+`</form></main>`+widget.HydrationTagLazy("interaction"), &tagHits)
+	tagSrv := lazyHydrationServer(t, `<main><form id="tform" action="/never-submit">`+tagHTML+`<button id="after-tag" type="button">Next</button></form></main>`+widget.HydrationTagLazy("interaction"), &tagHits)
 	tagCtx := behaviorBrowserCtx(t)
 	chromedptest.MustDo(t, tagCtx, chromedp.Navigate(tagSrv.URL))
 	mustPoll(t, tagCtx, `document.readyState === 'complete'`, "taginput page never loaded")
@@ -2857,6 +2857,35 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	mustPoll(t, tagCtx, `document.readyState === 'complete' && window.__gofastr === undefined`, "taginput second reload did not reset lazy state")
 	mustEval(t, tagCtx, `(() => { const f = document.querySelector('[data-hui-tag-input-field]'); f.value = 'ime,'; f.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertCompositionText', data:'ime,', isComposing:true})); })()`)
 	mustPoll(t, tagCtx, `window.__gofastr !== undefined && document.querySelector('input[type="hidden"][name="tags"]') === null && document.querySelector('[data-hui-tag-input-field]').value === 'ime,'`, "cold TagInput composing input bypassed isComposing guard")
+	chromedptest.MustDo(t, tagCtx, chromedp.Navigate(tagSrv.URL))
+	mustPoll(t, tagCtx, `document.readyState === 'complete' && window.__gofastr === undefined`, "taginput third reload did not reset lazy state")
+	chromedptest.MustDo(t, tagCtx, chromedp.Click(chromedp.CSS(`[data-hui-tag-input-field]`)))
+	if !evalBool(t, tagCtx, `window.__gofastr === undefined && document.activeElement?.matches('[data-hui-tag-input-field]')`) {
+		t.Fatal("clicking TagInput field should focus it without booting lazy runtime")
+	}
+	mustEval(t, tagCtx, `(() => { const f = document.querySelector('[data-hui-tag-input-field]'); f.value = 'tabbed'; f.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:'tabbed'})); document.getElementById('after-tag').focus(); })()`)
+	mustPoll(t, tagCtx, `document.activeElement?.id === 'after-tag' && document.querySelector('input[type="hidden"][name="tags"][value="tabbed"]') !== null && document.querySelector('[data-hui-tag-input-field]').value === ''`, "cold TagInput blur did not commit draft or blocked focus movement")
+
+	// 5b. Cold headless.DatePicker PageDown and Shift+PageUp navigate month/year instead of scrolling.
+	dpHTML := string(DatePicker(DatePickerProps{ID: "dp", Label: "Date", Name: "d", Month: "2026-11", Island: Island{Endpoint: "/island/cal", Signal: "dp-cal"}}, nil))
+	var dpHits sync.Map
+	dpSrv := lazyHydrationServer(t, `<main>`+dpHTML+`</main>`+widget.HydrationTagLazy("interaction"), &dpHits)
+	dpCtx := behaviorBrowserCtx(t)
+	dpSpy := `window.__dpNav=[];document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('[data-hui-datepicker-nav]');if(a){e.preventDefault();e.stopImmediatePropagation();window.__dpNav.push(a.dataset.huiDatepickerNav);}},true);`
+	chromedptest.MustDo(t, dpCtx, chromedp.Navigate(dpSrv.URL))
+	mustPoll(t, dpCtx, `document.readyState === 'complete' && window.__gofastr === undefined`, "datepicker page never loaded")
+	mustEval(t, dpCtx, dpSpy)
+	if evalBool(t, dpCtx, `(() => { const d = document.querySelector('[data-hui-date]'); d.focus(); return d.dispatchEvent(new KeyboardEvent('keydown', {key:'PageDown', bubbles:true, cancelable:true})); })()`) {
+		t.Fatal("cold DatePicker PageDown was not prevented by lazy keydown capture")
+	}
+	mustPoll(t, dpCtx, `window.__dpNav.includes('next-month')`, "cold DatePicker PageDown did not trigger next-month navigation")
+	chromedptest.MustDo(t, dpCtx, chromedp.Navigate(dpSrv.URL))
+	mustPoll(t, dpCtx, `document.readyState === 'complete' && window.__gofastr === undefined`, "datepicker reload did not reset lazy state")
+	mustEval(t, dpCtx, dpSpy)
+	if evalBool(t, dpCtx, `(() => { const d = document.querySelector('[data-hui-date]'); d.focus(); return d.dispatchEvent(new KeyboardEvent('keydown', {key:'PageUp', shiftKey:true, bubbles:true, cancelable:true})); })()`) {
+		t.Fatal("cold DatePicker Shift+PageUp was not prevented by lazy keydown capture")
+	}
+	mustPoll(t, dpCtx, `window.__dpNav.includes('prev-year')`, "cold DatePicker Shift+PageUp did not trigger prev-year navigation")
 
 	// 6. IME composition, ArrowLeft caret movement, Space in cold combobox, and Enter in textarea[data-cui-clear-on-esc].
 	var cHits sync.Map

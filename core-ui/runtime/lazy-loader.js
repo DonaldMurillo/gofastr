@@ -73,7 +73,7 @@
   const TXTR = rl('textbox searchbox combobox');
   const MODS = [['dropdown', '[data-cui-dropdown-wrap]'], ['popover', '[data-cui-popover-anchor]'], ['widgets', at('data-cui-', 'widget open action')], ['widgethelpers', '[data-cui-fill-input],' + HKEY], ['intercept', '[data-cui-intercept-close]']];
   const BASE = { bubbles: true, cancelable: true, composed: true }, KINIT = 'key code location repeat';
-  const isIC = (k) => k === 'input' || k === 'change';
+  const isIC = (k) => k === 'input' || k === 'change' || k === 'compositionend';
   const mkInit = (evt, ks) => {
     const init = { ...BASE };
     if (evt.type === 'click') init.view = W;
@@ -146,18 +146,22 @@
     const NKEYS = new Set([' ', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
     const sameCtl = (a, b) => { const ca = cl(a, CBOX), cb = cl(b, CBOX); return !!(ca && cb && (ca === cb || ca.contains(cb) || cb.contains(ca))); };
     const replayAll = () => {
-      const items = q.splice(0), fin = new Map(), sel = new Map();
-      for (const it of items) if (isIC(it.k) && !fin.has(it.t)) { fin.set(it.t, snap(it.t)); const sr = getSel(it.t); if (sr) sel.set(it.t, sr); }
+      const items = q.splice(0), fin = new Map(), sel = new Map(), sigs = new Map();
+      for (const it of items) {
+        if (it.k === 'submit' && !sigs.has(it.t) && conn(it.t)) sigs.set(it.t, fSig(it.t));
+        if (isIC(it.k) && !fin.has(it.t)) { fin.set(it.t, snap(it.t)); const sr = getSel(it.t); if (sr) sel.set(it.t, sr); }
+      }
       for (let i = 0; i < items.length; i++) {
         const it = items[i], t = it.t;
         if (!conn(t)) continue;
         try {
-          if (it.k === 'submit') { if (fSig(t) === it.sig) submitForm(it); continue; }
+          if (it.k === 'submit') { if (sigs.get(t) === it.sig) submitForm(it); continue; }
+          if (it.k === 'blur' && items.slice(i + 1).some((n) => n.t === t && isIC(n.k))) continue;
           const ic = isIC(it.k);
-          if (ic) rest(t, it.s);
+          if (ic || it.k === 'blur') rest(t, it.s);
           let ev;
-          try { ev = it.k === 'click' ? new MouseEvent('click', it.i) : it.k === 'keydown' ? new KeyboardEvent('keydown', it.i) : it.k === 'input' && it.i ? new InputEvent('input', it.i) : new Event(it.k, BASE); }
-          catch (_) { ev = new Event(it.k, BASE); }
+          try { ev = it.k === 'click' ? new MouseEvent('click', it.i) : it.k === 'keydown' ? new KeyboardEvent('keydown', it.i) : it.k === 'input' && it.i ? new InputEvent('input', it.i) : it.k === 'blur' ? new FocusEvent('blur', { bubbles: false, composed: true }) : new Event(it.k, BASE); }
+          catch (_) { ev = new Event(it.k, it.k === 'blur' ? { bubbles: false, composed: true } : BASE); }
           const act = D.activeElement;
           (it.k === 'keydown' && mt(t, ROLES) && isEl(act) && conn(act) && inSc(sc, act) && mt(act, ROLES) && sameCtl(t, act) ? act : t).dispatchEvent(ev);
           if (ic && !items.slice(i + 1).some((n) => n.t === t && isIC(n.k))) {
@@ -202,7 +206,7 @@
               if (!conn(node)) continue;
               const h = hasHUI(node, sc);
               for (const [n, v] of Object.entries(b)) {
-                const sel = Array.isArray(v?.s) ? v.s.join(',') : '';
+                const sel = [...(v?.s || []), ...(v?.x || []).map((x) => x?.selector).filter(Boolean)].join(',');
                 if (sel && (inSc(sc, cl(node, sel)) || !!(h && h.querySelector(sel)))) ns.add(n);
               }
               if (!rootID) for (const [n, s] of MODS) if (cl(node, s)) ns.add(n);
@@ -241,7 +245,8 @@
       const tagIn = mt(tgt, '[data-hui-tag-input-field]');
       if (tagIn && e.key === 'Backspace' && !tgt.value) { cap(e, { k: 'keydown', t: tgt, i: mkInit(e, KINIT) }); return; }
       const ta = e.key.length === 1 && e.key !== ' ' && !(e.ctrlKey || e.metaKey || e.altKey) && mt(tgt, rl('treeitem menuitem'));
-      if (!ta && !KEYS.includes(e.key)) return;
+      const pg = (e.key === 'PageUp' || e.key === 'PageDown') && !(e.ctrlKey || e.metaKey || e.altKey) && inSc(sc, cl(tgt, '[data-hui-date]')) && inSc(sc, cl(tgt, '[data-hui-datepicker-calendar]'));
+      if (!ta && !pg && !KEYS.includes(e.key)) return;
       if ((e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'button'))) return;
       if (mt(tgt, 'input,textarea') && (NKEYS.has(e.key) || (e.shiftKey && (e.key.startsWith('Arrow') || (e.key === 'Enter' && mt(tgt, 'textarea')))))) {
         if (isBeh(m)) load();
@@ -269,6 +274,14 @@
         if (!inSc(sc, cl(t, ISEL)) && !hasHUI(t, sc)) return;
         e.stopImmediatePropagation();
         q.push(k === 'input' ? { k, t, s: snap(t), i: { ...BASE, data: e.data ?? null, inputType: e.inputType || '', isComposing: !!e.isComposing } } : { k, t, s: snap(t) });
+        load();
+      }, true);
+    }
+    for (const k of ['blur', 'compositionend']) {
+      on(k, (e) => {
+        const t = asEl(e.target);
+        if (!inSc(sc, t) || !mt(t, '[data-hui-tag-input-field]') || (k === 'blur' && !t.value?.trim())) return;
+        q.push({ k, t, s: snap(t) });
         load();
       }, true);
     }
