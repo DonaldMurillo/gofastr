@@ -17,6 +17,8 @@ import (
 // installs on the "sqlite3" name.
 type SQLiteDriver = modernsqlite.Driver
 
+const includeCacheSizeDefault = true
+
 func openDriver() driver.Driver {
 	// modernc keeps user-defined functions, collations, connection hooks,
 	// and virtual-table registrations on its package-level registered Driver.

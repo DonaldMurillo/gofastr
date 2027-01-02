@@ -1854,3 +1854,29 @@ func TestSitemapAutoCanonical(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkScreenHeadHTML(b *testing.B) {
+	a := app.NewApp("Meridian")
+	comp := struct {
+		plainComp
+		seoBundle
+	}{seoBundle: seoBundle{
+		Description: "An order summary page with rich structured metadata.",
+		Canonical:   "https://example.com/orders",
+		OG:          &OG{Title: "Orders", Type: "website", Image: "https://example.com/orders.png"},
+		Twitter:     &TwitterCard{Card: "summary_large_image"},
+	}}
+	a.RegisterScreen(app.NewScreen("/orders", comp).WithTitle("Orders"), nil)
+	host := New(a,
+		WithDescription("Meridian default site description."),
+		WithOpenGraph(OG{SiteName: "Meridian", Type: "website", Image: "https://example.com/og.png"}),
+		WithTwitterCard(TwitterCard{Card: "summary", Site: "@meridian"}),
+		WithHeadHTML(`<link rel="icon" href="/favicon.ico"><meta name="theme-color" content="#111111"><meta property="og:locale" content="en_US">`),
+	)
+	ctx := withPageTitle(context.Background(), "Orders — Meridian")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		_ = host.screenHeadHTML(ctx, "/orders", comp)
+	}
+}

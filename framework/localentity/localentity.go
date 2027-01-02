@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -360,7 +359,7 @@ func (e *Entity) Count() render.HTML {
 func indexName(field string) string { return "by_" + field }
 
 func checkPattern(p string) error {
-	if _, err := regexp.Compile(p); err != nil {
+	if _, err := lazyre.Compile(p); err != nil {
 		return fmt.Errorf("Pattern does not compile: %v", err)
 	}
 	r := patternReader{p: p}
@@ -499,69 +498,89 @@ func validDefault(f schema.Field) (any, error) {
 		if _, ok := v.(bool); !ok {
 			return nil, badDefault(v, "a Bool")
 		}
+		return v, nil
 	case schema.Int, schema.Float:
-		n, ok := v.(float64)
-		if wide, isWide := v.(json.Number); isWide {
-			if f.Type == schema.Int {
-				return nil, badDefault(v, "a safe integer")
-			}
-			n, err = wide.Float64()
-			ok = err == nil
-		}
-		if !ok {
-			return nil, badDefault(v, "a number")
-		}
-		if f.Type == schema.Int && (n != math.Trunc(n) || math.Abs(n) > maxSafeInteger) {
-			return nil, badDefault(v, "a whole number")
-		}
-		if (f.Min != nil && n < *f.Min) || (f.Max != nil && n > *f.Max) {
-			return nil, fmt.Errorf("default %v is outside Min and Max", v)
-		}
-		return n, nil
+		return validNumberDefault(f, v)
 	case schema.Date:
-		s, ok := v.(string)
-		if !ok {
-			return nil, badDefault(v, "a YYYY-MM-DD date")
-		}
-		if d, err := time.Parse("2006-01-02", s); err != nil || d.Format("2006-01-02") != s {
-			return nil, fmt.Errorf("default %q is not a real calendar date", s)
-		}
+		return validDateDefault(v)
 	case schema.Timestamp:
-		s, ok := v.(string)
-		if !ok {
-			return nil, badDefault(v, "an RFC 3339 timestamp")
-		}
-		if !timestampDefaultSyntax.MatchString(s) {
-			return nil, fmt.Errorf("default %q must use RFC 3339 syntax with a time zone", s)
-		}
-		t, err := time.Parse(time.RFC3339, s)
-		if err != nil {
-			return nil, fmt.Errorf("default %q is not an RFC 3339 timestamp", s)
-		}
-		utc := t.UTC()
-		if utc.Year() < 0 || utc.Year() > 9999 {
-			return nil, fmt.Errorf("default %q must normalize to a four-digit UTC year", s)
-		}
-		return utc.Format("2006-01-02T15:04:05.000Z"), nil
+		return validTimestampDefault(v)
 	default:
-		s, ok := v.(string)
-		if !ok {
-			return nil, badDefault(v, "a string")
+		return validStringDefault(f, v)
+	}
+}
+
+func validNumberDefault(f schema.Field, v any) (any, error) {
+	n, ok := v.(float64)
+	if wide, isWide := v.(json.Number); isWide {
+		if f.Type == schema.Int {
+			return nil, badDefault(v, "a safe integer")
 		}
-		if f.Required && s == "" {
-			return nil, fmt.Errorf("required field cannot have an empty default")
-		}
-		if f.Type == schema.Enum && !slices.Contains(f.Values, s) {
-			return nil, badDefault(v, "one of the field's Values")
-		}
-		n := utf8.RuneCountInString(s)
-		if (f.Min != nil && float64(n) < *f.Min) || (f.Max != nil && float64(n) > *f.Max) {
-			return nil, fmt.Errorf("default %q is outside Min and Max lengths", s)
-		}
-		if f.Pattern != "" {
-			if ok, err := regexp.MatchString(f.Pattern, s); err != nil || !ok {
-				return nil, fmt.Errorf("default %q does not match the field's Pattern", s)
-			}
+		var err error
+		n, err = wide.Float64()
+		ok = err == nil
+	}
+	if !ok {
+		return nil, badDefault(v, "a number")
+	}
+	if f.Type == schema.Int && (n != math.Trunc(n) || math.Abs(n) > maxSafeInteger) {
+		return nil, badDefault(v, "a whole number")
+	}
+	if (f.Min != nil && n < *f.Min) || (f.Max != nil && n > *f.Max) {
+		return nil, fmt.Errorf("default %v is outside Min and Max", v)
+	}
+	return n, nil
+}
+
+func validDateDefault(v any) (any, error) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, badDefault(v, "a YYYY-MM-DD date")
+	}
+	if d, err := time.Parse("2006-01-02", s); err != nil || d.Format("2006-01-02") != s {
+		return nil, fmt.Errorf("default %q is not a real calendar date", s)
+	}
+	return v, nil
+}
+
+func validTimestampDefault(v any) (any, error) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, badDefault(v, "an RFC 3339 timestamp")
+	}
+	if !timestampDefaultSyntax.MatchString(s) {
+		return nil, fmt.Errorf("default %q must use RFC 3339 syntax with a time zone", s)
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return nil, fmt.Errorf("default %q is not an RFC 3339 timestamp", s)
+	}
+	utc := t.UTC()
+	if utc.Year() < 0 || utc.Year() > 9999 {
+		return nil, fmt.Errorf("default %q must normalize to a four-digit UTC year", s)
+	}
+	return utc.Format("2006-01-02T15:04:05.000Z"), nil
+}
+
+func validStringDefault(f schema.Field, v any) (any, error) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, badDefault(v, "a string")
+	}
+	if f.Required && s == "" {
+		return nil, fmt.Errorf("required field cannot have an empty default")
+	}
+	if f.Type == schema.Enum && !slices.Contains(f.Values, s) {
+		return nil, badDefault(v, "one of the field's Values")
+	}
+	n := utf8.RuneCountInString(s)
+	if (f.Min != nil && float64(n) < *f.Min) || (f.Max != nil && float64(n) > *f.Max) {
+		return nil, fmt.Errorf("default %q is outside Min and Max lengths", s)
+	}
+	if f.Pattern != "" {
+		re, err := lazyre.Compile(f.Pattern)
+		if err != nil || !re.MatchString(s) {
+			return nil, fmt.Errorf("default %q does not match the field's Pattern", s)
 		}
 	}
 	return v, nil

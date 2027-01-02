@@ -1394,5 +1394,85 @@ func entityIndices(ent *entity.Entity) []entity.Index {
 			out = append(out, entity.Index{Columns: fks})
 		}
 	}
+	if scopeCols := scopeIndexColumns(ent); len(scopeCols) > 0 && !hasPrefixIndex(ent, out, scopeCols) {
+		out = append(out, entity.Index{Columns: scopeCols})
+	}
 	return out
+}
+
+func entityFieldByName(ent *entity.Entity, name string) (schema.Field, bool) {
+	for _, f := range ent.GetFields() {
+		if strings.EqualFold(f.Name, name) {
+			return f, true
+		}
+	}
+	return schema.Field{}, false
+}
+
+func hasSingleColBelongsTo(ent *entity.Entity, col string) bool {
+	for _, rel := range ent.Config.Relations {
+		if rel.Type == entity.RelManyToOne && len(rel.ForeignKey) == 1 && strings.EqualFold(rel.ForeignKey[0], col) {
+			return true
+		}
+	}
+	return false
+}
+
+func scopeIndexColumns(ent *entity.Entity) []string {
+	scope := ent.Config.Scope
+	if scope == nil {
+		return nil
+	}
+	var cols []string
+	if scope.MultiTenant {
+		if f, ok := entityFieldByName(ent, ent.Config.TenantColumn()); ok {
+			cols = append(cols, f.Name)
+		}
+	}
+	for _, rawOwner := range strings.Split(scope.OwnerField, ",") {
+		if rawOwner == "" {
+			continue
+		}
+		f, ok := entityFieldByName(ent, rawOwner)
+		if !ok || slices.ContainsFunc(cols, func(c string) bool { return strings.EqualFold(c, f.Name) }) {
+			continue
+		}
+		// Honor migrate/owner-column-has-no-foreign-key: a one-column belongs_to on
+		// Scope.OwnerField gets no automatic single-column index.
+		if len(cols) == 0 && hasSingleColBelongsTo(ent, f.Name) {
+			continue
+		}
+		cols = append(cols, f.Name)
+		break
+	}
+	return cols
+}
+
+func colsArePrefix(indexCols, prefix []string) bool {
+	if len(prefix) == 0 || len(indexCols) < len(prefix) {
+		return false
+	}
+	for i, p := range prefix {
+		if !strings.EqualFold(indexCols[i], p) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasPrefixIndex(ent *entity.Entity, out []entity.Index, cols []string) bool {
+	if colsArePrefix(ent.KeyColumns(), cols) {
+		return true
+	}
+	if len(cols) == 1 {
+		if f, ok := entityFieldByName(ent, cols[0]); ok && f.Unique {
+			return true
+		}
+	}
+	for _, idx := range out {
+		if idx.Expression == "" && colsArePrefix(idx.Columns, cols) {
+			return true
+		}
+	}
+	return false
 }

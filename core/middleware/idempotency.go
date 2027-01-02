@@ -356,6 +356,36 @@ func (r *idempotencyRecorder) Write(p []byte) (int, error) {
 	return r.ResponseWriter.Write(p)
 }
 
+func (r *idempotencyRecorder) recordStringLocked(s string) {
+	switch {
+	case r.bodyOverflow, r.streamed:
+	case int64(r.body.Len())+int64(len(s)) > r.maxBody:
+		r.bodyOverflow, r.body = true, bytes.Buffer{}
+	default:
+		r.body.WriteString(s)
+	}
+}
+
+func (r *idempotencyRecorder) WriteString(s string) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.wroteHeader {
+		r.statusRecorder.WriteHeader(http.StatusOK)
+	}
+	r.recordStringLocked(s)
+	return io.WriteString(r.ResponseWriter, s)
+}
+
+func (r *idempotencyRecorder) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.wroteHeader {
+		r.statusRecorder.WriteHeader(http.StatusOK)
+	}
+	r.recordStringLocked(raw)
+	return writePreFlateOrRaw(r.ResponseWriter, flateBytes, rawCRC, raw)
+}
+
 func (r *idempotencyRecorder) handlerHeaders() http.Header {
 	hdr := r.ResponseWriter.Header()
 	out := make(http.Header, len(hdr))

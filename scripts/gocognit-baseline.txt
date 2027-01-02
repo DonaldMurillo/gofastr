@@ -733,7 +733,6 @@
 51 framework/isolation/isolation.go loadConfig
 27 framework/localapp/data_test.go TestOpenDBInAnOddlyNamedDir
 37 framework/localentity/localentity.go Define
-56 framework/localentity/localentity.go validDefault
 45 framework/migrate/generate_file_atomic_security_test.go TestMigrationWritePublishesWholeFile
 23 framework/openapi/openapi.go excludeFieldsByBehavior
 35 framework/openapi/openapi.go requestSchema

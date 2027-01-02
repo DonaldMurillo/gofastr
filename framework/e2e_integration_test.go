@@ -2303,6 +2303,10 @@ func TestSharedPageRefusesAWriteItCannotFollow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// With no commit queue the write's event comes from a goroutine that reads
+	// the database after the transaction ends, here while the test deletes the
+	// database's directory. Nothing listens for the event.
+	ch.Events = nil
 	tx, err := s.app.DB.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)

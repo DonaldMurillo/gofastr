@@ -100,7 +100,32 @@ func EnsureAuditTable(db *sql.DB, table string) error {
 	if err := addAuditColumns(db, safeTable, dialect, live); err != nil {
 		return err
 	}
+	if err := ensureAuditIndexes(db, safeTable, dialect); err != nil {
+		return err
+	}
 	registerAuditExport(safeTable)
+	return nil
+}
+
+func ensureAuditIndexes(db *sql.DB, safeTable string, dialect migrate.Dialect) error {
+	qTable := query.QuoteFolded(safeTable)
+	sqlite := dialect == migrate.DialectSQLite
+	defs := []struct {
+		suffix string
+		cols   string
+	}{
+		{"entity_record_at", "(entity, record_id, created_at DESC)"},
+		{"tenant_at", "(tenant_id, created_at DESC, id DESC)"},
+		{"created_at", "(created_at DESC, id DESC)"},
+		{"actor_id", "(actor_id)"},
+	}
+	for _, d := range defs {
+		idx := query.QuoteIndexName("idx_" + safeTable + "_" + d.suffix)
+		stmt := fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s %s", query.IndexOn(sqlite, idx, qTable), d.cols)
+		if _, err := db.Exec(stmt); err != nil {
+			return fmt.Errorf("audit: create index %s: %w", idx, dsnredact.Error(err))
+		}
+	}
 	return nil
 }
 

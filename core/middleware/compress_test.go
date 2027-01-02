@@ -1248,6 +1248,15 @@ func TestStripCredsCoversWrittenResponse(t *testing.T) {
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			_, _ = w.Write([]byte("ok"))
 		}},
+		{"write string", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			_, _ = io.WriteString(w, bigHTML)
+		}},
+		{"precompressed block", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			flateBytes, rawCRC := deflateSyncOnce(bigHTML)
+			_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(flateBytes, rawCRC, bigHTML)
+		}},
 		{"writeheader", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.WriteHeader(http.StatusAccepted)
@@ -2435,5 +2444,204 @@ func TestParseFormFieldReadsOnlyFormBodies(t *testing.T) {
 		if got := parseFormField([]byte(tc.body), tc.contentType, "csrf"); got != tc.want {
 			t.Errorf("%s: parseFormField = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestCompressWritePrecompressedDeflateStrongETagAndMiddlewareChain(t *testing.T) {
+	body := bigHTML
+	flateBytes, rawCRC := deflateSyncOnce(body)
+	h := Chain(
+		Compress(),
+		MetricsMiddleware(NewMetrics()),
+		LoggingWithWriter(io.Discard),
+		Timeout(2*time.Second),
+	)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"shared-v1"`)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		pw, ok := w.(precompressedFlateWriter)
+		if !ok {
+			t.Error("middleware chain stripped precompressedFlateWriter")
+			return
+		}
+		if _, err := pw.WritePrecompressedDeflate(flateBytes, rawCRC, body); err != nil {
+			t.Errorf("WritePrecompressedDeflate: %v", err)
+		}
+	}))
+	rec := serveReq(h, gzipReq("/"))
+	if rec.Header().Get("ETag") != `"shared-v1-gzip"` {
+		t.Fatalf("ETag = %q, want %q", rec.Header().Get("ETag"), `"shared-v1-gzip"`)
+	}
+	if rec.Header().Get("Content-Length") != strconv.Itoa(rec.Body.Len()) {
+		t.Fatalf("Content-Length = %q, body len = %d", rec.Header().Get("Content-Length"), rec.Body.Len())
+	}
+	assertSingleMemberGzip(t, rec, flateBytes, body)
+
+	// Flush after precompressed write under strong ETag weakens the tag and decodes cleanly.
+	flushRec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"flush-v1"`)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(flateBytes, rawCRC, body)
+		w.(http.Flusher).Flush()
+		_, _ = io.WriteString(w, "<!--tail-->")
+	}), gzipReq("/"))
+	if flushRec.Header().Get("ETag") != `W/"flush-v1-gzip"` {
+		t.Fatalf("flushed ETag = %q, want weak gzip ETag", flushRec.Header().Get("ETag"))
+	}
+	assertSingleMemberGzip(t, flushRec, flateBytes, body+"<!--tail-->")
+
+	// Trailing write without flush under strong ETag materializes held body cleanly.
+	tailRec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"tail-v1"`)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(flateBytes, rawCRC, body)
+		_, _ = io.WriteString(w, "<!--more-->")
+	}), gzipReq("/"))
+	if tailRec.Header().Get("ETag") != `"tail-v1-gzip"` || gunzip(t, tailRec.Body.Bytes()) != body+"<!--more-->" {
+		t.Fatalf("trailing write under strong ETag mismatch: etag=%q", tailRec.Header().Get("ETag"))
+	}
+}
+
+// checkV1Page checks what a client makes of a page sent with ETag "v1".
+func checkV1Page(t *testing.T, rec *httptest.ResponseRecorder, want string, gzipped bool) {
+	t.Helper()
+	body, etag, encoding := rec.Body.String(), `"v1"`, ""
+	if gzipped {
+		body, etag, encoding = gunzip(t, rec.Body.Bytes()), `"v1-gzip"`, "gzip"
+	}
+	if h := rec.Header(); body != want || h.Get("ETag") != etag || h.Get("Content-Encoding") != encoding {
+		t.Fatalf("client got %d bytes with ETag %q and encoding %q; want %d, %q and %q", len(body), h.Get("ETag"), h.Get("Content-Encoding"), len(want), etag, encoding)
+	}
+	if n := rec.Header().Get("Content-Length"); n != "" && n != strconv.Itoa(rec.Body.Len()) {
+		t.Errorf("Content-Length = %s for %d bytes", n, rec.Body.Len())
+	}
+}
+
+func TestCompressPrecompressedStrongETagKeepsTheWholeBody(t *testing.T) {
+	flateBytes, rawCRC := deflateSyncOnce(bigHTML)
+	small := "<p>small page</p>"
+	smallFlate, smallCRC := deflateSyncOnce(small)
+	block := func(w http.ResponseWriter) {
+		_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(flateBytes, rawCRC, bigHTML)
+	}
+	for _, tc := range []struct {
+		name, contentType, want string
+		gzipped                 bool
+		write                   func(http.ResponseWriter)
+	}{
+		{"below the size gzip pays for", "text/html", small, false, func(w http.ResponseWriter) {
+			_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(smallFlate, smallCRC, small)
+		}},
+		{"type that is not compressed", "image/png", bigHTML, false, block},
+		{"type left to sniffing", "", bigHTML, true, block},
+		{"after an earlier write", "text/html", "<!--before-->" + bigHTML, true, func(w http.ResponseWriter) {
+			_, _ = io.WriteString(w, "<!--before-->")
+			block(w)
+		}},
+		{"before several writes", "text/html", bigHTML + "<!--one--><!--two-->", true, func(w http.ResponseWriter) {
+			block(w)
+			_, _ = io.WriteString(w, "<!--one-->")
+			_, _ = io.WriteString(w, "<!--two-->")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("ETag", `"v1"`)
+				if tc.contentType != "" {
+					w.Header().Set("Content-Type", tc.contentType)
+				}
+				tc.write(w)
+			}), gzipReq("/"))
+			checkV1Page(t, rec, tc.want, tc.gzipped)
+		})
+	}
+}
+
+// A handler that learns its client is gone stops; one that does not would send
+// a body with its start missing.
+func TestCompressPrecompressedReportsALostClient(t *testing.T) {
+	errGone := errors.New("client gone")
+	flateBytes, rawCRC := deflateSyncOnce(bigHTML)
+	for _, tc := range []struct {
+		name, accept, etag string
+		write              func(w http.ResponseWriter, block func() error) error
+	}{
+		{"uncompressed start", "", "", func(w http.ResponseWriter, block func() error) error {
+			_, _ = io.WriteString(w, "<!--before-->")
+			return block()
+		}},
+		{"flush of a held block", "gzip", `"v1"`, func(w http.ResponseWriter, block func() error) error {
+			if err := block(); err != nil {
+				t.Errorf("holding the block: %v", err)
+			}
+			return http.NewResponseController(w).Flush()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &failNthWriteRW{header: http.Header{}, failAt: 1, err: errGone}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set("Accept-Encoding", tc.accept)
+			var got error
+			Compress()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				if tc.etag != "" {
+					w.Header().Set("ETag", tc.etag)
+				}
+				got = tc.write(w, func() error {
+					_, err := w.(precompressedFlateWriter).WritePrecompressedDeflate(flateBytes, rawCRC, bigHTML)
+					return err
+				})
+			})).ServeHTTP(client, req)
+			if !errors.Is(got, errGone) || client.buf.Len() != 0 {
+				t.Fatalf("handler got %v and %d bytes followed the failed write; want %v and none", got, client.buf.Len(), errGone)
+			}
+		})
+	}
+}
+
+// The block was compressed when the page was rendered. A wrapper that passes
+// on its plain text instead makes every request compress it again.
+func TestWrappersForwardThePrecompressedBlock(t *testing.T) {
+	flateBytes, rawCRC := deflateSyncOnce(bigHTML)
+	for name, wrap := range map[string]Middleware{
+		"cors":        CORS(CORSConfig{AllowedOrigins: []string{"*"}}),
+		"idempotency": Idempotency(IdempotencyConfig{Principal: testPrincipal}),
+		"logging":     LoggingWithWriter(io.Discard),
+		"metrics":     MetricsMiddleware(NewMetrics()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := idemPostReq("/", "key", "{}")
+			req.Header.Set("Accept-Encoding", "gzip")
+			assertSingleMemberGzip(t, serveReq(Chain(Compress(), wrap)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(flateBytes, rawCRC, bigHTML)
+			})), req), flateBytes, bigHTML)
+		})
+	}
+}
+
+func BenchmarkCompressSharedPagePipeline(b *testing.B) {
+	body := "<!DOCTYPE html><html><head><title>Shared</title></head><body>" + strings.Repeat("<section><h2>Article</h2><p>Fast shared page content rendered once and served from memory.</p></section>", 350) + "</body></html>"
+	flateBytes, rawCRC := deflateSyncOnce(body)
+	h := Chain(
+		Compress(),
+		MetricsMiddleware(NewMetrics()),
+		LoggingWithWriter(io.Discard),
+		Timeout(5*time.Second),
+	)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"shared-v1"`)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if pw, ok := w.(precompressedFlateWriter); ok {
+			_, _ = pw.WritePrecompressedDeflate(flateBytes, rawCRC, body)
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
 	}
 }

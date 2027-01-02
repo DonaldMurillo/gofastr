@@ -129,6 +129,9 @@ type compressWriter struct {
 	streamErr                                                                                  error
 	crc                                                                                        uint32
 	rawSize                                                                                    uint32
+	heldFlate                                                                                  []byte
+	heldCRC                                                                                    uint32
+	heldRaw                                                                                    string
 }
 
 func (w *compressWriter) Header() http.Header         { return w.rw.Header() }
@@ -175,6 +178,7 @@ func (w *compressWriter) writeData(n int, toRW, toBuf, toFlate func() (int, erro
 		return toRW()
 	}
 	if w.held {
+		w.materializeHeldFlate()
 		_, _ = toBuf()
 		if w.buf.Len() > compressCacheMaxBody {
 			if err := w.spill(false); err != nil {
@@ -184,6 +188,11 @@ func (w *compressWriter) writeData(n int, toRW, toBuf, toFlate func() (int, erro
 		return n, nil
 	}
 	return toFlate()
+}
+
+func (w *compressWriter) materializeHeldFlate() {
+	_, _ = w.buf.WriteString(w.heldRaw)
+	w.heldFlate, w.heldCRC, w.heldRaw = nil, 0, ""
 }
 
 func (w *compressWriter) afterBufWrite(n int) (int, error) {
@@ -263,11 +272,8 @@ func (w *compressWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uin
 		return io.WriteString(w, raw)
 	}
 	if !w.decided {
-		if w.buf.Len()+len(raw) < compressMinBytes || w.needsSniff() || !w.eligible() || w.holdsWhole() {
-			return io.WriteString(w, raw)
-		}
-		if err := w.decide(true); err != nil {
-			return 0, err
+		if n, done, err := w.decidePrecompressed(flateBytes, rawCRC, raw); done {
+			return n, err
 		}
 	}
 	if w.passthrough {
@@ -280,6 +286,25 @@ func (w *compressWriter) WritePrecompressedDeflate(flateBytes []byte, rawCRC uin
 		return io.WriteString(w, raw)
 	}
 	return w.writePrecompressedBlock(flateBytes, rawCRC, raw)
+}
+
+func (w *compressWriter) decidePrecompressed(flateBytes []byte, rawCRC uint32, raw string) (int, bool, error) {
+	if w.buf.Len()+len(raw) < compressMinBytes || w.needsSniff() || !w.eligible() {
+		n, err := io.WriteString(w, raw)
+		return n, true, err
+	}
+	if w.holdsWhole() && w.buf.Len() > 0 {
+		n, err := io.WriteString(w, raw)
+		return n, true, err
+	}
+	if err := w.decide(true); err != nil {
+		return 0, true, err
+	}
+	if !w.holdsWhole() {
+		return 0, false, nil
+	}
+	w.heldFlate, w.heldCRC, w.heldRaw = flateBytes, rawCRC, raw
+	return len(raw), true, nil
 }
 
 func (w *compressWriter) writePrecompressedBlock(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
@@ -393,7 +418,16 @@ func (w *compressWriter) spill(flushed bool) error {
 			w.Header().Set("ETag", "W/"+et)
 		}
 	}
-	return w.startStream()
+	flateBytes, rawCRC, raw := w.heldFlate, w.heldCRC, w.heldRaw
+	w.heldFlate, w.heldCRC, w.heldRaw = nil, 0, ""
+	if err := w.startStream(); err != nil {
+		return err
+	}
+	if len(flateBytes) > 0 {
+		_, err := w.writePrecompressedBlock(flateBytes, rawCRC, raw)
+		return err
+	}
+	return nil
 }
 
 func (w *compressWriter) decide(compress bool) error {
@@ -489,7 +523,7 @@ func (w *compressWriter) FlushError() error {
 }
 
 func (w *compressWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	if w.headerSent || w.buf.Len() > 0 {
+	if w.headerSent || w.buf.Len() > 0 || len(w.heldFlate) > 0 {
 		return nil, nil, fmt.Errorf("compress: hijack after the response started")
 	}
 	conn, rw, err := http.NewResponseController(w.rw).Hijack()
@@ -504,31 +538,58 @@ func (w *compressWriter) finish() {
 		return
 	}
 	if !w.decided {
-		w.sniff()
-		big := w.buf.Len() >= compressMinBytes
-		if !big {
-			w.Header().Del("Content-Length")
-			if w.buf.Len() > 0 || w.status == http.StatusOK {
-				w.Header().Set("Content-Length", strconv.Itoa(w.buf.Len()))
-			}
-		}
-		_ = w.decide(big && w.eligible())
+		w.finishUndecided()
 	}
 	if w.held {
-		var body []byte
-		if w.cacheable {
-			body = cachedGzip(w.buf.Bytes())
-		} else {
-			body = gzipOnce(w.buf.Bytes(), gzip.DefaultCompression)
-		}
-		w.buf.Reset()
-		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-		w.sendHeader()
-		_, _ = w.rw.Write(body)
+		w.finishHeld()
 		return
 	}
 	w.closeGzipWriter()
 	w.sendHeader()
+}
+
+func (w *compressWriter) finishUndecided() {
+	w.sniff()
+	big := w.buf.Len() >= compressMinBytes
+	if !big {
+		w.Header().Del("Content-Length")
+		if w.buf.Len() > 0 || w.status == http.StatusOK {
+			w.Header().Set("Content-Length", strconv.Itoa(w.buf.Len()))
+		}
+	}
+	_ = w.decide(big && w.eligible())
+}
+
+func (w *compressWriter) finishHeld() {
+	if len(w.heldFlate) > 0 {
+		w.finishHeldFlate()
+		return
+	}
+	var body []byte
+	if w.cacheable {
+		body = cachedGzip(w.buf.Bytes())
+	} else {
+		body = gzipOnce(w.buf.Bytes(), gzip.DefaultCompression)
+	}
+	w.buf.Reset()
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.sendHeader()
+	_, _ = w.rw.Write(body)
+}
+
+func (w *compressWriter) finishHeldFlate() {
+	var tail [10]byte
+	tail[0], tail[1] = 0x03, 0x00 // empty final RFC 1951 fixed-Huffman block
+	binary.LittleEndian.PutUint32(tail[2:6], w.heldCRC)
+	binary.LittleEndian.PutUint32(tail[6:10], uint32(len(w.heldRaw)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(gzipHeaderBytes)+len(w.heldFlate)+len(tail)))
+	w.sendHeader()
+	if _, err := w.rw.Write(gzipHeaderBytes[:]); err == nil {
+		if _, err := w.rw.Write(w.heldFlate); err == nil {
+			_, _ = w.rw.Write(tail[:])
+		}
+	}
+	w.heldFlate, w.heldCRC, w.heldRaw = nil, 0, ""
 }
 
 func (w *compressWriter) putFlate() {
@@ -560,6 +621,7 @@ func (w *compressWriter) closeGzipWriter() {
 func (w *compressWriter) abort() bool {
 	w.putFlate()
 	w.buf.Reset()
+	w.heldFlate, w.heldCRC, w.heldRaw = nil, 0, ""
 	return w.headerSent
 }
 

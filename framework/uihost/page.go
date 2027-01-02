@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"reflect"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -509,70 +508,153 @@ func replaceChromeMarker(page, marker, replacement, what string) string {
 	return strings.Replace(page, marker, replacement, 1)
 }
 
+type resolvedOwnHead struct {
+	head       string
+	hasOwnDesc bool
+	descText   string
+	socialKeys map[string]bool
+}
+
 // screenHeadHTML is the head a client navigation swaps: the page's own
 // tags plus the site description and site social tags it does not set.
 // The site's social tags are the typed options', then WithHeadHTML's.
-func (ds *UIHost) screenHeadHTML(ctx context.Context, pagePath string, comp component.Component) string {
-	head, own := scanDescriptions(ds.screenOwnHead(ctx, pagePath, comp), 1)
-	_, host := ds.hostHead()
-	site := slices.Concat(tagsWithout(ds.socialTags, socialKeys(strings.Join(host, "\n"))), host)
-	title, titled := ds.ogTitleFallback(ctx, head, site)
-	siteDesc, defaults := "", []string{}
-	if own == "" {
-		siteDesc = ds.siteDescriptionTag()
+func mergeShareTag(head, tag, key string, own bool, defaults *[2]string, nDefaults *int) (newHead, extraKey string) {
+	if tag == "" {
+		return head, ""
 	}
-	desc := ogDescriptionFallback(own, siteDesc, head, site)
-	if titled {
-		head += "\n" + title
-	} else {
-		defaults = append(defaults, title)
+	if !own {
+		defaults[*nDefaults] = tag
+		*nDefaults++
+		return head, ""
 	}
-	if own != "" {
-		head += "\n" + desc
-	} else {
-		defaults = append(defaults, desc)
+	if head == "" {
+		return tag, key
 	}
-	parts := slices.Concat([]string{siteDesc, strings.TrimSpace(head)}, siteTagsNotOverridden(site, head), defaults)
-	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n")
+	return head + "\n" + tag, key
 }
 
-func (ds *UIHost) screenOwnHead(ctx context.Context, pagePath string, comp component.Component) string {
+func appendHeadLine(b *strings.Builder, s string) {
+	if s == "" {
+		return
+	}
+	if b.Len() > 0 {
+		b.WriteByte('\n')
+	}
+	b.WriteString(s)
+}
+
+func (ds *UIHost) screenHeadHTML(ctx context.Context, pagePath string, comp component.Component) string {
+	own := ds.screenOwnHeadParts(ctx, pagePath, comp)
+	host := ds.parsedHost()
+
+	title, _ := ctx.Value(pageTitleKey{}).(string)
+	titled := title != ds.appTitle()
+	titleTag, titleKey := shareTagWithKey("title", title, titled, own.socialKeys, host.siteSocialKeys, host.hasOG, host.hasTwitter)
+
+	siteDesc, descText := "", own.descText
+	if !own.hasOwnDesc {
+		siteDesc, descText = host.siteDescTag, host.siteDescText
+	}
+	descTag, descKey := shareTagWithKey("description", descText, own.hasOwnDesc, own.socialKeys, host.siteSocialKeys, host.hasOG, host.hasTwitter)
+
+	var defaults [2]string
+	nDefaults := 0
+	head, extraKey1 := mergeShareTag(own.head, titleTag, titleKey, titled, &defaults, &nDefaults)
+	head, extraKey2 := mergeShareTag(head, descTag, descKey, own.hasOwnDesc, &defaults, &nDefaults)
+
+	b := borrowBuilder()
+	defer returnBuilder(b)
+	appendHeadLine(b, siteDesc)
+	appendHeadLine(b, strings.TrimSpace(head))
+	for _, st := range host.siteSocial {
+		if !siteTagOverridden(st.keys, own.socialKeys, extraKey1, extraKey2) {
+			appendHeadLine(b, st.html)
+		}
+	}
+	for i := range nDefaults {
+		appendHeadLine(b, defaults[i])
+	}
+	return b.String()
+}
+
+func (ds *UIHost) screenOwnHeadParts(ctx context.Context, pagePath string, comp component.Component) resolvedOwnHead {
 	if ds.App == nil || pagePath == "" || routeMetaOff(ctx) {
-		return ""
+		return resolvedOwnHead{}
 	}
 	screen, _, ok := ds.App.Router.Resolve(pagePath)
 	if !ok {
-		return ""
+		return resolvedOwnHead{}
 	}
 	resolved := ds.localizeSEO(ctx, pagePath, resolveScreenSEOFor(ctx, screen, comp))
-	parts := seoTags(resolved)
-	if own := ownHeadHTML(screenSource(screen, comp), parts, resolved.Description != ""); own != "" {
-		parts = append(parts, own)
+	var keys map[string]bool
+	if resolved.OG != nil || resolved.Twitter != nil {
+		keys = make(map[string]bool, 8)
 	}
-	return strings.Join(parts, "\n")
+	parts := seoTagsWithKeys(resolved, keys)
+	out := resolvedOwnHead{socialKeys: keys}
+	if resolved.Description != "" {
+		out.hasOwnDesc = true
+		out.descText = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(resolved.Description, "\r\n", "\n"), "\r", "\n"))
+	}
+	if s, ok := screenSource(screen, comp).(SEOScreen); ok {
+		parts = mergeRawHeadParts(&out, parts, s.HeadHTML(), keys)
+	}
+	out.head = strings.Join(parts, "\n")
+	return out
 }
 
-// ownHeadHTML is the HeadHTML of a screen, scrubbed, without the social
-// tags its typed ones already set, nor a second description. A raw
-// og:image:alt stays beside a typed og:image: both are the page's.
-func ownHeadHTML(src component.Component, typed []string, described bool) string {
-	s, ok := src.(SEOScreen)
-	if !ok {
-		return ""
+func mergeRawHeadParts(out *resolvedOwnHead, parts []string, rawHTML string, typedKeys map[string]bool) []string {
+	raw, rawDescTag, rawKeys := ownHeadHTMLParts(rawHTML, typedKeys, out.hasOwnDesc)
+	if raw != "" {
+		parts = append(parts, raw)
 	}
-	h := stripInlineScripts(s.HeadHTML())
+	if !out.hasOwnDesc && rawDescTag != "" {
+		out.hasOwnDesc = true
+		out.descText = metaContent(rawDescTag)
+	}
+	if len(rawKeys) == 0 {
+		return parts
+	}
+	if out.socialKeys == nil {
+		out.socialKeys = rawKeys
+	} else {
+		maps.Copy(out.socialKeys, rawKeys)
+	}
+	return parts
+}
+
+// ownHeadHTMLParts scrubs a screen's raw HeadHTML, removing any social tags
+// already set by typed SEO fields and any extra meta description. A raw
+// og:image:alt stays beside a typed og:image: both are the page's.
+func ownHeadHTMLParts(rawHTML string, typedKeys map[string]bool, described bool) (htmlOut, firstDesc string, keptSocialKeys map[string]bool) {
+	h := stripInlineScripts(rawHTML)
+	if h == "" {
+		return "", "", nil
+	}
 	if described {
 		h, _ = scanDescriptions(h, 0)
+	} else {
+		h, firstDesc = scanDescriptions(h, 1)
 	}
 	rest, social := splitSocialTags(h)
-	set, raw := socialKeys(strings.Join(typed, "\n")), socialKeys(h)
-	maps.DeleteFunc(set, func(k string, _ bool) bool { return !raw[k] })
-	social = tagsWithout(social, set)
-	return strings.TrimSpace(rest + "\n" + strings.Join(social, "\n"))
+	if len(social) > 0 {
+		rawKeys := socialKeys(strings.Join(social, "\n"))
+		if len(typedKeys) > 0 {
+			set := maps.Clone(typedKeys)
+			maps.DeleteFunc(set, func(k string, _ bool) bool { return !rawKeys[k] })
+			social = tagsWithout(social, set)
+			if len(social) > 0 {
+				keptSocialKeys = socialKeys(strings.Join(social, "\n"))
+			}
+		} else {
+			keptSocialKeys = rawKeys
+		}
+	}
+	return strings.TrimSpace(rest + "\n" + strings.Join(social, "\n")), firstDesc, keptSocialKeys
 }
 
-// seoTags renders the head tags of a page's typed SEO values.
-func seoTags(resolved SEO) []string {
+// seoTagsWithKeys renders the head tags of a page's typed SEO values and records emitted social keys in keys.
+func seoTagsWithKeys(resolved SEO, keys map[string]bool) []string {
 	parts := appendMetaPairs(nil, "name", [][2]string{{"description", resolved.Description}, {"robots", resolved.Robots}})
 	if resolved.Canonical != "" && isSafeHeadURL(resolved.Canonical) {
 		parts = append(parts, fmt.Sprintf(`<link rel="canonical" href="%s">`, stdhtml.EscapeString(resolved.Canonical)))
@@ -584,10 +666,10 @@ func seoTags(resolved SEO) []string {
 		}
 	}
 	if resolved.OG != nil {
-		parts = append(parts, ogTags(*resolved.OG)...)
+		parts = append(parts, ogTagsWithKeys(*resolved.OG, keys)...)
 	}
 	if resolved.Twitter != nil {
-		parts = append(parts, twitterTags(*resolved.Twitter)...)
+		parts = append(parts, twitterTagsWithKeys(*resolved.Twitter, keys)...)
 	}
 	if len(resolved.Schema) > 0 {
 		parts = append(parts, string(seo.Render(resolved.Schema...)))
@@ -766,7 +848,7 @@ func (ds *UIHost) writeChromeMeta(ctx context.Context, headClose *strings.Builde
 	if screenHead != "" {
 		headParts = append(headParts, markScreenHead(screenHead))
 	}
-	if host, _ := ds.hostHead(); host != "" {
+	if host := ds.parsedHost().rest; host != "" {
 		headParts = append(headParts, host)
 	}
 	if ds.pwaOps != nil {
