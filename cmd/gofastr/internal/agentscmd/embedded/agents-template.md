@@ -12,7 +12,7 @@ Start `gofastr dev` once (`go mod tidy` first); rebuilds, reloads, sets `GOFASTR
 
 - `gofastr docs --grep <term>`, `gofastr docs <topic>` (`ui-composition-recipes`, `theming`, `backend-capability-map`, `ui-capability-map`).
 - Pkg: `cat "$(go list -m -f '{{.Dir}}' github.com/DonaldMurillo/gofastr)/<pkg>/agents.md"` (`framework/ui`, `battery/<name>`).
-- UI: `gofastr generate package siteheader|sitefooter|docpage`, `gofastr theme init`, `gofastr new component [slug]`, `gofastr generate screen <name>` (+ `site.Register`).
+- UI: `gofastr generate package <name>` (`siteheader`, `sitefooter`, `docpage`), `gofastr theme init`, `gofastr new component [slug]`, `gofastr generate screen <name>` (`site.Register`).
 - MCP (`/mcp`): `dev_recipes`, `dev_verify`, `browser_taste_profile`, `browser_audit_ui`, `framework_docs_*`, `contracts_verify`.
 
 `main.go`/`entities/` = wiring. Replace starter `layout.go`/`screens.go` with a real shell, brand theme & composed screens.
@@ -20,7 +20,7 @@ Start `gofastr dev` once (`go mod tidy` first); rebuilds, reloads, sets `GOFASTR
 ## Rules you will break unless you read them
 
 1. Scoping: `Scope: &entity.ScopeConfig{OwnerField: "user_id"}` for user data (no raw `WHERE user_id`); `MultiTenant: true` + `tenant.ResolveMiddleware` for tenants (both if user-in-tenant). CRUD needs session; `Public: true` or `framework.Anyone` in `Exposure.Access` opens it (`gofastr docs access-control`).
-2. Zero ad-hoc CSS/JS (`style=`, global sheets) & NO Tailwind (`Class:` is not Tailwind): read `gofastr docs ui-composition-recipes` + `framework/ui/agents.md`; compose `framework/ui` (`RecordSummary`, `MetricBand`, `HeroSplit`, `Sidebar`+`ContentRow`, `DataTable`, `DetailList`, `Timeline`, `FilterToolbar`, `Gallery`). Chrome: `gofastr generate package siteheader|sitefooter|docpage` (or `framework/headless` + `<name>.style.css` + `gofastr generate styles`). Links: `ui.Link`.
+2. No ad-hoc CSS/JS (`style=`, global sheets) or Tailwind (`Class:` != Tailwind): read `gofastr docs ui-composition-recipes` + `framework/ui/agents.md`; compose `framework/ui` (`RecordSummary`, `MetricBand`, `HeroSplit`, `Sidebar`+`ContentRow`, `DataTable`, `DetailList`, `Timeline`, `FilterToolbar`, `Gallery`). Chrome: `gofastr generate package <name>` or `framework/headless` + `<name>.style.css` + `gofastr generate styles`. Links: `ui.Link`.
 3. Server-side sort/filter/page (`ui.DataTable`, `ui.Pagination`, `ui.FilterToolbar`) via query string. Keep state on-route (query/island), never `location.href`.
 4. Live data, cheapest first: `data-cui-poll`/`Builder.Poll`, signals, SSE only for presence/collab. No WebSockets/custom `EventSource` (`gofastr docs reactivity`).
 5. POST forms: `ui.Form(ui.FormConfig{Ctx: ctx, ...})` or `auth.CSRFInputFromCtx(ctx)` (`auth.CSRF`). Never hand-roll auth (`auth.HashPassword`, `auth.UserEntityFields`).

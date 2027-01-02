@@ -34,12 +34,12 @@ site := app.NewApp("Acme").WithTheme(uitheme.Default(uitheme.Overrides{
 }))
 // 2. Real shell: run 'gofastr generate package siteheader' (+ 'sitefooter'), or compose ui.ContentRow + ui.Sidebar + ui.ThemeToggle.
 // 3. Lead each screen with one dominant surface (ui.RecordSummary + ui.MetricBand, ui.HeroSplit, ui.PaneHost, or ui.FilterToolbar + ui.DataTable/ui.Gallery):
-app.NewScreen("/orders", app.NewContextComponent(func(ctx context.Context) render.HTML {
+site.RegisterScreen(app.NewScreen("/orders", app.NewContextComponent(func(ctx context.Context) render.HTML {
     return ui.Stack(ui.StackConfig{Gap: ui.GapLG},
         ui.RecordSummary(ui.RecordSummaryConfig{Title: "Active orders", Metrics: ui.MetricBand(ui.MetricBandConfig{Items: kpis})}),
         ui.DataTable(ui.DataTableConfig{Responsive: ui.ResponsiveRows}, orders, cols...),
     )
-}))`,
+})), nil)`,
 			ContractIDs: []string{"GOFASTR2005", "GOFASTR2007", "GOFASTR2010", "GOFASTR1801"},
 		},
 		{

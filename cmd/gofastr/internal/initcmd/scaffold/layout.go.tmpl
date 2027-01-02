@@ -26,7 +26,7 @@ func appLayout(ctx context.Context, layout *app.LayoutTree) render.HTML {
 			),
 		),
 	)
-	return ui.Stack(ui.StackConfig{Screen: true, Gap: ui.GapNone},
+	return ui.Stack(ui.StackConfig{Gap: ui.GapNone},
 		header,
 		ui.Divider(ui.DividerConfig{}),
 		ui.Container(ui.ContainerConfig{Width: ui.ContainerPage, Pad: ui.ContainerPadPage},

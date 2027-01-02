@@ -6,20 +6,21 @@ description: "Load before editing GoFastr apps (github.com/DonaldMurillo/gofastr
 
 # GoFastr host app
 
-`AGENTS.md` is the guide (read its rules and "Don't reinvent" table first). Only `gofastr dev` sets `GOFASTR_DEV=1` and reloads on save.
+`AGENTS.md` is the guide (rules + "Don't reinvent" table). Only `gofastr dev` sets `GOFASTR_DEV=1` and reloads on save.
 
 With `primitives/`, run `gofastr primitives about <work>`, `for <path>`, and `check` before committing.
 
-1. Look up: `gofastr docs ui-composition-recipes`, `gofastr docs --grep <term>`, MCP `dev_recipes`, or `cat "$(go list -m -f '{{.Dir}}' github.com/DonaldMurillo/gofastr)/<pkg>/agents.md"` (start with `framework/ui`).
-2. Replace starter `layout.go`/`screens.go` (never ship untouched chrome, flat default colors, or Tailwind `Class:` names — GoFastr has no Tailwind):
+1. Look up: `gofastr docs ui-composition-recipes`, `gofastr docs --grep <term>`, MCP `dev_recipes`, or `cat "$(go list -m -f '{{.Dir}}' github.com/DonaldMurillo/gofastr)/<pkg>/agents.md"` (`framework/ui` first).
+2. Replace starter `layout.go`/`screens.go` (no untouched chrome, flat default colors, or Tailwind `Class:` — GoFastr has no Tailwind):
    - Shell: `gofastr generate package siteheader` (+ `sitefooter`) or `ui.ContentRow`+`ui.Sidebar`+`ui.ThemeToggle`.
    - Brand: `uitheme.Default(uitheme.Overrides{Primary: ..., Background: ..., Dark: &uitheme.Overrides{...}})` or `gofastr theme init`.
    - Screens: lead with `ui.RecordSummary`+`MetricBand`, `ui.HeroSplit`, `ui.PaneHost`, or `ui.FilterToolbar`+`DataTable`/`Gallery`; starters via `gofastr new component <slug>`.
-3. Finish with `gofastr verify`, `gofastr audit code` (`dev_verify`), and `gofastr audit ui --dir .` (`browser_audit_ui`). Inspect 1440px+390px light/dark renders; log deferrals under `contracts.defer` in `gofastr.settings.yml`.
+3. Finish with `gofastr verify`, `gofastr audit code` (`dev_verify`), `gofastr audit ui --dir .` (`browser_audit_ui`). Inspect 1440px+390px light/dark renders; log deferrals in `gofastr.settings.yml` (`contracts.defer`).
 
 | Task | Use |
 | --- | --- |
 | Existing server / login | `app.Prepare(ctx)`, `framework.WithOwnerExtractor` |
-| Scoped hydration | `widget.HydrationHandler()`, `widget.HydrationTagFor(id)` |
-| Page hydration / runtime | `widget.HydrationTag()`, `widget.RuntimeHandler()`, `widget.RuntimeTag()` |
-| Cache / shared CDN / rich text | `core/cache`, `app.Shared`+`battery/cdn`, `core/content`+`framework/contentui` |
+| Scoped hydration | `widget.HydrationHandler()`, `widget.HydrationTagFor(id)` after container |
+| Page hydration | `widget.HydrationHandler()`, `widget.HydrationTag()` |
+| Nav & widgets | `widget.RuntimeHandler()`, `widget.RuntimeTag()` |
+| Cache / CDN / rich text | `core/cache`; `app.Shared` + `uihost.WithPageCDN` (`battery/cdn`); `core/content`+`framework/contentui` |
