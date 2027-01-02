@@ -350,11 +350,21 @@ func hasCustomCodec(t reflect.Type) bool {
 		pt.Implements(textMarshalerType) || pt.Implements(textUnmarshalerType)
 }
 
+func jsonTagSkipsDirectCopy(tag string) bool {
+	_, opts, _ := strings.Cut(tag, ",")
+	for opt := range strings.SplitSeq(opts, ",") {
+		if opt == "string" || opt == "omitempty" || opt == "omitzero" {
+			return true
+		}
+	}
+	return false
+}
+
 func isPureStructField(f reflect.StructField) bool {
 	if !f.IsExported() {
 		return false
 	}
-	if tag := f.Tag.Get("json"); tag == "-" || strings.Contains(tag, ",string") {
+	if tag := f.Tag.Get("json"); tag == "-" || jsonTagSkipsDirectCopy(tag) {
 		return false
 	}
 	ft := f.Type

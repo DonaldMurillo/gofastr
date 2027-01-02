@@ -206,6 +206,40 @@ func TestMemoryCacheRetentionWarning(t *testing.T) {
 	}
 }
 
+func TestCacheOmittedJSONFieldsLeaveDest(t *testing.T) {
+	type omitemptyCount struct {
+		Count int `json:"count,omitempty"`
+	}
+	type omitzeroCount struct {
+		Count int `json:"count,omitzero"`
+	}
+	ctx := context.Background()
+	backends := map[string]Cache{
+		"memory":         newMemCache(t, WithCleanupInterval(0)),
+		"memory-bounded": newMemCache(t, WithMaxEntries(10), WithCleanupInterval(0)),
+		"redis":          NewRedisCache(newGoRedisLikeClient()),
+	}
+	for name, c := range backends {
+		t.Run(name, func(t *testing.T) {
+			mustNoErr(t, c.Set(ctx, "omit", omitemptyCount{}, time.Minute))
+			got := omitemptyCount{Count: 10}
+			mustNoErr(t, c.Get(ctx, "omit", &got))
+			mustIf(t, got.Count != 10, "omitempty Get overwrote dest Count=%d", got.Count)
+
+			mustNoErr(t, c.Set(ctx, "omitzero", omitzeroCount{}, time.Minute))
+			zeroGot := omitzeroCount{Count: 10}
+			mustNoErr(t, c.Get(ctx, "omitzero", &zeroGot))
+			mustIf(t, zeroGot.Count != 10, "omitzero Get overwrote dest Count=%d", zeroGot.Count)
+
+			gos := omitemptyCount{Count: 10}
+			mustNoErr(t, GetOrSet(ctx, c, "gos", time.Minute, &gos, func(context.Context) (any, error) {
+				return omitemptyCount{}, nil
+			}))
+			mustIf(t, gos.Count != 10, "GetOrSet omitempty overwrote dest Count=%d", gos.Count)
+		})
+	}
+}
+
 func TestCacheKeepsLargeIntegersExactUnderInterface(t *testing.T) {
 	const big = int64(1)<<53 + 1 // 9007199254740993
 	ctx := context.Background()
@@ -1458,6 +1492,12 @@ func TestMemoryCacheFastPathIsolation(t *testing.T) {
 	type skipCases struct {
 		A int `json:"-"`
 	}
+	type omitemptyCount struct {
+		Count int `json:"count,omitempty"`
+	}
+	type omitzeroCount struct {
+		Count int `json:"count,omitzero"`
+	}
 	type strTag struct {
 		A int `json:"a,string"`
 	}
@@ -1489,6 +1529,7 @@ func TestMemoryCacheFastPathIsolation(t *testing.T) {
 		"skip": skipCases{A: 1}, "str": strTag{A: 2}, "unexp": unexp{secret: 3},
 		"embed": embedded{inner{X: 4}}, "slice": withSlice{Items: []int{1}}, "codec": withCodec{C: "ok"},
 		"ptr": &pureUser{ID: 9, Name: "grace"}, "nil": nil,
+		"omit": omitemptyCount{}, "omitzero": omitzeroCount{},
 	} {
 		mustNoErr(t, c.Set(ctx, name, v, time.Minute))
 	}
