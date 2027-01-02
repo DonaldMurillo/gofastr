@@ -68,7 +68,7 @@ func (a *App) exportStatic(ctx context.Context, dir, basePath string) (static.Re
 					contributors = append(contributors, c)
 				}
 			}
-			contributors = append(contributors, &appDiscoveryExportContributor{app: a, basePath: basePath})
+			contributors = append(contributors, &appDiscoveryExportContributor{app: a, host: host, basePath: basePath})
 			return (&static.Builder{
 				Host: host, OutDir: dir, BasePath: basePath, Handler: a.router, Contributors: contributors,
 				ContentSecurityPolicy: a.Config.SecurityHeaders.ContentSecurityPolicy,
@@ -84,13 +84,18 @@ func (a *App) exportStatic(ctx context.Context, dir, basePath string) (static.Re
 
 type appDiscoveryExportContributor struct {
 	app      *App
+	host     *uihost.UIHost
 	basePath string
+	headers  []static.HeaderRule
 }
 
 func (*appDiscoveryExportContributor) ExportStart(context.Context) error { return nil }
 func (*appDiscoveryExportContributor) ExportPage(string, string) error   { return nil }
+func (c *appDiscoveryExportContributor) ExportHeaders() []static.HeaderRule {
+	return c.headers
+}
 
-func (a *App) discoveryExportPaths() []string {
+func (a *App) discoveryExportPaths(host *uihost.UIHost) []string {
 	var paths []string
 	if a.ard != nil {
 		paths = append(paths, ARDCatalogPath, ARDManifestPath)
@@ -114,6 +119,20 @@ func (a *App) discoveryExportPaths() []string {
 	if len(a.agentSkills) > 0 {
 		paths = append(paths, "/.well-known/agent-skills/index.json")
 	}
+	return append(paths, uiHostDiscoveryExportPaths(host)...)
+}
+
+func uiHostDiscoveryExportPaths(host *uihost.UIHost) []string {
+	if host == nil {
+		return nil
+	}
+	var paths []string
+	if _, _, _, ok := host.AgentCardSummary(); ok {
+		paths = append(paths, "/.well-known/agent-card.json")
+	}
+	if host.AgentCardSigned() {
+		paths = append(paths, "/.well-known/jwks.json")
+	}
 	return paths
 }
 
@@ -128,9 +147,24 @@ func (a *App) agentPluginExportPaths() []string {
 	return append(paths, a.agentPlugin.archivePath())
 }
 
+func extractDiscoveryHeaderRule(path string, h http.Header) (static.HeaderRule, bool) {
+	var kvs [][2]string
+	if ct := strings.TrimSpace(h.Get("Content-Type")); ct != "" {
+		kvs = append(kvs, [2]string{"Content-Type", ct})
+	}
+	if cors := strings.TrimSpace(h.Get("Access-Control-Allow-Origin")); cors != "" {
+		kvs = append(kvs, [2]string{"Access-Control-Allow-Origin", cors})
+	}
+	if len(kvs) == 0 {
+		return static.HeaderRule{}, false
+	}
+	return static.HeaderRule{Path: path, Headers: kvs}, true
+}
+
 func (c *appDiscoveryExportContributor) ExportFiles(ctx context.Context) (map[string][]byte, error) {
 	a := c.app
-	paths := a.discoveryExportPaths()
+	c.headers = nil
+	paths := a.discoveryExportPaths(c.host)
 	if len(paths) == 0 {
 		return nil, nil
 	}
@@ -146,6 +180,17 @@ func (c *appDiscoveryExportContributor) ExportFiles(ctx context.Context) (map[st
 	exportBase := pinned + cleanBasePath
 	reqCtx := withWellKnownExportBase(ctx, exportBase)
 	files := make(map[string][]byte, len(paths))
+	for _, p := range paths {
+		rec := httptest.NewRecorder()
+		a.router.ServeHTTP(rec, httptest.NewRequestWithContext(reqCtx, http.MethodGet, p, nil))
+		if rec.Code != http.StatusOK {
+			return nil, fmt.Errorf("framework: static export GET %s answered %d", p, rec.Code)
+		}
+		files[p] = rec.Body.Bytes()
+		if rule, ok := extractDiscoveryHeaderRule(p, rec.Header()); ok {
+			c.headers = append(c.headers, rule)
+		}
+	}
 	if a.ard != nil && a.ardSigner != nil {
 		body, err := a.renderStaticSignedARDManifest(exportBase)
 		if err != nil {
@@ -153,17 +198,6 @@ func (c *appDiscoveryExportContributor) ExportFiles(ctx context.Context) (map[st
 		}
 		files[ARDCatalogPath] = body
 		files[ARDManifestPath] = body
-	}
-	for _, p := range paths {
-		if _, already := files[p]; already {
-			continue
-		}
-		rec := httptest.NewRecorder()
-		a.router.ServeHTTP(rec, httptest.NewRequestWithContext(reqCtx, http.MethodGet, p, nil))
-		if rec.Code != http.StatusOK {
-			return nil, fmt.Errorf("framework: static export GET %s answered %d", p, rec.Code)
-		}
-		files[p] = rec.Body.Bytes()
 	}
 	return files, nil
 }

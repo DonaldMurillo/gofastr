@@ -87,6 +87,20 @@ type Contributor interface {
 	ExportFiles(ctx context.Context) (map[string][]byte, error)
 }
 
+// HeaderRule is a single per-path header block appended to the generated
+// _headers file after the root security header rules.
+type HeaderRule struct {
+	Path    string
+	Headers [][2]string
+}
+
+// HeaderContributor is an optional interface a Contributor may implement to
+// supply per-path HTTP headers (such as Content-Type and CORS for discovery
+// documents) for the generated _headers file.
+type HeaderContributor interface {
+	ExportHeaders() []HeaderRule
+}
+
 // Result lists what a Build wrote.
 type Result struct {
 	Pages []string // route paths rendered, dynamic routes expanded

@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/bodylimit"
@@ -349,29 +350,35 @@ func cloneARDAttestations(in []ARDAttestation) []ARDAttestation {
 	return out
 }
 
+type cloneVisitKey struct {
+	ptr    uintptr
+	kind   reflect.Kind
+	length int
+}
+
 func deepCloneJSONMap(in map[string]any) map[string]any {
 	if in == nil {
 		return nil
 	}
-	return deepCloneJSONMapSeen(in, map[uintptr]bool{})
+	return deepCloneJSONMapSeen(in, map[cloneVisitKey]bool{})
 }
 
-func enterCloneCycle(ptr uintptr, seen map[uintptr]bool) func() {
-	if ptr == 0 {
+func enterCloneCycle(key cloneVisitKey, seen map[cloneVisitKey]bool) func() {
+	if key.ptr == 0 {
 		return func() {}
 	}
-	if seen[ptr] {
+	if seen[key] {
 		panic("framework.WithARD: cyclic value is not valid JSON")
 	}
-	seen[ptr] = true
-	return func() { delete(seen, ptr) }
+	seen[key] = true
+	return func() { delete(seen, key) }
 }
 
-func deepCloneJSONMapSeen(in map[string]any, seen map[uintptr]bool) map[string]any {
+func deepCloneJSONMapSeen(in map[string]any, seen map[cloneVisitKey]bool) map[string]any {
 	if in == nil {
 		return nil
 	}
-	defer enterCloneCycle(reflect.ValueOf(in).Pointer(), seen)()
+	defer enterCloneCycle(cloneVisitKey{ptr: reflect.ValueOf(in).Pointer(), kind: reflect.Map}, seen)()
 	out := make(map[string]any, len(in))
 	for k, v := range in {
 		out[k] = deepCloneJSONValueSeen(v, seen)
@@ -380,10 +387,10 @@ func deepCloneJSONMapSeen(in map[string]any, seen map[uintptr]bool) map[string]a
 }
 
 func deepCloneJSONValue(v any) any {
-	return deepCloneJSONValueSeen(v, map[uintptr]bool{})
+	return deepCloneJSONValueSeen(v, map[cloneVisitKey]bool{})
 }
 
-func deepCloneJSONValueSeen(v any, seen map[uintptr]bool) any {
+func deepCloneJSONValueSeen(v any, seen map[cloneVisitKey]bool) any {
 	if v == nil {
 		return nil
 	}
@@ -393,7 +400,7 @@ func deepCloneJSONValueSeen(v any, seen map[uintptr]bool) any {
 	return cloneReflectJSONValue(v, seen)
 }
 
-func cloneKnownJSONValue(v any, seen map[uintptr]bool) (any, bool) {
+func cloneKnownJSONValue(v any, seen map[cloneVisitKey]bool) (any, bool) {
 	switch x := v.(type) {
 	case json.RawMessage:
 		if x == nil {
@@ -420,12 +427,12 @@ func cloneKnownJSONValue(v any, seen map[uintptr]bool) (any, bool) {
 	}
 }
 
-func cloneAnySliceSeen(x []any, seen map[uintptr]bool) any {
+func cloneAnySliceSeen(x []any, seen map[cloneVisitKey]bool) any {
 	if x == nil {
 		return nil
 	}
 	if len(x) > 0 {
-		defer enterCloneCycle(reflect.ValueOf(x).Pointer(), seen)()
+		defer enterCloneCycle(cloneVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Slice, length: len(x)}, seen)()
 	}
 	out := make([]any, len(x))
 	for i, elem := range x {
@@ -434,13 +441,15 @@ func cloneAnySliceSeen(x []any, seen map[uintptr]bool) any {
 	return out
 }
 
-func cloneReflectJSONValue(v any, seen map[uintptr]bool) any {
+func cloneReflectJSONValue(v any, seen map[cloneVisitKey]bool) any {
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Map:
 		return cloneReflectMapSeen(rv, v, seen)
 	case reflect.Slice:
 		return cloneReflectSliceSeen(rv, v, seen)
+	case reflect.Array:
+		return cloneReflectArraySeen(rv, seen)
 	case reflect.Pointer:
 		return cloneReflectPointerSeen(rv, v, seen)
 	case reflect.Struct:
@@ -450,11 +459,19 @@ func cloneReflectJSONValue(v any, seen map[uintptr]bool) any {
 	}
 }
 
-func cloneReflectMapSeen(rv reflect.Value, orig any, seen map[uintptr]bool) any {
+func cloneReflectArraySeen(rv reflect.Value, seen map[cloneVisitKey]bool) any {
+	out := make([]any, rv.Len())
+	for i := range rv.Len() {
+		out[i] = deepCloneJSONValueSeen(rv.Index(i).Interface(), seen)
+	}
+	return out
+}
+
+func cloneReflectMapSeen(rv reflect.Value, orig any, seen map[cloneVisitKey]bool) any {
 	if rv.IsNil() || rv.Type().Key().Kind() != reflect.String {
 		return orig
 	}
-	defer enterCloneCycle(rv.Pointer(), seen)()
+	defer enterCloneCycle(cloneVisitKey{ptr: rv.Pointer(), kind: reflect.Map}, seen)()
 	out := make(map[string]any, rv.Len())
 	iter := rv.MapRange()
 	for iter.Next() {
@@ -463,12 +480,12 @@ func cloneReflectMapSeen(rv reflect.Value, orig any, seen map[uintptr]bool) any 
 	return out
 }
 
-func cloneReflectSliceSeen(rv reflect.Value, orig any, seen map[uintptr]bool) any {
+func cloneReflectSliceSeen(rv reflect.Value, orig any, seen map[cloneVisitKey]bool) any {
 	if rv.IsNil() {
 		return orig
 	}
 	if rv.Len() > 0 {
-		defer enterCloneCycle(rv.Pointer(), seen)()
+		defer enterCloneCycle(cloneVisitKey{ptr: rv.Pointer(), kind: reflect.Slice, length: rv.Len()}, seen)()
 	}
 	out := make([]any, rv.Len())
 	for i := range rv.Len() {
@@ -477,11 +494,11 @@ func cloneReflectSliceSeen(rv reflect.Value, orig any, seen map[uintptr]bool) an
 	return out
 }
 
-func cloneReflectPointerSeen(rv reflect.Value, orig any, seen map[uintptr]bool) any {
+func cloneReflectPointerSeen(rv reflect.Value, orig any, seen map[cloneVisitKey]bool) any {
 	if rv.IsNil() {
 		return nil
 	}
-	defer enterCloneCycle(rv.Pointer(), seen)()
+	defer enterCloneCycle(cloneVisitKey{ptr: rv.Pointer(), kind: reflect.Pointer}, seen)()
 	if rv.Elem().Kind() == reflect.Struct {
 		return detachStructJSON(orig)
 	}
@@ -1483,7 +1500,7 @@ func (a *App) writeARDError(w http.ResponseWriter, r *http.Request, status int, 
 	a.varyWellKnown(w)
 	b, err := json.Marshal(payload)
 	if err != nil {
-		b = []byte(`{"errorCode":"INTERNAL","message":"internal error"}`)
+		b = []byte(`{"errorCode":"INTERNAL_ERROR","message":"internal error"}`)
 		status = http.StatusInternalServerError
 	}
 	w.WriteHeader(status)
@@ -1677,18 +1694,19 @@ func (a *App) handleARDSearch(w http.ResponseWriter, r *http.Request) {
 	base := a.resolveWellKnownBase(r)
 	entries, err := a.ardEntriesForRegistry(base)
 	if err != nil {
-		a.writeARDError(w, r, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL", Message: "failed to prepare catalog entries"})
+		a.writeARDError(w, r, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL_ERROR", Message: "failed to prepare catalog entries"})
 		return
 	}
-	// ARD v1.0 §5.3.2: apply filters BEFORE selecting the latest version per
-	// identifier so filtering returns the newest version that satisfies filter.
+	// ARD v1.0 §4.6 + §5.3.2: decide SemVer vs updatedAt ordering on each
+	// identifier's full unfiltered group, then filter before selecting latest.
+	semverGroups := computeARDGroupSemverEligibility(entries)
 	filtered, err := applyARDFilters(entries, parsed.filters, parsed.queryPrefixes)
 	if err != nil {
 		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: err.Error()})
 		return
 	}
 	if !hasARDVersionFilter(parsed.filters, parsed.queryPrefixes) {
-		filtered = selectLatestARDVersions(filtered)
+		filtered = selectLatestARDVersions(filtered, semverGroups)
 	}
 	scored := scoreAndSortARDEntries(filtered, parsed.text)
 	a.writeARDJSON(w, r, a.buildARDSearchResponse(base, parsed, scored))
@@ -1842,16 +1860,17 @@ func (a *App) handleARDExplore(w http.ResponseWriter, r *http.Request) {
 	base := a.resolveWellKnownBase(r)
 	entries, err := a.ardEntriesForRegistry(base)
 	if err != nil {
-		a.writeARDError(w, r, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL", Message: "failed to prepare catalog entries"})
+		a.writeARDError(w, r, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL_ERROR", Message: "failed to prepare catalog entries"})
 		return
 	}
+	semverGroups := computeARDGroupSemverEligibility(entries)
 	entries, err = applyARDFilters(entries, parsed.filters, parsed.queryPrefixes)
 	if err != nil {
 		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: err.Error()})
 		return
 	}
 	if !hasARDVersionFilter(parsed.filters, parsed.queryPrefixes) {
-		entries = selectLatestARDVersions(entries)
+		entries = selectLatestARDVersions(entries, semverGroups)
 	}
 	entries = filterARDEntriesByQueryText(entries, parsed.qText)
 
@@ -1874,8 +1893,13 @@ func (a *App) handleARDAgents(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	q := r.URL.Query()
+	if q.Has("filter") || q.Has("orderBy") {
+		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "filter and orderBy query parameters are not supported on /agents; use POST /search"})
+		return
+	}
 	pageSize := 50
-	if raw := r.URL.Query().Get("pageSize"); raw != "" {
+	if raw := q.Get("pageSize"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > 100 {
 			a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "pageSize must be an integer between 1 and 100"})
@@ -1883,7 +1907,7 @@ func (a *App) handleARDAgents(w http.ResponseWriter, r *http.Request) {
 		}
 		pageSize = n
 	}
-	offset, err := parseARDPageToken(r.URL.Query().Get("pageToken"))
+	offset, err := parseARDPageToken(q.Get("pageToken"))
 	if err != nil {
 		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "invalid pageToken"})
 		return
@@ -1892,7 +1916,7 @@ func (a *App) handleARDAgents(w http.ResponseWriter, r *http.Request) {
 	base := a.resolveWellKnownBase(r)
 	entries, err := a.ardEntriesForRegistry(base)
 	if err != nil {
-		a.writeARDError(w, r, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL", Message: "failed to prepare catalog entries"})
+		a.writeARDError(w, r, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL_ERROR", Message: "failed to prepare catalog entries"})
 		return
 	}
 	start := min(offset, len(entries))
@@ -2188,7 +2212,9 @@ func entryAsJSONMap(e ARDEntry) map[string]any {
 }
 
 func resolveEntryMember(entryMap map[string]any, entryPrefixes map[string]string, term string, queryPrefixes map[string]string) (any, bool) {
-	if !strings.Contains(term, ":") {
+	_, qAliased := queryPrefixes[term]
+	_, eAliased := entryPrefixes[term]
+	if !strings.Contains(term, ":") && !qAliased && !eAliased {
 		if v, ok := entryMap[term]; ok {
 			return v, true
 		}
@@ -2211,6 +2237,9 @@ func expandARDTerm(term string, prefixes map[string]string) string {
 			return ns + local
 		}
 		return term
+	}
+	if iri, found := prefixes[term]; found {
+		return iri
 	}
 	return "https://agenticresourcediscovery.org/ns#" + term
 }
@@ -2363,9 +2392,13 @@ func parseARDBracketSegment(fullPath, rest string) (ardPathSegment, string, erro
 func scanARDQuotedBracket(fullPath string, quote byte, rest string) (string, string, error) {
 	var sb strings.Builder
 	for i := 0; i < len(rest); i++ {
-		if rest[i] == '\\' && i+1 < len(rest) {
-			i++
-			sb.WriteByte(rest[i])
+		if rest[i] == '\\' {
+			r, next, err := decodeARDJSONPathEscape(fullPath, quote, rest, i)
+			if err != nil {
+				return "", "", err
+			}
+			sb.WriteRune(r)
+			i = next - 1
 			continue
 		}
 		if rest[i] == quote {
@@ -2377,6 +2410,61 @@ func scanARDQuotedBracket(fullPath string, quote byte, rest string) (string, str
 		sb.WriteByte(rest[i])
 	}
 	return "", "", fmt.Errorf("invalid JSONPath filter %q: unterminated bracketed selector", fullPath)
+}
+
+func decodeARDJSONPathEscape(fullPath string, quote byte, rest string, i int) (rune, int, error) {
+	if i+1 >= len(rest) {
+		return 0, 0, fmt.Errorf("invalid JSONPath filter %q: trailing escape", fullPath)
+	}
+	esc := rest[i+1]
+	switch esc {
+	case quote, '\\', '/':
+		return rune(esc), i + 2, nil
+	case 'b':
+		return '\b', i + 2, nil
+	case 'f':
+		return '\f', i + 2, nil
+	case 'n':
+		return '\n', i + 2, nil
+	case 'r':
+		return '\r', i + 2, nil
+	case 't':
+		return '\t', i + 2, nil
+	case 'u':
+		return decodeARDJSONPathUnicode(fullPath, rest, i)
+	default:
+		return 0, 0, fmt.Errorf("invalid JSONPath filter %q: unsupported escape \\%c", fullPath, esc)
+	}
+}
+
+func decodeARDJSONPathUnicode(fullPath, rest string, i int) (rune, int, error) {
+	u1, err := parseARDHex4(fullPath, rest, i+2)
+	if err != nil {
+		return 0, 0, err
+	}
+	next := i + 6
+	if !utf16.IsSurrogate(rune(u1)) {
+		return rune(u1), next, nil
+	}
+	if u1 < 0xD800 || u1 > 0xDBFF || next+6 > len(rest) || rest[next] != '\\' || rest[next+1] != 'u' {
+		return 0, 0, fmt.Errorf("invalid JSONPath filter %q: unpaired surrogate escape", fullPath)
+	}
+	u2, err := parseARDHex4(fullPath, rest, next+2)
+	if err != nil || u2 < 0xDC00 || u2 > 0xDFFF {
+		return 0, 0, fmt.Errorf("invalid JSONPath filter %q: invalid low surrogate escape", fullPath)
+	}
+	return utf16.DecodeRune(rune(u1), rune(u2)), next + 6, nil
+}
+
+func parseARDHex4(fullPath, s string, off int) (uint16, error) {
+	if off+4 > len(s) {
+		return 0, fmt.Errorf("invalid JSONPath filter %q: truncated \\u escape", fullPath)
+	}
+	v, err := strconv.ParseUint(s[off:off+4], 16, 16)
+	if err != nil {
+		return 0, fmt.Errorf("invalid JSONPath filter %q: invalid \\u hex digits", fullPath)
+	}
+	return uint16(v), nil
 }
 
 func ardURNPublisher(identifier string) (string, bool) {
@@ -2393,7 +2481,22 @@ func ardURNPublisher(identifier string) (string, bool) {
 
 // --- ARD §4.6 Version Ordering ---
 
-func selectLatestARDVersions(entries []ARDEntry) []ARDEntry {
+func computeARDGroupSemverEligibility(entries []ARDEntry) map[string]bool {
+	eligible := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if _, seen := eligible[e.Identifier]; !seen {
+			eligible[e.Identifier] = true
+		}
+		if eligible[e.Identifier] {
+			if _, ok := parseARDSemver(e.Version); !ok {
+				eligible[e.Identifier] = false
+			}
+		}
+	}
+	return eligible
+}
+
+func selectLatestARDVersions(entries []ARDEntry, semverGroups map[string]bool) []ARDEntry {
 	groups := map[string][]ARDEntry{}
 	var order []string
 	for _, e := range entries {
@@ -2409,14 +2512,16 @@ func selectLatestARDVersions(entries []ARDEntry) []ARDEntry {
 			out = append(out, grp[0])
 			continue
 		}
-		out = append(out, pickLatestARDEntry(grp))
+		out = append(out, pickLatestARDEntry(grp, semverGroups[id]))
 	}
 	return out
 }
 
-func pickLatestARDEntry(grp []ARDEntry) ARDEntry {
-	if best, ok := pickLatestBySemver(grp); ok {
-		return best
+func pickLatestARDEntry(grp []ARDEntry, useSemver bool) ARDEntry {
+	if useSemver {
+		if best, ok := pickLatestBySemver(grp); ok {
+			return best
+		}
 	}
 	if best, ok := pickLatestByUpdatedAt(grp); ok {
 		return best

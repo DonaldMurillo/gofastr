@@ -181,22 +181,57 @@ func isValidHTTPHeaderValue(val string) bool {
 	return true
 }
 
-func isValidAgentPluginCwd(cwd string) bool {
-	for i := 0; i < len(cwd); i++ {
-		if cwd[i] < 0x20 || cwd[i] == 0x7f {
-			return false
-		}
+func hasUnsafeRelPathPart(rel string) bool {
+	if strings.ContainsRune(rel, '\\') {
+		return true
 	}
-	if strings.HasPrefix(cwd, "/") || strings.HasPrefix(cwd, `\`) {
-		return false
-	}
-	if len(cwd) >= 2 && ((cwd[0] >= 'A' && cwd[0] <= 'Z') || (cwd[0] >= 'a' && cwd[0] <= 'z')) && cwd[1] == ':' {
-		return false
-	}
-	for _, seg := range strings.FieldsFunc(cwd, func(r rune) bool { return r == '/' || r == '\\' }) {
+	for _, seg := range strings.Split(rel, "/") {
 		if seg == ".." {
-			return false
+			return true
 		}
+	}
+	return false
+}
+
+func hasControlBytes(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func isValidAgentPluginCwd(cwd string) bool {
+	if hasControlBytes(cwd) {
+		return false
+	}
+	for _, root := range []string{"${PLUGIN_ROOT}", "${PLUGIN_DATA}"} {
+		if cwd == root {
+			return true
+		}
+		if rel, ok := strings.CutPrefix(cwd, root+"/"); ok {
+			return !hasUnsafeRelPathPart(rel)
+		}
+	}
+	if rel, ok := strings.CutPrefix(cwd, "./"); ok {
+		return !hasUnsafeRelPathPart(rel)
+	}
+	return false
+}
+
+func isValidAgentPluginCommand(cmd string) bool {
+	if strings.TrimSpace(cmd) == "" || hasControlBytes(cmd) || strings.ContainsRune(cmd, '\\') {
+		return false
+	}
+	if rel, ok := strings.CutPrefix(cmd, "./"); ok {
+		return strings.TrimSpace(rel) != "" && !hasUnsafeRelPathPart(rel)
+	}
+	if strings.ContainsRune(cmd, '/') || cmd == "." || cmd == ".." {
+		return false
+	}
+	if len(cmd) >= 2 && ((cmd[0] >= 'A' && cmd[0] <= 'Z') || (cmd[0] >= 'a' && cmd[0] <= 'z')) && cmd[1] == ':' {
+		return false
 	}
 	return true
 }
@@ -336,14 +371,14 @@ func validateAgentPluginHeaders(name string, headers map[string]string) {
 }
 
 func validateAgentPluginStdioMCP(name string, srv AgentPluginMCPServer) {
-	if strings.TrimSpace(srv.Command) == "" {
-		panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Command is required for stdio", name))
+	if !isValidAgentPluginCommand(srv.Command) {
+		panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Command must be a bare executable name or plugin-relative './' path without '..' segments or control bytes", name))
 	}
 	if srv.URL != "" || len(srv.Headers) > 0 {
 		panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: URL/Headers not permitted on stdio", name))
 	}
 	if srv.Cwd != "" && !isValidAgentPluginCwd(srv.Cwd) {
-		panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Cwd must be a relative path without '..' segments or control bytes", name))
+		panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Cwd must start with './', '${PLUGIN_ROOT}', or '${PLUGIN_DATA}' without '..' segments or control bytes", name))
 	}
 	for _, envKey := range slices.Sorted(maps.Keys(srv.Env)) {
 		if strings.EqualFold(envKey, "PLUGIN_ROOT") || strings.EqualFold(envKey, "PLUGIN_DATA") {

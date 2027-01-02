@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
-	"github.com/DonaldMurillo/gofastr/core/i18n"
 )
 
 // NLWebDefaultPath is the conventional NLWeb natural-language query endpoint.
@@ -118,7 +117,7 @@ func (a *App) writeNLWebError(w http.ResponseWriter, status int, payload ardErro
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	b, err := json.Marshal(payload)
 	if err != nil {
-		b = []byte(`{"errorCode":"INTERNAL","message":"internal error"}`)
+		b = []byte(`{"errorCode":"INTERNAL_ERROR","message":"internal error"}`)
 		status = http.StatusInternalServerError
 	}
 	w.WriteHeader(status)
@@ -142,11 +141,11 @@ func (a *App) writeNLWebDecodeError(w http.ResponseWriter, err error) {
 	a.writeNLWebError(w, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: detail})
 }
 
-func (a *App) writeNLWebJSON(w http.ResponseWriter, r *http.Request, doc any) {
+func (a *App) writeNLWebJSON(w http.ResponseWriter, _ *http.Request, doc any) {
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		slog.Warn("nlweb: encode document", "error", err)
-		i18n.HTTPError(w, r, http.StatusInternalServerError, i18n.StatusPhrase(http.StatusInternalServerError))
+		a.writeNLWebError(w, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL_ERROR", Message: "failed to encode response"})
 		return
 	}
 	a.setNLWebHeaders(w)
@@ -223,7 +222,7 @@ func (a *App) handleNLWeb(w http.ResponseWriter, r *http.Request) {
 	results, err := a.nlweb.Query(r.Context(), req)
 	if err != nil {
 		slog.Warn("nlweb: query failed", "error", err)
-		a.writeNLWebError(w, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL", Message: "query failed"})
+		a.writeNLWebError(w, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL_ERROR", Message: "query failed"})
 		return
 	}
 	a.writeNLWebJSON(w, r, map[string]any{

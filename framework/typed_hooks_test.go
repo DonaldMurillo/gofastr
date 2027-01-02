@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -19,7 +20,9 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"math"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -3322,8 +3325,18 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	mustPanic(t, func() {
 		WithAgentPlugin(AgentPluginConfig{Name: "p", MCPServers: map[string]AgentPluginMCPServer{"s": {Type: "stdio", Command: "run", Cwd: "/etc"}}})
 	})
-	// Non-traversal Cwd with embedded ".." in filename must succeed.
-	_ = WithAgentPlugin(AgentPluginConfig{Name: "p", MCPServers: map[string]AgentPluginMCPServer{"s": {Type: "stdio", Command: "run", Cwd: "dir/foo..bar"}}})
+	// Valid Agent Plugins 1.1.0 stdio Command and Cwd forms must succeed, while non-prefixed Cwd and absolute Command panic.
+	_ = WithAgentPlugin(AgentPluginConfig{Name: "p", MCPServers: map[string]AgentPluginMCPServer{
+		"s1": {Type: "stdio", Command: "run", Cwd: "./dir/foo..bar"},
+		"s2": {Type: "stdio", Command: "./bin/server", Cwd: "${PLUGIN_ROOT}/work"},
+		"s3": {Type: "stdio", Command: "tool", Cwd: "${PLUGIN_DATA}"},
+	}})
+	mustPanic(t, func() {
+		WithAgentPlugin(AgentPluginConfig{Name: "p", MCPServers: map[string]AgentPluginMCPServer{"s": {Type: "stdio", Command: "run", Cwd: "dir/foo..bar"}}})
+	})
+	mustPanic(t, func() {
+		WithAgentPlugin(AgentPluginConfig{Name: "p", MCPServers: map[string]AgentPluginMCPServer{"s": {Type: "stdio", Command: "/usr/bin/tool"}}})
+	})
 	mustPanic(t, func() { WithAgentSkills([]AgentSkillEntry{{Name: "s", URL: "javascript:alert(1)"}}) })
 	mustPanic(t, func() { WithDIDWeb(DIDWebConfig{AlsoKnownAs: []string{"javascript:alert(1)"}}) })
 	mustPanic(t, func() { WithDIDWeb(DIDWebConfig{AlsoKnownAs: []string{"https://acme.example/id#frag"}}) })
@@ -3557,3 +3570,208 @@ type staticTestScreen struct{}
 
 func (*staticTestScreen) Title() string       { return "Home" }
 func (*staticTestScreen) Render() render.HTML { return render.HTML("<main>ok</main>") }
+
+type failingP256Signer struct{ pub crypto.PublicKey }
+
+func (f failingP256Signer) Public() crypto.PublicKey { return f.pub }
+func (failingP256Signer) Sign(io.Reader, []byte, crypto.SignerOpts) ([]byte, error) {
+	return nil, errors.New("boom")
+}
+
+func TestARD_CodeRabbitRegressions(t *testing.T) {
+	t.Run("clone_subslice_and_array", testARDCloneSubsliceAndArray)
+	t.Run("ordering_aliases_escapes_agents", testARDOrderingAliasesEscapesAndAgents)
+	t.Run("internal_error_and_nlweb_nan", testARDInternalErrorAndNLWebNaN)
+	t.Run("export_agentcard_headers_and_gate", testARDExportAgentCardHeadersAndGate)
+}
+
+func testARDCloneSubsliceAndArray(t *testing.T) {
+	// Shared-backing sub-slice (non-cyclic) must succeed while true cycle panics.
+	items := make([]any, 2)
+	items[0] = "a"
+	items[1] = items[:1]
+	arrMap := map[string]any{"k": "before"}
+	arr := [1]map[string]any{arrMap}
+
+	fw := startedApp(t, NewApp(
+		WithConfig(AppConfig{BaseURL: "https://clone.example"}),
+		WithARD(ARDConfig{
+			Entries: []ARDEntry{
+				{Identifier: "urn:air:clone.example:tool/sub", DisplayName: "Sub", Type: ARDTypeMCPServerCard, Data: items},
+				{Identifier: "urn:air:clone.example:tool/arr", DisplayName: "Arr", Type: ARDTypeMCPServerCard, Data: arr},
+			},
+		}),
+		WithAgentPlugin(AgentPluginConfig{
+			Name:       "arrplug",
+			Extensions: map[string]map[string]any{"acme": {"arr": arr}},
+		}),
+	))
+	arrMap["k"] = "mutated"
+	catBody := getOK(t, fw, ARDCatalogPath).Body.String()
+	checkContains(t, catBody, `"before"`)
+	checkNotContains(t, catBody, `"mutated"`)
+	plugBody := getOK(t, fw, AgentPluginManifestPath).Body.String()
+	checkContains(t, plugBody, `"before"`)
+	checkNotContains(t, plugBody, `"mutated"`)
+
+	cyclic := make([]any, 1)
+	cyclic[0] = cyclic
+	mustPanic(t, func() {
+		WithARD(ARDConfig{Entries: []ARDEntry{{Identifier: "urn:air:clone.example:tool/cyc", DisplayName: "Cyc", Type: ARDTypeMCPServerCard, Data: cyclic}}})
+	})
+}
+
+func testARDOrderingAliasesEscapesAndAgents(t *testing.T) {
+	fw := startedApp(t, NewApp(
+		WithConfig(AppConfig{BaseURL: "https://ord.example"}),
+		WithARD(ARDConfig{
+			RegistryPath: "/ard",
+			Entries: []ARDEntry{
+				{
+					Identifier: "urn:air:ord.example:svc/mixed", DisplayName: "Mixed Dec",
+					Type: ARDTypeMCPServerCard, URL: "https://ord.example/dec.json",
+					Version: "1.0.0", UpdatedAt: "2026-12-01T00:00:00Z",
+					Context:    map[string]any{"acme": "https://acme.example/ns#"},
+					Extensions: map[string]any{"acme:region": "us", "acme:alias": "hit"},
+				},
+				{
+					Identifier: "urn:air:ord.example:svc/mixed", DisplayName: "Mixed Jan",
+					Type: ARDTypeMCPServerCard, URL: "https://ord.example/jan.json",
+					Version: "2.0.0", UpdatedAt: "2026-01-01T00:00:00Z",
+				},
+				{
+					Identifier: "urn:air:ord.example:svc/mixed", DisplayName: "Mixed Nightly",
+					Type: ARDTypeA2AAgentCard, URL: "https://ord.example/nightly.json",
+					Version: "nightly", UpdatedAt: "2026-06-01T00:00:00Z",
+				},
+				{
+					Identifier: "urn:air:ord.example:svc/esc", DisplayName: "Line\nTab\t😀",
+					Type: ARDTypeMCPServerCard, URL: "https://ord.example/esc.json",
+					Metadata: map[string]any{"a\nb": "ok", "emoji😀": "yes"},
+				},
+			},
+		}),
+	))
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		fw.router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Pre-filter version ordering: nightly forces updatedAt for svc/mixed, so MCP filter picks 1.0.0 (Dec) over 2.0.0 (Jan).
+	ordRec := post("/ard/search", `{"query":{"text":"Mixed","filter":{"type":"application/mcp-server-card+json"}}}`)
+	checkStatus(t, ordRec, http.StatusOK)
+	ordRes := decodeJSON[map[string]any](t, ordRec)["results"].([]any)
+	wantEq(t, len(ordRes), 1)
+	checkAnyEq(t, ordRes[0].(map[string]any)["version"], "1.0.0")
+
+	// Direct @context term alias (including overriding a core field name).
+	aliasRec := post("/ard/search", `{"query":{"@context":{"region":"https://acme.example/ns#region","displayName":"https://acme.example/ns#alias"},"text":"Mixed","filter":{"region":"us","displayName":"hit"}}}`)
+	checkStatus(t, aliasRec, http.StatusOK)
+	wantEq(t, len(decodeJSON[map[string]any](t, aliasRec)["results"].([]any)), 1)
+
+	// RFC 9535 escapes: \u0061, \n, and UTF-16 surrogate pair \uD83D\uDE00; invalid escape returns 400.
+	escRec := post("/ard/search", `{"query":{"text":"Line","filter":{"$['displ\\u0061yName']":"Line\nTab\t😀","$['metadata']['a\\nb']":"ok","$['metadata']['emoji\\uD83D\\uDE00']":"yes"}}}`)
+	checkStatus(t, escRec, http.StatusOK)
+	wantEq(t, len(decodeJSON[map[string]any](t, escRec)["results"].([]any)), 1)
+	badEscRec := post("/ard/search", `{"query":{"text":"Line","filter":{"$['bad\\x']":"v"}}}`)
+	checkStatus(t, badEscRec, http.StatusBadRequest)
+	checkContains(t, badEscRec.Body.String(), `"INVALID_ARGUMENT"`)
+
+	// GET /ard/agents rejects unsupported filter and orderBy params with 400 INVALID_ARGUMENT.
+	for _, path := range []string{"/ard/agents?filter=type=mcp", "/ard/agents?orderBy=updatedAt"} {
+		rec := serveReq(t, fw.router, http.MethodGet, path, nil)
+		checkStatus(t, rec, http.StatusBadRequest)
+		checkContains(t, rec.Body.String(), `"INVALID_ARGUMENT"`)
+	}
+}
+
+func testARDInternalErrorAndNLWebNaN(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	wantNoErr(t, err)
+	fw := startedApp(t, NewApp(
+		WithConfig(AppConfig{BaseURL: "https://err.example"}),
+		WithARD(ARDConfig{
+			RegistryPath: "/ard",
+			SigningKey:   &ARDSigningKey{Signer: failingP256Signer{pub: &k.PublicKey}},
+			Entries:      []ARDEntry{{Identifier: "urn:air:err.example:tool/a", DisplayName: "A", Type: ARDTypeMCPServerCard, URL: "https://err.example/a.json"}},
+		}),
+		WithNLWeb(NLWebConfig{
+			Query: func(context.Context, NLWebRequest) ([]NLWebResult, error) {
+				return []NLWebResult{{URL: "/a", Name: "A", SchemaObject: map[string]any{"bad": math.NaN()}}}, nil
+			},
+		}),
+	))
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/ard/search", `{"query":{"text":"A"}}`},
+		{http.MethodPost, "/ard/explore", `{"resultType":{"facets":[{"field":"type"}]}}`},
+		{http.MethodGet, "/ard/agents", ""},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		if tc.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		fw.router.ServeHTTP(rec, req)
+		checkStatus(t, rec, http.StatusInternalServerError)
+		checkContains(t, rec.Body.String(), `"INTERNAL_ERROR"`)
+	}
+
+	nlRec := serveReq(t, fw.router, http.MethodGet, "/ask?query=hello", nil)
+	checkStatus(t, nlRec, http.StatusInternalServerError)
+	checkContains(t, nlRec.Body.String(), `"INTERNAL_ERROR"`)
+	checkContains(t, nlRec.Header().Get("Content-Type"), "application/json")
+	wantEq(t, nlRec.Header().Get("Access-Control-Allow-Origin"), "*")
+	wantTrue(t, nlRec.Header().Get("Cache-Control") != "", "expected Cache-Control on NLWeb error")
+}
+
+func testARDExportAgentCardHeadersAndGate(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	wantNoErr(t, err)
+	buildExportApp := func(signed, blockCatalog bool) *App {
+		ardCfg := ARDConfig{}
+		if signed {
+			ardCfg.SigningKey = &ARDSigningKey{KeyID: "k1", Signer: k}
+		}
+		a := NewApp(
+			WithConfig(AppConfig{BaseURL: "https://hdr.example"}),
+			WithARD(ardCfg),
+			WithRSL(RSLConfig{Contents: []RSLContent{{URL: "/", Licenses: []RSLLicense{{PermitsUsage: []string{"search"}}}}}}),
+		)
+		if blockCatalog {
+			a.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == ARDCatalogPath || r.URL.Path == ARDManifestPath {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+		}
+		site := app.NewApp("hdr-test")
+		site.Register("/", &staticTestScreen{}, nil)
+		a.Mount(uihost.New(site, uihost.WithAgentCard(uihost.AgentCardConfig{Name: "HdrAgent", MCPEndpoint: "/mcp"})))
+		return a
+	}
+
+	// Allowed signed export writes agent-card.json and preserves discovery headers in _headers.
+	dir := t.TempDir()
+	wantNoErr(t, buildExportApp(true, false).ExportStatic(t.Context(), dir, ""))
+	cardBytes, err := os.ReadFile(filepath.Join(dir, ".well-known/agent-card.json"))
+	wantNoErr(t, err)
+	checkContains(t, string(cardBytes), `"HdrAgent"`)
+	headersBytes, err := os.ReadFile(filepath.Join(dir, "_headers"))
+	wantNoErr(t, err)
+	checkContains(t, string(headersBytes), "/.well-known/ai-catalog.json")
+	checkContains(t, string(headersBytes), "Content-Type: application/ai-catalog+json")
+	checkContains(t, string(headersBytes), "Access-Control-Allow-Origin: *")
+
+	// Middleware returning 401 on catalog paths must block BOTH signed and unsigned exports.
+	for _, signed := range []bool{true, false} {
+		err := buildExportApp(signed, true).ExportStatic(t.Context(), t.TempDir(), "")
+		wantTrue(t, err != nil && strings.Contains(err.Error(), "401"), "expected 401 export failure for signed=", signed, "got:", err)
+	}
+}

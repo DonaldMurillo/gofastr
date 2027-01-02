@@ -329,6 +329,12 @@ func (ds *UIHost) AgentCardSummary() (name, desc, version string, ok bool) {
 	return cmp.Or(c.Name, "GoFastr Agent"), c.Description, cmp.Or(c.Version, "1.0.0"), true
 }
 
+// AgentCardSigned reports whether the UIHost serves a signed A2A agent card
+// with a companion /.well-known/jwks.json endpoint.
+func (ds *UIHost) AgentCardSigned() bool {
+	return ds != nil && ds.agentReady != nil && ds.agentReady.card != nil && len(ds.agentReady.card.SigningKeys) > 0
+}
+
 func (ds *UIHost) ardHeadLinks() []string {
 	catPath, ardPath := ds.getARDManifestPaths()
 	rslPath := ds.getRSLPath()
