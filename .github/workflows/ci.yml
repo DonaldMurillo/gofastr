@@ -1080,16 +1080,29 @@ jobs:
             p_wasm=$!
           else
             outbin="$RUNNER_TEMP/xcompile-bin"
-            mkdir -p "$outbin/windows" "$outbin/darwin" "$outbin/linux-386" "$outbin/js-wasm"
-            GOOS=windows /tmp/gofastr-affected -buildable -- go build -o "$outbin/windows/" >"$logdir/windows.log" 2>&1 &
+            mkdir -p "$outbin"
+            build_scoped() {
+              local out="$1"; shift
+              local listed
+              listed=$(/tmp/gofastr-affected -buildable "$@") || return $?
+              [ -n "$listed" ] || return 0
+              local pkgs=()
+              mapfile -t pkgs <<< "$listed"
+              if [ "${#pkgs[@]}" -eq 1 ]; then
+                go build -o "$out" "${pkgs[0]}"
+              else
+                go build "${pkgs[@]}"
+              fi
+            }
+            GOOS=windows build_scoped "$outbin/windows.out" >"$logdir/windows.log" 2>&1 &
             p_win=$!
-            GOOS=darwin /tmp/gofastr-affected -buildable -- go build -o "$outbin/darwin/" >"$logdir/darwin.log" 2>&1 &
+            GOOS=darwin build_scoped "$outbin/darwin.out" >"$logdir/darwin.log" 2>&1 &
             p_dar=$!
-            GOOS=linux GOARCH=386 /tmp/gofastr-affected -buildable -- go build -o "$outbin/linux-386/" >"$logdir/linux-386.log" 2>&1 &
+            GOOS=linux GOARCH=386 build_scoped "$outbin/linux-386.out" >"$logdir/linux-386.log" 2>&1 &
             p_386=$!
-            GOOS=js GOARCH=wasm /tmp/gofastr-affected -buildable \
+            GOOS=js GOARCH=wasm build_scoped "$outbin/js-wasm.out" \
               -match 'gofastr/(framework|framework/ui(/.*)?|battery(/.*)?|sqlite(/.*)?|examples/(teamwork|localfirst))$' \
-              -- go build -o "$outbin/js-wasm/" >"$logdir/js-wasm.log" 2>&1 &
+              >"$logdir/js-wasm.log" 2>&1 &
             p_wasm=$!
           fi
 

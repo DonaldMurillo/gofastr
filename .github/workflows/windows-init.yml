@@ -69,10 +69,19 @@ jobs:
               exit 0
             }
             Write-Host "=== Scoped Windows build ==="
-            $buildOut = Join-Path $env:RUNNER_TEMP "win-build"
-            New-Item -ItemType Directory -Force -Path $buildOut | Out-Null
-            & $afBin -buildable -- go build -o "$buildOut/"
+            $buildable = @(& $afBin -buildable)
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $singleOut = Join-Path $env:RUNNER_TEMP "win-build-single.out"
+            for ($i = 0; $i -lt $buildable.Count; $i += 100) {
+              $end = [Math]::Min($i + 99, $buildable.Count - 1)
+              $chunk = @($buildable[$i..$end])
+              if ($chunk.Count -eq 1) {
+                go build -o $singleOut $chunk[0]
+              } else {
+                go build @chunk
+              }
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
           }
 
           function Has-Affected([string]$pattern) {
