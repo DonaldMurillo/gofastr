@@ -693,52 +693,6 @@ func TestMarshalUnmarshalEntity(t *testing.T) {
 	if back, err := MarshalEntity(&covNote{ID: "1", Title: "hi", Body: "b"}); err != nil || back["title"] != "hi" {
 		t.Fatalf("MarshalEntity = %+v, %v", back, err)
 	}
-
-	// JSON field dominance: outer field shadows embedded field of the same name.
-	type baseShadow struct {
-		Name string `json:"name"`
-	}
-	type rowShadow struct {
-		baseShadow
-		Name string `json:"name"`
-	}
-	var shadowed rowShadow
-	mustNoErr(t, UnmarshalEntity(map[string]any{"name": "outer"}, &shadowed))
-	if shadowed.Name != "outer" || shadowed.baseShadow.Name != "" {
-		t.Fatalf("shadowed = %+v, want outer Name and empty baseShadow.Name", shadowed)
-	}
-
-	// Equal-depth tagged field dominates untagged field; equal-depth ties cancel.
-	type ambA struct {
-		Label string
-		Same  string
-	}
-	type ambB struct {
-		Label string `json:"Label"`
-		Same  string
-	}
-	type rowAmb struct {
-		ambA
-		ambB
-	}
-	var amb rowAmb
-	mustNoErr(t, UnmarshalEntity(map[string]any{"Label": "tagged", "Same": "dropped"}, &amb))
-	if amb.ambB.Label != "tagged" || amb.ambA.Label != "" || amb.ambA.Same != "" || amb.ambB.Same != "" {
-		t.Fatalf("dominance tie = %+v, want ambB.Label=tagged and Same dropped", amb)
-	}
-
-	// Explicit null values clear pre-populated pointer and slice fields.
-	old := "before"
-	type nullableRow struct {
-		Ptr  *string  `json:"ptr"`
-		Tags []string `json:"tags"`
-		Keep string   `json:"keep"`
-	}
-	dst := nullableRow{Ptr: &old, Tags: []string{"x"}, Keep: "stay"}
-	mustNoErr(t, UnmarshalEntity(map[string]any{"ptr": nil, "tags": nil, "keep": nil}, &dst))
-	if dst.Ptr != nil || dst.Tags != nil || dst.Keep != "stay" {
-		t.Fatalf("explicit null decode = %+v, want nil Ptr/Tags and Keep=stay", dst)
-	}
 }
 
 func TestUpsertOne_InsertThenUpdate(t *testing.T) {

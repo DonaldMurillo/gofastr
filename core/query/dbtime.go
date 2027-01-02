@@ -101,10 +101,8 @@ func SQLiteTimeFixes(layout string, cols []StoredTime) ([]TimeFix, error) {
 	return fixes, nil
 }
 
-// SQLiteNonCanonicalTimePredicate returns a SQLite WHERE predicate matching
-// rows where at least one of cols is non-NULL and not already stored as
-// canonical UTC text in layout. Modern databases with zero legacy rows match
-// nothing, avoiding full-table reads into Go memory on startup.
+// SQLiteNonCanonicalTimePredicate is a WHERE predicate for the rows [SQLiteTimeFixes] would fix or refuse.
+// cols are trusted, already quoted identifiers; with none it is "0".
 func SQLiteNonCanonicalTimePredicate(layout string, cols ...string) string {
 	if len(cols) == 0 {
 		return "0"
@@ -128,8 +126,8 @@ func SQLiteNonCanonicalTimePredicate(layout string, cols ...string) string {
 	parts := make([]string, len(cols))
 	for i, col := range cols {
 		parts[i] = fmt.Sprintf(
-			"(%s IS NOT NULL AND (typeof(%s) <> 'text' OR NOT ((CAST(%s AS TEXT) GLOB '%s' OR (CAST(%s AS TEXT) GLOB '%s' AND length(CAST(%s AS TEXT)) <= %d AND trim(substr(CAST(%s AS TEXT), 21, length(CAST(%s AS TEXT))-%d), '0123456789') = '')) AND strftime('%s', substr(CAST(%s AS TEXT), 1, 19)) = substr(CAST(%s AS TEXT), 1, 19))))",
-			col, col, col, exactGlob, col, fracGlob, col, maxFracLen, col, col, fracTrimLen, strftimeFmt, col, col,
+			"(%s IS NOT NULL AND (typeof(%s) <> 'text' OR instr(%s, char(0)) > 0 OR NOT ((CAST(%s AS TEXT) GLOB '%s' OR (CAST(%s AS TEXT) GLOB '%s' AND length(CAST(%s AS TEXT)) <= %d AND trim(substr(CAST(%s AS TEXT), 21, length(CAST(%s AS TEXT))-%d), '0123456789') = '')) AND strftime('%s', substr(CAST(%s AS TEXT), 1, 19)) IS substr(CAST(%s AS TEXT), 1, 19))))",
+			col, col, col, col, exactGlob, col, fracGlob, col, maxFracLen, col, col, fracTrimLen, strftimeFmt, col, col,
 		)
 	}
 	return strings.Join(parts, " OR ")

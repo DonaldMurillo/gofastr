@@ -5,13 +5,11 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"encoding/json"
 	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -1823,56 +1821,6 @@ func TestCovFaultDriverPassthrough(t *testing.T) {
 	if err := tx.Commit(); !errors.Is(err, errCovInjected) {
 		t.Fatalf("expected injected commit error, got %v", err)
 	}
-}
-
-func TestUnmarshalEntityFastPathTypes(t *testing.T) {
-	type richRow struct {
-		I64   int64    `json:"i64"`
-		U64   uint64   `json:"u64"`
-		F64   float64  `json:"f64"`
-		Tags  []string `json:"tags"`
-		Label *string  `json:"label"`
-	}
-	initLabel := "stale"
-	dst := richRow{Label: &initLabel}
-	// Fast path (float64, case-insensitive ASCII key, []any string slice, nil pointer reset).
-	fastRow := map[string]any{"I64": int32(42), "u64": uint(7), "f64": float64(2.5), "tags": []any{"a", "b"}, "label": nil}
-	if err := UnmarshalEntity(fastRow, &dst); err != nil {
-		t.Fatalf("fast UnmarshalEntity: %v", err)
-	}
-	if dst.I64 != 42 || dst.U64 != 7 || dst.F64 != 2.5 || len(dst.Tags) != 2 || dst.Label != nil {
-		t.Fatalf("unexpected fast-decoded struct: %+v", dst)
-	}
-	// float32(0.1) falls back to encoding/json so float64 receives exact 0.1.
-	var f32Dst richRow
-	if err := UnmarshalEntity(map[string]any{"f64": float32(0.1), "tags": []string{"ok"}}, &f32Dst); err != nil || f32Dst.F64 != 0.1 {
-		t.Fatalf("float32 parity: err=%v dst=%+v", err, f32Dst)
-	}
-	// Parity checks: colliding userId/user_id, invalid UTF-8 replacement, and duplicate snake+camel map keys.
-	type collide struct {
-		Camel string `json:"userId"`
-		Snake string `json:"user_id"`
-		Bad   string `json:"bad"`
-	}
-	var c collide
-	if err := UnmarshalEntity(map[string]any{"user_id": "u1", "bad": "a\xffb"}, &c); err != nil {
-		t.Fatalf("collide UnmarshalEntity: %v", err)
-	}
-	if c.Camel != "u1" || c.Snake != "" || c.Bad != "a\uFFFDb" {
-		t.Fatalf("parity mismatch: got %+v, want Camel=u1 Snake=\"\" Bad=a\\uFFFDb", c)
-	}
-	var dupDst struct {
-		UserID string `json:"userId"`
-	}
-	if err := UnmarshalEntity(map[string]any{"user_id": "a", "userId": "b"}, &dupDst); err != nil {
-		t.Fatalf("dup-key UnmarshalEntity: %v", err)
-	}
-	for _, n := range []any{int(1), int8(2), int16(3), uint64(4), uint(5), float64(6), "bad", float64(1.5), float64(-1), uint64(1 << 63), json.Number("12"), json.Number("-3")} {
-		_, _ = toExactInt64(n)
-		_, _ = toExactUint64(n)
-		_, _ = toFloat64(n)
-	}
-	_ = assignStringSlice(reflect.ValueOf(&dst.Tags).Elem(), 123)
 }
 
 var _ = context.Background

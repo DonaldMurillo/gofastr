@@ -147,28 +147,11 @@ func (ds *UIHost) actionScriptTags(page string) []string {
 	if len(ds.actionJS) == 0 {
 		return nil
 	}
-	var ids []string
-	var seen map[string]struct{}
-	for rest := page; ; {
-		id, next, ok := nextActionAttrID(rest)
-		if !ok {
-			break
+	ids := make([]string, 0, len(ds.actionJS))
+	for id := range ds.actionJS {
+		if strings.Contains(page, `data-component="`+id+`"`) || strings.Contains(page, `data-widget="`+id+`"`) {
+			ids = append(ids, id)
 		}
-		rest = next
-		if _, exists := ds.actionJS[id]; !exists {
-			continue
-		}
-		if seen == nil {
-			seen = make(map[string]struct{}, 4)
-		}
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-	if len(ids) == 0 {
-		return nil
 	}
 	sort.Strings(ids)
 	tags := make([]string, len(ids))
@@ -176,30 +159,6 @@ func (ds *UIHost) actionScriptTags(page string) []string {
 		tags[i] = `<script defer src="/__gofastr/widget/` + id + `.js?v=` + ds.actionHash[id] + `"></script>`
 	}
 	return tags
-}
-
-func nextActionAttrID(rest string) (id, next string, ok bool) {
-	for {
-		idx := strings.Index(rest, "data-")
-		if idx < 0 {
-			return "", "", false
-		}
-		rest = rest[idx+len("data-"):]
-		var after string
-		switch {
-		case strings.HasPrefix(rest, `component="`):
-			after = rest[len(`component="`):]
-		case strings.HasPrefix(rest, `widget="`):
-			after = rest[len(`widget="`):]
-		default:
-			continue
-		}
-		end := strings.IndexByte(after, '"')
-		if end < 0 {
-			return "", "", false
-		}
-		return after[:end], after[end+1:], true
-	}
 }
 
 func (ds *UIHost) handleActionsJS(w http.ResponseWriter, r *http.Request) {

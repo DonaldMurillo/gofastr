@@ -172,6 +172,11 @@ func TestRenderNodeUnknownKindLeavesTrace(t *testing.T) {
 func TestButtonNodeWithoutLabelDegrades(t *testing.T) {
 	assertContainsAll(t, string(RenderNode(node.Node{Kind: "button"})), "<button", `aria-label="button"`)
 	assertContainsAll(t, string(RenderNode(node.Node{Kind: "button", Props: map[string]any{"aria-label": "Close"}})), `aria-label="Close"`)
+	// A browser keeps the first of two attributes whose names differ by case.
+	mixed := string(RenderNode(node.Node{Kind: "button", Props: map[string]any{"ARIA-LABEL": "Close"}}))
+	if at := strings.Index(strings.ToLower(mixed), "aria-label="); at < 0 || !strings.HasPrefix(mixed[at:], `ARIA-LABEL="Close"`) {
+		t.Errorf("mixed-case label lost: %s", mixed)
+	}
 }
 
 func TestRenderNodeEscapesText(t *testing.T) {

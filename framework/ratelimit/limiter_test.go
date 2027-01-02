@@ -110,45 +110,12 @@ func TestLimiterBoundsRetainedKeyBytes(t *testing.T) {
 		t.Fatal("first request was denied")
 	}
 
-	if testHasState(rl, key) {
+	rl.mu.Lock()
+	_, retainedRawKey := rl.states[key]
+	rl.mu.Unlock()
+	if retainedRawKey {
 		t.Fatalf("limiter retained an attacker-controlled %d-byte map key", len(key))
 	}
-}
-
-func testHasState(rl *Limiter, key string) bool {
-	s := &rl.shards[shardIndex(key)]
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, ok := s.states[key]
-	return ok
-}
-
-func testStateCount(rl *Limiter) int {
-	total := 0
-	for i := range rl.shards {
-		s := &rl.shards[i]
-		s.mu.Lock()
-		total += len(s.states)
-		s.mu.Unlock()
-	}
-	return total
-}
-
-func testPutState(rl *Limiter, key string, st *rlState) {
-	s := &rl.shards[shardIndex(key)]
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.states[key]; !exists {
-		rl.totalKeys.Add(1)
-	}
-	st.key = key
-	st.heapSlot = -1
-	s.states[key] = st
-	s.trackDeadlineLocked(st, stateDeadline(st, rl.cfg.Window))
-}
-
-func testEvictAll(rl *Limiter, now time.Time) {
-	rl.evictGlobal(now)
 }
 
 func TestKeyFloodKeepsActiveBlocks(t *testing.T) {
@@ -199,30 +166,32 @@ func TestElapsedBlockIsReclaimed(t *testing.T) {
 
 	// Elapsed block, but with an attempt still inside Window so the idle
 	// sweep sees a busy key rather than an idle one.
-	testPutState(rl, "stale", &rlState{
+	rl.states["stale"] = &rlState{
 		attempts:     []time.Time{now.Add(-time.Minute)},
 		blockedUntil: now.Add(-time.Minute),
 		blockOrder:   1,
-	})
+	}
 	// A genuinely live lockout.
-	testPutState(rl, "victim", &rlState{
+	rl.states["victim"] = &rlState{
 		attempts:     []time.Time{now},
 		blockedUntil: now.Add(time.Hour),
 		blockOrder:   2,
-	})
+	}
 
-	testEvictAll(rl, now)
+	rl.mu.Lock()
+	rl.evictLocked(now)
+	rl.mu.Unlock()
 
-	if testHasState(rl, "stale") {
+	if _, ok := rl.states["stale"]; ok {
 		t.Error("an elapsed block was retained and ranked among active blocks")
 	}
-	if !testHasState(rl, "victim") {
+	if _, ok := rl.states["victim"]; !ok {
 		t.Error("eviction dropped a live block")
 	}
 }
 
 // These tests travel with the limiter internals (the map cap + eviction
-// machinery): they poke the unexported shard fields directly. They moved
+// machinery): they poke the unexported mu/states fields directly. They moved
 // here from battery/auth when the limiter was promoted to framework/ratelimit.
 
 // Property: the rate limiter must not let attacker-chosen keys grow process
@@ -241,7 +210,9 @@ func TestLimiter_BoundedUnderKeyFlood(t *testing.T) {
 		rl.Allow(uniqueKey(i))
 	}
 
-	n := testStateCount(rl)
+	rl.mu.Lock()
+	n := len(rl.states)
+	rl.mu.Unlock()
 
 	if n >= flood {
 		t.Fatalf("limiter map grew unbounded: %d entries for %d distinct keys", n, flood)
@@ -269,7 +240,9 @@ func TestLimiter_EvictsIdleStates(t *testing.T) {
 	// A single fresh call triggers the lazy sweep; the stale singletons go.
 	rl.Allow("trigger-sweep")
 
-	n := testStateCount(rl)
+	rl.mu.Lock()
+	n := len(rl.states)
+	rl.mu.Unlock()
 
 	if n > 50 {
 		t.Fatalf("idle states not reclaimed: %d entries remain after window elapsed", n)
@@ -779,9 +752,11 @@ func TestWindowDropsOnlyStaleAttempts(t *testing.T) {
 func TestEvictKeepsBlockOutlastingWindow(t *testing.T) {
 	rl := NewLimiter(Config{MaxAttempts: 1, Window: time.Minute, BlockDuration: time.Hour})
 	now := time.Now()
-	testPutState(rl, "victim", &rlState{attempts: []time.Time{now.Add(-time.Hour)}, blockedUntil: now.Add(time.Hour), blockOrder: 1})
-	testEvictAll(rl, now)
-	if !testHasState(rl, "victim") {
+	rl.states["victim"] = &rlState{attempts: []time.Time{now.Add(-time.Hour)}, blockedUntil: now.Add(time.Hour), blockOrder: 1}
+	rl.mu.Lock()
+	rl.evictLocked(now)
+	rl.mu.Unlock()
+	if _, ok := rl.states["victim"]; !ok {
 		t.Fatal("eviction dropped an active block whose attempts left the window")
 	}
 }
@@ -791,36 +766,17 @@ func TestShedBreaksExpiryTiesNewestFirstDownToLowWater(t *testing.T) {
 	now := time.Now()
 	until := now.Add(time.Hour)
 	for i := range maxKeys {
-		order := uint64(i + 2)
-		if i == 0 {
-			order = 1
-		}
-		testPutState(rl, uniqueKey(i), &rlState{blockedUntil: until, blockOrder: order})
+		rl.states[uniqueKey(i)] = &rlState{blockedUntil: until, blockOrder: uint64(i + 2)}
 	}
-	testEvictAll(rl, now)
-	if !testHasState(rl, uniqueKey(0)) {
+	rl.states[uniqueKey(0)].blockOrder = 1
+	rl.mu.Lock()
+	rl.evictLocked(now)
+	rl.mu.Unlock()
+	if _, ok := rl.states[uniqueKey(0)]; !ok {
 		t.Fatal("a same-tick tie shed the oldest block")
 	}
-	if got := testStateCount(rl); got != maxKeys*9/10 {
+	if got := len(rl.states); got != maxKeys*9/10 {
 		t.Fatalf("shed left %d entries, want the low-water mark %d", got, maxKeys*9/10)
-	}
-}
-
-func TestSingleShardFloodDoesNotShedBelowGlobalCap(t *testing.T) {
-	rl := NewLimiter(Config{MaxAttempts: 5, Window: time.Hour, BlockDuration: time.Hour})
-	const targetShard = 0
-	const want = (maxKeys / numShards) + 500
-	added := 0
-	for i := 0; added < want; i++ {
-		k := uniqueKey(i)
-		if shardIndex(k) != targetShard {
-			continue
-		}
-		rl.Allow(k)
-		added++
-	}
-	if got := testStateCount(rl); got != want {
-		t.Fatalf("single-shard flood shed keys below global cap: got %d, want %d", got, want)
 	}
 }
 
@@ -859,33 +815,4 @@ func TestMiddlewareSendsNoBudgetHeaders(t *testing.T) {
 			t.Fatalf("a nil keyFunc must key on the client IP; request %d from %s got %d, want %d", i, step.addr, rec.Code, step.code)
 		}
 	}
-}
-
-func TestLimiterDeadlineAndScopeCoverage(t *testing.T) {
-	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	if !stateDeadline(&rlState{}, time.Minute).IsZero() {
-		t.Fatal("empty rlState must have zero deadline")
-	}
-	st := &rlState{attempts: []time.Time{now, now.Add(5 * time.Second)}}
-	if got := stateDeadline(st, time.Minute); !got.Equal(now.Add(65 * time.Second)) {
-		t.Fatalf("attempts deadline = %v, want %v", got, now.Add(65*time.Second))
-	}
-	st.blockedUntil = now.Add(2 * time.Hour)
-	if got := stateDeadline(st, time.Minute); !got.Equal(now.Add(2 * time.Hour)) {
-		t.Fatalf("blocked deadline = %v, want %v", got, now.Add(2*time.Hour))
-	}
-	rl := NewLimiter(Config{MaxAttempts: 2, Window: time.Minute, BlockDuration: time.Minute, Scope: "login"})
-	if rl.Scope() != "login" {
-		t.Fatalf("Scope() = %q, want login", rl.Scope())
-	}
-	rl.Allow("k1")
-	rl.lastSweep.Store(0)
-	rl.sweepIfDue(time.Now().Add(2 * time.Minute))
-	if rl.totalKeys.Load() != 0 {
-		t.Fatalf("totalKeys after expired sweep = %d, want 0", rl.totalKeys.Load())
-	}
-	rl.Allow("k2")
-	rl.lockAllShards()
-	rl.evictAllLocked(time.Now().Add(2 * time.Minute))
-	rl.unlockAllShards()
 }

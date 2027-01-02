@@ -15,9 +15,7 @@ type attrKV struct {
 	val string
 }
 
-// AttrList is a stack-backed attribute list for streaming element writers such
-// as core-ui/noderender so they share core-ui/html's defaults without
-// allocating an intermediate map per element.
+// AttrList is an attribute list for streaming writers that share this package's element defaults. Call Reset before use.
 type AttrList struct {
 	buf   [8]attrKV
 	items []attrKV
@@ -57,8 +55,7 @@ func (a *AttrList) SetExact(key, val string) {
 	a.items = append(a.items, attrKV{key: key, val: val})
 }
 
-// SetURL drops any case-folded spelling of key and sets key=val only when
-// urlsafe.OK admits val under policy.
+// SetURL is Set, except that a val which policy refuses only drops key.
 func (a *AttrList) SetURL(key, val string, policy urlsafe.Policy) {
 	n := 0
 	for _, kv := range a.items {

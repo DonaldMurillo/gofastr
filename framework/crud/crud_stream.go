@@ -98,9 +98,6 @@ func (ch *CrudHandler) writeStreamingEnvelope(ctx context.Context, dst io.Writer
 	if bw != nil {
 		_ = bw.Flush()
 	}
-	if flusher != nil {
-		flusher.Flush()
-	}
 }
 
 func (ch *CrudHandler) streamRowsJSON(ctx context.Context, dst io.Writer, bw *bufio.Writer, flusher http.Flusher, rows *sql.Rows, cols []string) bool {

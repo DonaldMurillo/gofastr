@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,7 +27,6 @@ type EntityUserStore struct {
 	hidesDeleted atomic.Bool
 	// probedDeleted is when the users table was last read for deleted_at.
 	probedDeleted atomic.Int64
-	probeMu       sync.Mutex
 	// reprobeEvery is how long an absent deleted_at stands before the table
 	// is read for it again.
 	reprobeEvery time.Duration
@@ -99,11 +97,6 @@ func (s *EntityUserStore) execLiveUserUpdate(ctx context.Context, userID, setSQL
 
 func (s *EntityUserStore) reprobeDeleted(ctx context.Context) error {
 	if time.Since(time.Unix(0, s.probedDeleted.Load())) < s.reprobeEvery {
-		return nil
-	}
-	s.probeMu.Lock()
-	defer s.probeMu.Unlock()
-	if s.hidesDeleted.Load() || time.Since(time.Unix(0, s.probedDeleted.Load())) < s.reprobeEvery {
 		return nil
 	}
 	hides, err := tableHasColumn(ctx, s.db, s.sqlDialect(), s.table, softDeleteColumn)

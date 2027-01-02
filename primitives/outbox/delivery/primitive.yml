@@ -109,6 +109,15 @@ invariants:
       - test: framework/outbox.TestPGReplayRaceKeepsLiveChild
       - test: framework/outbox.TestRetention_PurgesDispatchedOnly
       - test: framework/outbox.TestPostgres_RetentionKeepsDeadLetterParent
+  - id: purge-deletes-a-parent-with-its-deliveries
+    rule: One transaction deletes a batch of at most 1000 expired parents and the deliveries of exactly the parents it deleted, so concurrent purges, or a parent that settles during one, leave no delivery without its parent.
+    enforced_by:
+      - test: framework/outbox.TestPurgeKeepsDeliveriesOfAParentSettledMidPurge
+      - test: framework/outbox.TestPGConcurrentPurgesLeaveNoOrphans
+  - id: purge-waits-only-once-drained
+    rule: The relay purges one batch per pump until a batch comes back short, and then not again for 60 seconds.
+    enforced_by:
+      - test: framework/outbox.TestPurgeRunsOncePerIntervalUntilDrained
   - id: panic-is-a-failure
     rule: A consumer handler that panics is logged scrubbed via textsafe.LogRecovered and settles as a type-only failed attempt (never persisting the panic payload in last_error), retried and then dead-lettered, never as dispatched.
     enforced_by:

@@ -43,8 +43,7 @@ func isSlugAlnum(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
 }
 
-// HeadingSlug derives a deterministic, 64-byte-capped ASCII slug from heading
-// text (after unescaping HTML entities) for auto-generated heading IDs.
+// HeadingSlug is the ASCII slug, at most 64 bytes, that Heading puts after "heading-" in an automatic id.
 func HeadingSlug(s string) string {
 	s = strings.ToLower(strings.TrimSpace(html.UnescapeString(s)))
 	var b strings.Builder

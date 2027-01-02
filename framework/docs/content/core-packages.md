@@ -70,7 +70,7 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Mostly indirect (generated from entities/routes via `App.OpenAPISpec`). Start at `core/openapi/spec.go` (`Spec`).
 
 ### `core/query`
-- **What:** Parameterized SQL builders (`Select`/`QueryBuilder`, `Insert`/`InsertBuilder`, `Update`/`UpdateBuilder`, `Delete`/`DeleteBuilder`, `Count`/`CountBuilder`), transaction helper (`Transaction`), dialect detection (`IsPostgres`, `ProbePostgres`, `ProbePostgresStrict`), and identifier validation/quoting (`SafeIdent`, `IsSafeSingleIdent`, `SafeQuote`, `QuoteIdent`, `SafeColumns`, `SafeTableName`).
+- **What:** Parameterized SQL builders (`Select`/`QueryBuilder`, `Insert`/`InsertBuilder`, `Update`/`UpdateBuilder`, `Delete`/`DeleteBuilder`, `Count`/`CountBuilder`), transaction helper (`Transaction`), dialect detection (`IsPostgres`, `ProbePostgres`, `ProbePostgresStrict`), and identifier validation/quoting (`SafeIdent`, `IsSafeSingleIdent`, `SafeQuote`, `QuoteIdent`, `SafeColumns`, `SafeTableName`). `SQLiteNonCanonicalTimePredicate(layout, cols...)` returns a SQLite `WHERE` condition for the rows whose stored time text `SQLiteTimeFixes` would rewrite or refuse. `layout` is what `ProbeSQLiteBindLayout` returns; any layout but the space-separated one is checked as RFC 3339. Pass trusted, already quoted column names: they go into the SQL as they are. With no columns the condition is `0`, which matches no row.
 - **Use:** Direct for custom SQL queries and repositories; `framework/crud` and `framework/migrate` build on it. Start at `core/query/query.go` (`QueryBuilder`).
 
 ### `core/migrate`

@@ -346,11 +346,10 @@ func (r *nodeRenderer) writeButtonKind(props map[string]any) {
 	r.attrs.Reset()
 	r.collectExtra(props, "id", "class", "label", "text", "type")
 	r.setIDClass(props)
-	ariaLabel := ""
 	if label == "" && r.attrs.GetExact("aria-label") == "" {
-		ariaLabel = "button"
+		r.attrs.SetExact("aria-label", "button")
 	}
-	html.ApplyButtonAttrs(&r.attrs, propString(props, "type"), label, ariaLabel)
+	html.ApplyButtonAttrs(&r.attrs, propString(props, "type"), label, "")
 	r.writeOpenTag("button")
 	r.w.WriteEscaped(label)
 	r.writeCloseTag("button")

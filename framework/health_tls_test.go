@@ -671,8 +671,8 @@ var emittedMetrics = []struct {
 	declared  string // the file holding the # TYPE line
 	from      []metricSource
 }{
-	{"http_requests_total", "counter", "core/middleware/metrics.go", []metricSource{{"core/middleware/metrics.go", "snap.counters[k].Load()"}, {"core/middleware/metrics.go", "c.Add(1)"}}},
-	{"http_request_duration_ms", "histogram", "core/middleware/metrics.go", []metricSource{{"core/middleware/metrics.go", "h.buckets[i].Add(1)"}}},
+	{"http_requests_total", "counter", "core/middleware/metrics.go", []metricSource{{"core/middleware/metrics.go", "m.counters[k].Load()"}, {"core/middleware/metrics.go", "c.Add(1)"}}},
+	{"http_request_duration_ms", "histogram", "core/middleware/metrics.go", []metricSource{{"core/middleware/metrics.go", "h.buckets[i]++"}}},
 	{"db_pool_open_connections", "gauge", "framework/metrics.go", []metricSource{{"framework/metrics.go", "s.OpenConnections"}}},
 	{"db_pool_in_use_connections", "gauge", "framework/metrics.go", []metricSource{{"framework/metrics.go", "s.InUse"}}},
 	{"db_pool_idle_connections", "gauge", "framework/metrics.go", []metricSource{{"framework/metrics.go", "s.Idle"}}},

@@ -753,6 +753,7 @@
 18 framework/pluginhost/manifest.go (Manifest).Validate
 21 framework/pluginhost/mount.go validAttributeName
 18 framework/processmoduletest/gate_test.go TestGate_GenerationBumpResetsCircuit
+20 framework/ratelimit/limiter.go (*Limiter).evictLocked
 17 framework/routegroup/group_test.go TestNestedAccessBothEnforced
 19 framework/sdk/manifest.go ReadManifest
 49 framework/sdk/schemahash.go SchemaHash

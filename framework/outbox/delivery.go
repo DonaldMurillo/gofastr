@@ -247,18 +247,16 @@ func (o *Outbox) purgeExpiredIfDue(ctx context.Context) error {
 	if o.retention <= 0 {
 		return nil
 	}
-	now := o.now().UTC()
-	if !o.lastPurge.IsZero() && now.Sub(o.lastPurge) < purgeInterval {
+	now := o.now()
+	if last := o.lastPurge.Load(); last != 0 && now.Sub(time.Unix(0, last)) < purgeInterval {
 		return nil
 	}
 	deleted, err := o.purgeExpiredBatch(ctx)
 	if err != nil {
 		return err
 	}
-	// Apply the 60s throttle only after the expired backlog is drained; when
-	// a batch hits purgeBatchLimit, let subsequent pumps keep draining.
 	if deleted < purgeBatchLimit {
-		o.lastPurge = now
+		o.lastPurge.Store(now.UnixNano())
 	}
 	return nil
 }
@@ -278,30 +276,57 @@ func (o *Outbox) purgeExpired(ctx context.Context) error {
 	}
 }
 
-func (o *Outbox) purgeExpiredBatch(ctx context.Context) (int64, error) {
-	cutoff := o.now().UTC().Add(-o.retention)
-	batchSubquery := fmt.Sprintf(`SELECT p.id FROM %s p
-		WHERE p.status='dispatched' AND p.created_at <= $1
-		  AND NOT EXISTS (
-		      SELECT 1 FROM %s d
-		      WHERE d.row_id = p.id AND d.status <> 'dispatched'
-		  )
-		ORDER BY p.created_at ASC, p.id ASC
-		LIMIT %d`, o.qt(), o.qd(), purgeBatchLimit)
-	if _, err := o.db.ExecContext(ctx,
-		fmt.Sprintf(`DELETE FROM %s WHERE row_id IN (%s)`, o.qd(), batchSubquery),
-		cutoff); err != nil {
-		return 0, err
+func (o *Outbox) purgeExpiredBatch(ctx context.Context) (int, error) {
+	lock := ""
+	if o.dialect == dialectPostgres {
+		lock = "FOR UPDATE OF p SKIP LOCKED"
 	}
-	//gofastr:allow(txmultiwrite) child-first retention purge is idempotent and retried on the next relay sweep
-	res, err := o.db.ExecContext(ctx,
-		fmt.Sprintf(`DELETE FROM %s WHERE id IN (%s)`, o.qt(), batchSubquery),
-		cutoff)
+	tx, err := o.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id IN (
+			SELECT p.id FROM %s p
+			WHERE p.status='dispatched' AND p.created_at <= $1
+			  AND NOT EXISTS (
+			      SELECT 1 FROM %s d
+			      WHERE d.row_id = p.id AND d.status <> 'dispatched'
+			  )
+			ORDER BY p.created_at ASC, p.id ASC
+			LIMIT %d %s
+		) RETURNING id`, o.qt(), o.qt(), o.qd(), purgeBatchLimit, lock),
+		o.now().UTC().Add(-o.retention))
+	if err != nil {
+		return 0, err
+	}
+	ids, err := scanIDs(rows)
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	ph := make([]string, len(ids))
+	for i := range ids {
+		ph[i] = fmt.Sprintf("$%d", i+1)
+	}
+	if _, err := tx.ExecContext(ctx,
+		fmt.Sprintf(`DELETE FROM %s WHERE row_id IN (%s)`, o.qd(), joinPlaceholders(ph)),
+		ids...); err != nil {
+		return 0, err
+	}
+	return len(ids), tx.Commit()
+}
+
+func scanIDs(rows *sql.Rows) ([]any, error) {
+	defer rows.Close()
+	var ids []any
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (o *Outbox) completeParent(ctx context.Context, rowID, eventType string) {

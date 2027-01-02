@@ -2,7 +2,9 @@ package outbox
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -486,36 +488,92 @@ func TestReplay_RedeliversAfterFix(t *testing.T) {
 	waitForParent(t, o, id, "dispatched")
 }
 
-func TestOutboxPurgeExpiredIfDueThrottle(t *testing.T) {
-	ctx := context.Background()
-	db, o := openOutbox(t, WithRetention(time.Millisecond))
-	tx, _ := db.BeginTx(ctx, nil)
-	id, err := o.Append(ctx, tx, "t", nil)
+func seedExpired(t *testing.T, db *sql.DB, o *Outbox, prefix string, n int) {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), nil)
+	mustOK(t, err)
+	defer tx.Rollback()
+	past := o.now().UTC().Add(-2 * time.Hour)
+	for i := range n {
+		id := fmt.Sprintf("%s%04d", prefix, i)
+		_, err = tx.Exec("INSERT INTO "+o.qt()+" (id, type, payload, status, created_at) VALUES ($1, 't', 'null', 'dispatched', $2)", id, past)
+		mustOK(t, err)
+		_, err = tx.Exec("INSERT INTO "+o.qd()+" (row_id, consumer, status, attempts, created_at) VALUES ($1, 'c', 'dispatched', 1, $2)", id, past)
+		mustOK(t, err)
+	}
+	mustOK(t, tx.Commit())
+}
+
+func mustOK(t *testing.T, err error) {
+	t.Helper()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = tx.Commit()
-	past := time.Now().UTC().Add(-time.Hour)
-	if _, err := db.ExecContext(ctx, `UPDATE event_outbox SET status = 'dispatched', created_at = ? WHERE id = ?`, past, id); err != nil {
-		t.Fatal(err)
+}
+
+func wantOutboxRows(t *testing.T, db *sql.DB, o *Outbox, when string, parents int) {
+	t.Helper()
+	var p, d, orphans int
+	mustOK(t, db.QueryRow("SELECT (SELECT COUNT(*) FROM "+o.qt()+"), (SELECT COUNT(*) FROM "+o.qd()+
+		"), (SELECT COUNT(*) FROM "+o.qd()+" d WHERE NOT EXISTS (SELECT 1 FROM "+o.qt()+" p WHERE p.id = d.row_id))").Scan(&p, &d, &orphans))
+	if p != parents || d != parents || orphans != 0 {
+		t.Fatalf("%s: %d parents, %d deliveries, %d orphans; want %d, %d, 0", when, p, d, orphans, parents, parents)
 	}
-	if err := o.purgeExpiredIfDue(ctx); err != nil {
-		t.Fatalf("first purgeExpiredIfDue: %v", err)
+}
+
+func TestPurgeRunsOncePerIntervalUntilDrained(t *testing.T) {
+	for _, dialect := range outboxDialects {
+		t.Run(dialect.name, func(t *testing.T) {
+			db, o := dialect.open(t, WithRetention(time.Hour))
+			now := time.Now().UTC()
+			o.now = func() time.Time { return now }
+			step := func(when string, purge func(context.Context) error, left int) {
+				t.Helper()
+				mustOK(t, purge(t.Context()))
+				wantOutboxRows(t, db, o, when, left)
+			}
+			seedExpired(t, db, o, "a", purgeBatchLimit+1)
+			step("first batch", o.purgeExpiredIfDue, 1)
+			step("backlog left, no wait", o.purgeExpiredIfDue, 0)
+			seedExpired(t, db, o, "b", 1)
+			step("inside the interval", o.purgeExpiredIfDue, 1)
+			now = now.Add(purgeInterval - time.Second)
+			step("just inside the interval", o.purgeExpiredIfDue, 1)
+			now = now.Add(time.Second)
+			step("interval over", o.purgeExpiredIfDue, 0)
+			seedExpired(t, db, o, "c", purgeBatchLimit+1)
+			step("direct purge drains at once", o.purgeExpired, 0)
+		})
 	}
-	// Second immediate call hits the throttle window and returns nil cleanly.
-	if err := o.purgeExpiredIfDue(ctx); err != nil {
-		t.Fatalf("throttled purgeExpiredIfDue: %v", err)
+}
+
+func TestPurgeKeepsDeliveriesOfAParentSettledMidPurge(t *testing.T) {
+	db, o := openOutbox(t, WithRetention(time.Hour))
+	seedExpired(t, db, o, "old", 1)
+	seedExpired(t, db, o, "late", 1)
+	for _, q := range []string{
+		"UPDATE " + o.qt() + " SET status='pending' WHERE id='late0000'",
+		"CREATE TRIGGER settle AFTER DELETE ON " + o.qd() + " BEGIN UPDATE " + o.qt() + " SET status='dispatched' WHERE id='late0000'; END",
+	} {
+		_, err := db.Exec(q)
+		mustOK(t, err)
 	}
-	tx2, _ := db.BeginTx(ctx, nil)
-	id2, err := o.Append(ctx, tx2, "t", nil)
-	if err != nil {
-		t.Fatal(err)
+	mustOK(t, o.purgeExpired(t.Context()))
+	wantOutboxRows(t, db, o, "after the purge", 1)
+}
+
+func TestPGConcurrentPurgesLeaveNoOrphans(t *testing.T) {
+	db, o := pgOutbox(t, WithRetention(time.Hour))
+	db.SetMaxOpenConns(8)
+	seedExpired(t, db, o, "a", 2*purgeBatchLimit+500)
+	errs := make(chan error, 4)
+	for range cap(errs) {
+		go func() { errs <- o.purgeExpired(t.Context()) }()
 	}
-	_ = tx2.Commit()
-	if _, err := db.ExecContext(ctx, `UPDATE event_outbox SET status = 'dispatched', created_at = ? WHERE id = ?`, past, id2); err != nil {
-		t.Fatal(err)
+	for range cap(errs) {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
 	}
-	if err := o.purgeExpired(ctx); err != nil {
-		t.Fatalf("direct purgeExpired: %v", err)
-	}
+	wantOutboxRows(t, db, o, "after four purges", 0)
 }
