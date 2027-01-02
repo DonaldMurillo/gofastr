@@ -2917,6 +2917,46 @@ func TestHTMLToMarkdownSubtreeFencesAndStreamingVoid(t *testing.T) {
 	if !strings.Contains(gotDeep, "visible after void") || strings.Contains(gotDeep, "secret") {
 		t.Fatalf("streaming fallback with hidden void = %q, want visible text without hidden text", gotDeep)
 	}
+
+	// Unmatched closers inside skipped chrome must not end the skip.
+	unmatched := strings.Repeat("<div>", 520) +
+		`<div hidden></span>secret unmatched</div>` +
+		`<script></div>alert('xss')</script>` +
+		`<p>visible after unmatched</p>` +
+		strings.Repeat("</div>", 520)
+	gotUnmatched := htmlToMarkdown(unmatched)
+	if !strings.Contains(gotUnmatched, "visible after unmatched") ||
+		strings.Contains(gotUnmatched, "secret") ||
+		strings.Contains(gotUnmatched, "alert") {
+		t.Fatalf("streaming fallback with unmatched closer = %q, want visible text without hidden or script text", gotUnmatched)
+	}
+
+	omitted := strings.Repeat("<div>", 520) +
+		`<span hidden>secret omitted` +
+		strings.Repeat("</div>", 520) +
+		`<p>visible after omitted</p>`
+	gotOmitted := htmlToMarkdown(omitted)
+	if !strings.Contains(gotOmitted, "visible after omitted") || strings.Contains(gotOmitted, "secret") {
+		t.Fatalf("streaming fallback with omitted skip closer = %q, want visible text without hidden text", gotOmitted)
+	}
+
+	implied := strings.Repeat("<div>", 520) +
+		`<p hidden>secret implied<p>visible after implied</p>` +
+		strings.Repeat("</div>", 520)
+	gotImplied := htmlToMarkdown(implied)
+	if !strings.Contains(gotImplied, "visible after implied") || strings.Contains(gotImplied, "secret") {
+		t.Fatalf("streaming fallback with implied skip close = %q, want visible text without hidden text", gotImplied)
+	}
+
+	reparent := strings.Repeat("<div>", 520) +
+		`<ul><li>keep<div hidden><li>secret inner</div></li></ul><p>visible after reparent</p>` +
+		strings.Repeat("</div>", 520)
+	gotReparent := htmlToMarkdown(reparent)
+	if !strings.Contains(gotReparent, "keep") ||
+		!strings.Contains(gotReparent, "secret inner") ||
+		!strings.Contains(gotReparent, "visible after reparent") {
+		t.Fatalf("streaming fallback reparented li = %q, want DOM-matching visible items", gotReparent)
+	}
 }
 
 func BenchmarkScreenLLMMD(b *testing.B) {
