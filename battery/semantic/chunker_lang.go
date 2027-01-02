@@ -208,7 +208,7 @@ func (l *LangAware) chunkMarkdown(doc Document) ([]Chunk, bool) {
 func (l *LangAware) flatten(in []Chunk) ([]Chunk, error) {
 	out := make([]Chunk, 0, len(in))
 	for _, c := range in {
-		if len([]rune(c.Text)) <= l.MaxRunes {
+		if utf8.RuneCountInString(c.Text) <= l.MaxRunes {
 			out = append(out, c)
 			continue
 		}
