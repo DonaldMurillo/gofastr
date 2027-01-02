@@ -82,10 +82,25 @@ func (r *nodeRenderer) writeWithText(props map[string]any, c childSource) {
 	r.writeAll(c)
 }
 
+func (r *nodeRenderer) writeListItemHTML(h render.HTML) {
+	s := string(h)
+	if len(s) >= 4 && (s[:4] == "<li " || s[:4] == "<li>") {
+		r.w.WriteHTML(h)
+		return
+	}
+	r.w.WriteString("<li>")
+	r.w.WriteHTML(h)
+	r.w.WriteString("</li>")
+}
+
 func (r *nodeRenderer) writeListItems(c childSource) {
 	for _, n := range c.nodes {
 		if n.Kind == "li" {
 			r.writeNode(n)
+			continue
+		}
+		if n.Kind == "text" && len(n.Children) > 0 {
+			r.writeListItemHTML(renderTree(n, r.trusted))
 			continue
 		}
 		r.w.WriteString("<li>")
@@ -93,14 +108,7 @@ func (r *nodeRenderer) writeListItems(c childSource) {
 		r.w.WriteString("</li>")
 	}
 	for _, h := range c.htmls {
-		s := string(h)
-		if len(s) >= 4 && (s[:4] == "<li " || s[:4] == "<li>") {
-			r.w.WriteHTML(h)
-			continue
-		}
-		r.w.WriteString("<li>")
-		r.w.WriteHTML(h)
-		r.w.WriteString("</li>")
+		r.writeListItemHTML(h)
 	}
 }
 
@@ -129,9 +137,6 @@ func (r *nodeRenderer) collectKnown(props map[string]any, keys ...string) {
 		return
 	}
 	for _, k := range keys {
-		if !r.trusted && isActionAttr(k) {
-			continue
-		}
 		v, ok := props[k]
 		if !ok || v == nil {
 			continue

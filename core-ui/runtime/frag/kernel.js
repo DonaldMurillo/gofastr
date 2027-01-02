@@ -56,10 +56,10 @@
   // Hydrate routes, catalog, locales, and signal seed from CSP-safe inline JSON blocks.
   const _json = (t) => { try { return JSON.parse(t || 'null'); } catch (_) { return null; } };
   const _readInlineJSON = (id) => _json(document.getElementById(id)?.textContent);
-  for (const [k, id] of [['routes', 'routes'], ['catalog', 'catalog'], ['locales', 'locales'], ['signals_seed', 'signals']]) {
-    const v = !window['__gofastr_' + k] && _readInlineJSON('gofastr-' + id);
-    if (v) window['__gofastr_' + k] = v;
-  }
+  if (!window.__gofastr_routes) { const r = _readInlineJSON('gofastr-routes'); if (r) window.__gofastr_routes = r; }
+  if (!window.__gofastr_catalog) { const c = _readInlineJSON('gofastr-catalog'); if (c) window.__gofastr_catalog = c; }
+  if (!window.__gofastr_locales) { const l = _readInlineJSON('gofastr-locales'); if (l) window.__gofastr_locales = l; }
+  if (!window.__gofastr_signals_seed) { const sg = _readInlineJSON('gofastr-signals'); if (sg) window.__gofastr_signals_seed = sg; }
 
   // Locale prefixes: strip prefix for route/cache keys, add current prefix for runtime fetches.
   const _locBase = () => window.__gofastr_locales?.base || '';
@@ -84,14 +84,20 @@
     const s = _says[k];
     return (typeof s == 'string' ? s : en).replace(/\{\{(?:[^\S\ufeff]|\x85)*([\s\S]*?)(?:[^\S\ufeff]|\x85)*\}\}/g, (m, n) => (p && own(p, n) ? p[n] : m));
   };
-  const closestAttr = (el, a) => _E('getAttribute', _E('closest', el, `[${CSS.escape(a)}]`), a) ?? null;
+  const closestAttr = (el, attr) => {
+    const node = _E('closest', el, `[${CSS.escape(attr)}]`);
+    return _E('getAttribute', node, attr) ?? null;
+  };
   const collectParams = (el) => {
     const attrs = typeof Element === 'function'
       ? (el instanceof Element ? Object.getOwnPropertyDescriptor(Element.prototype, 'attributes').get.call(el) : null)
       : el?.attributes;
-    const p = {};
-    if (attrs) for (const a of attrs) if (a.name.startsWith('data-param-')) p[a.name.slice(11)] = a.value;
-    return p;
+    if (!attrs) return {};
+    const params = {};
+    for (const a of attrs) {
+      if (a.name.startsWith('data-param-')) params[a.name.slice(11)] = a.value;
+    }
+    return params;
   };
 
   // Host transport: delegates every runtime request to window.__gofastr_transport when installed.
@@ -158,14 +164,14 @@
     },
 
     /** Register event handlers for a component */
-    register(id, ev) { handlers[id] = ev; },
+    register(id, events) { handlers[id] = events; },
     /** Trigger an event on a component */
-    trigger(id, ev, p) { handlers[id]?.[ev]?.(p); },
+    trigger(id, event, params) { handlers[id]?.[event]?.(params); },
     handlers,
 
     /** Get current path */
     get currentPath() { return currentPath; },
-    _setCurrentPath(p) { currentPath = p; },
+    _setCurrentPath(path) { currentPath = path; },
     _navAsk(o, go) { go(); },
 
     // State helpers
@@ -182,27 +188,30 @@
     toggleClass(s, c) { _one(s)?.classList.toggle(c); },
 
     /** Fetch partial HTML from server and inject into selector (3xx refused). */
-    async fetchPage(u, s) {
-      if (!this._originOK(u)) return '';
-      const r = await _fetch(u, { headers: { 'X-Gofastr-Partial': '1' }, redirect: 'error' }).catch(() => 0);
+    async fetchPage(url, s) {
+      if (!this._originOK(url)) return '';
+      const r = await _fetch(url, { headers: { 'X-Gofastr-Partial': '1' }, redirect: 'error' }).catch(() => 0);
       if (!r || r.redirected) return '';
-      const h = await r.text();
-      if (s) { const e = _one(s); if (e) e.innerHTML = _html(h); }
-      return h;
+      const html = await r.text();
+      if (s) {
+        const el = _one(s);
+        if (el) el.innerHTML = _html(html);
+      }
+      return html;
     },
 
     /** Sync all [data-bind] elements from current state */
     syncBindings() {
-      _all('[data-bind]').forEach(e => {
-        const k = e.getAttribute('data-bind');
-        if (k && own(state, k) && state[k] !== undefined) e.value = state[k];
+      _all('[data-bind]').forEach(el => {
+        const k = el.getAttribute('data-bind');
+        if (k && own(state, k) && state[k] !== undefined) el.value = state[k];
       });
     },
 
     /** Call a server action (compiled calls are rewritten to _serverActionFor). */
-    async serverAction(a, p = {}) {
-      console.error('[gofastr] serverAction("' + a + '") was not compiled; write it literally.');
-      return this._serverActionFor('', a, p);
+    async serverAction(action, params = {}) {
+      console.error('[gofastr] serverAction("' + action + '") was not compiled; write it literally.');
+      return this._serverActionFor('', action, params);
     },
 
     /** Call a server action for a specific component */
@@ -231,62 +240,69 @@
     _pendingLinks: new Set(),
     _sheetLinks: new Map(),
     _sheetDone: new WeakSet(),
-    loadComponentCSS(n) {
-      if (!n || this._pendingLinks.has(n) || document.querySelector('link[data-cui-style="' + CSS.escape(n) + '"]')) return;
-      const e = window.__gofastr_catalog?.[n];
+    loadComponentCSS(name) {
+      if (!name || this._pendingLinks.has(name)) return;
+      if (document.querySelector('link[data-cui-style="' + CSS.escape(name) + '"]')) return;
+      const e = window.__gofastr_catalog?.[name];
       if (!e) return;
-      this._pendingLinks.add(n);
+      this._pendingLinks.add(name);
       const l = document.createElement('link');
       l.rel = 'stylesheet';
       l.href = e.stylePath + (e.version ? (e.stylePath.indexOf('?') >= 0 ? '&' : '?') + 'v=' + e.version : '');
-      l.setAttribute('data-cui-style', n);
-      l.id = 'cui-css-' + n;
-      l.onerror = () => { l.remove(); setTimeout(() => this._pendingLinks.delete(n), 3e3); };
+      l.setAttribute('data-cui-style', name);
+      l.id = 'cui-css-' + name;
+      l.onerror = () => { l.remove(); setTimeout(() => this._pendingLinks.delete(name), 3e3); };
       this._insertSheet(l);
     },
     _insertSheet(l) {
-      const a = document.getElementById('cui-app-css');
-      a ? a.before(l) : document.head.appendChild(l);
+      const app = document.getElementById('cui-app-css');
+      app ? app.before(l) : document.head.appendChild(l);
     },
-    scanAndLoadCSS(r, ns) {
+    scanAndLoadCSS(root, names) {
       const miss = [];
-      r?.querySelectorAll?.('[data-cui-comp],[data-cui-scope]').forEach(({ dataset }) => {
+      root?.querySelectorAll?.('[data-cui-comp],[data-cui-scope]').forEach(({ dataset }) => {
         for (const n of [dataset.cuiComp, dataset.cuiScope]) {
           if (!n) continue;
-          ns?.push(n);
-          if (!this._pendingLinks.has(n) && !document.querySelector('link[data-cui-style="' + CSS.escape(n) + '"]') && window.__gofastr_catalog?.[n] && !miss.includes(n)) miss.push(n);
+          names?.push(n);
+          if (!this._pendingLinks.has(n) &&
+              !document.querySelector('link[data-cui-style="' + CSS.escape(n) + '"]') &&
+              window.__gofastr_catalog?.[n] && !miss.includes(n)) {
+            miss.push(n);
+          }
         }
       });
       if (miss.length > 1 && this._loadBundleCSS) this._loadBundleCSS(miss);
       else for (const n of miss) this.loadComponentCSS(n);
     },
-    async _sheetsFor(r, ...ns) {
-      if (document.querySelector('[data-cui-bundle-href]')) await new Promise((res) => { this.loadModule('fullbundle').then(res, res); setTimeout(res, 3e3); });
-      this.scanAndLoadCSS(r, ns);
-      const end = Date.now() + 3e3;
+    async _sheetsFor(root, ...names) {
+      if (document.querySelector('[data-cui-bundle-href]')) await new Promise((r) => { this.loadModule('fullbundle').then(r, r); setTimeout(r, 3000); });
+      this.scanAndLoadCSS(root, names);
+      const end = Date.now() + 3000;
       for (;;) {
-        const ls = new Set(), bs = [...document.querySelectorAll('link[data-cui-bundle]')];
-        for (const n of ns) {
-          const l = this._sheetLinks.get(n) || document.querySelector('link[data-cui-style="' + CSS.escape(n) + '"]') || bs.find((b) => b.dataset.cuiBundle.split(',').includes(n));
-          if (l && !l.sheet && !this._sheetDone.has(l)) ls.add(l);
+        const links = new Set(), bundles = [...document.querySelectorAll('link[data-cui-bundle]')];
+        for (const n of names) {
+          const l = this._sheetLinks.get(n) ||
+            document.querySelector('link[data-cui-style="' + CSS.escape(n) + '"]') ||
+            bundles.find((b) => b.dataset.cuiBundle.split(',').includes(n));
+          if (l && !l.sheet && !this._sheetDone.has(l)) links.add(l);
         }
         const rem = end - Date.now();
-        if (!ls.size || rem <= 0) return;
-        await Promise.all([...ls].map((l) => new Promise((res) => {
-          l.addEventListener('load', res);
-          l.addEventListener('error', res);
-          setTimeout(res, rem);
+        if (!links.size || rem <= 0) return;
+        await Promise.all([...links].map((l) => new Promise((r) => {
+          l.addEventListener('load', r);
+          l.addEventListener('error', r);
+          setTimeout(r, rem);
         }).then(() => this._sheetDone.add(l))));
       }
     },
-    _cssReady(s) {
-      return this._sheetsFor(typeof s == 'string' ? new DOMParser().parseFromString(_html(s), 'text/html') : s);
+    _cssReady(src) {
+      return this._sheetsFor(typeof src == 'string' ? new DOMParser().parseFromString(_html(src), 'text/html') : src);
     },
     _idleQueue: [],
     _idleFlushing: false,
     scheduleIdleLoads() {
-      const c = window.__gofastr_catalog || {};
-      for (const n in c) if (c[n].loadMode === 'prewarm') this._idleQueue.push(n);
+      const cat = window.__gofastr_catalog || {};
+      for (const n in cat) if (cat[n].loadMode === 'prewarm') this._idleQueue.push(n);
       this._flushIdle();
     },
     _flushIdle() {
@@ -308,15 +324,15 @@
 
     /** Focus candidates for initial focus and Tab containment (consumers pair with _isTabStop). */
     _focusSel: 'a[href],button:not([disabled]):not([aria-disabled="true"]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])',
-    _rendered: e => {
-      if (e.closest('[inert]')) return false;
-      if (e.checkVisibility) return e.checkVisibility({ visibilityProperty: true });
-      if (!e.getClientRects().length || getComputedStyle(e).visibility !== 'visible' || e.closest('details:not([open])>:not(summary:first-of-type)')) return false;
-      for (let a = e.parentElement; a; a = a.parentElement) if (getComputedStyle(a).contentVisibility === 'hidden') return false;
+    _rendered: el => {
+      if (el.closest('[inert]')) return false;
+      if (el.checkVisibility) return el.checkVisibility({ visibilityProperty: true });
+      if (!el.getClientRects().length || getComputedStyle(el).visibility !== 'visible' || el.closest('details:not([open])>:not(summary:first-of-type)')) return false;
+      for (let a = el.parentElement; a; a = a.parentElement) if (getComputedStyle(a).contentVisibility === 'hidden') return false;
       return true;
     },
-    _isTabStop: e => e.tabIndex >= 0 && !e.matches(':disabled') && _G._rendered(e),
-    _firstStop: r => [...r.querySelectorAll(_G._focusSel)].find(_G._isTabStop),
+    _isTabStop: el => el.tabIndex >= 0 && !el.matches(':disabled') && _G._rendered(el),
+    _firstStop: root => [...root.querySelectorAll(_G._focusSel)].find(_G._isTabStop),
     /** Show el as a manual popover in the top layer; drops popover attr on refusal. */
     _raise(el) {
       el.setAttribute('popover', 'manual');
@@ -328,41 +344,51 @@
     _navBase: null,
     _navShown: false,
 
-    async openWidget(n, o) {
+    async openWidget(name, opts) {
       await this.loadModule('widgets');
-      return this.openWidget(n, o);
+      return this.openWidget(name, opts);
     },
 
     _dispatchToastHeader(h) {
-      try { const p = JSON.parse(h); for (const c of Array.isArray(p) ? p : [p]) this._toastOrFallback(c); } catch (_) {}
+      let arr;
+      try { const p = JSON.parse(h); arr = Array.isArray(p) ? p : [p]; } catch (_) { return; }
+      for (const c of arr) this._toastOrFallback(c);
     },
 
-    _toastOrFallback(c) {
-      const fb = () => { try { this._fallbackToast(c); } catch (_) {} };
-      const run = () => { try { if (this.toast(c) != null) return; } catch (_) {} fb(); };
+    _toastOrFallback(cfg) {
+      const fb = () => { try { this._fallbackToast(cfg); } catch (_) {} };
+      const run = () => { try { if (this.toast(cfg) != null) return; } catch (_) {} fb(); };
       if (this.toast) return Promise.resolve(run());
       if (!document?.createElement) return Promise.resolve();
       return this.loadModule('headless-feedback').then(run, fb);
     },
 
     // Minimal textContent-only fallback toast when headless-feedback cannot load or has no [data-cui-toast-stack].
-    _fallbackToast(c) {
-      if (typeof c === 'string') c = { title: c };
-      if (!c?.title) return null;
-      const mk = (tag, css, txt, a) => {
+    _fallbackToast(cfg) {
+      if (typeof cfg === 'string') cfg = { title: cfg };
+      if (!cfg?.title) return null;
+      const box = doc.singleton('cui-toast-fallback', () => {
+        const c = document.createElement('div');
+        c.setAttribute('data-cui-toast-fallback', '');
+        c.setAttribute('role', 'region');
+        c.setAttribute('aria-label', say('runtime.notifications', 'Notifications'));
+        c.style.cssText = 'position:fixed;top:1rem;inset-inline-end:1rem;z-index:2147483600;display:grid;gap:.5rem;max-width:min(360px,100vw - 2rem)';
+        return c;
+      });
+      const mk = (tag, css, txt) => {
         const n = document.createElement(tag);
-        if (css) n.style.cssText = css;
+        n.style.cssText = css;
         if (txt != null) n.textContent = txt;
-        for (const k in a) n.setAttribute(k, a[k]);
         return n;
       };
-      const box = doc.singleton('cui-toast-fallback', () => mk('div', 'position:fixed;top:1rem;inset-inline-end:1rem;z-index:2147483600;display:grid;gap:.5rem;max-width:min(360px,100vw - 2rem)', null, { 'data-cui-toast-fallback': '', role: 'region', 'aria-label': say('runtime.notifications', 'Notifications') }));
-      const el = mk('div', 'background:#1f2937;color:#fff;padding:12px 16px;border-radius:6px;font:.9rem system-ui;display:flex;gap:12px', null, { role: /^(warning|danger|error)$/.test(c.variant) ? 'alert' : 'status' });
+      const el = mk('div', 'background:#1f2937;color:#fff;padding:12px 16px;border-radius:6px;font:.9rem system-ui;display:flex;gap:12px');
+      el.setAttribute('role', /^(warning|danger|error)$/.test(cfg.variant) ? 'alert' : 'status');
       const t = mk('div', 'flex:1');
-      t.appendChild(mk('strong', 'display:block', c.title));
-      if (c.body) t.appendChild(mk('div', '', c.body));
-      const d = mk('button', 'background:none;border:0;color:inherit;cursor:pointer', '×', { 'aria-label': say('runtime.dismiss_notification', 'Dismiss notification') });
+      t.appendChild(mk('strong', 'display:block', cfg.title));
+      if (cfg.body) t.appendChild(mk('div', '', cfg.body));
+      const d = mk('button', 'background:none;border:0;color:inherit;cursor:pointer', '×');
       d.type = 'button';
+      d.setAttribute('aria-label', say('runtime.dismiss_notification', 'Dismiss notification'));
       d.addEventListener('click', () => el.remove());
       el.append(t, d);
       box.appendChild(el);

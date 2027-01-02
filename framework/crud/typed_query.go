@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/query"
 	"github.com/DonaldMurillo/gofastr/core/schema"
@@ -359,17 +360,14 @@ const (
 	rowFieldUint
 	rowFieldFloat
 	rowFieldTime
-	rowFieldStruct
-	rowFieldStructSlice
 	rowFieldStringSlice
 )
 
 type rowFieldPlan struct {
-	index        []int
-	elemType     reflect.Type
-	sliceElemPtr bool
-	isPtr        bool
-	kind         rowFieldKind
+	index    []int
+	elemType reflect.Type
+	isPtr    bool
+	kind     rowFieldKind
 }
 
 type rowStructPlan struct {
@@ -533,17 +531,12 @@ func pickDominantCandidate(group []rowFieldCandidate) (rowFieldCandidate, bool) 
 func registerDominantRowFields(p *rowStructPlan, fields []rowFieldCandidate) {
 	for _, c := range fields {
 		p.byExact[c.name] = c.plan
-	}
-	for _, c := range fields {
-		snake := casing.ToSnake(c.name)
-		if _, exists := p.byExact[snake]; !exists {
-			p.byExact[snake] = c.plan
+		lower := asciicase.Lower(c.name)
+		if _, exists := p.byLower[lower]; exists {
+			p.fallback = true
+			return
 		}
-		for _, k := range []string{asciicase.Lower(c.name), asciicase.Lower(snake)} {
-			if _, exists := p.byLower[k]; !exists {
-				p.byLower[k] = c.plan
-			}
-		}
+		p.byLower[lower] = c.plan
 	}
 }
 
@@ -571,47 +564,33 @@ func buildRowFieldPlan(idx []int, ft reflect.Type, stringOpt bool) *rowFieldPlan
 		}
 	}
 	fp.elemType = ft
-	fp.kind, fp.sliceElemPtr = classifyRowFieldType(ft)
+	fp.kind = classifyRowFieldType(ft)
 	return fp
 }
 
-func classifyRowFieldType(ft reflect.Type) (rowFieldKind, bool) {
+func classifyRowFieldType(ft reflect.Type) rowFieldKind {
 	if ft == timeType {
-		return rowFieldTime, false
+		return rowFieldTime
 	}
 	switch ft.Kind() {
 	case reflect.String:
-		return rowFieldString, false
+		return rowFieldString
 	case reflect.Bool:
-		return rowFieldBool, false
+		return rowFieldBool
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return rowFieldInt, false
+		return rowFieldInt
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return rowFieldUint, false
+		return rowFieldUint
 	case reflect.Float32, reflect.Float64:
-		return rowFieldFloat, false
-	case reflect.Struct:
-		return rowFieldStruct, false
+		return rowFieldFloat
 	case reflect.Slice:
-		return classifyRowSliceType(ft.Elem())
+		if ft.Elem().Kind() == reflect.String && !hasCustomUnmarshaler(ft.Elem()) {
+			return rowFieldStringSlice
+		}
+		return rowFieldFallback
 	default:
-		return rowFieldFallback, false
+		return rowFieldFallback
 	}
-}
-
-func classifyRowSliceType(elem reflect.Type) (rowFieldKind, bool) {
-	if elem.Kind() == reflect.String && !hasCustomUnmarshaler(elem) {
-		return rowFieldStringSlice, false
-	}
-	isPtr := false
-	if elem.Kind() == reflect.Pointer {
-		isPtr = true
-		elem = elem.Elem()
-	}
-	if elem.Kind() == reflect.Struct && elem != timeType && !hasCustomUnmarshaler(elem) {
-		return rowFieldStructSlice, isPtr
-	}
-	return rowFieldFallback, false
 }
 
 func isASCIIKey(s string) bool {
@@ -623,34 +602,29 @@ func isASCIIKey(s string) bool {
 	return true
 }
 
-func (p *rowStructPlan) lookup(key string) (*rowFieldPlan, bool) {
-	if fp, ok := p.byExact[key]; ok {
+func (p *rowStructPlan) lookupCamel(camel string) (*rowFieldPlan, bool) {
+	if fp, ok := p.byExact[camel]; ok {
 		return fp, true
 	}
-	if !isASCIIKey(key) {
+	if !isASCIIKey(camel) {
 		return nil, false
 	}
-	if fp, ok := p.byLower[asciicase.Lower(key)]; ok {
-		return fp, true
-	}
-	camel := casing.ToCamel(key)
-	if camel != key {
-		return p.byLower[asciicase.Lower(camel)], true
-	}
-	return nil, true
+	return p.byLower[asciicase.Lower(camel)], true
 }
 
-func populateStructFast(m map[string]any, dst reflect.Value) bool {
-	plan := getRowStructPlan(dst.Type())
-	if plan.fallback {
-		return false
+func lookupMapKey(m map[string]any, k string, plan *rowStructPlan) (*rowFieldPlan, bool) {
+	camel := casing.ToCamel(k)
+	if camel != k {
+		if _, dup := m[camel]; dup {
+			return nil, false
+		}
 	}
-	return populateStructWithPlan(m, dst, plan)
+	return plan.lookupCamel(camel)
 }
 
 func populateStructWithPlan(m map[string]any, dst reflect.Value, plan *rowStructPlan) bool {
 	for k, v := range m {
-		fp, ok := plan.lookup(k)
+		fp, ok := lookupMapKey(m, k, plan)
 		if !ok {
 			return false
 		}
@@ -699,10 +673,11 @@ func assignRowElem(target reflect.Value, fp *rowFieldPlan, v any) bool {
 	switch fp.kind {
 	case rowFieldString:
 		s, ok := v.(string)
-		if ok {
-			target.SetString(s)
+		if !ok || !utf8.ValidString(s) {
+			return false
 		}
-		return ok
+		target.SetString(s)
+		return true
 	case rowFieldBool:
 		b, ok := v.(bool)
 		if ok {
@@ -717,11 +692,6 @@ func assignRowElem(target reflect.Value, fp *rowFieldPlan, v any) bool {
 			target.Set(reflect.ValueOf(tm))
 		}
 		return ok
-	case rowFieldStruct:
-		sub, ok := v.(map[string]any)
-		return ok && populateStructFast(sub, target)
-	case rowFieldStructSlice:
-		return assignStructSlice(target, fp, v)
 	case rowFieldStringSlice:
 		return assignStringSlice(target, v)
 	default:
@@ -755,64 +725,14 @@ func assignRowNumeric(target reflect.Value, kind rowFieldKind, v any) bool {
 	}
 }
 
-func assignStructSlice(target reflect.Value, fp *rowFieldPlan, v any) bool {
-	elemStructType := fp.elemType.Elem()
-	if fp.sliceElemPtr {
-		elemStructType = elemStructType.Elem()
-	}
-	switch items := v.(type) {
-	case []map[string]any:
-		return assignMapStructSlice(target, fp, elemStructType, items)
-	case []any:
-		return assignAnyStructSlice(target, fp, elemStructType, items)
-	default:
-		return false
-	}
-}
-
-func assignMapStructSlice(target reflect.Value, fp *rowFieldPlan, elemStructType reflect.Type, items []map[string]any) bool {
-	sl := reflect.MakeSlice(fp.elemType, len(items), len(items))
-	for i, item := range items {
-		if !populateSliceElem(sl.Index(i), elemStructType, fp.sliceElemPtr, item) {
-			return false
-		}
-	}
-	target.Set(sl)
-	return true
-}
-
-func assignAnyStructSlice(target reflect.Value, fp *rowFieldPlan, elemStructType reflect.Type, items []any) bool {
-	sl := reflect.MakeSlice(fp.elemType, len(items), len(items))
-	for i, raw := range items {
-		if raw == nil && fp.sliceElemPtr {
-			continue
-		}
-		item, ok := raw.(map[string]any)
-		if !ok || !populateSliceElem(sl.Index(i), elemStructType, fp.sliceElemPtr, item) {
-			return false
-		}
-	}
-	target.Set(sl)
-	return true
-}
-
-func populateSliceElem(slot reflect.Value, elemStructType reflect.Type, isPtr bool, item map[string]any) bool {
-	if isPtr {
-		ptr := reflect.New(elemStructType)
-		if !populateStructFast(item, ptr.Elem()) {
-			return false
-		}
-		slot.Set(ptr)
-		return true
-	}
-	return populateStructFast(item, slot)
-}
-
 func assignStringSlice(target reflect.Value, v any) bool {
 	switch items := v.(type) {
 	case []string:
 		sl := reflect.MakeSlice(target.Type(), len(items), len(items))
 		for i, s := range items {
+			if !utf8.ValidString(s) {
+				return false
+			}
 			sl.Index(i).SetString(s)
 		}
 		target.Set(sl)
@@ -821,7 +741,7 @@ func assignStringSlice(target reflect.Value, v any) bool {
 		sl := reflect.MakeSlice(target.Type(), len(items), len(items))
 		for i, raw := range items {
 			s, ok := raw.(string)
-			if !ok {
+			if !ok || !utf8.ValidString(s) {
 				return false
 			}
 			sl.Index(i).SetString(s)
@@ -895,8 +815,6 @@ func toFloat64(v any) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
 		return n, true
-	case float32:
-		return float64(n), true
 	case int64:
 		return float64(n), true
 	case int:

@@ -1660,9 +1660,11 @@ func TestSQLiteNonCanonicalTimePredicate(t *testing.T) {
 		{"canon_s", "2026-01-02 03:04:05+00:00", false, true},
 		{"canon_f", "2026-01-02 03:04:05.123456+00:00", false, true},
 		{"bad_char", "2026-01-02 03:04:05.12x3+00:00", true, true},
+		{"bad_cal_s", "2026-02-31 10:00:00+00:00", true, true},
 		{"canon_z", "2026-01-02T03:04:05Z", true, false},
 		{"canon_zf", "2026-01-02T03:04:05.5Z", true, false},
 		{"bad_zf", "2026-01-02T03:04:05.5a5Z", true, true},
+		{"bad_cal_z", "2026-02-31T10:00:00Z", true, true},
 	}
 	for _, r := range rows {
 		if _, err := db.Exec(`INSERT INTO ts VALUES (?, ?)`, r.id, r.val); err != nil {

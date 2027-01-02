@@ -109,25 +109,27 @@ func SQLiteNonCanonicalTimePredicate(layout string, cols ...string) string {
 	if len(cols) == 0 {
 		return "0"
 	}
-	var exactGlob, fracGlob string
+	var exactGlob, fracGlob, strftimeFmt string
 	var maxFracLen, fracTrimLen int
 	switch layout {
 	case "2006-01-02 15:04:05.999999999-07:00":
 		exactGlob = "[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9]:[0-5][0-9]+00:00"
 		fracGlob = "[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9]:[0-5][0-9].*[1-9]+00:00"
+		strftimeFmt = "%Y-%m-%d %H:%M:%S"
 		maxFracLen = 35
 		fracTrimLen = 26
 	default:
 		exactGlob = "[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z"
 		fracGlob = "[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9].*[1-9]Z"
+		strftimeFmt = "%Y-%m-%dT%H:%M:%S"
 		maxFracLen = 30
 		fracTrimLen = 21
 	}
 	parts := make([]string, len(cols))
 	for i, col := range cols {
 		parts[i] = fmt.Sprintf(
-			"(%s IS NOT NULL AND (typeof(%s) <> 'text' OR NOT (CAST(%s AS TEXT) GLOB '%s' OR (CAST(%s AS TEXT) GLOB '%s' AND length(CAST(%s AS TEXT)) <= %d AND trim(substr(CAST(%s AS TEXT), 21, length(CAST(%s AS TEXT))-%d), '0123456789') = ''))))",
-			col, col, col, exactGlob, col, fracGlob, col, maxFracLen, col, col, fracTrimLen,
+			"(%s IS NOT NULL AND (typeof(%s) <> 'text' OR NOT ((CAST(%s AS TEXT) GLOB '%s' OR (CAST(%s AS TEXT) GLOB '%s' AND length(CAST(%s AS TEXT)) <= %d AND trim(substr(CAST(%s AS TEXT), 21, length(CAST(%s AS TEXT))-%d), '0123456789') = '')) AND strftime('%s', substr(CAST(%s AS TEXT), 1, 19)) = substr(CAST(%s AS TEXT), 1, 19))))",
+			col, col, col, exactGlob, col, fracGlob, col, maxFracLen, col, col, fracTrimLen, strftimeFmt, col, col,
 		)
 	}
 	return strings.Join(parts, " OR ")

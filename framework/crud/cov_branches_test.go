@@ -1826,59 +1826,53 @@ func TestCovFaultDriverPassthrough(t *testing.T) {
 }
 
 func TestUnmarshalEntityFastPathTypes(t *testing.T) {
-	type subItem struct {
-		Name string `json:"name"`
-	}
 	type richRow struct {
-		I64   int64      `json:"i64"`
-		U64   uint64     `json:"u64"`
-		F64   float64    `json:"f64"`
-		Tags  []string   `json:"tags"`
-		Subs  []subItem  `json:"subs"`
-		Ptrs  []*subItem `json:"ptrs"`
-		Label *string    `json:"label"`
+		I64   int64    `json:"i64"`
+		U64   uint64   `json:"u64"`
+		F64   float64  `json:"f64"`
+		Tags  []string `json:"tags"`
+		Label *string  `json:"label"`
 	}
 	initLabel := "stale"
 	dst := richRow{Label: &initLabel}
-	row := map[string]any{
-		"i64":   int32(42),
-		"u64":   uint(7),
-		"f64":   float32(1.5),
-		"tags":  []any{"a", "b"},
-		"subs":  []map[string]any{{"name": "one"}},
-		"ptrs":  []any{nil, map[string]any{"name": "two"}},
-		"label": nil,
+	// Fast path (float64, case-insensitive ASCII key, []any string slice, nil pointer reset).
+	fastRow := map[string]any{"I64": int32(42), "u64": uint(7), "f64": float64(2.5), "tags": []any{"a", "b"}, "label": nil}
+	if err := UnmarshalEntity(fastRow, &dst); err != nil {
+		t.Fatalf("fast UnmarshalEntity: %v", err)
 	}
-	if err := UnmarshalEntity(row, &dst); err != nil {
-		t.Fatalf("UnmarshalEntity: %v", err)
+	if dst.I64 != 42 || dst.U64 != 7 || dst.F64 != 2.5 || len(dst.Tags) != 2 || dst.Label != nil {
+		t.Fatalf("unexpected fast-decoded struct: %+v", dst)
 	}
-	if dst.I64 != 42 || dst.U64 != 7 || dst.F64 != 1.5 || len(dst.Tags) != 2 || len(dst.Subs) != 1 || len(dst.Ptrs) != 2 || dst.Ptrs[0] != nil || dst.Ptrs[1].Name != "two" || dst.Label != nil {
-		t.Fatalf("unexpected decoded struct: %+v", dst)
+	// float32(0.1) falls back to encoding/json so float64 receives exact 0.1.
+	var f32Dst richRow
+	if err := UnmarshalEntity(map[string]any{"f64": float32(0.1), "tags": []string{"ok"}}, &f32Dst); err != nil || f32Dst.F64 != 0.1 {
+		t.Fatalf("float32 parity: err=%v dst=%+v", err, f32Dst)
 	}
-	// Exercise additional converter arms (uint64/float64/int64/string slice).
-	var dst2 richRow
-	row2 := map[string]any{
-		"i64":  float64(9),
-		"u64":  int64(11),
-		"f64":  uint64(3),
-		"tags": []string{"x"},
-		"subs": []any{map[string]any{"name": "three"}},
+	// Parity checks: colliding userId/user_id, invalid UTF-8 replacement, and duplicate snake+camel map keys.
+	type collide struct {
+		Camel string `json:"userId"`
+		Snake string `json:"user_id"`
+		Bad   string `json:"bad"`
 	}
-	if err := UnmarshalEntity(row2, &dst2); err != nil {
-		t.Fatalf("UnmarshalEntity row2: %v", err)
+	var c collide
+	if err := UnmarshalEntity(map[string]any{"user_id": "u1", "bad": "a\xffb"}, &c); err != nil {
+		t.Fatalf("collide UnmarshalEntity: %v", err)
 	}
-	if dst2.I64 != 9 || dst2.U64 != 11 || dst2.F64 != 3 || len(dst2.Subs) != 1 {
-		t.Fatalf("unexpected dst2: %+v", dst2)
+	if c.Camel != "u1" || c.Snake != "" || c.Bad != "a\uFFFDb" {
+		t.Fatalf("parity mismatch: got %+v, want Camel=u1 Snake=\"\" Bad=a\\uFFFDb", c)
+	}
+	var dupDst struct {
+		UserID string `json:"userId"`
+	}
+	if err := UnmarshalEntity(map[string]any{"user_id": "a", "userId": "b"}, &dupDst); err != nil {
+		t.Fatalf("dup-key UnmarshalEntity: %v", err)
 	}
 	for _, n := range []any{int(1), int8(2), int16(3), uint64(4), uint(5), float64(6), "bad", float64(1.5), float64(-1), uint64(1 << 63), json.Number("12"), json.Number("-3")} {
 		_, _ = toExactInt64(n)
 		_, _ = toExactUint64(n)
 		_, _ = toFloat64(n)
 	}
-	var dst3 richRow
-	_ = UnmarshalEntity(map[string]any{"tags": []any{1}, "subs": "not-slice", "ptrs": []any{"bad"}}, &dst3)
-	_ = assignStringSlice(reflect.ValueOf(&dst3.Tags).Elem(), 123)
-	_ = assignMapStructSlice(reflect.ValueOf(&dst3.Subs).Elem(), &rowFieldPlan{elemType: reflect.TypeOf(dst3.Subs)}, reflect.TypeOf(subItem{}), []map[string]any{{"name": 123}})
+	_ = assignStringSlice(reflect.ValueOf(&dst.Tags).Elem(), 123)
 }
 
 var _ = context.Background
