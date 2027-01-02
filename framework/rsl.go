@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -321,9 +322,23 @@ func buildXMLRSLLicense(base string, l RSLLicense) xmlRSLLicense {
 	return xl
 }
 
+func resolveRSLContentURL(base, raw string) string {
+	if !strings.HasPrefix(raw, "/") || base == "" {
+		return raw
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return raw
+	}
+	if p := strings.TrimRight(u.Path, "/"); p != "" {
+		return p + raw
+	}
+	return raw
+}
+
 func buildXMLRSLContent(base string, c RSLContent) xmlRSLContent {
 	xc := xmlRSLContent{
-		URL:       c.URL,
+		URL:       resolveRSLContentURL(base, c.URL),
 		LastMod:   c.LastMod,
 		Copyright: c.Copyright,
 		Licenses:  make([]xmlRSLLicense, 0, len(c.Licenses)),

@@ -1543,7 +1543,7 @@ func decodeARDBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	if len(strings.TrimSpace(string(body))) == 0 {
 		return errors.New("request body is empty")
 	}
-	return jsonexact.Unmarshal(body, dst)
+	return handler.UnmarshalStrict(body, dst, handler.UseNumber())
 }
 
 type parsedARDSearch struct {
@@ -2260,6 +2260,13 @@ func walkARDContextPrefixes(v any, depth int, out map[string]string) error {
 		return errors.New("@context nesting too deep")
 	}
 	switch x := v.(type) {
+	case string:
+		if x == ARDBaseContext {
+			if len(out) >= maxARDContextPrefixes {
+				return fmt.Errorf("@context exceeds maximum of %d prefix mappings", maxARDContextPrefixes)
+			}
+			out["ard"] = "https://agenticresourcediscovery.org/ns#"
+		}
 	case map[string]any:
 		return addARDContextAnyMap(x, out)
 	case map[string]string:
@@ -2307,7 +2314,7 @@ type ardPathSegment struct {
 // each carrying a single name selector (.name, ['name'], ["name"]) or wildcard
 // selector (.*, [*]). The first segment MUST be a name selector.
 func parseARDPathProfile(path string) ([]ardPathSegment, error) {
-	if !strings.HasPrefix(path, "$") || len(path) < 2 {
+	if len(path) < 2 || path[0] != '$' {
 		return nil, fmt.Errorf("invalid JSONPath filter %q: must start with $ and carry at least one segment", path)
 	}
 	rest := path[1:]

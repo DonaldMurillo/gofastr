@@ -335,9 +335,13 @@ type App struct {
 	liveAdminHTTPMounted       atomic.Bool
 	localRunInfo               LocalRunInfo
 	mcpRegistrars              []func(*mcp.Server) error
-	mcpRegistrarsRan           bool
-	mcpToolsInited             bool
+	mcpRegistrarsRan           int
+	mcpDevToolsInited          bool
+	mcpIntrospectionInited     bool
+	mcpControlInited           bool
+	mcpLiveAdminInited         bool
 	mcpApps                    []mcp.AppConfig
+	mcpAppsRegistered          int
 	mcpMountDevImplied         bool
 	mcpIntrospectionDevImplied bool
 	devEntityMCPTools          sync.Map

@@ -3667,18 +3667,37 @@ func testARDOrderingAliasesEscapesAndAgents(t *testing.T) {
 	wantEq(t, len(ordRes), 1)
 	checkAnyEq(t, ordRes[0].(map[string]any)["version"], "1.0.0")
 
+	// String JSON-LD @context binds ard: prefix so ard:version acts as a version filter.
+	strCtxRec := post("/ard/search", `{"query":{"@context":"https://agenticresourcediscovery.org/context/v1","text":"Mixed","filter":{"ard:version":"2.0.0"}}}`)
+	checkStatus(t, strCtxRec, http.StatusOK)
+	strCtxRes := decodeJSON[map[string]any](t, strCtxRec)["results"].([]any)
+	wantEq(t, len(strCtxRes), 1)
+	checkAnyEq(t, strCtxRes[0].(map[string]any)["version"], "2.0.0")
+
+	// Strict JSON decoding rejects duplicate keys and mis-cased fields with 400.
+	for _, badJSON := range []string{
+		`{"query":{"text":"one","text":"two"}}`,
+		`{"Query":{"text":"one"}}`,
+	} {
+		rec := post("/ard/search", badJSON)
+		checkStatus(t, rec, http.StatusBadRequest)
+		checkContains(t, rec.Body.String(), `"INVALID_ARGUMENT"`)
+	}
+
 	// Direct @context term alias (including overriding a core field name).
 	aliasRec := post("/ard/search", `{"query":{"@context":{"region":"https://acme.example/ns#region","displayName":"https://acme.example/ns#alias"},"text":"Mixed","filter":{"region":"us","displayName":"hit"}}}`)
 	checkStatus(t, aliasRec, http.StatusOK)
 	wantEq(t, len(decodeJSON[map[string]any](t, aliasRec)["results"].([]any)), 1)
 
-	// RFC 9535 escapes: \u0061, \n, and UTF-16 surrogate pair \uD83D\uDE00; invalid escape returns 400.
+	// RFC 9535 escapes: \u0061, \n, and UTF-16 surrogate pair \uD83D\uDE00; invalid escape and bare "$" return 400.
 	escRec := post("/ard/search", `{"query":{"text":"Line","filter":{"$['displ\\u0061yName']":"Line\nTab\t😀","$['metadata']['a\\nb']":"ok","$['metadata']['emoji\\uD83D\\uDE00']":"yes"}}}`)
 	checkStatus(t, escRec, http.StatusOK)
 	wantEq(t, len(decodeJSON[map[string]any](t, escRec)["results"].([]any)), 1)
-	badEscRec := post("/ard/search", `{"query":{"text":"Line","filter":{"$['bad\\x']":"v"}}}`)
-	checkStatus(t, badEscRec, http.StatusBadRequest)
-	checkContains(t, badEscRec.Body.String(), `"INVALID_ARGUMENT"`)
+	for _, badPath := range []string{`$['bad\\x']`, `$`, ``} {
+		rec := post("/ard/search", `{"query":{"text":"Line","filter":{"`+badPath+`":"v"}}}`)
+		checkStatus(t, rec, http.StatusBadRequest)
+		checkContains(t, rec.Body.String(), `"INVALID_ARGUMENT"`)
+	}
 
 	// GET /ard/agents rejects unsupported filter and orderBy params with 400 INVALID_ARGUMENT.
 	for _, path := range []string{"/ard/agents?filter=type=mcp", "/ard/agents?orderBy=updatedAt"} {
@@ -3759,7 +3778,8 @@ func testARDExportAgentCardHeadersAndGate(t *testing.T) {
 
 	// Allowed signed export writes agent-card.json and preserves discovery headers in _headers.
 	dir := t.TempDir()
-	wantNoErr(t, buildExportApp(true, false).ExportStatic(t.Context(), dir, ""))
+	expApp := buildExportApp(true, false)
+	wantNoErr(t, expApp.ExportStatic(t.Context(), dir, ""))
 	cardBytes, err := os.ReadFile(filepath.Join(dir, ".well-known/agent-card.json"))
 	wantNoErr(t, err)
 	checkContains(t, string(cardBytes), `"HdrAgent"`)
@@ -3768,6 +3788,19 @@ func testARDExportAgentCardHeadersAndGate(t *testing.T) {
 	checkContains(t, string(headersBytes), "/.well-known/ai-catalog.json")
 	checkContains(t, string(headersBytes), "Content-Type: application/ai-catalog+json")
 	checkContains(t, string(headersBytes), "Access-Control-Allow-Origin: *")
+
+	// A later InitPlugins after ExportStatic must still run newly added MCP registrars.
+	expApp.mcpRegistrars = append(expApp.mcpRegistrars, func(s *mcp.Server) error {
+		return s.RegisterTool("late_plugin_tool", "registered after export", nil, func(context.Context, map[string]any) (any, error) { return "ok", nil })
+	})
+	wantNoErr(t, expApp.InitPlugins())
+	foundLate := false
+	for _, tool := range expApp.MCP.ListTools() {
+		if tool.Name == "late_plugin_tool" {
+			foundLate = true
+		}
+	}
+	wantTrue(t, foundLate, "InitPlugins after ExportStatic must register newly added MCP tools")
 
 	// Middleware returning 401 on catalog paths must block BOTH signed and unsigned exports.
 	for _, signed := range []bool{true, false} {

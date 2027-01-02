@@ -634,7 +634,7 @@ func TestStaticExportWritesAgentFilesAndDetailPages(t *testing.T) {
 	mustContain(t, "mcp manifest", read(".well-known/mcp.json"), `"https://gofastr.dev/gofastr/mcp"`)
 	mustContain(t, "agent-skills index", read(".well-known/agent-skills/index.json"), `"gofastr-host"`, `"https://gofastr.dev/gofastr/.well-known/agent-skills/gofastr-host/SKILL.md"`)
 	mustContain(t, "host SKILL.md", read(strings.TrimPrefix(hostSkillPath, "/")), "name: gofastr-host")
-	mustContain(t, "license.xml", read("license.xml"), `xmlns="https://rslstandard.org/rsl"`, `https://gofastr.dev/gofastr/license`)
+	mustContain(t, "license.xml", read("license.xml"), `xmlns="https://rslstandard.org/rsl"`, `url="/gofastr/"`, `https://gofastr.dev/gofastr/license`)
 	mustContain(t, "plugin.json", read("plugin.json"), `"name": "gofastr"`, `"https://gofastr.dev/gofastr/"`)
 	mustContain(t, "mcp.json", read("mcp.json"), `"streamable-http"`, `"https://gofastr.dev/gofastr/mcp"`)
 	if len(read(strings.TrimPrefix(agentPluginPath, "/"))) < 100 {

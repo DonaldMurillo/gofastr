@@ -340,50 +340,70 @@ func (a *App) probeRoutineLiveness(ctx context.Context, name string, dialect mig
 }
 
 func (a *App) runMCPRegistrars() error {
-	if a.mcpRegistrarsRan {
-		return nil
-	}
-	for _, register := range a.mcpRegistrars {
-		if err := register(a.MCP); err != nil {
+	for a.mcpRegistrarsRan < len(a.mcpRegistrars) {
+		if err := a.mcpRegistrars[a.mcpRegistrarsRan](a.MCP); err != nil {
 			return fmt.Errorf("register MCP tools: %w", err)
 		}
+		a.mcpRegistrarsRan++
 	}
-	a.mcpRegistrarsRan = true
 	return nil
 }
 
 func (a *App) initMCPTools() error {
-	if a.mcpToolsInited {
-		return nil
-	}
 	if err := a.runMCPRegistrars(); err != nil {
 		return err
 	}
-	if err := a.registerAddedDevTools(); err != nil {
+	liveRegistered, err := a.initMCPBuiltins()
+	if err != nil {
 		return err
 	}
-	if err := a.initMCPIntrospection(); err != nil {
-		return err
-	}
-	if err := a.initMCPControl(); err != nil {
-		return err
-	}
-	liveRegistered := false
-	if a.liveAdminIntrospection != nil {
-		if err := a.registerLiveAdminIntrospection(); err != nil {
-			return err
+	if err := a.registerPendingMCPApps(); err != nil {
+		if liveRegistered {
+			a.MCP.UnregisterTool(LiveAdminIntrospectionToolName)
+			a.mcpLiveAdminInited = false
 		}
-		liveRegistered = true
+		return err
 	}
-	for _, appCfg := range a.mcpApps {
+	return nil
+}
+
+func (a *App) initMCPBuiltins() (bool, error) {
+	if !a.mcpDevToolsInited {
+		if err := a.registerAddedDevTools(); err != nil {
+			return false, err
+		}
+		a.mcpDevToolsInited = true
+	}
+	if !a.mcpIntrospectionInited {
+		if err := a.initMCPIntrospection(); err != nil {
+			return false, err
+		}
+		a.mcpIntrospectionInited = true
+	}
+	if !a.mcpControlInited {
+		if err := a.initMCPControl(); err != nil {
+			return false, err
+		}
+		a.mcpControlInited = true
+	}
+	if a.liveAdminIntrospection != nil && !a.mcpLiveAdminInited {
+		if err := a.registerLiveAdminIntrospection(); err != nil {
+			return false, err
+		}
+		a.mcpLiveAdminInited = true
+		return true, nil
+	}
+	return false, nil
+}
+
+func (a *App) registerPendingMCPApps() error {
+	for a.mcpAppsRegistered < len(a.mcpApps) {
+		appCfg := a.mcpApps[a.mcpAppsRegistered]
 		if err := a.MCP.RegisterApp(appCfg); err != nil {
-			if liveRegistered {
-				a.MCP.UnregisterTool(LiveAdminIntrospectionToolName)
-			}
 			return fmt.Errorf("framework: register MCP app %q: %w", appCfg.Name, err)
 		}
+		a.mcpAppsRegistered++
 	}
-	a.mcpToolsInited = true
 	return nil
 }
 
