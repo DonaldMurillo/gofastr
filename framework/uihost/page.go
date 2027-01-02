@@ -703,12 +703,16 @@ func (ds *UIHost) screenLazyJS(pagePath string) string {
 	return scr.LazyJS
 }
 
-func (ds *UIHost) effectiveLazyJS(page, pagePath string) (mode string, offlineForms bool) {
+func hasOfflineFormMarkers(html string) bool {
+	return strings.Contains(html, "data-cui-spa") || strings.Contains(html, "data-cui-confirm") || strings.Contains(html, "data-hui-leave-guard")
+}
+
+func (ds *UIHost) effectiveLazyJS(page, pagePath string, inline *inlineHead) (mode string, offlineForms bool) {
 	mode = ds.screenLazyJS(pagePath)
 	if mode == "" || mode == app.LazyNever {
 		return mode, false
 	}
-	if strings.Contains(page, "data-cui-spa") || strings.Contains(page, "data-cui-confirm") || strings.Contains(page, "data-hui-leave-guard") {
+	if hasOfflineFormMarkers(page) || (inline != nil && hasOfflineFormMarkers(inline.markup)) {
 		return app.LazyIdle, true
 	}
 	return mode, false
@@ -724,7 +728,7 @@ func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionI
 	headAfterComp := borrowBuilder()
 	headTail := borrowBuilder()
 	scripts := borrowBuilder()
-	lazyMode, offlineForms := ds.effectiveLazyJS(page, pagePath)
+	lazyMode, offlineForms := ds.effectiveLazyJS(page, pagePath, inline)
 
 	ds.writeChromeMeta(ctx, headMeta, pagePath, sessionID, presenceTopic, bundle, comp, status, lazyMode)
 	inlined := ds.writeChromeStyles(ctx, headAfterComp, headTail, page, bundle, inline)

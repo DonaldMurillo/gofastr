@@ -1151,13 +1151,15 @@ func TestLazyLoaderSecurityControls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LazyLoaderJS: %v", err)
 	}
+	compact := strings.Join(strings.Fields(js), "")
 	for _, want := range []string{
 		"createPolicy('gofastr'",
 		"__gofastr_tp",
-		"new URL(u,location.href).origin===location.origin",
-		`/^\/__gofastr\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.js(?:\?[^"'<>#\s]*)?$/`,
+		"newURL(u,location.href).origin===location.origin",
+		"endsWith('/__gofastr/lazy.js')",
+		`/(?:^|\/)\.\.?(?:\/|$)/`,
 	} {
-		if !strings.Contains(js, want) {
+		if !strings.Contains(compact, want) {
 			t.Errorf("SECURITY: [lazy-loader] served lazy.js missing %s", want)
 		}
 	}

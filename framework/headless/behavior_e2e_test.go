@@ -2556,6 +2556,7 @@ func TestE2E_LazyHydration(t *testing.T) {
 	})
 	t.Run("idle loads document hydration automatically", checkLazyIdleLoad)
 	t.Run("fill-input click, JSON form submit, and multi-input sequence replay", checkLazyControlsAndInputReplay)
+	t.Run("tree keyboard, slider input, and native Space/Enter preservation", checkLazyTreeSliderAndKeys)
 	t.Run("duplicate root skips startup and foreign scripts are refused", checkLazyFailClosedGuards)
 }
 
@@ -2752,19 +2753,83 @@ func checkLazyMountActionFiresOnce(t *testing.T) {
 	mustPoll(t, ctx, `Array.isArray(window.__mounted) && window.__mounted.length === 1 && window.__mounted[0] === 'ok'`, "deferred data-action-mount did not fire once")
 }
 
+func checkLazyTreeSliderAndKeys(t *testing.T) {
+	// 1. Cold headless.Tree keyboard expansion (ArrowRight on [role="treeitem"]).
+	treeHTML := string(Tree(TreeProps{ID: "t", Label: "Files", Nodes: []TreeNode{{
+		ID: "dir", Label: "src", Children: []TreeNode{{ID: "f1", Label: "main.go"}},
+	}}}, nil))
+	var treeHits sync.Map
+	treeSrv := lazyHydrationServer(t, `<main>`+treeHTML+`</main>`+widget.HydrationTagLazy("interaction"), &treeHits)
+	tctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, tctx, chromedp.Navigate(treeSrv.URL))
+	mustPoll(t, tctx, `document.readyState === 'complete'`, "tree page never loaded")
+	mustFocus(t, tctx, `[role="treeitem"]`)
+	dispatchKey(t, tctx, "", "ArrowRight")
+	mustPoll(t, tctx, `document.querySelector('[role="treeitem"]').getAttribute('aria-expanded') === 'true'`, "cold Tree ArrowRight did not hydrate and expand")
+
+	// 2. Cold headless.Slider input triggers hydration and updates sibling output.
+	sliderHTML := string(Slider(SliderProps{ID: "vol", Name: "vol", Label: "Volume", Min: 0, Max: 100, Value: 40, ShowValue: true}, nil))
+	var sHits sync.Map
+	sSrv := lazyHydrationServer(t, `<main id="sroot">`+sliderHTML+`</main>`+widget.HydrationTagForLazy("sroot", "interaction"), &sHits)
+	sctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, sctx, chromedp.Navigate(sSrv.URL))
+	mustPoll(t, sctx, `document.readyState === 'complete'`, "slider page never loaded")
+	mustEval(t, sctx, `const el = document.getElementById('vol'); el.value = '75'; el.dispatchEvent(new Event('input', {bubbles:true}));`)
+	mustPoll(t, sctx, `document.querySelector('[data-hui-slider-output]')?.textContent === '75'`, "cold Slider input did not hydrate and sync output")
+
+	// 3. Space in combobox input is not swallowed before hydration.
+	var cHits sync.Map
+	cSrv := lazyHydrationServer(t, `<main><div data-hui-combobox><input id="cb" role="combobox" data-hui-combobox-input></div></main>`+widget.HydrationTagLazy("interaction"), &cHits)
+	cctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, cctx, chromedp.Navigate(cSrv.URL))
+	mustPoll(t, cctx, `document.readyState === 'complete'`, "combobox page never loaded")
+	mustFocus(t, cctx, "#cb")
+	chromedptest.MustDo(t, cctx, chromedp.SendKeys(chromedp.ID("cb"), "a b"))
+	mustPoll(t, cctx, `document.getElementById('cb').value === 'a b'`, "Space in combobox input was swallowed by lazy keydown capture")
+}
+
 func checkLazyFailClosedGuards(t *testing.T) {
 	var hits sync.Map
-	body := `<div id="dup"><button id="b1" data-cui-signal-inc="n">+</button></div>` +
-		`<div id="dup"><button id="b2" data-cui-signal-inc="n">+</button></div>` +
-		widget.HydrationTagForLazy("dup", "interaction") +
-		`<script defer src="/__gofastr/lazy.js?v=` + widget.LazyHash() + `" data-cui-lazy="idle" data-cui-lazy-scripts="https://evil.example/__gofastr/runtime.js /__gofastr/../evil.js /evil.js"></script>`
-	srv := lazyHydrationServer(t, body, &hits)
+	base := widget.HydrationHandler()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		v, _ := hits.LoadOrStore(r.URL.Path, new(atomic.Int32))
+		v.(*atomic.Int32).Add(1)
+		switch {
+		case r.URL.Path == "/probe.js":
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			fmt.Fprint(w, `window.__added=[];new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n.tagName==='SCRIPT')window.__added.push(n.getAttribute('src')||'');}).observe(document.head,{childList:true});`)
+		case r.URL.Path == "/__gofastr/widget/orders.v2.js":
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			fmt.Fprint(w, `window.__dottedLoaded=true;`)
+		case strings.HasPrefix(r.URL.Path, "/__gofastr/"):
+			base.ServeHTTP(w, r)
+		case r.URL.Path == "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			body := `<div id="dup"><button id="b1" data-cui-signal-inc="n">+</button></div>` +
+				`<div id="dup"><button id="b2" data-cui-signal-inc="n">+</button></div>` +
+				widget.HydrationTagForLazy("dup", "interaction") +
+				`<script defer src="/__gofastr/lazy.js?v=` + widget.LazyHash() + `" data-cui-lazy="idle" data-cui-lazy-scripts="https://evil.example/__gofastr/runtime.js /__gofastr/../evil.js /evil.js /__gofastr/widget/orders.v2.js"></script>`
+			fmt.Fprint(w, `<!doctype html><html><head><title>guards</title><script src="/probe.js"></script></head><body>`+body+`</body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(mux))
+	t.Cleanup(srv.Close)
 	ctx := behaviorBrowserCtx(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
-	mustPoll(t, ctx, `document.readyState === 'complete'`, "guard page never loaded")
+	mustPoll(t, ctx, `window.__dottedLoaded === true`, "allowed dotted action script positive control never loaded")
 	chromedptest.MustDo(t, ctx, chromedp.Click(chromedp.ID("b1")))
-	time.Sleep(250 * time.Millisecond)
-	if hitCount(&hits, "/__gofastr/hydration-root.js") != 0 || hitCount(&hits, "/__gofastr/runtime.js") != 0 {
-		t.Fatal("duplicate root or untrusted script URL triggered a runtime load")
+	time.Sleep(150 * time.Millisecond)
+	for _, bad := range []string{"/__gofastr/hydration-root.js", "/__gofastr/runtime.js", "/evil.js", "/__gofastr/../evil.js"} {
+		if hitCount(&hits, bad) != 0 {
+			t.Fatalf("rejected path %s was requested (%d times)", bad, hitCount(&hits, bad))
+		}
+	}
+	if !evalBool(t, ctx, `window.__added.length === 1 && window.__added[0] === '/__gofastr/widget/orders.v2.js'`) {
+		var got []string
+		_ = chromedp.Do(ctx, chromedptest.EvalInto(`window.__added`, &got))
+		t.Fatalf("unexpected inserted scripts = %v, want only [/__gofastr/widget/orders.v2.js]", got)
 	}
 }

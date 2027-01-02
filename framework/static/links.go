@@ -222,6 +222,10 @@ func (b *Builder) rewriteBaseURLs(page string) string {
 		m := baseRouteGraph.FindStringSubmatch(block)
 		return m[1] + prefixRouteGraph(m[2], b.BasePath) + m[3]
 	})
+	page = baseLazyScriptsAttr.ReplaceAllStringFunc(page, func(m string) string {
+		sub := baseLazyScriptsAttr.FindStringSubmatch(m)
+		return sub[1] + prefixLazyScripts(sub[2], b.BasePath) + `"`
+	})
 	page = strings.ReplaceAll(page, `"/__gofastr/`, `"`+b.BasePath+`/__gofastr/`)
 	base, _ := json.Marshal(b.BasePath)
 	page = baseLocales.ReplaceAllStringFunc(page, func(m string) string {
@@ -286,6 +290,17 @@ func prefixRoot(p, base string) string {
 }
 
 var baseSrcsetAttr = lazyre.Pattern{Expr: `(?i)([\s](?:srcset|imagesrcset)=")([^"]*)"`}
+var baseLazyScriptsAttr = lazyre.Pattern{Expr: `(?i)([\s]data-cui-lazy-scripts=")([^"]*)"`}
+
+func prefixLazyScripts(v, base string) string {
+	fields := strings.Fields(v)
+	for i, u := range fields {
+		if strings.HasPrefix(u, "/__gofastr/") {
+			fields[i] = base + u
+		}
+	}
+	return strings.Join(fields, " ")
+}
 
 func prefixSrcset(v, base string) string {
 	space := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }

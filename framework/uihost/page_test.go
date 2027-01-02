@@ -2481,6 +2481,18 @@ func TestLazyJSScreenChrome(t *testing.T) {
 	wantContains(t, sharedLazy, `/__gofastr/visitor.js?v=`, `data-cui-lazy="hover"`, `/__gofastr/lazy.js?v=`+widget.LazyHash())
 	wantAbsent(t, sharedLazy, `<script defer src="/__gofastr/runtime.js`, `rel="preload"`)
 
+	if mode, off := ds.effectiveLazyJS("<main><p>ok</p></main>", "/lazy", &inlineHead{
+		markup:     `<div data-cui-widget="w"><form data-cui-confirm="Sure?"></form></div>`,
+		confirmTpl: `<template data-cui-confirm-dialog></template>`,
+	}); mode != app.LazyIdle || !off {
+		t.Fatalf("SSR-open confirm widget: effectiveLazyJS = (%q, %v), want (%q, true)", mode, off, app.LazyIdle)
+	}
+	if mode, off := ds.effectiveLazyJS("<main><p>ok</p></main>", "/lazy", &inlineHead{
+		confirmTpl: `<template data-cui-confirm-dialog></template>`,
+	}); mode != app.LazyInteraction || off {
+		t.Fatalf("inert confirm template only: effectiveLazyJS = (%q, %v), want (%q, false)", mode, off, app.LazyInteraction)
+	}
+
 	rec := get(r, "/__gofastr/lazy.js?v="+widget.LazyHash())
 	wantStatus(t, rec, http.StatusOK)
 	wantHeaderContains(t, rec, "Cache-Control", "immutable")

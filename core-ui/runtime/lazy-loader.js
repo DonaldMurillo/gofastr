@@ -8,10 +8,17 @@
   if (!/^(interaction|hover|visible|idle)$/.test(mode)) return;
 
   const rootID = el.getAttribute('data-cui-hydration-root') || '';
-  // Fail-closed: only same-origin /__gofastr/*.js paths with no traversal segments.
-  const OK = /^\/__gofastr\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.js(?:\?[^"'<>#\s]*)?$/;
+  // Fail-closed: only same-origin <base>/__gofastr/*.js paths with no traversal segments.
   const sameOrigin = (u) => { try { return new URL(u, location.href).origin === location.origin; } catch (_) { return false; } };
-  const srcs = (el.getAttribute('data-cui-lazy-scripts') || '').trim().split(/\s+/).filter((u) => OK.test(u) && sameOrigin(u));
+  const ownPath = (() => { try { return new URL(el.src, location.href).pathname; } catch (_) { return ''; } })();
+  const pfx = ownPath.endsWith('/__gofastr/lazy.js') ? ownPath.slice(0, -7) : '/__gofastr/';
+  const SEG = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.js(?:\?[^"'<>#\s]*)?$/;
+  const DOT = /(?:^|\/)\.\.?(?:\/|$)/;
+  const srcs = (el.getAttribute('data-cui-lazy-scripts') || '').trim().split(/\s+/).filter((u) => {
+    if (!u.startsWith(pfx)) return false;
+    const rel = u.slice(pfx.length);
+    return SEG.test(rel) && !DOT.test(rel.split('?')[0]) && sameOrigin(u);
+  });
   if (!srcs.length) return;
 
   let _tp = W.__gofastr_tp;
@@ -24,22 +31,24 @@
   const isEl = (n) => typeof Element === 'function' && n instanceof Element;
   const asEl = (n) => (isEl(n) ? n : n?.parentElement || null);
   const cl = (n, s) => { const e = asEl(n); return e && s ? EP.closest.call(e, s) : null; };
-  const conn = (n) => { try { return Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get.call(n); } catch (_) { return !!n?.isConnected; } };
+  const mt = (n, s) => EP.matches.call(n, s);
+  const ga = (n, k) => EP.getAttribute.call(n, k);
+  const gp = (P, k, n) => Object.getOwnPropertyDescriptor(P, k).get.call(n);
+  const conn = (n) => { try { return gp(Node.prototype, 'isConnected', n); } catch (_) { return !!n?.isConnected; } };
   const json = (id) => { try { return JSON.parse(D.getElementById(id)?.textContent || 'null'); } catch (_) { return null; } };
   const behs = () => (rootID ? json('gofastr-root-behaviors') : (W.__gofastr_behaviors || json('gofastr-behaviors'))) || {};
   const inSc = (sc, n) => !!n && (sc === D || sc === n || sc.contains(n));
   const hasHUI = (n, sc) => {
-    for (; n && inSc(sc, n); n = n.parentElement) {
-      if (n.attributes) for (const a of n.attributes) if (a.name.startsWith('data-hui-')) return n;
-    }
+    for (; n && inSc(sc, n); n = n.parentElement) if (n.attributes) for (const a of n.attributes) if (a.name.startsWith('data-hui-')) return n;
     return null;
   };
-  const fAttr = (f, sub, k) => (isEl(sub) && sub.hasAttribute('form' + k) ? sub.getAttribute('form' + k) : EP.getAttribute.call(f, k)) || '';
+  const fAttr = (f, sub, k) => (isEl(sub) && sub.hasAttribute('form' + k) ? ga(sub, 'form' + k) : ga(f, k)) || '';
   const isJSONForm = (f, sub) => {
     const tgt = (fAttr(f, sub, 'target') || D.querySelector('base[target]')?.getAttribute('target') || '').toLowerCase();
     return (!tgt || tgt === '_self') && fAttr(f, sub, 'method').toLowerCase() !== 'dialog' && sub?.type !== 'image' &&
       fAttr(f, sub, 'enctype').toLowerCase() === 'application/json' && sameOrigin(fAttr(f, sub, 'action') || location.href);
   };
+  const fSig = (f) => [...gp(FP, 'elements', f)].map((c) => mt(c, 'input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type) ? c.name + '\0' + c.checked + '\0' + (c.multiple ? [...c.selectedOptions].map((o) => o.value).join('\x02') : c.value) : '').join('\x01');
   const submitForm = (it) => {
     const sub = it.s && conn(it.s) && it.s.form === it.t ? it.s : undefined;
     try { FP.requestSubmit.call(it.t, sub); } catch (_) {}
@@ -47,7 +56,7 @@
 
   const at = (p, s) => s.split(' ').map((k) => '[' + p + k + ']').join(',');
   const ACT = '[data-cui-rpc],[data-kiln-tool],[data-action]';
-  const ROLES = '[role="tab"],[role="menuitem"],[role="option"]';
+  const ROLES = '[role="tab"],[role="menuitem"],[role="option"],[role="treeitem"]';
   const CSEL = ACT + ',' + at('data-cui-', 'signal-set signal-inc signal-toggle open toast confirm dropdown popover-trigger fill-input intercept-close action') + ',[data-fui-lightbox]';
   const CTL = ROLES + ',button,summary,[role="button"],[role="switch"],[role="checkbox"],[role="radio"],[data-hui-table-row-click]';
   const HKEY = '[data-cui-clear-on-esc],form[data-cui-submit-on-enter]';
@@ -55,7 +64,7 @@
   const KEYS = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter Escape'.split(' ').concat(' ');
   const SSEL = ACT + ',[data-cui-spa],[data-cui-confirm],[data-action-submit],[data-action-type="submit"],[data-fui-local-form]';
   const ISEL = '[data-bind],[data-action-input],[data-action-change],[data-action-type="input"],[data-action-type="change"],[data-cui-rpc][data-cui-rpc-trigger="input"],' +
-    at('data-hui-', 'when combobox-input field choice otp');
+    at('data-hui-', 'when combobox-input field choice otp slider range-slider');
   const MODS = [
     ['dropdown', '[data-cui-dropdown-wrap]'],
     ['popover', '[data-cui-popover-anchor]'],
@@ -64,6 +73,7 @@
     ['intercept', '[data-cui-intercept-close]'],
   ];
   const BASE = { bubbles: true, cancelable: true, composed: true };
+  const isIC = (k) => k === 'input' || k === 'change';
   const mkInit = (evt, ks) => {
     const init = { ...BASE };
     if (evt.type === 'click') init.view = W;
@@ -95,7 +105,7 @@
     };
     const hit = (t) => {
       const m = cl(t, dir);
-      if (inSc(sc, m)) { const a = cl(t, 'a[href]'); return a && a !== m && !EP.matches.call(a, dir) ? null : m; }
+      if (inSc(sc, m)) { const a = cl(t, 'a[href]'); return a && a !== m && !mt(a, dir) ? null : m; }
       const c = cl(t, CTL);
       return c && inSc(sc, c) && (hasHUI(c, sc) || inSc(sc, cl(c, ex))) ? c : null;
     };
@@ -110,18 +120,18 @@
     });
     const replayAll = () => {
       const items = q.splice(0), fin = new Map();
-      for (const it of items) if ((it.k === 'input' || it.k === 'change') && !fin.has(it.t)) fin.set(it.t, [it.t.value, it.t.checked]);
+      for (const it of items) if (isIC(it.k) && !fin.has(it.t)) fin.set(it.t, [it.t.value, it.t.checked]);
       for (let i = 0; i < items.length; i++) {
         const it = items[i], t = it.t;
         if (!conn(t)) continue;
-        if (it.k === 'submit') { submitForm(it); continue; }
-        const ic = it.k === 'input' || it.k === 'change';
+        if (it.k === 'submit') { if (fSig(t) === it.sig) submitForm(it); continue; }
+        const ic = isIC(it.k);
         if (ic) { t.value = it.v; t.checked = it.c; }
         let ev;
         try { ev = it.k === 'click' ? new MouseEvent('click', it.i) : it.k === 'keydown' ? new KeyboardEvent('keydown', it.i) : new Event(it.k, BASE); }
         catch (_) { ev = new Event(it.k, BASE); }
         t.dispatchEvent(ev);
-        if (ic && !items.slice(i + 1).some((n) => n.t === t && (n.k === 'input' || n.k === 'change'))) {
+        if (ic && !items.slice(i + 1).some((n) => n.t === t && isIC(n.k))) {
           const f = fin.get(t);
           if (f && t.value === it.v) t.value = f[0];
           if (f && t.checked === it.c) t.checked = f[1];
@@ -137,23 +147,30 @@
         const G = W.__gofastr;
         if (!rootID && !D.__fuiStaticDispatch && G?.trigger && srcs.some((u) => /\/(widget\/|actions\.js)/.test(u))) {
           for (const m of D.querySelectorAll('[data-action-mount]')) {
-            const act = EP.getAttribute.call(m, 'data-action-mount');
-            const own = cl(m, '[data-component],[data-widget]');
-            const id = own && (EP.getAttribute.call(own, 'data-component') || EP.getAttribute.call(own, 'data-widget'));
+            const act = ga(m, 'data-action-mount'), own = cl(m, '[data-component],[data-widget]');
+            const id = own && (ga(own, 'data-component') || ga(own, 'data-widget'));
             if (!act || !id || !Object.hasOwn(G.handlers || {}, id)) continue;
             const p = {};
             for (const a of m.attributes) if (a.name.startsWith('data-param-')) p[a.name.slice(11)] = a.value;
             G.trigger(id, act, p);
           }
         }
-        if (G?.loadModule && q.length) {
+        const tried = new Set();
+        for (; G?.loadModule && q.length;) {
           const ns = new Set(), b = behs();
           for (const it of q) {
             if (!conn(it.t)) continue;
-            for (const [n, v] of Object.entries(b)) if (Array.isArray(v?.s) && inSc(sc, cl(it.t, v.s.join(',')))) ns.add(n);
+            const h = hasHUI(it.t, sc);
+            for (const [n, v] of Object.entries(b)) {
+              const sel = Array.isArray(v?.s) ? v.s.join(',') : '';
+              if (sel && (inSc(sc, cl(it.t, sel)) || !!(h && h.querySelector(sel)))) ns.add(n);
+            }
             if (!rootID) for (const [n, s] of MODS) if (cl(it.t, s)) ns.add(n);
           }
-          await Promise.all([...ns].map((n) => G.loadModule(n).catch(() => {})));
+          const next = [...ns].filter((n) => !tried.has(n));
+          if (!next.length) break;
+          for (const n of next) tried.add(n);
+          await Promise.all(next.map((n) => G.loadModule(n).catch(() => {})));
         }
         done = true;
         stop();
@@ -163,7 +180,7 @@
         busy = null;
         console.warn('[gofastr/lazy]', e);
         for (const it of q.splice(0)) {
-          if (it.k !== 'submit' || !conn(it.t) || EP.matches.call(it.t, '[data-cui-rpc],[data-kiln-tool],[data-cui-confirm]') ||
+          if (it.k !== 'submit' || !conn(it.t) || fSig(it.t) !== it.sig || mt(it.t, '[data-cui-rpc],[data-kiln-tool],[data-cui-confirm]') ||
               (isEl(it.s) && it.s.hasAttribute('data-cui-confirm')) || isJSONForm(it.t, it.s)) continue;
           it.t._cuiLazyNative = true;
           try { submitForm(it); } finally { delete it.t._cuiLazyNative; }
@@ -179,18 +196,18 @@
     }, true);
     on('keydown', (e) => {
       if (e.defaultPrevented || !KEYS.includes(e.key)) return;
-      const m = cl(e.target, KSEL);
-      if (!inSc(sc, m)) return;
-      if (EP.matches.call(m, HKEY) ? (e.key === 'Escape' || e.key === 'Enter') : (hasHUI(m, sc) || inSc(sc, cl(m, ex)))) {
-        cap(e, { k: 'keydown', t: asEl(e.target) || m, i: mkInit(e, 'key code location repeat') });
+      const m = cl(e.target, KSEL), tgt = asEl(e.target) || m;
+      if (!inSc(sc, m) || (e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'input,textarea,button'))) return;
+      if (mt(m, HKEY) ? (e.key === 'Escape' || e.key === 'Enter') : (hasHUI(m, sc) || inSc(sc, cl(m, ex)))) {
+        cap(e, { k: 'keydown', t: tgt, i: mkInit(e, 'key code location repeat') });
       }
     }, true);
     on('submit', (e) => {
       if (e.defaultPrevented) return;
       const f = e.target instanceof HTMLFormElement ? e.target : cl(e.target, 'form');
       if (!inSc(sc, f) || f._cuiLazyNative) return;
-      if ((isEl(e.submitter) && e.submitter.hasAttribute('data-cui-confirm')) || EP.matches.call(f, SSEL) || isJSONForm(f, e.submitter)) {
-        cap(e, { k: 'submit', t: f, s: e.submitter || null });
+      if ((isEl(e.submitter) && e.submitter.hasAttribute('data-cui-confirm')) || mt(f, SSEL) || isJSONForm(f, e.submitter)) {
+        cap(e, { k: 'submit', t: f, s: e.submitter || null, sig: fSig(f) });
       }
     }, true);
     for (const k of ['input', 'change']) {
