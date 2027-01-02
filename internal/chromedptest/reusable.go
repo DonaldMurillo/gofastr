@@ -238,22 +238,20 @@ func (o *originTracker) snapshot() []string {
 	return out
 }
 
-func openReusableWindow(t testing.TB, b *browser, cfg config) (context.Context, error) {
+func openReusableWindow(t testing.TB, b *browser, cfg config) (context.Context, func(), error) {
 	slot := b.popSlot()
 	var err error
 	if slot == nil {
 		slot, err = b.createSlot(cfg)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	} else if err = fitViewport(slot.tab, cfg); err != nil {
 		_ = b.disposeSlot(slot)
-		return nil, err
+		return nil, nil, err
 	}
 	slot.uses++
 	tracked := &originTracker{}
-	// Release slot after child context cancel (LIFO) so listeners detach first.
-	t.Cleanup(func() { b.releaseReusableSlot(t, slot, tracked) })
 	var (
 		ctx    context.Context
 		cancel context.CancelFunc
@@ -263,13 +261,20 @@ func openReusableWindow(t testing.TB, b *browser, cfg config) (context.Context, 
 	} else {
 		ctx, cancel = context.WithTimeout(slot.tab, cfg.timeout)
 	}
-	t.Cleanup(cancel)
+	var once sync.Once
+	closeFn := func() {
+		once.Do(func() {
+			cancel()
+			b.releaseReusableSlot(t, slot, tracked)
+		})
+	}
+	t.Cleanup(closeFn)
 	_ = chromedp.Listen(ctx, func(ev any) {
 		if nav, ok := ev.(*page.EventFrameNavigated); ok && nav.Frame != nil {
 			tracked.add(nav.Frame.URL)
 		}
 	})
-	return ctx, nil
+	return ctx, closeFn, nil
 }
 
 func (b *browser) releaseReusableSlot(t testing.TB, slot *windowSlot, tracked *originTracker) {

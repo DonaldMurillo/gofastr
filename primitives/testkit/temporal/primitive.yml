@@ -1,0 +1,43 @@
+primitive: testkit.temporal
+summary: Pure-Go linear temporal logic (LTL) properties, weighted action generator trees, deterministic trace replay, and delta-debugging trace shrinking over any stateful Driver.
+code:
+  - framework/testkit/temporal/
+docs:
+  - framework/docs/content/testkit.md
+  - framework/docs/content/temporal-testing.md
+imports:
+  - deny: internal/chromedptest
+    from: [framework/testkit/temporal]
+    why: Core temporal LTL and trace shrinking stay pure stdlib so backend and TUI property tests never pull headless Chrome.
+    instead: Import framework/testkit/temporal/browser only in opt-in browser tests.
+  - deny: framework/testkit/temporal/browser
+    from: [framework/testkit/temporal]
+    why: The pure-Go temporal engine sits below its browser driver and must not back-import it.
+    instead: Keep browser-specific drivers, extractors, and defaults under framework/testkit/temporal/browser.
+invariants:
+  - id: finite-trace-ltl-semantics
+    rule: Always fails as soon as its subformula fails, Eventually and Until fail at Finish when never satisfied, Within enforces inclusive non-negative time bounds (panicking on unsupported kinds or d < 0) on Always, Eventually, and Until, Next holds vacuously at trace end, Observe binds the current state for contextful follow-up formulas, and And/Or flatten, deduplicate, apply Boolean contextual absorption, and subsume redundant Within deadlines.
+    enforced_by:
+      - test: framework/testkit/temporal.TestFormulaOperatorsAndEquivalences
+      - test: framework/testkit/temporal.TestStressTenThousandStepsBoundedFormula
+      - test: framework/testkit/temporal.TestAdversarialRound3CoreRegressions
+      - property: framework/testkit/temporal.FuzzFormulaDuality
+  - id: weighted-tree-prunes-empty-and-preserves-weights
+    rule: Weighted action trees pick leaves proportionally to positive branch weights, prune empty or disabled branches without failing, and preserve weights under Filter and MapTree.
+    enforced_by:
+      - test: framework/testkit/temporal.TestWeightedActionTrees
+  - id: trace-roundtrip-replay-and-ddmin-shrink
+    rule: Run records every step into a JSON-serializable Trace whose SaveTrace/LoadTrace and Replay reproduce violations deterministically, and Shrink minimizes a failing action sequence via delta debugging to a reproducing subsequence.
+    enforced_by:
+      - test: framework/testkit/temporal.TestRunReplaySaveAndShrink
+      - test: framework/testkit/temporal.TestStressLargeTraceShrink
+decisions:
+  - id: pure-go-temporal-over-external-ts-runner
+    date: 2027-01-01
+    status: accepted
+    decision: Temporal property testing is implemented in pure Go under framework/testkit/temporal with opt-in drivers (such as framework/testkit/temporal/browser) rather than wrapping an external TypeScript-driven runner.
+    rejected:
+      - option: Shell out to Bombadil with TypeScript specification files.
+        why: Writing and maintaining TypeScript specs conflicts with GoFastr's Go-first authoring model, excludes Go backend/DB invariants from browser tests, adds an external non-Windows binary, and cannot reuse primitives property/model enforcers directly.
+    revisit_if: A Go-native or language-agnostic external coverage-guided UI fuzzer becomes necessary for large JS bundles beyond chromedp exploration.
+    upholds: [finite-trace-ltl-semantics, trace-roundtrip-replay-and-ddmin-shrink]

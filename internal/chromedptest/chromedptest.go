@@ -6,6 +6,7 @@ package chromedptest
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -81,6 +82,14 @@ func newConfig(opts ...Option) config {
 // it shares the test's cookies and storage.
 func Context(t testing.TB, opts ...Option) context.Context {
 	t.Helper()
+	ctx, _ := ContextWithClose(t, opts...)
+	return ctx
+}
+
+// ContextWithClose is like [Context] and also returns an idempotent close
+// handle that disposes the window early (t.Cleanup still invokes it if unused).
+func ContextWithClose(t testing.TB, opts ...Option) (context.Context, func()) {
+	t.Helper()
 	cfg := newConfig(opts...)
 	var lastErr error
 	for range 2 {
@@ -88,24 +97,24 @@ func Context(t testing.TB, opts ...Option) context.Context {
 		if err != nil {
 			t.Fatalf("chrome did not start: %v", err)
 		}
-		ctx, err := openWindow(t, b, cfg)
+		ctx, closeFn, err := openWindow(t, b, cfg)
 		if err == nil {
-			return ctx
+			return ctx, closeFn
 		}
 		lastErr = err
 		b.retire()
 		b.release()
 	}
 	t.Fatalf("chrome did not open a window: %v", lastErr)
-	return nil
+	return nil, func() {}
 }
 
 var openWindowFault func(b *browser) error
 
-func openWindow(t testing.TB, b *browser, cfg config) (context.Context, error) {
+func openWindow(t testing.TB, b *browser, cfg config) (context.Context, func(), error) {
 	if openWindowFault != nil {
 		if err := openWindowFault(b); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if cfg.reusable && !b.isRetired() {
@@ -113,23 +122,34 @@ func openWindow(t testing.TB, b *browser, cfg config) (context.Context, error) {
 	}
 	slot, err := b.createSlot(cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	t.Cleanup(func() {
-		if err := b.disposeSlot(slot); err != nil {
-			if b.alive() {
-				t.Logf("chromedptest: dispose browser context: %v; replacing the shared Chrome", err)
+	ctx := slot.tab
+	var cancel context.CancelFunc
+	if !cfg.noDeadline {
+		ctx, cancel = context.WithTimeout(slot.tab, cfg.timeout)
+	}
+	closeFn := slotCleanup(t, b, slot, cancel)
+	t.Cleanup(closeFn)
+	return ctx, closeFn, nil
+}
+
+func slotCleanup(t testing.TB, b *browser, slot *windowSlot, cancel context.CancelFunc) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			if cancel != nil {
+				cancel()
 			}
-			b.retire()
-		}
-		b.release()
-	})
-	if cfg.noDeadline {
-		return slot.tab, nil
+			if err := b.disposeSlot(slot); err != nil {
+				if b.alive() {
+					t.Logf("chromedptest: dispose browser context: %v; replacing the shared Chrome", err)
+				}
+				b.retire()
+			}
+			b.release()
+		})
 	}
-	ctx, cancel := context.WithTimeout(slot.tab, cfg.timeout)
-	t.Cleanup(cancel)
-	return ctx, nil
 }
 
 // fitViewport gives the page the requested size: some Chrome builds lay
