@@ -70,6 +70,8 @@ q, err := queue.NewDBQueue(db,
 
 Jobs live in the `queue_jobs` table (`queue.WithTable` renames it). `Dequeue` sets `status='claimed'` and stamps `claimed_at`. A claimed row whose `claimed_at` is older than the lease (default 5 minutes, `queue.WithLeaseTimeout`, or `DBQueue.SetLeaseTimeout` after construction) can be claimed again while it has attempts left. On the final attempt an expired lease is moved to `failed` instead, so `ReplayJob` can rescue it. The lease must be longer than `queue.WithDBHandlerTimeout`: `NewDBQueue` refuses a shorter one, and `SetLeaseTimeout` logs and keeps the old lease.
 
+On SQLite, new claims wait while a settle (`Ack`, `Nack`, or release) on the same database in the same process is in flight or retrying on `SQLITE_BUSY`, so heavy claiming cannot starve finished jobs past the 10-second settle timeout and cause them to run a second time. This coordination applies within one process only; separate processes sharing a SQLite database file still contend for its write lock.
+
 ## Retries, permanent errors, and dead-letter replay
 
 - Return a normal error to retry, up to `Job.MaxAttempts` (3 when zero), then the job moves to the dead-letter `failed` state. A `DBQueue` retries at once by default. Add a delay with `queue.WithBackoff(base, max)` (`base*2^(attempts-1)`, capped at `max`) or `queue.WithRetrySchedule(steps...)` (one or the other), and spread it with `queue.WithRetryJitter(fraction)`.

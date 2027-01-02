@@ -260,6 +260,53 @@ func TestAckRetriesSQLiteBusy(t *testing.T) {
 	wantEq(t, countJobs(t, db, "queue_jobs"), 0)
 }
 
+func TestSQLiteDequeueWaitsWhileSettleRetries(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		settle     func(*DBQueue, context.Context, Job) error
+	}{
+		{"ack", "done", (*DBQueue).Ack},
+		{"nack", "pending", (*DBQueue).Nack},
+		{"release", "pending", (*DBQueue).release},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "gate.db")) + "?_busy_timeout=5&_journal_mode=WAL&_synchronous=NORMAL"
+			db1 := mustVal(sql.Open("sqlite3", dsn))(t)
+			db1.SetMaxOpenConns(4)
+			t.Cleanup(func() { _ = db1.Close() })
+			db2 := mustVal(sql.Open("sqlite3", dsn))(t)
+			db2.SetMaxOpenConns(4)
+			t.Cleanup(func() { _ = db2.Close() })
+
+			ctx := context.Background()
+			q1 := mustVal(NewDBQueue(db1, WithDoneRetention(time.Hour), WithBackoff(time.Hour, time.Hour)))(t)
+			q2 := mustVal(NewDBQueue(db2, WithDoneRetention(time.Hour)))(t)
+			must(t, q1.Enqueue(ctx, Job{ID: "j1", Type: "t"}))
+			must(t, q1.Enqueue(ctx, Job{ID: "j2", Type: "t"}))
+			j1 := mustVal(q1.Dequeue(ctx))(t)
+
+			unlocked := holdBusyLock(t, db1, 150*time.Millisecond, false)
+			settleErr := make(chan error, 1)
+			go func() { settleErr <- tc.settle(q1, ctx, j1) }()
+			time.Sleep(25 * time.Millisecond)
+
+			cctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+			_, cerr := q2.Dequeue(cctx)
+			cancel()
+			if !errors.Is(cerr, context.DeadlineExceeded) {
+				t.Fatalf("cancelled Dequeue during %s = %v, want context.DeadlineExceeded", tc.name, cerr)
+			}
+
+			j2, err := q2.Dequeue(ctx)
+			must(t, <-unlocked)
+			must(t, <-settleErr)
+			must(t, err)
+			wantEq(t, j2.ID, "j2")
+			wantEq(t, jobStatus(t, db1, "queue_jobs", "j1"), tc.want)
+		})
+	}
+}
+
 func TestOtherSettlesRetrySQLiteBusy(t *testing.T) {
 	for _, tc := range []struct {
 		arm, want string
