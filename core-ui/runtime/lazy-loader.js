@@ -147,7 +147,7 @@
     });
     const NKEYS = new Set([' ', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
     const sameCtl = (a, b) => { const ca = cl(a, CBOX), cb = cl(b, CBOX); return !!(ca && cb && (ca === cb || ca.contains(cb) || cb.contains(ca))); };
-    const replayAll = () => {
+    const replayAll = async () => {
       const items = q.splice(0), fin = new Map(), sel = new Map(), sigs = new Map();
       for (const it of items) {
         if (it.k === 'submit' && !sigs.has(it.t) && conn(it.t)) sigs.set(it.t, fSig(it.t));
@@ -159,8 +159,8 @@
         try {
           if (it.k === 'submit') {
             if (sigs.get(t) === it.sig) {
-              if (i > 0) setTimeout(() => { if (conn(t)) submitForm(it); }, 0);
-              else submitForm(it);
+              if (i > 0) await new Promise((r) => setTimeout(r, 0));
+              if (conn(t)) submitForm(it);
             }
             continue;
           }
