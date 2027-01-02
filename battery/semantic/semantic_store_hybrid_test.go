@@ -612,6 +612,8 @@ func TestPgVectorRankingParity(t *testing.T) {
 	qv := vec3(0.9, 0.4, 0.05)
 	flatHits, pgHits := must(flat.Candidates(bg, qv, Filter{}, 10))(t), must(pg.Candidates(bg, qv, Filter{}, 10))(t)
 	mustIf(t, !slices.Equal(hitIDs(flatHits), hitIDs(pgHits)), "flat=%v pg=%v", hitIDs(flatHits), hitIDs(pgHits))
+	emptyFlat, emptyPg := must(flat.Candidates(bg, qv, Filter{Source: "missing"}, 10))(t), must(pg.Candidates(bg, qv, Filter{Source: "missing"}, 10))(t)
+	mustIf(t, emptyFlat == nil || emptyPg == nil || len(emptyFlat) != 0 || len(emptyPg) != 0, "empty hits nil: flat=%v pg=%v", emptyFlat, emptyPg)
 	for i := range flatHits {
 		mustIf(t, !approxEqual(flatHits[i].Score, pgHits[i].Score), "rank %d: %v vs %v", i, flatHits[i].Score, pgHits[i].Score)
 	}
@@ -1200,6 +1202,8 @@ func TestFlatStoreFastPathsAndKeywordCompaction(t *testing.T) {
 		mustIf(t, !slices.Equal(got, []string{"c04"}), "filter %+v got %v", f, got)
 	}
 	mustIf(t, len(must(s.Candidates(bg, vec3(1, 0, 0), Filter{MetaMatch: map[string]any{"flag": nil}}, 5))(t)) != 0, "nil mismatch")
+	emptyHits := must(s.Candidates(bg, vec3(1, 0, 0), Filter{Source: "missing"}, 5))(t)
+	mustIf(t, emptyHits == nil, "empty filter returned nil hits")
 	mustNoErr(t, s.RemoveDoc(bg, "d00"))
 	_, foundRemoved := s.ChunkByID("c00")
 	gotMoved, foundMoved := s.ChunkByID("c69")

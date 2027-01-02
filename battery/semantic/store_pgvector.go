@@ -378,7 +378,7 @@ func (s *PgVectorStore) Candidates(ctx context.Context, qv []float32, filter Fil
 		return nil, fmt.Errorf("semantic: pgvector candidates: %w", err)
 	}
 	defer rows.Close()
-	var hits []Hit
+	hits := make([]Hit, 0)
 	for rows.Next() {
 		var distance float64
 		c, err := scanChunkRow(rows, &distance)
