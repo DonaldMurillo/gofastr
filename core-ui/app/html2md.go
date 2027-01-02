@@ -362,7 +362,11 @@ func (w *mdWriter) writeHeading(n *nethtml.Node, level int) {
 	w.breakBoundary()
 	w.itemLead = false
 	w.listClosed = false
-	body := w.renderSubtree(n, true, escapeInline)
+	mode := escapeInline
+	if w.escMode == escapeCell || w.escMode == escapeLink {
+		mode = w.escMode
+	}
+	body := w.renderSubtree(n, true, mode)
 	if w.oneLine {
 		w.writeOneLineSep()
 		w.b.WriteString(body)
@@ -854,10 +858,17 @@ func svgNodeHasText(n *nethtml.Node) bool {
 	return false
 }
 
+func isSkippedElement(n *nethtml.Node) bool {
+	return strings.EqualFold(n.Data, "script") || strings.EqualFold(n.Data, "style") || isHiddenChrome(n.Attr)
+}
+
 func soleCodeChild(pre *nethtml.Node) (*nethtml.Node, bool) {
 	var code *nethtml.Node
 	for c := pre.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type == nethtml.TextNode && strings.TrimSpace(c.Data) == "" {
+			continue
+		}
+		if c.Type == nethtml.ElementNode && isSkippedElement(c) {
 			continue
 		}
 		if c.Type == nethtml.ElementNode && strings.EqualFold(c.Data, "code") && code == nil {
@@ -871,7 +882,7 @@ func soleCodeChild(pre *nethtml.Node) (*nethtml.Node, bool) {
 
 func hasCodeBlockLineSpan(n *nethtml.Node) bool {
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type != nethtml.ElementNode {
+		if c.Type != nethtml.ElementNode || isSkippedElement(c) {
 			continue
 		}
 		//gofastr:allow(layerprefix) markdown converter detects kit code-block line spans when rendering page HTML to llm.md
@@ -911,7 +922,7 @@ func writePlainText(b *strings.Builder, n *nethtml.Node) {
 		case nethtml.TextNode:
 			b.WriteString(c.Data)
 		case nethtml.ElementNode:
-			if !isHiddenChrome(c.Attr) {
+			if !isSkippedElement(c) {
 				writePlainText(b, c)
 			}
 		}
@@ -920,7 +931,7 @@ func writePlainText(b *strings.Builder, n *nethtml.Node) {
 
 func subtreeHasBlockBreak(n *nethtml.Node) bool {
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type != nethtml.ElementNode || isHiddenChrome(c.Attr) {
+		if c.Type != nethtml.ElementNode || isSkippedElement(c) {
 			continue
 		}
 		tag := strings.ToLower(c.Data)
@@ -1277,10 +1288,16 @@ type streamLink struct {
 }
 
 type streamMD struct {
-	w      mdWriter
-	open   []string
-	skipAt int
-	links  []streamLink
+	w              mdWriter
+	open           []string
+	skipAt         int
+	preAt          int
+	preBuf         strings.Builder
+	preHasCode     bool
+	preHasCodeLine bool
+	codeAt         int
+	codeBuf        strings.Builder
+	links          []streamLink
 }
 
 // htmlToMarkdownStreaming is a linear O(n) fallback used only when
@@ -1288,15 +1305,27 @@ type streamMD struct {
 // nesting cap (for example, deeply nested lists).
 func htmlToMarkdownStreaming(s string) string {
 	z := nethtml.NewTokenizer(strings.NewReader(s))
-	st := streamMD{w: mdWriter{lastRune: ' '}, skipAt: -1}
+	var fences []string
+	st := streamMD{
+		w:      mdWriter{fences: &fences, lastRune: ' '},
+		skipAt: -1,
+		preAt:  -1,
+		codeAt: -1,
+	}
 	st.w.b.Grow(len(s))
 	for {
 		tt := z.Next()
 		if tt == nethtml.ErrorToken {
 			st.open = st.open[:0]
+			st.syncPre()
+			st.syncCode()
 			st.closeLinks()
 			st.w.releasePending(false)
-			return strings.TrimSpace(collapseWhitespace(st.w.b.String()))
+			out := collapseWhitespace(st.w.b.String())
+			if len(fences) > 0 {
+				out = restoreFencesLinear(out, fences)
+			}
+			return strings.TrimSpace(out)
 		}
 		st.handleToken(tt, z)
 	}
@@ -1310,6 +1339,42 @@ func (st *streamMD) syncSkip() {
 	if st.skipAt >= len(st.open) {
 		st.skipAt = -1
 	}
+}
+
+func (st *streamMD) syncPre() {
+	if st.preAt < 0 || st.preAt < len(st.open) {
+		return
+	}
+	code := trimPreNewline(scrubControls(st.preBuf.String()))
+	hasCode := st.preHasCode
+	hasLine := st.preHasCodeLine
+	st.preAt = -1
+	st.preBuf.Reset()
+	st.preHasCode = false
+	st.preHasCodeLine = false
+	if len(st.links) > 0 {
+		flat := textWS.Replace(strings.TrimRight(code, "\r\n"))
+		st.w.b.WriteString(mdCodeSpan(mdLinkTextEscaper.Replace(flat)))
+		return
+	}
+	if hasCode || hasLine || strings.Contains(strings.TrimRight(code, "\r\n"), "\n") {
+		st.w.emitFenced(code)
+		return
+	}
+	st.w.writeTextNode(&nethtml.Node{Type: nethtml.TextNode, Data: code})
+}
+
+func (st *streamMD) syncCode() {
+	if st.codeAt < 0 || st.codeAt < len(st.open) {
+		return
+	}
+	content := textWS.Replace(scrubControls(st.codeBuf.String()))
+	st.codeAt = -1
+	st.codeBuf.Reset()
+	if st.w.escMode == escapeLink {
+		content = mdLinkTextEscaper.Replace(content)
+	}
+	st.w.b.WriteString(mdCodeSpan(content))
 }
 
 func (st *streamMD) syncEscMode() {
@@ -1338,6 +1403,8 @@ func (st *streamMD) closeUntil(tag string) {
 		if st.open[i] == tag {
 			st.open = st.open[:i]
 			st.syncSkip()
+			st.syncPre()
+			st.syncCode()
 			st.closeLinks()
 			return
 		}
@@ -1345,7 +1412,7 @@ func (st *streamMD) closeUntil(tag string) {
 }
 
 func (st *streamMD) pushOpen(tag string, tt nethtml.TokenType) {
-	if tt == nethtml.StartTagToken && !isVoidHTMLTag(tag) {
+	if (tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken) && !isVoidHTMLTag(tag) {
 		st.open = append(st.open, tag)
 	}
 }
@@ -1362,22 +1429,41 @@ func impliedClosesOnStart(tag string) bool {
 func (st *streamMD) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
 	switch tt {
 	case nethtml.TextToken:
-		if !st.skipping() {
-			st.w.writeTextNode(&nethtml.Node{Type: nethtml.TextNode, Data: z.Token().Data})
-		}
+		st.handleText(z.Token().Data)
 	case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
 		st.handleStart(tt, z.Token())
 	case nethtml.EndTagToken:
-		tag := strings.ToLower(z.Token().Data)
-		wasSkipping := st.skipping()
-		skipRoot := ""
-		if wasSkipping {
-			skipRoot = st.open[st.skipAt]
-		}
-		st.closeUntil(tag)
-		if !wasSkipping || (!st.skipping() && tag != skipRoot) {
-			st.handleEnd(tag)
-		}
+		st.handleEndToken(strings.ToLower(z.Token().Data))
+	}
+}
+
+func (st *streamMD) handleText(data string) {
+	if st.skipping() {
+		return
+	}
+	if st.preAt >= 0 {
+		st.preBuf.WriteString(data)
+		return
+	}
+	if st.codeAt >= 0 {
+		st.codeBuf.WriteString(data)
+		return
+	}
+	st.w.writeTextNode(&nethtml.Node{Type: nethtml.TextNode, Data: data})
+}
+
+func (st *streamMD) handleEndToken(tag string) {
+	wasSkipping := st.skipping()
+	skipRoot := ""
+	if wasSkipping {
+		skipRoot = st.open[st.skipAt]
+	}
+	st.closeUntil(tag)
+	if st.preAt >= 0 || st.codeAt >= 0 {
+		return
+	}
+	if !wasSkipping || (!st.skipping() && tag != skipRoot) {
+		st.handleEnd(tag)
 	}
 }
 
@@ -1390,9 +1476,44 @@ func isVoidHTMLTag(tag string) bool {
 	return false
 }
 
+func (st *streamMD) startSkip(tag string, tt nethtml.TokenType) {
+	n := len(st.open)
+	st.pushOpen(tag, tt)
+	if len(st.open) > n {
+		st.skipAt = len(st.open) - 1
+	}
+}
+
+func (st *streamMD) handleBufferedStart(tag string, attrs []nethtml.Attribute) bool {
+	if st.preAt >= 0 {
+		if tag == "code" {
+			if !st.preHasCode && strings.TrimSpace(st.preBuf.String()) == "" {
+				st.preBuf.Reset()
+			}
+			st.preHasCode = true
+		}
+		//gofastr:allow(layerprefix) markdown converter detects kit code-block line spans when rendering page HTML to llm.md
+		if tag == "span" && hasClassToken(attrs, "fui-code-block__line") {
+			st.preHasCodeLine = true
+		}
+		return true
+	}
+	if st.codeAt >= 0 {
+		return true
+	}
+	if tag == "pre" {
+		st.preAt = len(st.open) - 1
+		st.preBuf.Reset()
+		st.preHasCode = false
+		st.preHasCodeLine = false
+		return true
+	}
+	return false
+}
+
 func (st *streamMD) handleStart(tt nethtml.TokenType, tok nethtml.Token) {
 	tag := strings.ToLower(tok.Data)
-	if tt == nethtml.StartTagToken && impliedClosesOnStart(tag) {
+	if (tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken) && impliedClosesOnStart(tag) {
 		st.closeUntil(tag)
 	}
 	if st.skipping() {
@@ -1400,24 +1521,23 @@ func (st *streamMD) handleStart(tt nethtml.TokenType, tok nethtml.Token) {
 		return
 	}
 	if tag == "script" || tag == "style" || isHiddenChrome(tok.Attr) {
-		n := len(st.open)
-		st.pushOpen(tag, tt)
-		if len(st.open) > n {
-			st.skipAt = len(st.open) - 1
-		}
+		st.startSkip(tag, tt)
 		return
 	}
 	st.pushOpen(tag, tt)
-	if st.handleInlineStart(tt, tag, tok.Attr) {
+	if st.handleBufferedStart(tag, tok.Attr) {
+		return
+	}
+	if st.handleInlineStart(tag, tok.Attr) {
 		return
 	}
 	st.handleBlockStart(tag)
 }
 
-func (st *streamMD) handleInlineStart(tt nethtml.TokenType, tag string, attrs []nethtml.Attribute) bool {
+func (st *streamMD) handleInlineStart(tag string, attrs []nethtml.Attribute) bool {
 	switch tag {
 	case "a":
-		st.handleStreamLinkStart(tt, attrs)
+		st.handleStreamLinkStart(attrs)
 	case "img":
 		st.handleStreamImage(attrs)
 	case "strong", "b":
@@ -1425,27 +1545,21 @@ func (st *streamMD) handleInlineStart(tt nethtml.TokenType, tag string, attrs []
 	case "em", "i":
 		st.w.b.WriteByte('*')
 	case "code":
-		st.w.b.WriteByte('`')
+		st.codeAt = len(st.open) - 1
+		st.codeBuf.Reset()
 	default:
 		return false
 	}
 	return true
 }
 
-func (st *streamMD) handleStreamLinkStart(tt nethtml.TokenType, attrs []nethtml.Attribute) {
+func (st *streamMD) handleStreamLinkStart(attrs []nethtml.Attribute) {
 	href, ok := attrVal(attrs, "href")
 	if !ok {
 		return
 	}
-	dest := mdLinkDest(href)
-	if tt == nethtml.SelfClosingTagToken {
-		st.w.b.WriteString("[](")
-		st.w.b.WriteString(dest)
-		st.w.b.WriteByte(')')
-		return
-	}
 	st.w.b.WriteByte('[')
-	st.links = append(st.links, streamLink{href: dest, open: len(st.open) - 1, start: st.w.b.Len()})
+	st.links = append(st.links, streamLink{href: mdLinkDest(href), open: len(st.open) - 1, start: st.w.b.Len()})
 	st.syncEscMode()
 }
 
@@ -1512,8 +1626,6 @@ func (st *streamMD) handleEnd(tag string) {
 		st.w.b.WriteString("**")
 	case "em", "i":
 		st.w.b.WriteByte('*')
-	case "code":
-		st.w.b.WriteByte('`')
 	case "ul", "ol", "menu":
 		if len(st.w.open) > 0 {
 			st.w.open = st.w.open[:len(st.w.open)-1]

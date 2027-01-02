@@ -2957,6 +2957,17 @@ func TestHTMLToMarkdownSubtreeFencesAndStreamingVoid(t *testing.T) {
 		!strings.Contains(gotReparent, "visible after reparent") {
 		t.Fatalf("streaming fallback reparented li = %q, want DOM-matching visible items", gotReparent)
 	}
+
+	selfClosingSkip := strings.Repeat("<div>", 520) +
+		`<script/>alert('self')</script>` +
+		`<style/>body{color:red}</style>` +
+		`<div hidden/>secret self</div>` +
+		`<img aria-hidden="true" src="/i.png"/><input hidden/>` +
+		`<p>visible after self-closing skip</p>` +
+		strings.Repeat("</div>", 520)
+	gotSelfSkip := htmlToMarkdown(selfClosingSkip)
+	assertContainsAll(t, gotSelfSkip, "visible after self-closing skip")
+	assertLacksAll(t, gotSelfSkip, "alert", "color:red", "secret self")
 }
 
 func TestHTMLToMarkdownInlinePendingSpaceParity(t *testing.T) {
@@ -3010,10 +3021,18 @@ func TestHTMLToMarkdownInlinePendingSpaceParity(t *testing.T) {
 		`<ul><li>a</li></ul><a href="/x">link</a>`:                                                 "- a\n[link](/x)",
 		`<ul><li>a</li></ul><img alt="i" src="/i.png">`:                                            "- a\n![i](/i.png)",
 		`<h1>a   b</h1>`: "# a b",
-		`<dl><dt>Solo</dt><dt>Paired</dt><dd>Val</dd><dd>Val2</dd></dl>`: "Solo\n\nPaired: Val\n\nVal2",
-		`<h1><dl><dt>A</dt><dd>B</dd></dl><hr></h1>`:                     "# A B",
-		`<pre><span>one</span> two</pre>`:                                "one two",
-		`<p>&amp;#x1f600; and &amp;#x20; and &amp;#xZZ;</p>`:             `&amp;#x1f600; and &amp;#x20; and &#xZZ;`,
+		`<dl><dt>Solo</dt><dt>Paired</dt><dd>Val</dd><dd>Val2</dd></dl>`:          "Solo\n\nPaired: Val\n\nVal2",
+		`<h1><dl><dt>A</dt><dd>B</dd></dl><hr></h1>`:                              "# A B",
+		`<pre><span>one</span> two</pre>`:                                         "one two",
+		`<p>&amp;#x1f600; and &amp;#x20; and &amp;#xZZ;</p>`:                      `&amp;#x1f600; and &amp;#x20; and &#xZZ;`,
+		`<table><tr><td><h2>a|b</h2></td></tr></table>`:                           "| a\\|b |\n| --- |",
+		`<table><tr><td><h3>a|b (c)</h3></td><td>d</td></tr></table>`:             "| a\\|b \\(c\\) | d |\n| --- | --- |",
+		`<a href="/a"><h3>Auth (v2)</h3><p>Sessions</p></a>`:                      `[Auth \(v2\) Sessions](/a)`,
+		`<pre><code>shown<script>unwanted()</script></code></pre>`:                "````\nshown\n````",
+		`<pre><code>shown<style>.x{color:red}</style></code></pre>`:               "````\nshown\n````",
+		`<p><code>shown<script>unwanted()</script><style>.x{}</style></code></p>`: "`shown`",
+		`<pre><button data-hui-copy>Copy</button><code>single()</code></pre>`:     "````\nsingle()\n````",
+		"<pre>line1<script>unwanted()</script>\nline2</pre>":                      "````\nline1\nline2\n````",
 	})
 }
 
@@ -3022,18 +3041,27 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		return strings.Repeat("<div>", 520) + inner + strings.Repeat("</div>", 520)
 	}
 	checkMarkdown(t, map[string]string{
-		wrap(`<a href="/x">click [here](https://evil.test) \ now</a>`):                       `[click \[here\]\(https://evil.test\) \\ now](/x)`,
-		wrap(`<a href="/x"><strong>bold [a](b)</strong> <em>it</em> <code>c[d]</code></a>`):  `[**bold \[a\]\(b\)** *it* ` + "`c\\[d\\]`" + `](/x)`,
-		wrap(`<a href="/x"/><p>after self</p>`):                                              "[](/x)\n\nafter self",
-		wrap(`<div><a href="/x">unclosed [b]</div><p>plain [ok](1)</p>`):                     "[unclosed \\[b\\]](/x)\n\nplain [ok](1)",
-		wrap(`<a href="/x"><a>nohref</a> tail</a>`):                                          "[nohref tail](/x)",
-		wrap(`<a href="/x"><p>line1</p><p>line2</p></a>`):                                    "[line1 line2](/x)",
-		wrap(`<a href="/x">eof [text]`):                                                      `[eof \[text\]](/x)`,
-		wrap(`<img src="/noalt.png"><p>kept</p>`):                                            "kept",
-		wrap(`<img alt="nosrc"><p>kept</p>`):                                                 "kept",
-		wrap(`<img alt="" src="/empty.png">`):                                                "![](/empty.png)",
-		wrap(`<img alt="<script>alert(1)</script> [x](y) \" src="/a b.png">`):                `![&lt;script>alert\(1\)&lt;/script> \[x\]\(y\) \\](/a%20b.png)`,
-		wrap(`<h2>Title</h2><ol><li>First</li></ol><menu><li>Item</li></menu><p>a<br>b</p>`): "## Title\n\n1. First\n- Item\n\na\nb",
+		wrap(`<a href="/x">click [here](https://evil.test) \ now</a>`):                              `[click \[here\]\(https://evil.test\) \\ now](/x)`,
+		wrap(`<a href="/x"><strong>bold [a](b)</strong> <em>it</em> <code>c[d]</code></a>`):         `[**bold \[a\]\(b\)** *it* ` + "`c\\[d\\]`" + `](/x)`,
+		wrap(`<div><a href="/x"/></div><p>after self</p>`):                                          "[](/x)\n\nafter self",
+		wrap(`<a href="/x"/>click [here](y)</a>`):                                                   `[click \[here\]\(y\)](/x)`,
+		wrap(`<div><a href="/x">unclosed [b]</div><p>plain [ok](1)</p>`):                            "[unclosed \\[b\\]](/x)\n\nplain [ok](1)",
+		wrap(`<a href="/x"><a>nohref</a> tail</a>`):                                                 "[nohref tail](/x)",
+		wrap(`<a href="/x"><p>line1</p><p>line2</p></a>`):                                           "[line1 line2](/x)",
+		wrap(`<a href="/x">eof [text]`):                                                             `[eof \[text\]](/x)`,
+		wrap(`<img src="/noalt.png"><p>kept</p>`):                                                   "kept",
+		wrap(`<img alt="nosrc"><p>kept</p>`):                                                        "kept",
+		wrap(`<img alt="" src="/empty.png">`):                                                       "![](/empty.png)",
+		wrap(`<img alt="<script>alert(1)</script> [x](y) \" src="/a b.png">`):                       `![&lt;script>alert\(1\)&lt;/script> \[x\]\(y\) \\](/a%20b.png)`,
+		wrap(`<h2>Title</h2><ol><li>First</li></ol><menu><li>Item</li></menu><p>a<br>b</p>`):        "## Title\n\n1. First\n- Item\n\na\nb",
+		wrap("<pre><code>first\nsecond</code></pre>"):                                               "````\nfirst\nsecond\n````",
+		wrap("<pre><code>```\nhello\n```</code></pre>"):                                             "````\n\t```\nhello\n\t```\n````",
+		wrap("<pre>line1\nline2</pre>"):                                                             "````\nline1\nline2\n````",
+		wrap(`<pre><span class="fui-code-block__line">x := 1</span></pre>`):                         "````\nx := 1\n````",
+		wrap(`<pre>only line</pre>`):                                                                "only line",
+		wrap(`<pre><button data-hui-copy>Copy</button><code>ok<script>bad()</script></code></pre>`): "````\nok\n````",
+		wrap(`<p><code>a ` + "`b`" + ` c</code></p>`):                                               "``a `b` c``",
+		wrap(`<a href="/x"><pre><code>foo()</code></pre></a>`):                                      "[`foo\\(\\)`](/x)",
 	})
 }
 
