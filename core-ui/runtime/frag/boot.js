@@ -240,9 +240,8 @@
   };
 
   // Auto-inject live semantics onto text-mode [data-cui-signal] nodes only.
-  const _injectSignalAria = (r) => {
-    const s = r?.querySelectorAll ? r : document, q = '[data-cui-signal]', ns = s.querySelectorAll(q);
-    (s.matches?.(q) ? [s, ...ns] : ns).forEach((n) => {
+  const _injectSignalAria = () => {
+    document.querySelectorAll('[data-cui-signal]').forEach((n) => {
       if ((n.getAttribute('data-cui-signal-mode') || 'text') !== 'text') return;
       const rl = n.getAttribute('role');
       if (!rl) n.setAttribute('role', 'status');
@@ -262,12 +261,12 @@
   };
   addEventListener('gofastr:navigate', (e) => {
     _G._navigated = true;
-    const s = (_G._navRoot = e.detail?.root) || document;
+    _G._navRoot = e.detail?.root;
     for (const fn of _detach) fn();
-    _scanForModules(s);
-    _injectSignalAria(s);
+    _scanForModules(document);
+    _injectSignalAria();
+    _runScanners(document);
     _runMountActions();
-    _runScanners(s);
   });
 
   const _initialPass = () => {

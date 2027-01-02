@@ -45,8 +45,6 @@ boot	4	n
 boot	4	r
 boot	4	s
 boot	4	s
-boot	4	s
-boot	4	s
 boot	4	sub
 boot	4	t
 boot	4	t
@@ -131,6 +129,7 @@ hydrate	4	k
 hydrate	4	s
 hydrate	6	add
 hydrate	6	f
+hydrate	6	ok
 hydrate	6	rm
 hydrate	8	p
 kernel	10	l
@@ -444,6 +443,7 @@ signals	4	n
 signals	4	p
 signals	4	seed
 signals	6	S
+signals	6	c
 signals	6	c
 signals	6	fl
 signals	6	i

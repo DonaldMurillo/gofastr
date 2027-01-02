@@ -838,10 +838,17 @@ func TestHydrateMutationOrderDetachBeforeScan(t *testing.T) {
 		chromedp.Evaluate[chromedp.Void](`(() => {
   const G = window.__gofastr;
   window.__order = [];
-  G._detach.add(() => window.__order.push('detach:' + (document.getElementById('old') ? 'present' : 'gone')));
+  let once = false;
+  G._detach.add(() => {
+    if (once) return;
+    once = true;
+    window.__order.push('detach:' + (document.getElementById('old') ? 'present' : 'gone'));
+    document.getElementById('ephemeral')?.remove();
+  });
   G.loadedModules.orderprobe = true;
   (G._moduleScanners ||= {}).orderprobe = (r) => { if (r && r.id) window.__order.push('scan:' + r.id); };
   document.getElementById('old').remove();
+  document.getElementById('host').innerHTML = '<div id="ephemeral">x</div>';
   G.setSignal('box', '<div id="inserted">hi</div>');
 })()`),
 		chromedp.Poll[chromedp.Void](`window.__order.length >= 2`, chromedp.WithPollingTimeout(3*time.Second)),
@@ -867,6 +874,137 @@ func TestHydrateMutationOrderDetachBeforeScan(t *testing.T) {
 	)
 	if want := []string{"scan:outer"}; !slices.Equal(order, want) {
 		t.Fatalf("ancestor-dedup order = %v, want %v", order, want)
+	}
+}
+
+func TestNavigateScansDocumentWideBeforeMounts(t *testing.T) {
+	chromedptest.Parallel(t)
+	mux := http.NewServeMux()
+	handleRuntimeModules(t, mux)
+	mountCoreJS(t, mux)
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		writeHTML(w, `<!doctype html><html><head></head><body>
+  <aside id="outlet"></aside>
+  <form id="f" data-cui-disable-when-invalid>
+    <main id="m"><input id="req" required></main>
+    <button id="sub" type="submit">Go</button>
+  </form>
+  <script src="/__gofastr/runtime.js"></script>
+  <script>
+    const G = window.__gofastr;
+    G._reducers = { answer: () => 42 };
+    G.register('reader', { read: () => { window.__mountRead = G.getSignal('ans'); } });
+    G.loadedModules.docprobe = true;
+    (G._moduleScanners ||= {}).docprobe = (r) => { if (r === document) window.__scanSawDoc = true; };
+  </script>
+</body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
+
+	var res struct {
+		Role       string `json:"role"`
+		Atomic     string `json:"atomic"`
+		ScanIsDoc  bool   `json:"scanIsDoc"`
+		SubEnabled bool   `json:"subEnabled"`
+		MountRead  int    `json:"mountRead"`
+	}
+	chromedptest.MustDof(t, ctx, "nav-doc-wide",
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.widgethelpers && document.getElementById('sub').disabled === true`),
+		chromedp.Evaluate[chromedp.Void](`window.__gofastr.loadModule('computed')`),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.computed`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+  window.__scanSawDoc = false;
+  window.__mountRead = -1;
+  document.getElementById('outlet').innerHTML = '<span id="outsig" data-cui-signal="o">hi</span>';
+  const m = document.getElementById('m');
+  m.innerHTML = '<div data-component="reader"><span data-cui-computed="answer" data-cui-signal="ans"></span><i data-action-mount="read"></i></div>';
+  window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { root: m } }));
+})()`),
+		chromedp.Sleep(100*time.Millisecond),
+		chromedptest.EvalInto(`({
+  role: document.getElementById('outsig').getAttribute('role') || '',
+  atomic: document.getElementById('outsig').getAttribute('aria-atomic') || '',
+  scanIsDoc: !!window.__scanSawDoc,
+  subEnabled: !document.getElementById('sub').disabled,
+  mountRead: Number(window.__mountRead),
+})`, &res),
+	)
+	if res.Role != "status" || res.Atomic != "true" || !res.ScanIsDoc || !res.SubEnabled || res.MountRead != 42 {
+		t.Fatalf("post-nav doc-wide contract mismatch: %+v", res)
+	}
+}
+
+func TestHydrateInvalidSelectorFlashAndWarmEnv(t *testing.T) {
+	chromedptest.Parallel(t)
+	var envHits atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__gofastr/runtime/envelope.js", func(w http.ResponseWriter, _ *http.Request) {
+		envHits.Add(1)
+		writeJS(w, `(window.__gofastr.loadedModules ||= {}).envelope = true;`)
+	})
+	handleRuntimeModules(t, mux)
+	mountCoreJS(t, mux)
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		writeHTML(w, `<!doctype html><html><head>
+  <style>@keyframes p{from{opacity:.5}to{opacity:1}}.cui-flash{animation:p 1s linear}</style>
+  <script type="application/json" id="gofastr-routes">[{"path":"/next"}]</script>
+  <script type="application/json" id="gofastr-behaviors">{"bad":{"s":[":::invalid"]}}</script>
+</head><body>
+  <span id="comp" data-cui-computed="double" data-cui-signal="dbl"></span>
+  <span id="f0" data-cui-signal="tick" data-cui-flash-on-update></span>
+  <span id="f1" data-cui-signal="tick" data-cui-flash-on-update></span>
+  <a id="lnk" href="/next">next</a>
+  <script src="/__gofastr/runtime.js"></script>
+  <script>window.__gofastr._reducers = { double: () => 42 };</script>
+</body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
+
+	var flash struct {
+		SyncOn    bool `json:"syncOn"`
+		Restarted bool `json:"restarted"`
+	}
+	chromedptest.MustDof(t, ctx, "invalid-sel-and-flash",
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.computed && document.getElementById('comp').textContent === '42'`),
+		chromedptest.EvalInto(`(() => {
+  const G = window.__gofastr, f0 = document.getElementById('f0'), f1 = document.getElementById('f1');
+  G.setSignal('tick', '1');
+  const syncOn = f1.classList.contains('cui-flash');
+  const a1 = f1.getAnimations()[0];
+  const orig = G._renderSignal;
+  G._renderSignal = function(n, s, v) {
+    const r = orig.call(this, n, s, v);
+    if (n === f1 && v === '2') f0.remove();
+    return r;
+  };
+  G.setSignal('tick', '2');
+  const a2 = f1.getAnimations()[0];
+  return { syncOn, restarted: f1.classList.contains('cui-flash') && !f0.isConnected && !!a1 && !!a2 && a1 !== a2 };
+})()`, &flash),
+		chromedp.Evaluate[chromedp.Void](`document.getElementById('lnk').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))`),
+		chromedp.Sleep(150*time.Millisecond),
+	)
+	if !flash.SyncOn || !flash.Restarted {
+		t.Fatalf("flash contract failed: %+v", flash)
+	}
+	if n := envHits.Load(); n != 0 {
+		t.Fatalf("envelope fetched %d times before outlet existed, want 0", n)
+	}
+	chromedptest.MustDof(t, ctx, "warm-env-after-dynamic-outlet",
+		chromedp.Evaluate[chromedp.Void](`(() => {
+  const d = document.createElement('div'); d.setAttribute('data-cui-outlet', 'main'); document.body.appendChild(d);
+  document.getElementById('lnk').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+})()`),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr.loadedModules.envelope`, chromedp.WithPollingTimeout(3*time.Second)),
+	)
+	if n := envHits.Load(); n != 1 {
+		t.Fatalf("envelope fetched %d times after dynamic outlet, want 1", n)
 	}
 }
 

@@ -35,15 +35,15 @@
           Promise.resolve().then(() => { try { t.scrollTop = t.scrollHeight; } catch (_) {} });
         }
       }
-      if (fl.length) requestAnimationFrame(() => {
-        fl.forEach((e) => { clearTimeout(e._cuiFT); e.classList.remove('cui-flash'); });
-        fl[0].offsetWidth;
-        fl.forEach((e) => {
-          if (!e.isConnected) return;
+      const c = fl.filter((e) => e.isConnected);
+      if (c.length) {
+        c.forEach((e) => { clearTimeout(e._cuiFT); e.classList.remove('cui-flash'); });
+        c[0].offsetWidth;
+        c.forEach((e) => {
           e.classList.add('cui-flash');
           e._cuiFT = setTimeout(() => e.classList.remove('cui-flash'), parseInt(e.getAttribute('data-cui-flash-duration-ms') || 600, 10));
         });
-      });
+      }
     },
 
     // Render value into one bound node by mode; returns false when html mode refuses non-string values.

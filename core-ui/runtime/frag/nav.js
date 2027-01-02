@@ -226,8 +226,8 @@
   const _scrollStore = (() => { try { return JSON.parse(sessionStorage.getItem(SCROLL_KEY)) || {}; } catch (_) { return {}; } })();
   let _entrySeq = 0;
   for (const k in _scrollStore) if (+k > _entrySeq) _entrySeq = +k;
-  let _entryId = 0, _held = 0, _hasEnv = null;
-  addEventListener('gofastr:navigate', () => { _held = 0; _hasEnv = null; });
+  let _entryId = 0, _held = 0, _hasEnv = 0;
+  addEventListener('gofastr:navigate', () => { _held = _hasEnv = 0; });
   const _entryTag = (step) => {
     const s = history.state, p = s && s.__fup;
     return { __fui: step || !(s && s.__fui) ? ++_entrySeq : s.__fui, __fup: p ? [p[0], p[1] + step] : [Math.random(), 0] };
@@ -854,7 +854,7 @@
   });
 
   const _warmEnv = (e) => {
-    if (!_G._navHooks.envelope && _navLink(e.target) && (_hasEnv ?? (_hasEnv = D.querySelector('[data-cui-outlet],[data-cui-area],template[data-cui-loading]') ? 1 : D.readyState === 'loading' ? null : 0))) {
+    if (!_G._navHooks.envelope && _navLink(e.target) && (_hasEnv ||= !!D.querySelector('[data-cui-outlet],[data-cui-area],template[data-cui-loading]'))) {
       _G.loadModule('envelope').catch(() => {});
     }
   };

@@ -12,9 +12,13 @@
     const k = _markers.length + '|' + Object.keys(_G.loadedModules).filter(_isModuleLoaded);
     if (_mC !== k) _mC = k, _mS = _markers.filter((m) => m.selector && !_isModuleLoaded(m.name)).map((m) => m.selector).join(',');
     const s = r?.querySelectorAll ? r : D, has = (q) => s.matches?.(q) || s.querySelector(q);
-    if (!_mS || !has(_mS)) return;
+    if (!_mS) return;
+    try { if (!has(_mS)) return; } catch (_) {}
     for (const { name, selector, idle } of _markers) {
-      if (!selector || _isModuleLoaded(name) || !has(selector)) continue;
+      if (!selector || _isModuleLoaded(name)) continue;
+      let ok;
+      try { ok = has(selector); } catch (_) { continue; }
+      if (!ok) continue;
       const f = () => loadModule(name).catch(() => {});
       idle ? (window.requestIdleCallback || setTimeout)(f) : f();
     }
@@ -32,6 +36,7 @@
       }
       if (rm) for (const fn of _detach) fn();
       for (const n of add) {
+        if (!D.contains(n)) continue;
         let p = n;
         while ((p = p.parentNode) && !add.has(p));
         p || (_scanForModules(n), onNode?.(n), _runScanners(n));
