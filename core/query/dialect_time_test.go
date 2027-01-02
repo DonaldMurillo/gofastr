@@ -1640,10 +1640,19 @@ func TestBuildersLeaveOtherNamesBare(t *testing.T) {
 	}
 }
 
-func TestSQLiteNonCanonicalTimePredicate(t *testing.T) {
-	if got := SQLiteNonCanonicalTimePredicate("2006-01-02 15:04:05.999999999-07:00"); got != "0" {
-		t.Fatalf("empty cols = %q, want 0", got)
+func TestSQLiteNonCanonicalTimePredicateText(t *testing.T) {
+	for _, layout := range []string{"2006-01-02 15:04:05.999999999-07:00", time.RFC3339Nano} {
+		if got := SQLiteNonCanonicalTimePredicate(layout); got != "0" {
+			t.Errorf("layout=%s: no columns = %q, want 0", layout, got)
+		}
+		// The bundled engine refuses or normalizes these itself; 3.45 keeps hour 24 and 3.40 also February 31.
+		if pred := SQLiteNonCanonicalTimePredicate(layout, "v"); !strings.Contains(pred, "'+0 days'") {
+			t.Errorf("layout=%s: older engines keep hour 24 without a modifier: %s", layout, pred)
+		}
 	}
+}
+
+func TestSQLiteNonCanonicalTimePredicate(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -1671,6 +1680,22 @@ func TestSQLiteNonCanonicalTimePredicate(t *testing.T) {
 		{"bad_day_z", "2026-01-00T03:04:05Z", true, true},
 		{"bad_hour_s", "2026-01-02 25:04:05+00:00", true, true},
 		{"bad_hour_z", "2026-01-02T25:04:05Z", true, true},
+		{"hour_24_s", "2026-01-02 24:04:05+00:00", true, true},
+		{"hour_24_z", "2026-01-02T24:00:00.5Z", true, true},
+		{"minute_60_s", "2026-01-02 03:60:05+00:00", true, true},
+		{"second_60_z", "2026-01-02T03:04:60Z", true, true},
+		{"leap_day_s", "2024-02-29 03:04:05+00:00", false, true},
+		{"leap_day_z", "2024-02-29T03:04:05Z", true, false},
+		{"no_leap_day_s", "2023-02-29 03:04:05+00:00", true, true},
+		{"no_leap_day_z", "1900-02-29T03:04:05Z", true, true},
+		{"feb_30_s", "2024-02-30 03:04:05+00:00", true, true},
+		{"apr_31_z", "2026-04-31T03:04:05Z", true, true},
+		{"year_0_s", "0000-01-01 00:00:00+00:00", false, true},
+		{"year_0_z", "0000-01-01T00:00:00Z", true, false},
+		{"year_9999_s", "9999-12-31 23:59:59.999999999+00:00", false, true},
+		{"year_9999_z", "9999-12-31T23:59:59.999999999Z", true, false},
+		{"ten_digits_s", "2026-01-02 03:04:05.1234567891+00:00", true, true},
+		{"ten_digits_z", "2026-01-02T03:04:05.1234567891Z", true, true},
 		{"nul_s", "2026-01-02 03:04:05+00:00\x00x", true, true},
 		{"nul_z", "2026-01-02T03:04:05Z\x00x", true, true},
 	}

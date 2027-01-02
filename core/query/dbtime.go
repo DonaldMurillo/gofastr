@@ -126,7 +126,7 @@ func SQLiteNonCanonicalTimePredicate(layout string, cols ...string) string {
 	parts := make([]string, len(cols))
 	for i, col := range cols {
 		parts[i] = fmt.Sprintf(
-			"(%s IS NOT NULL AND (typeof(%s) <> 'text' OR instr(%s, char(0)) > 0 OR NOT ((CAST(%s AS TEXT) GLOB '%s' OR (CAST(%s AS TEXT) GLOB '%s' AND length(CAST(%s AS TEXT)) <= %d AND trim(substr(CAST(%s AS TEXT), 21, length(CAST(%s AS TEXT))-%d), '0123456789') = '')) AND strftime('%s', substr(CAST(%s AS TEXT), 1, 19)) IS substr(CAST(%s AS TEXT), 1, 19))))",
+			"(%s IS NOT NULL AND (typeof(%s) <> 'text' OR instr(%s, char(0)) > 0 OR NOT ((CAST(%s AS TEXT) GLOB '%s' OR (CAST(%s AS TEXT) GLOB '%s' AND length(CAST(%s AS TEXT)) <= %d AND trim(substr(CAST(%s AS TEXT), 21, length(CAST(%s AS TEXT))-%d), '0123456789') = '')) AND strftime('%s', substr(CAST(%s AS TEXT), 1, 19), '+0 days') IS substr(CAST(%s AS TEXT), 1, 19))))",
 			col, col, col, col, exactGlob, col, fracGlob, col, maxFracLen, col, col, fracTrimLen, strftimeFmt, col, col,
 		)
 	}
