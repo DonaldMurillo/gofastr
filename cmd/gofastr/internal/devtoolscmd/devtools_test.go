@@ -170,7 +170,7 @@ func TestExtensionAsksForNoPermission(t *testing.T) {
 
 var eventName = regexp.MustCompile(`CustomEvent\(\s*['"]([a-z-]+:[a-z-]+)['"]|['"](fui:[a-z-]+)['"]`)
 
-//gofastr:test-reads *.js *.go
+//gofastr:test-reads /core-ui/**/*.js /core-ui/**/*.go /framework/**/*.js /framework/**/*.go /battery/**/*.js /battery/**/*.go
 func TestRecorderKnowsEveryRuntimeEvent(t *testing.T) {
 	recorder, err := scripts.ReadFile("extension/page.js")
 	if err != nil {

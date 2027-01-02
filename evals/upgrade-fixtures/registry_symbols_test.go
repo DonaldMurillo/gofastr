@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/DonaldMurillo/gofastr/internal/semver"
@@ -62,6 +63,9 @@ func TestRegistrySymbolsExistedAtPriorTag(t *testing.T) {
 		t.Fatalf("load the migration registry: %v", err)
 	}
 	src := openSymbolSource(t, repoRoot(t))
+	if os.Getenv("GOFASTR_UPGRADE_FAST_TAGS") == "1" {
+		reg = filterUntaggedReleases(reg, src)
+	}
 	rep := checkRegistrySymbols(reg, src)
 	for _, f := range rep.failures {
 		t.Errorf("registry symbol gate: %s", f)
@@ -435,11 +439,70 @@ func checkRegistrySymbols(reg *upgrade.Registry, src *symbolSource) symbolReport
 
 // symbolSource reads package source out of the repository's git history,
 // syntactically (go/parser, no type checking), caching one index per
-// (ref, package directory).
+// (ref, package directory). Safe for concurrent use across tests.
 type symbolSource struct {
 	repo  string
-	tags  []string               // semver tags, ascending
+	tags  []string // semver tags, ascending
+	mu    sync.Mutex
 	cache map[refDir]*pkgSymbols // nil = directory absent
+}
+
+var (
+	sharedSymSrcMu  sync.Mutex
+	sharedSymSrcMap = map[string]*symbolSource{}
+)
+
+// filterUntaggedReleases returns a shallow copy of reg keeping only releases
+// strictly newer than the newest git tag (preserving MarkerSinks for HEAD checks).
+func filterUntaggedReleases(reg *upgrade.Registry, src *symbolSource) *upgrade.Registry {
+	out := *reg
+	out.Releases = nil
+	if len(src.tags) == 0 {
+		return &out
+	}
+	newest := src.tags[len(src.tags)-1]
+	for _, rel := range reg.Releases {
+		if semver.Less(newest, rel.Version) {
+			out.Releases = append(out.Releases, rel)
+		}
+	}
+	return &out
+}
+
+func TestFilterUntaggedReleases(t *testing.T) {
+	reg := &upgrade.Registry{
+		MarkerSinks: upgrade.MarkerSinks{AttrKeys: []string{"data-cui-test"}},
+		Releases: []upgrade.Release{
+			{Version: "v0.10.0"},
+			{Version: "v0.11.0"},
+			{Version: "v0.12.0"},
+		},
+	}
+	for _, tc := range []struct {
+		name string
+		tags []string
+		want []string
+	}{
+		{"excludes equal and older tags, keeps newer", []string{"v0.10.0", "v0.11.0"}, []string{"v0.12.0"}},
+		{"no tags returns empty releases", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := filterUntaggedReleases(reg, &symbolSource{tags: tc.tags})
+			var vers []string
+			for _, r := range got.Releases {
+				vers = append(vers, r.Version)
+			}
+			if !slices.Equal(vers, tc.want) {
+				t.Errorf("releases = %v, want %v", vers, tc.want)
+			}
+			if !slices.Equal(got.MarkerSinks.AttrKeys, []string{"data-cui-test"}) {
+				t.Errorf("MarkerSinks = %+v, want preserved", got.MarkerSinks)
+			}
+			if len(reg.Releases) != 3 {
+				t.Errorf("original registry mutated: len=%d, want 3", len(reg.Releases))
+			}
+		})
+	}
 }
 
 // newSymbolSource lists the clone's semver tags. It fails — with how to
@@ -465,13 +528,20 @@ func newSymbolSource(repo string) (*symbolSource, error) {
 	return s, nil
 }
 
-// openSymbolSource is the t.Fatal wrapper tests use.
+// openSymbolSource returns a process-shared symbolSource for repo so parallel
+// tests reuse parsed package indexes across tags.
 func openSymbolSource(t *testing.T, repo string) *symbolSource {
 	t.Helper()
+	sharedSymSrcMu.Lock()
+	defer sharedSymSrcMu.Unlock()
+	if s, ok := sharedSymSrcMap[repo]; ok {
+		return s
+	}
 	s, err := newSymbolSource(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
+	sharedSymSrcMap[repo] = s
 	return s
 }
 
@@ -644,29 +714,61 @@ type refDir struct{ ref, dir string }
 // file (absent package). Results are cached per (ref, dir).
 func (s *symbolSource) indexAt(ref, dir string) (*pkgSymbols, error) {
 	key := refDir{ref, dir}
+	s.mu.Lock()
 	if ix, ok := s.cache[key]; ok {
+		s.mu.Unlock()
 		return ix, nil
 	}
-	out, err := gitOut(s.repo, "ls-tree", "--name-only", ref, dir+"/")
+	s.mu.Unlock()
+
+	out, err := gitOut(s.repo, "ls-tree", ref, dir+"/")
 	if err != nil {
 		return nil, fmt.Errorf("git ls-tree %s %s: %w", ref, dir, err)
 	}
-	ix := newPkgSymbols()
-	found := false
-	fset := token.NewFileSet()
+	type blobFile struct {
+		base string
+		id   string
+	}
+	var files []blobFile
+	var ids []string
 	for _, line := range strings.Split(out, "\n") {
-		base, ok := strings.CutPrefix(line, dir+"/")
+		meta, full, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(meta)
+		if len(f) != 3 || f[1] != "blob" {
+			continue
+		}
+		base, ok := strings.CutPrefix(full, dir+"/")
 		if !ok || base == "" || strings.Contains(base, "/") ||
 			!strings.HasSuffix(base, ".go") || strings.HasSuffix(base, "_test.go") {
 			continue
 		}
-		src, err := gitOut(s.repo, "show", ref+":"+path.Join(dir, base))
-		if err != nil {
-			return nil, fmt.Errorf("git show %s:%s: %w", ref, dir+"/"+base, err)
+		files = append(files, blobFile{base: base, id: f[2]})
+		ids = append(ids, f[2])
+	}
+	if len(files) == 0 {
+		s.mu.Lock()
+		s.cache[key] = nil
+		s.mu.Unlock()
+		return nil, nil
+	}
+	contents, err := catBlobs(s.repo, ids)
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file %s %s: %w", ref, dir, err)
+	}
+	ix := newPkgSymbols()
+	found := false
+	fset := token.NewFileSet()
+	for _, bf := range files {
+		src, ok := contents[bf.id]
+		if !ok {
+			return nil, fmt.Errorf("blob %s (%s/%s) missing at %s", bf.id, dir, bf.base, ref)
 		}
-		file, err := parser.ParseFile(fset, base, src, parser.SkipObjectResolution)
+		file, err := parser.ParseFile(fset, bf.base, src, parser.SkipObjectResolution)
 		if err != nil {
-			return nil, fmt.Errorf("parse %s at %s: %w", dir+"/"+base, ref, err)
+			return nil, fmt.Errorf("parse %s at %s: %w", dir+"/"+bf.base, ref, err)
 		}
 		if file.Name.Name == "main" {
 			continue
@@ -675,10 +777,11 @@ func (s *symbolSource) indexAt(ref, dir string) (*pkgSymbols, error) {
 		ix.addFile(file)
 	}
 	if !found {
-		s.cache[key] = nil
-		return nil, nil
+		ix = nil
 	}
+	s.mu.Lock()
 	s.cache[key] = ix
+	s.mu.Unlock()
 	return ix, nil
 }
 
