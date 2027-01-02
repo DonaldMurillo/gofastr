@@ -156,7 +156,7 @@
           const ic = isIC(it.k);
           if (ic) rest(t, it.s);
           let ev;
-          try { ev = it.k === 'click' ? new MouseEvent('click', it.i) : it.k === 'keydown' ? new KeyboardEvent('keydown', it.i) : new Event(it.k, BASE); }
+          try { ev = it.k === 'click' ? new MouseEvent('click', it.i) : it.k === 'keydown' ? new KeyboardEvent('keydown', it.i) : it.k === 'input' && it.i ? new InputEvent('input', it.i) : new Event(it.k, BASE); }
           catch (_) { ev = new Event(it.k, BASE); }
           const act = D.activeElement;
           (it.k === 'keydown' && mt(t, ROLES) && isEl(act) && conn(act) && inSc(sc, act) && mt(act, ROLES) && sameCtl(t, act) ? act : t).dispatchEvent(ev);
@@ -268,7 +268,7 @@
         const t = asEl(e.target) || e.target;
         if (!inSc(sc, cl(t, ISEL)) && !hasHUI(t, sc)) return;
         e.stopImmediatePropagation();
-        q.push({ k, t, s: snap(t) });
+        q.push(k === 'input' ? { k, t, s: snap(t), i: { ...BASE, data: e.data ?? null, inputType: e.inputType || '', isComposing: !!e.isComposing } } : { k, t, s: snap(t) });
         load();
       }, true);
     }

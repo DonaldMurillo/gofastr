@@ -2849,6 +2849,14 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	mustFocus(t, tagCtx, `[data-hui-tag-input-field]`)
 	chromedptest.MustDo(t, tagCtx, chromedp.SendKeys(`[data-hui-tag-input-field]`, "alpha\r"))
 	mustPoll(t, tagCtx, `document.querySelector('input[type="hidden"][name="tags"][value="alpha"]') !== null && location.pathname === '/'`, "cold TagInput Enter did not commit chip or submitted form")
+	chromedptest.MustDo(t, tagCtx, chromedp.Navigate(tagSrv.URL))
+	mustPoll(t, tagCtx, `document.readyState === 'complete' && window.__gofastr === undefined`, "taginput reload did not reset lazy state")
+	mustEval(t, tagCtx, `(() => { const f = document.querySelector('[data-hui-tag-input-field]'); f.value = 'beta,gamma'; f.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertFromPaste', data:'beta,gamma'})); })()`)
+	mustPoll(t, tagCtx, `document.querySelector('input[type="hidden"][name="tags"][value="beta"]') !== null && document.querySelector('input[type="hidden"][name="tags"][value="gamma"]') !== null && document.querySelector('[data-hui-tag-input-field]').value === ''`, "cold TagInput paste did not preserve inputType to commit all pasted tags")
+	chromedptest.MustDo(t, tagCtx, chromedp.Navigate(tagSrv.URL))
+	mustPoll(t, tagCtx, `document.readyState === 'complete' && window.__gofastr === undefined`, "taginput second reload did not reset lazy state")
+	mustEval(t, tagCtx, `(() => { const f = document.querySelector('[data-hui-tag-input-field]'); f.value = 'ime,'; f.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertCompositionText', data:'ime,', isComposing:true})); })()`)
+	mustPoll(t, tagCtx, `window.__gofastr !== undefined && document.querySelector('input[type="hidden"][name="tags"]') === null && document.querySelector('[data-hui-tag-input-field]').value === 'ime,'`, "cold TagInput composing input bypassed isComposing guard")
 
 	// 6. IME composition, ArrowLeft caret movement, Space in cold combobox, and Enter in textarea[data-cui-clear-on-esc].
 	var cHits sync.Map
