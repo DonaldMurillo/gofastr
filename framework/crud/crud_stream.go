@@ -78,29 +78,30 @@ func (ch *CrudHandler) serveStreamingList(ctx context.Context, w http.ResponseWr
 			bw.Reset(nil)
 			streamBufPool.Put(bw)
 		}()
-		ch.writeStreamingEnvelope(ctx, bw, bw, flusher, rows, cols, total, page, limit)
+		batch := &streamBatch{bw: bw, flusher: flusher}
+		ch.writeStreamingEnvelope(ctx, batch, batch, rows, cols, total, page, limit)
 		return
 	}
-	ch.writeStreamingEnvelope(ctx, w, nil, nil, rows, cols, total, page, limit)
+	ch.writeStreamingEnvelope(ctx, w, nil, rows, cols, total, page, limit)
 }
 
-func (ch *CrudHandler) writeStreamingEnvelope(ctx context.Context, dst io.Writer, bw *bufio.Writer, flusher http.Flusher, rows *sql.Rows, cols []string, total, page, limit int) {
+func (ch *CrudHandler) writeStreamingEnvelope(ctx context.Context, dst io.Writer, batch *streamBatch, rows *sql.Rows, cols []string, total, page, limit int) {
 	if _, err := io.WriteString(dst, `{"data":[`); err != nil {
 		return
 	}
-	if !ch.streamRowsJSON(ctx, dst, bw, flusher, rows, cols) {
-		if bw != nil {
-			_ = bw.Flush()
+	if !ch.streamRowsJSON(ctx, dst, batch, rows, cols) {
+		if batch != nil {
+			_ = batch.bw.Flush()
 		}
 		return
 	}
 	fmt.Fprintf(dst, `],"total":%d,"page":%d,"perPage":%d,"totalPages":%d}`, total, page, limit, pagination.TotalPages(total, limit))
-	if bw != nil {
-		_ = bw.Flush()
+	if batch != nil {
+		_ = batch.bw.Flush()
 	}
 }
 
-func (ch *CrudHandler) streamRowsJSON(ctx context.Context, dst io.Writer, bw *bufio.Writer, flusher http.Flusher, rows *sql.Rows, cols []string) bool {
+func (ch *CrudHandler) streamRowsJSON(ctx context.Context, dst io.Writer, batch *streamBatch, rows *sql.Rows, cols []string) bool {
 	enc := json.NewEncoder(dst)
 	boolCols := databaseBoolColumnsForEntity(rows, len(cols), ch.snapshotFields(), cols)
 	keys := make([]string, len(cols))
@@ -113,12 +114,11 @@ func (ch *CrudHandler) streamRowsJSON(ctx context.Context, dst io.Writer, bw *bu
 		ptrs[i] = &values[i]
 	}
 	row := make(map[string]any, len(cols))
-	sinceFlush := 0
 	for count := 0; rows.Next(); count++ {
 		if !ch.scanAndEncodeStreamRow(ctx, dst, enc, rows, keys, boolCols, values, ptrs, row, count > 0) {
 			return false
 		}
-		if !maybeFlushStreamBatch(bw, flusher, count, &sinceFlush) {
+		if batch != nil && !batch.endRow(count == 0) {
 			return false
 		}
 	}
@@ -129,19 +129,29 @@ func (ch *CrudHandler) streamRowsJSON(ctx context.Context, dst io.Writer, bw *bu
 	return true
 }
 
-func maybeFlushStreamBatch(bw *bufio.Writer, flusher http.Flusher, count int, sinceFlush *int) bool {
-	if flusher == nil || bw == nil {
+type streamBatch struct {
+	bw      *bufio.Writer
+	flusher http.Flusher
+	rows    int
+	bytes   int
+}
+
+func (b *streamBatch) Write(p []byte) (int, error) {
+	n, err := b.bw.Write(p)
+	b.bytes += n
+	return n, err
+}
+
+func (b *streamBatch) endRow(first bool) bool {
+	b.rows++
+	if !first && b.rows < streamFlushRows && b.bytes < streamFlushBytes {
 		return true
 	}
-	*sinceFlush++
-	if count != 0 && *sinceFlush < streamFlushRows && bw.Buffered() < streamFlushBytes {
-		return true
-	}
-	if err := bw.Flush(); err != nil {
+	if err := b.bw.Flush(); err != nil {
 		return false
 	}
-	flusher.Flush()
-	*sinceFlush = 0
+	b.flusher.Flush()
+	b.rows, b.bytes = 0, 0
 	return true
 }
 

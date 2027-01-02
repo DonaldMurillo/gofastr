@@ -2110,6 +2110,10 @@ func TestStreamFlushSchedule(t *testing.T) {
 		{"the next 64", 129, 0, 0, []int{1, 65, 129}, true},
 		{"a row that reaches 16 KiB", 3, kib16 - rowBytes, 0, []int{1, 2, 3}, true},
 		{"a row one byte under 16 KiB", 3, kib16 - rowBytes - 1, 0, []int{1, 3}, true},
+		{"rows that reach 16 KiB together", 7, 6000, 0, []int{1, 4, 7}, true},
+		{"rows just over the 32 KiB buffer", 4, 33_000, 0, []int{1, 2, 3, 4}, true},
+		{"rows far over the 32 KiB buffer", 4, 100_000, 0, []int{1, 2, 3, 4}, true},
+		{"a write inside a row fails", 4, 100_000, 3, []int{1}, false},
 		{"first write fails", 130, 0, 1, nil, false},
 		{"second write fails", 130, 0, 2, []int{1}, false},
 	} {
