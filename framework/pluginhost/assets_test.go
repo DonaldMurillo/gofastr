@@ -1545,15 +1545,23 @@ func assertPreGzipAndETag(t *testing.T, rt *router.Router, path string, body []b
 		t.Fatalf("%s gunzip mismatch: err=%v len=%d", path, err, len(got))
 	}
 	etag := rec.Header().Get("ETag")
-	if etag == "" {
-		t.Fatalf("%s missing ETag", path)
+	if etag == "" || !strings.HasSuffix(etag, `-gzip"`) {
+		t.Fatalf("%s gzip ETag = %q, want -gzip suffix", path, etag)
 	}
 	req304 := httptest.NewRequest(http.MethodGet, path, nil)
+	req304.Header.Set("Accept-Encoding", "gzip")
 	req304.Header.Set("If-None-Match", "W/"+etag)
 	rec304 := httptest.NewRecorder()
 	rt.ServeHTTP(rec304, req304)
 	if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
-		t.Fatalf("%s 304: code=%d len=%d", path, rec304.Code, rec304.Body.Len())
+		t.Fatalf("%s gzip 304: code=%d len=%d", path, rec304.Code, rec304.Body.Len())
+	}
+	reqCross := httptest.NewRequest(http.MethodGet, path, nil)
+	reqCross.Header.Set("If-None-Match", etag)
+	recCross := httptest.NewRecorder()
+	rt.ServeHTTP(recCross, reqCross)
+	if recCross.Code != http.StatusOK || recCross.Header().Get("ETag") == etag {
+		t.Fatalf("%s identity request matched gzip ETag: code=%d etag=%q", path, recCross.Code, recCross.Header().Get("ETag"))
 	}
 	reqNoGz := httptest.NewRequest(http.MethodGet, path, nil)
 	reqNoGz.Header.Set("Accept-Encoding", "gzip;q=0")

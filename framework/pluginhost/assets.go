@@ -96,9 +96,10 @@ type AssetServer struct {
 }
 
 type preparedPayload struct {
-	raw  []byte
-	gz   []byte
-	etag string
+	raw    []byte
+	gz     []byte
+	etag   string
+	gzETag string
 }
 
 type loadedAsset struct {
@@ -115,9 +116,10 @@ const assetGzipThreshold = 512
 
 func preparePayload(b []byte, contentType string) preparedPayload {
 	sum := sha256.Sum256(b)
+	hash := hex.EncodeToString(sum[:16])
 	p := preparedPayload{
 		raw:  b,
-		etag: `"` + hex.EncodeToString(sum[:16]) + `"`,
+		etag: `"` + hash + `"`,
 	}
 	if len(b) >= assetGzipThreshold && isCompressibleAsset(contentType) {
 		var buf bytes.Buffer
@@ -126,6 +128,7 @@ func preparePayload(b []byte, contentType string) preparedPayload {
 		if err == nil {
 			if _, werr := gw.Write(b); werr == nil && gw.Close() == nil && buf.Len() < len(b) {
 				p.gz = bytes.Clone(buf.Bytes())
+				p.gzETag = `"` + hash + `-gzip"`
 			}
 		}
 	}
@@ -361,17 +364,22 @@ func writePreparedAsset(w http.ResponseWriter, r *http.Request, p preparedPayloa
 		return
 	}
 	h := w.Header()
-	if p.etag != "" {
-		h.Set("ETag", p.etag)
-	}
+	useGzip := len(p.gz) > 0 && acceptsGzip(r.Header.Values("Accept-Encoding"))
 	if len(p.gz) > 0 {
 		h.Add("Vary", "Accept-Encoding")
 	}
-	if p.etag != "" && etagMatches(r.Header.Values("If-None-Match"), p.etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
+	etag := p.etag
+	if useGzip {
+		etag = p.gzETag
 	}
-	if len(p.gz) > 0 && acceptsGzip(r.Header.Values("Accept-Encoding")) {
+	if etag != "" {
+		h.Set("ETag", etag)
+		if etagMatches(r.Header.Values("If-None-Match"), etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+	if useGzip {
 		h.Set("Content-Encoding", "gzip")
 		h.Set("Content-Length", strconv.Itoa(len(p.gz)))
 		w.WriteHeader(http.StatusOK)
