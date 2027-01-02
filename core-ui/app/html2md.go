@@ -1287,6 +1287,16 @@ type streamLink struct {
 	start int
 }
 
+type streamTable struct {
+	open        int
+	firstRow    bool
+	rowOpen     int
+	rowCells    int
+	cellOpen    int
+	cellStart   int
+	captionOpen int
+}
+
 type streamMD struct {
 	w              mdWriter
 	open           []string
@@ -1298,6 +1308,8 @@ type streamMD struct {
 	codeAt         int
 	codeBuf        strings.Builder
 	links          []streamLink
+	tables         []streamTable
+	afterDT        bool
 }
 
 // htmlToMarkdownStreaming is a linear O(n) fallback used only when
@@ -1317,9 +1329,8 @@ func htmlToMarkdownStreaming(s string) string {
 		tt := z.Next()
 		if tt == nethtml.ErrorToken {
 			st.open = st.open[:0]
-			st.syncPre()
-			st.syncCode()
-			st.closeLinks()
+			st.syncClosed()
+			st.flushAfterDT()
 			st.w.releasePending(false)
 			out := collapseWhitespace(st.w.b.String())
 			if len(fences) > 0 {
@@ -1335,10 +1346,35 @@ func (st *streamMD) skipping() bool {
 	return st.skipAt >= 0
 }
 
+func (st *streamMD) curTable() *streamTable {
+	if len(st.tables) == 0 {
+		return nil
+	}
+	return &st.tables[len(st.tables)-1]
+}
+
+func (st *streamMD) inCell() bool {
+	tbl := st.curTable()
+	return tbl != nil && tbl.cellOpen >= 0
+}
+
+func (st *streamMD) inCaption() bool {
+	tbl := st.curTable()
+	return tbl != nil && tbl.captionOpen >= 0
+}
+
 func (st *streamMD) syncSkip() {
 	if st.skipAt >= len(st.open) {
 		st.skipAt = -1
 	}
+}
+
+func (st *streamMD) syncClosed() {
+	st.syncSkip()
+	st.syncPre()
+	st.syncCode()
+	st.closeLinks()
+	st.syncTables()
 }
 
 func (st *streamMD) syncPre() {
@@ -1352,9 +1388,15 @@ func (st *streamMD) syncPre() {
 	st.preBuf.Reset()
 	st.preHasCode = false
 	st.preHasCodeLine = false
-	if len(st.links) > 0 {
+	if st.w.oneLine {
 		flat := textWS.Replace(strings.TrimRight(code, "\r\n"))
-		st.w.b.WriteString(mdCodeSpan(mdLinkTextEscaper.Replace(flat)))
+		switch st.w.escMode {
+		case escapeCell:
+			flat = strings.ReplaceAll(flat, "|", `\|`)
+		case escapeLink:
+			flat = mdLinkTextEscaper.Replace(flat)
+		}
+		st.w.b.WriteString(mdCodeSpan(flat))
 		return
 	}
 	if hasCode || hasLine || strings.Contains(strings.TrimRight(code, "\r\n"), "\n") {
@@ -1371,20 +1413,27 @@ func (st *streamMD) syncCode() {
 	content := textWS.Replace(scrubControls(st.codeBuf.String()))
 	st.codeAt = -1
 	st.codeBuf.Reset()
-	if st.w.escMode == escapeLink {
+	switch st.w.escMode {
+	case escapeLink:
 		content = mdLinkTextEscaper.Replace(content)
+	case escapeCell:
+		content = strings.ReplaceAll(content, "|", `\|`)
 	}
 	st.w.b.WriteString(mdCodeSpan(content))
 }
 
 func (st *streamMD) syncEscMode() {
+	inCell := st.inCell()
 	inLink := len(st.links) > 0
-	st.w.oneLine = inLink
-	if inLink {
+	st.w.oneLine = inCell || inLink
+	switch {
+	case inCell:
+		st.w.escMode = escapeCell
+	case inLink:
 		st.w.escMode = escapeLink
-		return
+	default:
+		st.w.escMode = escapeNormal
 	}
-	st.w.escMode = escapeNormal
 }
 
 func (st *streamMD) closeLinks() {
@@ -1398,16 +1447,97 @@ func (st *streamMD) closeLinks() {
 	st.syncEscMode()
 }
 
+func (st *streamMD) syncTables() {
+	for len(st.tables) > 0 {
+		tbl := &st.tables[len(st.tables)-1]
+		st.syncTableInner(tbl)
+		if tbl.open < len(st.open) {
+			break
+		}
+		st.tables = st.tables[:len(st.tables)-1]
+		st.w.b.WriteByte('\n')
+	}
+	st.syncEscMode()
+}
+
+func (st *streamMD) syncTableInner(tbl *streamTable) {
+	if tbl.captionOpen >= 0 && tbl.captionOpen >= len(st.open) {
+		tbl.captionOpen = -1
+		st.w.b.WriteString("\n\n")
+	}
+	if tbl.cellOpen >= 0 && tbl.cellOpen >= len(st.open) {
+		if st.w.b.Len() > tbl.cellStart && hasTrailingSpace(&st.w.b) {
+			st.w.b.WriteString("| ")
+		} else {
+			st.w.b.WriteString(" | ")
+		}
+		tbl.cellOpen = -1
+		st.w.stripLeadSpace = false
+	}
+	st.syncTableRow(tbl)
+}
+
+func (st *streamMD) syncTableRow(tbl *streamTable) {
+	if tbl.rowOpen < 0 || tbl.rowOpen < len(st.open) {
+		return
+	}
+	tbl.rowOpen = -1
+	if tbl.rowCells == 0 {
+		return
+	}
+	st.w.b.WriteByte('\n')
+	if tbl.firstRow {
+		for range tbl.rowCells {
+			st.w.b.WriteString("| --- ")
+		}
+		st.w.b.WriteString("|\n")
+		tbl.firstRow = false
+	}
+	tbl.rowCells = 0
+}
+
+func (st *streamMD) flushAfterDT() {
+	if !st.afterDT {
+		return
+	}
+	st.afterDT = false
+	st.w.b.WriteByte('\n')
+}
+
 func (st *streamMD) closeUntil(tag string) {
 	for i := len(st.open) - 1; i >= 0; i-- {
 		if st.open[i] == tag {
 			st.open = st.open[:i]
-			st.syncSkip()
-			st.syncPre()
-			st.syncCode()
-			st.closeLinks()
+			st.syncClosed()
 			return
 		}
+	}
+}
+
+func (st *streamMD) closeUntilScoped(stopA, stopB, matchA, matchB string) {
+	for i := len(st.open) - 1; i >= 0; i-- {
+		cur := st.open[i]
+		if cur == stopA || (stopB != "" && cur == stopB) {
+			return
+		}
+		if cur == matchA || cur == matchB {
+			st.open = st.open[:i]
+			st.syncClosed()
+			return
+		}
+	}
+}
+
+func (st *streamMD) closeImplied(tag string) {
+	switch tag {
+	case "td", "th":
+		st.closeUntilScoped("tr", "table", "td", "th")
+	case "dt", "dd":
+		st.closeUntilScoped("dl", "", "dt", "dd")
+	case "tr":
+		st.closeUntilScoped("table", "", "tr", "tr")
+	case "p", "li", "option", "h1", "h2", "h3", "h4", "h5", "h6":
+		st.closeUntil(tag)
 	}
 }
 
@@ -1415,15 +1545,6 @@ func (st *streamMD) pushOpen(tag string, tt nethtml.TokenType) {
 	if (tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken) && !isVoidHTMLTag(tag) {
 		st.open = append(st.open, tag)
 	}
-}
-
-func impliedClosesOnStart(tag string) bool {
-	switch tag {
-	case "p", "li", "dt", "dd", "td", "th", "tr", "option",
-		"h1", "h2", "h3", "h4", "h5", "h6":
-		return true
-	}
-	return false
 }
 
 func (st *streamMD) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
@@ -1449,6 +1570,13 @@ func (st *streamMD) handleText(data string) {
 		st.codeBuf.WriteString(data)
 		return
 	}
+	if st.afterDT && strings.TrimSpace(data) == "" {
+		return
+	}
+	if len(st.tables) > 0 && !st.inCell() && !st.inCaption() && strings.TrimSpace(data) == "" {
+		return
+	}
+	st.flushAfterDT()
 	st.w.writeTextNode(&nethtml.Node{Type: nethtml.TextNode, Data: data})
 }
 
@@ -1513,8 +1641,8 @@ func (st *streamMD) handleBufferedStart(tag string, attrs []nethtml.Attribute) b
 
 func (st *streamMD) handleStart(tt nethtml.TokenType, tok nethtml.Token) {
 	tag := strings.ToLower(tok.Data)
-	if (tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken) && impliedClosesOnStart(tag) {
-		st.closeUntil(tag)
+	if tt == nethtml.StartTagToken || tt == nethtml.SelfClosingTagToken {
+		st.closeImplied(tag)
 	}
 	if st.skipping() {
 		st.pushOpen(tag, tt)
@@ -1527,6 +1655,9 @@ func (st *streamMD) handleStart(tt nethtml.TokenType, tok nethtml.Token) {
 	st.pushOpen(tag, tt)
 	if st.handleBufferedStart(tag, tok.Attr) {
 		return
+	}
+	if tag != "dd" {
+		st.flushAfterDT()
 	}
 	if st.handleInlineStart(tag, tok.Attr) {
 		return
@@ -1558,8 +1689,12 @@ func (st *streamMD) handleStreamLinkStart(attrs []nethtml.Attribute) {
 	if !ok {
 		return
 	}
+	dest := mdLinkDest(href)
+	if st.inCell() {
+		dest = strings.ReplaceAll(dest, "|", "%7C")
+	}
 	st.w.b.WriteByte('[')
-	st.links = append(st.links, streamLink{href: mdLinkDest(href), open: len(st.open) - 1, start: st.w.b.Len()})
+	st.links = append(st.links, streamLink{href: dest, open: len(st.open) - 1, start: st.w.b.Len()})
 	st.syncEscMode()
 }
 
@@ -1569,10 +1704,16 @@ func (st *streamMD) handleStreamImage(attrs []nethtml.Attribute) {
 	if !hasAlt || !hasSrc {
 		return
 	}
+	altMD := mdImageAlt(alt)
+	dest := mdLinkDest(src)
+	if st.inCell() {
+		altMD = strings.ReplaceAll(altMD, "|", `\|`)
+		dest = strings.ReplaceAll(dest, "|", "%7C")
+	}
 	st.w.b.WriteString("![")
-	st.w.b.WriteString(mdImageAlt(alt))
+	st.w.b.WriteString(altMD)
 	st.w.b.WriteString("](")
-	st.w.b.WriteString(mdLinkDest(src))
+	st.w.b.WriteString(dest)
 	st.w.b.WriteByte(')')
 }
 
@@ -1583,11 +1724,63 @@ func streamHeadingLevel(tag string) int {
 	return 0
 }
 
-func (st *streamMD) handleBlockStart(tag string) {
+func (st *streamMD) oneLineStart() int {
 	if n := len(st.links); n > 0 {
-		if isBlockBoundary(tag) && st.w.b.Len() > st.links[n-1].start {
+		return st.links[n-1].start
+	}
+	if tbl := st.curTable(); tbl != nil && tbl.cellOpen >= 0 {
+		return tbl.cellStart
+	}
+	return 0
+}
+
+func (st *streamMD) handleTableStart(tag string) bool {
+	if tag == "table" {
+		st.w.itemLead = false
+		st.w.listClosed = false
+		st.w.b.WriteByte('\n')
+		st.tables = append(st.tables, streamTable{
+			open:        len(st.open) - 1,
+			firstRow:    true,
+			rowOpen:     -1,
+			cellOpen:    -1,
+			captionOpen: -1,
+		})
+		return true
+	}
+	tbl := st.curTable()
+	if tbl == nil {
+		return false
+	}
+	switch tag {
+	case "caption":
+		tbl.captionOpen = len(st.open) - 1
+	case "tr":
+		tbl.rowOpen = len(st.open) - 1
+		tbl.rowCells = 0
+	case "td", "th":
+		if tbl.rowCells == 0 {
+			st.w.b.WriteString("| ")
+		}
+		tbl.rowCells++
+		tbl.cellOpen = len(st.open) - 1
+		tbl.cellStart = st.w.b.Len()
+		st.w.stripLeadSpace = true
+		st.syncEscMode()
+	default:
+		return false
+	}
+	return true
+}
+
+func (st *streamMD) handleBlockStart(tag string) {
+	if st.w.oneLine {
+		if isBlockBoundary(tag) && st.w.b.Len() > st.oneLineStart() {
 			st.w.writeOneLineSep()
 		}
+		return
+	}
+	if st.handleTableStart(tag) {
 		return
 	}
 	if level := streamHeadingLevel(tag); level > 0 {
@@ -1598,6 +1791,10 @@ func (st *streamMD) handleBlockStart(tag string) {
 		st.w.b.WriteByte(' ')
 		return
 	}
+	st.handleFlowBlockStart(tag)
+}
+
+func (st *streamMD) handleFlowBlockStart(tag string) {
 	switch tag {
 	case "ul", "menu":
 		st.w.open = append(st.w.open, openList{marker: "- "})
@@ -1611,10 +1808,20 @@ func (st *streamMD) handleBlockStart(tag string) {
 		if !st.w.itemLead {
 			st.w.b.WriteString("\n\n")
 		}
-	case "br":
+	case "hr":
+		st.w.b.WriteString("\n---\n")
+	case "br", "dt":
 		st.w.b.WriteByte('\n')
+	case "dd":
+		if st.afterDT {
+			st.afterDT = false
+			st.w.b.WriteString(": ")
+			st.w.stripLeadSpace = true
+		} else {
+			st.w.b.WriteByte('\n')
+		}
 	default:
-		if blockTagSet[tag] && !st.w.itemLead {
+		if isBlockBoundary(tag) && !st.w.itemLead {
 			st.w.b.WriteByte('\n')
 		}
 	}
@@ -1633,12 +1840,20 @@ func (st *streamMD) handleEnd(tag string) {
 		st.w.listClosed = true
 	case "li":
 		st.w.itemLead = false
-	case "p":
-		if len(st.links) == 0 {
+	case "dt":
+		if !st.w.oneLine {
+			st.afterDT = true
+		}
+	case "table":
+		// Closed and emitted by syncTables during closeUntil.
+	case "tr", "td", "th", "caption":
+		if len(st.tables) == 0 && !st.w.oneLine {
+			st.flushAfterDT()
 			st.w.b.WriteByte('\n')
 		}
 	default:
-		if len(st.links) == 0 && (blockTagSet[tag] || streamHeadingLevel(tag) > 0) {
+		if !st.w.oneLine && isBlockBoundary(tag) {
+			st.flushAfterDT()
 			st.w.b.WriteByte('\n')
 		}
 	}

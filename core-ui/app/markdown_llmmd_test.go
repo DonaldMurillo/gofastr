@@ -3062,6 +3062,16 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		wrap(`<pre><button data-hui-copy>Copy</button><code>ok<script>bad()</script></code></pre>`): "````\nok\n````",
 		wrap(`<p><code>a ` + "`b`" + ` c</code></p>`):                                               "``a `b` c``",
 		wrap(`<a href="/x"><pre><code>foo()</code></pre></a>`):                                      "[`foo\\(\\)`](/x)",
+		wrap(`x<hr>y`):                        "x\n---\ny",
+		wrap(`<a href="/x">a<hr>b</a>`):       "[a b](/x)",
+		wrap(`<dl><dt>T</dt><dd>D</dd></dl>`): "T: D",
+		wrap(`<dl><dt>Solo</dt><dt>Paired</dt> <dd>Val</dd><dd>Val2</dd></dl>`):                                                    "Solo\n\nPaired: Val\n\nVal2",
+		wrap(`<dl><dt hidden>Gone<dd>Kept</dl>`):                                                                                   "Kept",
+		wrap(`<table><tr><td>a</td><td>b</td></tr></table>`):                                                                       "| a | b |\n| --- | --- |",
+		wrap(`<table><caption>Sales</caption><tr><th>M</th><th>N</th></tr><tr><td>a|b</td><td><p>x</p><p>y</p></td></tr></table>`): "Sales\n\n| M | N |\n| --- | --- |\n| a\\|b | x y |",
+		wrap("<table>\n  <tr>\n    <td>a<td>b\n  <tr>\n    <td>c<td>d\n</table>"):                                                  "| a | b |\n| --- | --- |\n| c | d |",
+		wrap(`<table><tr><td hidden>Gone<td><a href="/u?a=1|2">k|v</a></td><td><img alt="p|q" src="/i|j.png"></td><td><code>c|d</code></td><td><pre><code>e|f</code></pre></td></tr></table>`): "| [k\\|v](/u?a=1%7C2) | ![p\\|q](/i%7Cj.png) | `c\\|d` | `e\\|f` |\n| --- | --- | --- | --- |",
+		wrap(`<tr><td>a</td><td>b</td></tr>after`): "a\n\nb\n\nafter",
 	})
 }
 
