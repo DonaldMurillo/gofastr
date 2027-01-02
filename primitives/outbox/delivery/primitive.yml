@@ -114,6 +114,7 @@ invariants:
     enforced_by:
       - test: framework/outbox.TestPurgeKeepsDeliveriesOfAParentSettledMidPurge
       - test: framework/outbox.TestPGConcurrentPurgesLeaveNoOrphans
+      - test: framework/outbox.TestFailedPurgeDeletesNothingAndRetries
   - id: purge-waits-only-once-drained
     rule: The relay purges one batch per pump until a batch comes back short, and then not again for 60 seconds.
     enforced_by:

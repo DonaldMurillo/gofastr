@@ -577,3 +577,26 @@ func TestPGConcurrentPurgesLeaveNoOrphans(t *testing.T) {
 	}
 	wantOutboxRows(t, db, o, "after four purges", 0)
 }
+
+func TestPurgeWithoutRetentionKeepsRows(t *testing.T) {
+	db, o := openOutbox(t, WithRetention(0))
+	seedExpired(t, db, o, "a", 1)
+	mustOK(t, o.purgeExpiredIfDue(t.Context()))
+	mustOK(t, o.purgeExpired(t.Context()))
+	wantOutboxRows(t, db, o, "retention off", 1)
+}
+
+func TestFailedPurgeDeletesNothingAndRetries(t *testing.T) {
+	db, o := openOutbox(t, WithRetention(time.Hour))
+	seedExpired(t, db, o, "a", 1)
+	_, err := db.Exec("CREATE TRIGGER block BEFORE DELETE ON " + o.qd() + " BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+	mustOK(t, err)
+	if o.purgeExpiredIfDue(t.Context()) == nil || o.purgeExpired(t.Context()) == nil {
+		t.Fatal("a failed delete was not reported")
+	}
+	wantOutboxRows(t, db, o, "after the failed purges", 1)
+	_, err = db.Exec("DROP TRIGGER block")
+	mustOK(t, err)
+	mustOK(t, o.purgeExpiredIfDue(t.Context()))
+	wantOutboxRows(t, db, o, "after the retry", 0)
+}
