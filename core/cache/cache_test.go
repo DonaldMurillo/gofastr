@@ -1458,6 +1458,12 @@ func TestMemoryCacheFastPathIsolation(t *testing.T) {
 	type skipCases struct {
 		A int `json:"-"`
 	}
+	type omitEmpty struct {
+		Count int `json:"count,omitempty"`
+	}
+	type omitZero struct {
+		Count int `json:"count,omitzero"`
+	}
 	type strTag struct {
 		A int `json:"a,string"`
 	}
@@ -1485,10 +1491,18 @@ func TestMemoryCacheFastPathIsolation(t *testing.T) {
 	mustIf(t, m["Name"] != "ada", "fallback JSON decode = %+v", m)
 
 	assertFastPathScalars(t, c, ctx)
+	mustNoErr(t, c.Set(ctx, "omit", omitEmpty{}, time.Minute))
+	gotOmit := omitEmpty{Count: 10}
+	mustNoErr(t, c.Get(ctx, "omit", &gotOmit))
+	mustIf(t, gotOmit.Count != 10, "omitempty dest default overwritten: %+v", gotOmit)
+	mustNoErr(t, c.Set(ctx, "omitzero", omitZero{}, time.Minute))
+	gotZero := omitZero{Count: 10}
+	mustNoErr(t, c.Get(ctx, "omitzero", &gotZero))
+	mustIf(t, gotZero.Count != 10, "omitzero dest default overwritten: %+v", gotZero)
 	for name, v := range map[string]any{
 		"skip": skipCases{A: 1}, "str": strTag{A: 2}, "unexp": unexp{secret: 3},
 		"embed": embedded{inner{X: 4}}, "slice": withSlice{Items: []int{1}}, "codec": withCodec{C: "ok"},
-		"ptr": &pureUser{ID: 9, Name: "grace"}, "nil": nil,
+		"ptr": &pureUser{ID: 9, Name: "grace"}, "nil": nil, "omit2": omitEmpty{Count: 1},
 	} {
 		mustNoErr(t, c.Set(ctx, name, v, time.Minute))
 	}

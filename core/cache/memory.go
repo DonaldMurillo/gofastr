@@ -354,7 +354,8 @@ func isPureStructField(f reflect.StructField) bool {
 	if !f.IsExported() {
 		return false
 	}
-	if tag := f.Tag.Get("json"); tag == "-" || strings.Contains(tag, ",string") {
+	if tag := f.Tag.Get("json"); tag == "-" || strings.Contains(tag, ",string") ||
+		strings.Contains(tag, ",omitempty") || strings.Contains(tag, ",omitzero") {
 		return false
 	}
 	ft := f.Type
