@@ -51,9 +51,13 @@
   const snap = (t) => (isMSel(t) ? [...t.options].map((o) => o.selected) : [t.value, t.checked]);
   const rest = (t, s) => {
     if (isMSel(t)) [...t.options].forEach((o, j) => { o.selected = !!s[j]; });
-    else { if (t.type !== 'file') t.value = s[0]; t.checked = s[1]; }
+    else { if (t.type !== 'file' && t.value !== s[0]) t.value = s[0]; if (t.checked !== s[1]) t.checked = s[1]; }
   };
   const sameSnap = (t, s) => (isMSel(t) ? [...t.options].every((o, j) => o.selected === !!s[j]) : (t.type === 'file' || t.value === s[0]) && t.checked === s[1]);
+  const getSel = (t) => {
+    try { return typeof t.selectionStart === 'number' && typeof t.selectionEnd === 'number' ? [t.selectionStart, t.selectionEnd, t.selectionDirection || 'none'] : null; }
+    catch (_) { return null; }
+  };
   const submitForm = (it) => {
     const sub = it.s && conn(it.s) && it.s.form === it.t ? it.s : undefined;
     try { FP.requestSubmit.call(it.t, sub); } catch (_) {}
@@ -65,7 +69,7 @@
   const CSEL = ACT + ',' + at('data-cui-', 'signal-set signal-inc signal-toggle open toast confirm dropdown popover-trigger fill-input intercept-close action') + ',[data-fui-lightbox]';
   const CTL = ROLES + ',button,summary,[role="button"],[role="switch"],[role="checkbox"],[role="radio"],[data-hui-table-row-click]';
   const HKEY = '[data-cui-clear-on-esc],form[data-cui-submit-on-enter]';
-  const KSEL = ROLES + ',[role="combobox"],[data-hui-multiselect],' + HKEY;
+  const KSEL = ROLES + ',[role="combobox"],[role="separator"],[role="radio"],[data-hui-multiselect],[data-hui-carousel-track],[data-hui-datepicker-grid],[data-hui-sortable-handle],[data-hui-sortable-item],' + HKEY;
   const KEYS = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter Escape'.split(' ').concat(' ');
   const SSEL = ACT + ',[data-cui-spa],[data-cui-confirm],[data-action-submit],[data-action-type="submit"],[data-fui-local-form]';
   const ISEL = '[data-bind],[data-action-input],[data-action-change],[data-action-type="input"],[data-action-type="change"],[data-cui-rpc][data-cui-rpc-trigger="input"],' +
@@ -131,8 +135,12 @@
       return !!(ca && cb && (ca === cb || ca.contains(cb) || cb.contains(ca)));
     };
     const replayAll = () => {
-      const items = q.splice(0), fin = new Map();
-      for (const it of items) if (isIC(it.k) && !fin.has(it.t)) fin.set(it.t, snap(it.t));
+      const items = q.splice(0), fin = new Map(), sel = new Map();
+      for (const it of items) if (isIC(it.k) && !fin.has(it.t)) {
+        fin.set(it.t, snap(it.t));
+        const sr = getSel(it.t);
+        if (sr) sel.set(it.t, sr);
+      }
       for (let i = 0; i < items.length; i++) {
         const it = items[i], t = it.t;
         if (!conn(t)) continue;
@@ -148,7 +156,11 @@
           dt.dispatchEvent(ev);
           if (ic && !items.slice(i + 1).some((n) => n.t === t && isIC(n.k))) {
             const f = fin.get(t);
-            if (f && sameSnap(t, it.s)) rest(t, f);
+            if (f && sameSnap(t, it.s)) {
+              rest(t, f);
+              const sr = sel.get(t);
+              if (sr && D.activeElement === t) try { t.setSelectionRange(sr[0], sr[1], sr[2]); } catch (_) {}
+            }
           }
         } catch (err) { console.warn('[gofastr/lazy]', err); }
       }

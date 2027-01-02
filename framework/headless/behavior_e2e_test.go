@@ -2718,8 +2718,8 @@ func checkLazyInputSequenceReplay(t *testing.T) {
 	mustPoll(t, ctx, `Array.isArray(window.__seen) && document.readyState === 'complete'`, "seq page never loaded")
 	mustEval(t, ctx, `(() => {
 		const el = document.getElementById('seq');
-		el.value = 'a'; el.dispatchEvent(new Event('input', {bubbles:true}));
-		el.value = 'ab'; el.dispatchEvent(new Event('input', {bubbles:true}));
+		el.value = 'a end'; el.dispatchEvent(new Event('input', {bubbles:true}));
+		el.value = 'ab end'; el.focus(); el.setSelectionRange(2, 2); el.dispatchEvent(new Event('input', {bubbles:true}));
 		const ms = document.getElementById('ms');
 		ms.options[0].selected = true; ms.options[1].selected = true;
 		ms.dispatchEvent(new Event('change', {bubbles:true}));
@@ -2728,6 +2728,7 @@ func checkLazyInputSequenceReplay(t *testing.T) {
 		up.files = dt.files;
 		up.dispatchEvent(new Event('change', {bubbles:true}));
 		document.getElementById('after-file').click();
+		el.focus(); el.setSelectionRange(2, 2);
 	})()`)
 	select {
 	case <-started:
@@ -2735,7 +2736,7 @@ func checkLazyInputSequenceReplay(t *testing.T) {
 		t.Fatal("hydration.js was never requested on input")
 	}
 	releaseJS()
-	mustPoll(t, ctx, `window.__seen.join(',') === 'a,ab' && document.getElementById('seq').value === 'ab' && window.__msSeen.join(',') === 'a,b' && [...document.getElementById('ms').selectedOptions].map(o=>o.value).join(',') === 'a,b' && window.__fileSeen === 1 && document.getElementById('n-out').textContent === '1'`, "queued input/multiselect/file/click sequence did not replay cleanly")
+	mustPoll(t, ctx, `window.__seen.join(',') === 'a end,ab end' && document.getElementById('seq').value === 'ab end' && document.getElementById('seq').selectionStart === 2 && document.getElementById('seq').selectionEnd === 2 && window.__msSeen.join(',') === 'a,b' && [...document.getElementById('ms').selectedOptions].map(o=>o.value).join(',') === 'a,b' && window.__fileSeen === 1 && document.getElementById('n-out').textContent === '1'`, "queued input/caret/multiselect/file/click sequence did not replay cleanly")
 	checkLazyMountActionFiresOnce(t)
 }
 
@@ -2812,7 +2813,18 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	mustEval(t, sctx, `const el = document.getElementById('vol'); el.value = '75'; el.dispatchEvent(new Event('input', {bubbles:true}));`)
 	mustPoll(t, sctx, `document.querySelector('[data-hui-slider-output]')?.textContent === '75'`, "cold Slider input did not hydrate and sync output")
 
-	// 3. IME composition, ArrowLeft caret movement, Space in cold combobox, and Enter in textarea[data-cui-clear-on-esc].
+	// 3. Cold headless.Resizable separator Home key hydrates and sets --hui-resizable-size to Min.
+	rzHTML := string(Resizable(ResizableProps{ID: "rz", Axis: "vertical", Label: "Pane", Min: 200, Max: 600, Initial: 300, Step: 24}, nil, render.Raw("<p>Body</p>")))
+	var rHits sync.Map
+	rSrv := lazyHydrationServer(t, `<main>`+rzHTML+`</main>`+widget.HydrationTagLazy("interaction"), &rHits)
+	rctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, rctx, chromedp.Navigate(rSrv.URL))
+	mustPoll(t, rctx, `document.readyState === 'complete'`, "resizable page never loaded")
+	mustFocus(t, rctx, `[role="separator"]`)
+	dispatchKey(t, rctx, "", "Home")
+	mustPoll(t, rctx, `document.querySelector('[data-hui-resizable-pane]')?.style.getPropertyValue('--hui-resizable-size') === '200px'`, "cold Resizable separator Home did not hydrate and resize")
+
+	// 4. IME composition, ArrowLeft caret movement, Space in cold combobox, and Enter in textarea[data-cui-clear-on-esc].
 	var cHits sync.Map
 	cSrv := lazyHydrationServer(t, `<main><div data-hui-combobox><input id="cb" role="combobox" data-hui-combobox-input value="abc"></div><textarea id="cl-ta" data-cui-clear-on-esc>hi</textarea></main>`+widget.HydrationTagLazy("interaction"), &cHits)
 	cctx := behaviorBrowserCtx(t)
