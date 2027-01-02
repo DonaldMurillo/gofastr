@@ -1,4 +1,4 @@
-//gofastr:test-reads /framework/ /core-ui/ /battery/ /examples/
+//gofastr:test-reads /framework/**/*.go /core-ui/**/*.go /battery/**/*.go /examples/**/*.go
 //gofastr:test-reads framework/headless/*.js
 package headless
 

@@ -447,3 +447,78 @@ func TestSweepPreparePrefersTheSchemeBootstrap(t *testing.T) {
 		t.Errorf("__gofastr_colorScheme.set called %d times, want 1", calls)
 	}
 }
+
+func TestCoverageBatchAndPreloadScript(t *testing.T) {
+	t.Setenv("GOFASTR_AXE_COVERAGE", "1")
+	if !strings.Contains(PreloadScript(), "__axetestEngine = window.axe") {
+		t.Fatal("PreloadScript missing __axetestEngine marker")
+	}
+	dir := t.TempDir()
+	batch := NewCoverageBatch(dir)
+	batch.Record("http://127.0.0.1:8080/docs?x=1", "dark")
+	batch.Record("http://127.0.0.1:8080/docs", "light")
+	if _, err := axecov.Read(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("manifest written before Flush: %v", err)
+	}
+	if err := batch.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	m, err := axecov.Read(dir)
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if got := m.Pages["/docs"]; len(got) != 2 || got[0] != "dark" || got[1] != "light" {
+		t.Fatalf("flushed /docs schemes = %v, want [dark light]", got)
+	}
+}
+
+func TestCoverageBatchRetryAndScan(t *testing.T) {
+	t.Setenv("GOFASTR_AXE_COVERAGE", "1")
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	retry := NewCoverageBatch(blocker)
+	retry.Record("/retry", "dark")
+	if err := retry.Flush(); err == nil {
+		t.Fatal("expected Flush to fail when target dir is a regular file")
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if err := retry.Flush(); err != nil {
+		t.Fatalf("retry Flush: %v", err)
+	}
+	if rm, err := axecov.Read(blocker); err != nil || len(rm.Pages["/retry"]) != 1 || rm.Pages["/retry"][0] != "dark" {
+		t.Fatalf("retried /retry = %v, err=%v", rm, err)
+	}
+	if err := retry.Flush(); err != nil {
+		t.Fatalf("empty Flush: %v", err)
+	}
+	t.Setenv("GOFASTR_AXE_COVERAGE", "0")
+	retry.Record("/ignored", "light")
+	if err := retry.Flush(); err != nil {
+		t.Fatalf("disabled Flush: %v", err)
+	}
+	t.Setenv("GOFASTR_AXE_COVERAGE", "1")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><title>t</title></head><body><main><h1>Hi</h1><p>a</p><p>b</p><p>c</p><p>d</p></main></body></html>`))
+	}))
+	defer srv.Close()
+	scanDir := t.TempDir()
+	scanBatch := NewCoverageBatch(scanDir)
+	done, run := sweepLoad(t, srv.URL+"/batched")
+	defer done()
+	if err := run(chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+		_, err := Scan(ctx, "light", nil, WithCoverageBatch(scanBatch))
+		return err
+	})); err != nil {
+		t.Fatalf("Scan with batch: %v", err)
+	}
+	if err := scanBatch.Flush(); err != nil {
+		t.Fatalf("scanBatch.Flush: %v", err)
+	}
+	if sm, err := axecov.Read(scanDir); err != nil || len(sm.Pages["/batched"]) != 1 || sm.Pages["/batched"][0] != "light" {
+		t.Fatalf("batched /batched = %v, err=%v", sm, err)
+	}
+}

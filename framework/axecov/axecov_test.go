@@ -45,6 +45,31 @@ func TestRecordMergesPathsAndSchemes(t *testing.T) {
 	}
 }
 
+func TestRecordBatchMergesAndPreservesExisting(t *testing.T) {
+	dir := t.TempDir()
+	if err := Record(dir, "/prior", "dark"); err != nil {
+		t.Fatalf("record prior: %v", err)
+	}
+	if err := RecordBatch(dir, map[string][]string{
+		"/docs?tab=1": {"light", "dark", "dark"},
+		"":            {"light"},
+	}); err != nil {
+		t.Fatalf("record batch: %v", err)
+	}
+	if err := RecordBatch(dir, nil); err != nil {
+		t.Fatalf("empty batch: %v", err)
+	}
+	m, err := Read(dir)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !slices.Equal(m.Pages["/prior"], []string{"dark"}) ||
+		!slices.Equal(m.Pages["/docs"], []string{"dark", "light"}) ||
+		!slices.Equal(m.Pages["/"], []string{"light"}) {
+		t.Fatalf("unexpected pages after batch: %v", m.Pages)
+	}
+}
+
 func TestReadMissingManifestReturnsNotExist(t *testing.T) {
 	_, err := Read(t.TempDir())
 	if !errors.Is(err, fs.ErrNotExist) {

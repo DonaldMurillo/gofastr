@@ -309,3 +309,26 @@ func TestMainSpellsTheSelectionOrRunsTheCommand(t *testing.T) {
 		t.Errorf("defaultMaxLine = %d off Windows, want no limit", defaultMaxLine())
 	}
 }
+
+func TestKeepBuildableFilter(t *testing.T) {
+	all := []pkg{
+		{ImportPath: "example.com/m/go", GoFiles: []string{"a.go"}},
+		{ImportPath: "example.com/m/cgo", CgoFiles: []string{"c.go"}},
+		{ImportPath: "example.com/m/testonly", TestGoFiles: []string{"t_test.go"}},
+	}
+	for _, tc := range []struct {
+		name      string
+		buildable bool
+		want      []string
+	}{
+		{"disabled keeps test-only", false, []string{"example.com/m/cgo", "example.com/m/go", "example.com/m/testonly"}},
+		{"enabled drops test-only and keeps go and cgo", true, []string{"example.com/m/cgo", "example.com/m/go"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := spell(options{buildable: tc.buildable}, keep(options{buildable: tc.buildable}, slices.Clone(all), nil))
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
