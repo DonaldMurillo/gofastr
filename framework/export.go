@@ -139,7 +139,11 @@ func (c *appDiscoveryExportContributor) ExportFiles(ctx context.Context) (map[st
 		slog.Warn("framework: ExportStatic skipped framework discovery files because AppConfig.BaseURL is unset; set AppConfig.BaseURL to export discovery documents with absolute URLs", "skipped", len(paths))
 		return nil, nil
 	}
-	exportBase := pinned + strings.TrimRight(c.basePath, "/")
+	cleanBasePath := strings.TrimRight(c.basePath, "/")
+	if a.ard != nil && a.ardSigner != nil && cleanBasePath != "" {
+		return nil, fmt.Errorf("framework: ExportStatic with ARDConfig.SigningKey requires an apex deploy (empty or \"/\" basePath) because did:web resolves /.well-known/did.json at the origin root, not under %q", cleanBasePath)
+	}
+	exportBase := pinned + cleanBasePath
 	reqCtx := withWellKnownExportBase(ctx, exportBase)
 	files := make(map[string][]byte, len(paths))
 	if a.ard != nil && a.ardSigner != nil {

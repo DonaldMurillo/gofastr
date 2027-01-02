@@ -252,10 +252,14 @@ func WithAgentSkills(skills []AgentSkillEntry) AppOption {
 }
 
 func (a *App) handleAgentSkillsIndex(w http.ResponseWriter, r *http.Request) {
+	base := a.resolveWellKnownBase(r)
 	skills := make([]AgentSkillEntry, len(a.agentSkills))
 	copy(skills, a.agentSkills)
 	for i := range skills {
 		skills[i].Type = cmp.Or(skills[i].Type, "skill-md")
+		if skills[i].URL != "" {
+			skills[i].URL = resolveCatalogURL(base, skills[i].URL)
+		}
 	}
 	a.writeWellKnownJSON(w, r, map[string]any{
 		"$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",

@@ -522,7 +522,13 @@ func (ds *UIHost) handleAgentCard(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	doc := buildAgentCard(cfg, ds.resolveBaseURL(req))
+	base := ds.resolveBaseURL(req)
+	if ds.agentReady.signing == nil {
+		if staticBase, _ := req.Context().Value(staticBasePathKey{}).(string); staticBase != "" {
+			base = joinBaseURL(base, staticBase)
+		}
+	}
+	doc := buildAgentCard(cfg, base)
 	if ds.agentReady.signing != nil {
 		sigs, err := signAgentCard(doc, ds.agentReady.signing)
 		if err != nil {

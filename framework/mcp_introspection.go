@@ -353,6 +353,9 @@ func (a *App) runMCPRegistrars() error {
 }
 
 func (a *App) initMCPTools() error {
+	if a.mcpToolsInited {
+		return nil
+	}
 	if err := a.runMCPRegistrars(); err != nil {
 		return err
 	}
@@ -380,6 +383,7 @@ func (a *App) initMCPTools() error {
 			return fmt.Errorf("framework: register MCP app %q: %w", appCfg.Name, err)
 		}
 	}
+	a.mcpToolsInited = true
 	return nil
 }
 

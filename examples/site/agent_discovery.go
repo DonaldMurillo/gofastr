@@ -90,7 +90,7 @@ func agentSkills() []framework.AgentSkillEntry {
 	return []framework.AgentSkillEntry{{
 		Name:        skillField(skill, "name"),
 		Description: skillField(skill, "description"),
-		URL:         publicURL() + hostSkillPath,
+		URL:         hostSkillPath,
 		Digest:      fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(skill))),
 	}}
 }
@@ -149,10 +149,10 @@ func siteAgentCardSigningKeys() []uihost.AgentCardSigningKey {
 func siteDIDWebConfig() framework.DIDWebConfig {
 	return framework.DIDWebConfig{
 		Services: []framework.DIDWebService{
-			{ID: "#ai-catalog", Type: "AICatalog", ServiceEndpoint: publicURL() + framework.ARDCatalogPath},
-			{ID: "#ard", Type: "AgenticResourceDiscovery", ServiceEndpoint: publicURL() + "/ard"},
-			{ID: "#mcp", Type: "ModelContextProtocol", ServiceEndpoint: publicURL() + "/mcp"},
-			{ID: "#nlweb", Type: "NLWeb", ServiceEndpoint: publicURL() + "/ask"},
+			{ID: "#ai-catalog", Type: "AICatalog", ServiceEndpoint: framework.ARDCatalogPath},
+			{ID: "#ard", Type: "AgenticResourceDiscovery", ServiceEndpoint: "/ard"},
+			{ID: "#mcp", Type: "ModelContextProtocol", ServiceEndpoint: "/mcp"},
+			{ID: "#nlweb", Type: "NLWeb", ServiceEndpoint: "/ask"},
 		},
 	}
 }
@@ -168,8 +168,8 @@ func siteAgentPluginConfig() framework.AgentPluginConfig {
 		DisplayName: "GoFastr",
 		Version:     ver,
 		Description: "GoFastr agent skill and Streamable HTTP MCP docs server packaged as a portable Agent Plugins 1.1.0 bundle.",
-		Author:      &framework.AgentPluginAuthor{Name: "GoFastr Contributors", URL: publicURL()},
-		Homepage:    publicURL(),
+		Author:      &framework.AgentPluginAuthor{Name: "GoFastr Contributors", URL: "/"},
+		Homepage:    "/",
 		Repository:  repoURL,
 		License:     "MIT",
 		Keywords:    []string{"go", "gofastr", "web-framework", "mcp", "ssr"},
@@ -196,7 +196,7 @@ func siteRSLConfig() framework.RSLConfig {
 				},
 			}},
 			Copyright: "GoFastr Contributors",
-			Terms:     publicURL() + "/license",
+			Terms:     "/license",
 		}},
 	}
 }

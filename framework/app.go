@@ -336,6 +336,7 @@ type App struct {
 	localRunInfo               LocalRunInfo
 	mcpRegistrars              []func(*mcp.Server) error
 	mcpRegistrarsRan           bool
+	mcpToolsInited             bool
 	mcpApps                    []mcp.AppConfig
 	mcpMountDevImplied         bool
 	mcpIntrospectionDevImplied bool
@@ -2946,7 +2947,7 @@ func (a *App) mountWellKnownRoutes(hasAPI bool) {
 }
 
 func (a *App) mountStaticExportDiscovery() error {
-	if err := a.InitPlugins(); err != nil {
+	if err := a.initMCPTools(); err != nil {
 		return err
 	}
 	a.routesFinalizedMu.Lock()

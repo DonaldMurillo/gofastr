@@ -3376,8 +3376,8 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	wantEq(t, len(caps), 1)
 	checkAnyEq(t, caps[0], "public_tool")
 
-	// 5. Standard App.ExportStatic writes framework discovery files (including WithMCPTools & WithMCPIntrospection capabilities),
-	// applies basePath before digesting/signing, and omits expiresAt from static-exported signed ARD catalogs.
+	// 5a. Standard App.ExportStatic at apex writes framework discovery files (including WithMCPTools & WithMCPIntrospection capabilities),
+	// omits expiresAt from static-exported signed ARD catalogs, and does NOT run InitPlugins (a.initialized stays false).
 	expKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	wantNoErr(t, err)
 	expApp := NewApp(
@@ -3394,20 +3394,25 @@ func TestARD_SwarmRegressions(t *testing.T) {
 				ExpiresAfter: 24 * time.Hour,
 			},
 		}),
-		WithDIDWeb(DIDWebConfig{}),
+		WithDIDWeb(DIDWebConfig{
+			Services: []DIDWebService{{ID: "#mcp", Type: "ModelContextProtocol", ServiceEndpoint: "/mcp"}},
+		}),
 		WithRSL(RSLConfig{Contents: []RSLContent{{URL: "/", Licenses: []RSLLicense{{PermitsUsage: []string{"search"}}}}}}),
 		WithAgentPlugin(AgentPluginConfig{Name: "staticapp", Homepage: "/"}),
+		WithAgentSkills([]AgentSkillEntry{{Name: "static-skill", Description: "exported skill", URL: "/.well-known/agent-skills/static-skill/SKILL.md"}}),
 		WithAuthMD(AuthMDConfig{Markdown: "# Public\n"}),
 	)
 	site := app.NewApp("static-export-test")
 	site.Register("/", &staticTestScreen{}, nil)
 	expApp.Mount(uihost.New(site))
 	dir := t.TempDir()
-	wantNoErr(t, expApp.ExportStatic(t.Context(), dir, "/project"))
+	wantNoErr(t, expApp.ExportStatic(t.Context(), dir, ""))
+	wantFalse(t, expApp.initialized.Load(), "ExportStatic must not mark InitPlugins initialized")
 	for _, rel := range []string{
 		".well-known/ai-catalog.json",
 		".well-known/ard.json",
 		".well-known/did.json",
+		".well-known/agent-skills/index.json",
 		"license.xml",
 		"plugin.json",
 		"mcp.json",
@@ -3430,7 +3435,7 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	wantZipDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(zipBytes))
 	checkContains(t, string(aiCatBytes), `"static_tool"`)
 	checkContains(t, string(aiCatBytes), `"app_routes"`)
-	checkContains(t, string(aiCatBytes), `"https://static.example/project/.well-known/agent-plugins/staticapp.zip"`)
+	checkContains(t, string(aiCatBytes), `"https://static.example/.well-known/agent-plugins/staticapp.zip"`)
 	checkContains(t, string(aiCatBytes), `"`+wantZipDigest+`"`)
 	checkNotContains(t, string(aiCatBytes), `"expiresAt"`)
 	var expCatDoc map[string]any
@@ -3440,6 +3445,46 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	delete(expRootPayload, "additionalSignatures")
 	delete(expRootPayload["signature"].(map[string]any), "jws")
 	verifyDetachedES256JWS(t, expRootSig["jws"].(string), &expKey.PublicKey, "did:web:static.example#static-key", ARDCatalogJWSType, expRootPayload)
+
+	// 5b. Signed ARD static export to a non-empty basePath must fail because did:web resolves at the origin root.
+	subErr := expApp.ExportStatic(t.Context(), t.TempDir(), "/project")
+	wantTrue(t, subErr != nil && strings.Contains(subErr.Error(), "did:web"), "expected signed subpath ExportStatic error mentioning did:web:", subErr)
+
+	// 5c. Unsigned static export to a non-empty basePath rewrites root-relative URLs across ARD, agent-skills, did.json, plugin, and agent-card.
+	unsignedExp := NewApp(
+		WithConfig(AppConfig{BaseURL: "https://static.example", Name: "StaticApp"}),
+		WithMCP(),
+		WithARD(ARDConfig{}),
+		WithDIDWeb(DIDWebConfig{
+			Services: []DIDWebService{{ID: "#mcp", Type: "ModelContextProtocol", ServiceEndpoint: "/mcp"}},
+		}),
+		WithAgentPlugin(AgentPluginConfig{Name: "staticapp", Homepage: "/"}),
+		WithAgentSkills([]AgentSkillEntry{{Name: "static-skill", Description: "exported skill", URL: "/.well-known/agent-skills/static-skill/SKILL.md"}}),
+	)
+	unsignedSite := app.NewApp("unsigned-subpath-export")
+	unsignedSite.Register("/", &staticTestScreen{}, nil)
+	unsignedExp.Mount(uihost.New(unsignedSite))
+	subDir := t.TempDir()
+	wantNoErr(t, unsignedExp.ExportStatic(t.Context(), subDir, "/project"))
+	subCat, err := os.ReadFile(filepath.Join(subDir, ".well-known/ai-catalog.json"))
+	wantNoErr(t, err)
+	subZip, err := os.ReadFile(filepath.Join(subDir, ".well-known/agent-plugins/staticapp.zip"))
+	wantNoErr(t, err)
+	subZipDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(subZip))
+	checkContains(t, string(subCat), `"https://static.example/project/.well-known/agent-plugins/staticapp.zip"`)
+	checkContains(t, string(subCat), `"`+subZipDigest+`"`)
+	subSkills, err := os.ReadFile(filepath.Join(subDir, ".well-known/agent-skills/index.json"))
+	wantNoErr(t, err)
+	checkContains(t, string(subSkills), `"https://static.example/project/.well-known/agent-skills/static-skill/SKILL.md"`)
+	subDID, err := os.ReadFile(filepath.Join(subDir, ".well-known/did.json"))
+	wantNoErr(t, err)
+	checkContains(t, string(subDID), `"https://static.example/project/mcp"`)
+	subPlugin, err := os.ReadFile(filepath.Join(subDir, "plugin.json"))
+	wantNoErr(t, err)
+	checkContains(t, string(subPlugin), `"https://static.example/project/"`)
+	subMCP, err := os.ReadFile(filepath.Join(subDir, "mcp.json"))
+	wantNoErr(t, err)
+	checkContains(t, string(subMCP), `"https://static.example/project/mcp"`)
 
 	// 6. ExportStatic without AppConfig.BaseURL must skip discovery files rather than baking http://example.com.
 	unpinnedExp := NewApp(WithMCP(), WithARD(ARDConfig{}))

@@ -1538,23 +1538,24 @@ type parsedARDSearch struct {
 	filters       []ardFilterClause
 }
 
-func (a *App) parseARDSearchRequest(w http.ResponseWriter, r *http.Request) (parsedARDSearch, bool) {
+func parseARDJSONRequest[Req, Out any](a *App, w http.ResponseWriter, r *http.Request, validate func(Req) (Out, string)) (Out, bool) {
+	var zero Out
 	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
 		a.writeARDError(w, r, http.StatusUnsupportedMediaType, ardErrorBody{
 			ErrorCode: "UNSUPPORTED_MEDIA_TYPE",
 			Message:   "Content-Type must be application/json",
 		})
-		return parsedARDSearch{}, false
+		return zero, false
 	}
-	var req ardSearchRequest
+	var req Req
 	if err := decodeARDBody(w, r, &req); err != nil {
 		a.writeARDDecodeError(w, r, err)
-		return parsedARDSearch{}, false
+		return zero, false
 	}
-	parsed, msg := validateARDSearchRequest(req)
+	parsed, msg := validate(req)
 	if msg != "" {
 		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: msg})
-		return parsedARDSearch{}, false
+		return zero, false
 	}
 	return parsed, true
 }
@@ -1669,7 +1670,7 @@ func (a *App) handleARDSearch(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	parsed, ok := a.parseARDSearchRequest(w, r)
+	parsed, ok := parseARDJSONRequest(a, w, r, validateARDSearchRequest)
 	if !ok {
 		return
 	}
@@ -1738,27 +1739,6 @@ func parseOneARDFacet(fr ardExploreFacetRequest) (parsedARDFacet, string) {
 		return parsedARDFacet{}, err.Error()
 	}
 	return parsedARDFacet{req: fr, segs: segs}, ""
-}
-
-func (a *App) parseARDExploreRequest(w http.ResponseWriter, r *http.Request) (parsedARDExplore, bool) {
-	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
-		a.writeARDError(w, r, http.StatusUnsupportedMediaType, ardErrorBody{
-			ErrorCode: "UNSUPPORTED_MEDIA_TYPE",
-			Message:   "Content-Type must be application/json",
-		})
-		return parsedARDExplore{}, false
-	}
-	var req ardExploreRequest
-	if err := decodeARDBody(w, r, &req); err != nil {
-		a.writeARDDecodeError(w, r, err)
-		return parsedARDExplore{}, false
-	}
-	parsed, msg := validateARDExploreRequest(req)
-	if msg != "" {
-		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: msg})
-		return parsedARDExplore{}, false
-	}
-	return parsed, true
 }
 
 func validateARDExploreRequest(req ardExploreRequest) (parsedARDExplore, string) {
@@ -1855,7 +1835,7 @@ func (a *App) handleARDExplore(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	parsed, ok := a.parseARDExploreRequest(w, r)
+	parsed, ok := parseARDJSONRequest(a, w, r, validateARDExploreRequest)
 	if !ok {
 		return
 	}
