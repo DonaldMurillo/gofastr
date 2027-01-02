@@ -1,8 +1,11 @@
 package stdlib
 
 import (
+	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -79,7 +82,7 @@ func TestWithCompatDefaultsRespectsExplicitSettings(t *testing.T) {
 	if includeCacheSizeDefault {
 		cacheOpt = "&_pragma=cache_size(-32000)"
 	}
-	fileRest := "&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)" + cacheOpt
+	fileRest := "&_pragma=temp_store(MEMORY)" + cacheOpt
 	fileAll := wal + fileRest
 	cases := []struct{ in, want string }{
 		{":memory:", ":memory:?_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
@@ -98,9 +101,11 @@ func TestWithCompatDefaultsRespectsExplicitSettings(t *testing.T) {
 		{"x.db?_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=temp_store(FILE)&_pragma=cache_size(-2000)",
 			"x.db?_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=temp_store(FILE)&_pragma=cache_size(-2000)&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
 		{"x.db?_pragma=main.synchronous(FULL)",
-			"x.db?_pragma=main.synchronous(FULL)&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx + wal + "&_pragma=temp_store(MEMORY)" + cacheOpt},
+			"x.db?_pragma=main.synchronous(FULL)&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx + wal + fileRest},
 		{`x.db?_pragma="main"."journal_mode"(DELETE)&_pragma=[main].synchronous=FULL`,
-			`x.db?_pragma="main"."journal_mode"(DELETE)&_pragma=[main].synchronous=FULL&_time_format=sqlite&_pragma=busy_timeout(5000)` + fk + tx + "&_pragma=temp_store(MEMORY)" + cacheOpt},
+			`x.db?_pragma="main"."journal_mode"(DELETE)&_pragma=[main].synchronous=FULL&_time_format=sqlite&_pragma=busy_timeout(5000)` + fk + tx + fileRest},
+		{"x.db?_pragma=/**/journal_mode(DELETE)",
+			"x.db?_pragma=/**/journal_mode(DELETE)&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx + fileRest},
 		// An explicit foreign_keys choice is left alone in BOTH directions —
 		// the opt-out is the upgrade path for an app holding dangling rows,
 		// and re-adding the default beside it would silently override it.
@@ -576,10 +581,44 @@ func TestFileBackedDefaultsApplyAndRespectOverrides(t *testing.T) {
 		t.Fatalf("schema-qualified main.synchronous(FULL) resulted in synchronous=%d, want 2 (FULL)", syncMode)
 	}
 
-	deletePath := filepath.Join(t.TempDir(), "delete.db")
-	journal, syncMode, _, _ = readFileSQLitePragmas(t, deletePath+"?_pragma=journal_mode(DELETE)")
-	if !strings.EqualFold(journal, "delete") || syncMode != 2 {
-		t.Fatalf("explicit journal_mode(DELETE) resulted in journal=%q synchronous=%d, want delete/2 (FULL)", journal, syncMode)
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{"pragma-delete", "?_pragma=journal_mode(DELETE)"},
+		{"conflicting-journal-mode", "?_pragma=journal_mode(WAL)&_journal_mode=DELETE"},
+		{"comment-prefixed-delete", "?_pragma=/**/journal_mode(DELETE)"},
+	} {
+		p := filepath.Join(t.TempDir(), tc.name+".db")
+		journal, syncMode, _, _ = readFileSQLitePragmas(t, p+tc.query)
+		if !strings.EqualFold(journal, "delete") || syncMode != 2 {
+			t.Fatalf("%s (%s): got journal=%q sync=%d, want delete/2 (FULL)", tc.name, tc.query, journal, syncMode)
+		}
+	}
+}
+
+func seedRollbackDB(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", path+"?_pragma=journal_mode(DELETE)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertReadOnlyQuery(t *testing.T, dsn string) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var v int
+	if err := db.QueryRow(`SELECT id FROM t`).Scan(&v); err != nil || v != 1 {
+		t.Fatalf("read-only query %q = (%d, %v), want (1, nil)", dsn, v, err)
 	}
 }
 
@@ -587,28 +626,128 @@ func TestReadOnlyFileBackedSQLiteOpensCleanly(t *testing.T) {
 	if !includeCacheSizeDefault {
 		t.Skip("read-only chmod check applies to native filesystem builds")
 	}
-	roPath := filepath.Join(t.TempDir(), "readonly.db")
-	seedDB, err := sql.Open("sqlite3", roPath+"?_pragma=journal_mode(DELETE)")
+	// Case 1: 0444 file (direct path and file://localhost URI).
+	roFile := filepath.Join(t.TempDir(), "readonly.db")
+	seedRollbackDB(t, roFile)
+	if err := os.Chmod(roFile, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(roFile, 0o644)
+	assertReadOnlyQuery(t, roFile)
+	assertReadOnlyQuery(t, "file://localhost"+filepath.ToSlash(roFile))
+
+	// Case 2: 0644 file inside a 0555 directory (mode bits say writable, SQLite says SQLITE_READONLY_DIRECTORY).
+	roDir := filepath.Join(t.TempDir(), "rodir")
+	if err := os.Mkdir(roDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inRODir := filepath.Join(roDir, "db.sqlite")
+	seedRollbackDB(t, inRODir)
+	if err := os.Chmod(roDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(roDir, 0o755)
+	assertReadOnlyQuery(t, inRODir)
+
+	// Case 3: direct compatDriver.Open path handles both read-only fallback and writable files.
+	cd := compatDriver{inner: openDriver()}
+	conn, err := cd.Open(inRODir)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("compatDriver.Open on read-only dir failed: %v", err)
 	}
-	if _, err := seedDB.Exec(`CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);`); err != nil {
-		_ = seedDB.Close()
-		t.Fatal(err)
-	}
-	_ = seedDB.Close()
-	if err := os.Chmod(roPath, 0o444); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(roPath, 0o644)
-	roDB, err := sql.Open("sqlite3", roPath)
+	_ = conn.Close()
+	wconn, err := cd.Open(filepath.Join(t.TempDir(), "writable.db"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("compatDriver.Open on writable file failed: %v", err)
 	}
-	defer roDB.Close()
-	var v int
-	if err := roDB.QueryRow(`SELECT id FROM t`).Scan(&v); err != nil || v != 1 {
-		t.Fatalf("read-only file query = (%d, %v), want (1, nil)", v, err)
+	_ = wconn.Close()
+}
+
+type stubJournalRows struct {
+	val  driver.Value
+	err  error
+	done bool
+}
+
+func (r *stubJournalRows) Columns() []string { return []string{"journal_mode"} }
+func (r *stubJournalRows) Close() error      { return nil }
+func (r *stubJournalRows) Next(dest []driver.Value) error {
+	if r.err != nil {
+		return r.err
+	}
+	if r.done {
+		return io.EOF
+	}
+	r.done = true
+	dest[0] = r.val
+	return nil
+}
+
+type stubCompatConn struct {
+	mode     driver.Value
+	queryErr error
+	nextErr  error
+	execErr  error
+	execs    int
+	closed   bool
+}
+
+func (c *stubCompatConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+func (c *stubCompatConn) Close() error                        { c.closed = true; return nil }
+func (c *stubCompatConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
+func (c *stubCompatConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+	if c.queryErr != nil {
+		return nil, c.queryErr
+	}
+	return &stubJournalRows{val: c.mode, err: c.nextErr}, nil
+}
+func (c *stubCompatConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	c.execs++
+	return nil, c.execErr
+}
+
+type bareCompatConn struct{ driver.Conn }
+
+func TestNormalSyncRequiresActiveWAL(t *testing.T) {
+	ctx := t.Context()
+	// Failed WAL switch: SQLite stayed in rollback mode -> synchronous=NORMAL must NOT run.
+	rb := &stubCompatConn{mode: []byte("delete")}
+	if _, err := finishConn(ctx, rb, true); err != nil || rb.execs != 0 {
+		t.Fatalf("rollback mode: err=%v execs=%d, want nil/0", err, rb.execs)
+	}
+	// Active WAL -> synchronous=NORMAL runs once.
+	wal := &stubCompatConn{mode: []byte("wal")}
+	if _, err := finishConn(ctx, wal, true); err != nil || wal.execs != 1 {
+		t.Fatalf("wal mode: err=%v execs=%d, want nil/1", err, wal.execs)
+	}
+	// Empty PRAGMA rows and non-QueryerContext conns leave synchronous untouched.
+	eofConn := &stubCompatConn{nextErr: io.EOF}
+	if _, err := finishConn(ctx, eofConn, true); err != nil || eofConn.execs != 0 {
+		t.Fatalf("eof rows: err=%v execs=%d, want nil/0", err, eofConn.execs)
+	}
+	if _, err := finishConn(ctx, bareCompatConn{}, true); err != nil {
+		t.Fatalf("bare conn: %v", err)
+	}
+	// Query/Next/Exec errors close the connection and propagate.
+	boom := errors.New("boom")
+	for _, c := range []*stubCompatConn{
+		{queryErr: boom},
+		{nextErr: boom},
+		{mode: "wal", execErr: boom},
+	} {
+		if _, err := finishConn(ctx, c, true); !errors.Is(err, boom) || !c.closed {
+			t.Fatalf("error case: err=%v closed=%v, want boom/true", err, c.closed)
+		}
+	}
+	// SQL comment edge cases in stripLeadingSQLComments.
+	if got := stripLeadingSQLComments("-- note\njournal_mode(DELETE)"); got != "journal_mode(DELETE)" {
+		t.Fatalf("line comment strip = %q", got)
+	}
+	if got := stripLeadingSQLComments("-- trailing"); got != "" {
+		t.Fatalf("unterminated line comment strip = %q", got)
+	}
+	if got := stripLeadingSQLComments("/* unclosed"); got != "/* unclosed" {
+		t.Fatalf("unclosed block comment strip = %q", got)
 	}
 }
 

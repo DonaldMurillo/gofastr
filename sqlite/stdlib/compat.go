@@ -3,8 +3,9 @@ package stdlib
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
+	"io"
 	"net/url"
-	"os"
 	"strings"
 )
 
@@ -63,47 +64,62 @@ const txLockParam = "_txlock=immediate"
 // cleans up.
 const foreignKeysParam = "_pragma=foreign_keys(1)"
 
-// File-backed writable SQLite databases default to WAL with synchronous=NORMAL,
-// in-memory temp storage, and a 32 MiB page cache. WAL eliminates full rollback
-// journal fsyncs per write and allows concurrent readers alongside a writer;
-// callers who set any of these pragmas or query parameters explicitly win.
+// File-backed writable SQLite databases default to WAL, in-memory temp storage,
+// and a 32 MiB page cache (on native builds), plus PRAGMA synchronous=NORMAL
+// applied per connection only once PRAGMA journal_mode confirms WAL is active.
+// Callers who set any of these pragmas or query parameters explicitly win.
 const (
 	journalModeParam = "_pragma=journal_mode(WAL)"
-	synchronousParam = "_pragma=synchronous(NORMAL)"
 	tempStoreParam   = "_pragma=temp_store(MEMORY)"
 	cacheSizeParam   = "_pragma=cache_size(-32000)"
 )
 
+// stripLeadingSQLComments removes leading whitespace and SQL comments (/*...*/
+// and --...\n) so pragma detection matches what SQLite's parser sees.
+func stripLeadingSQLComments(s string) string {
+	for {
+		s = strings.TrimSpace(s)
+		if strings.HasPrefix(s, "/*") {
+			end := strings.Index(s[2:], "*/")
+			if end < 0 {
+				return s
+			}
+			s = s[2+end+2:]
+			continue
+		}
+		if strings.HasPrefix(s, "--") {
+			nl := strings.IndexByte(s, '\n')
+			if nl < 0 {
+				return ""
+			}
+			s = s[nl+1:]
+			continue
+		}
+		return s
+	}
+}
+
 // stripPragmaMainSchema removes an optional leading `main.` schema qualifier
 // (in any of SQLite's identifier quoting forms) from a lowercased pragma value.
 func stripPragmaMainSchema(value string) string {
+	value = stripLeadingSQLComments(value)
 	for _, schema := range []string{"main", `"main"`, "'main'", "`main`", "[main]"} {
 		rest, ok := strings.CutPrefix(value, schema)
 		if !ok {
 			continue
 		}
-		rest = strings.TrimSpace(rest)
+		rest = stripLeadingSQLComments(rest)
 		if afterDot, hasDot := strings.CutPrefix(rest, "."); hasDot {
-			return strings.TrimSpace(afterDot)
+			return stripLeadingSQLComments(afterDot)
 		}
 	}
 	return value
 }
 
-func pragmaAssignmentValue(values url.Values, name string) (string, bool) {
-	for _, raw := range values["_pragma"] {
-		value := stripPragmaMainSchema(strings.ToLower(strings.TrimSpace(raw)))
-		if rest, ok := trimPragmaName(value, name); ok {
-			return unwrapPragmaArg(rest), true
-		}
-	}
-	return "", false
-}
-
 func trimPragmaName(value, name string) (string, bool) {
 	for _, spelling := range []string{name, `"` + name + `"`, "'" + name + "'", "`" + name + "`", "[" + name + "]"} {
 		if rest, ok := strings.CutPrefix(value, spelling); ok {
-			rest = strings.TrimSpace(rest)
+			rest = stripLeadingSQLComments(rest)
 			if strings.HasPrefix(rest, "(") || strings.HasPrefix(rest, "=") {
 				return rest, true
 			}
@@ -112,22 +128,17 @@ func trimPragmaName(value, name string) (string, bool) {
 	return "", false
 }
 
-func unwrapPragmaArg(rest string) string {
-	if inner, ok := strings.CutPrefix(rest, "="); ok {
-		return strings.Trim(strings.TrimSpace(inner), `"'`)
-	}
-	inner := strings.TrimPrefix(rest, "(")
-	if idx := strings.IndexByte(inner, ')'); idx >= 0 {
-		inner = inner[:idx]
-	}
-	return strings.Trim(strings.TrimSpace(inner), `"'`)
-}
-
 // hasPragmaAssignment recognizes the assignment forms accepted by SQLite,
-// including main-schema-qualified pragmas such as main.synchronous(FULL).
+// including leading SQL comments and main-schema-qualified pragmas such as
+// main.synchronous(FULL).
 func hasPragmaAssignment(values url.Values, name string) bool {
-	_, ok := pragmaAssignmentValue(values, name)
-	return ok
+	for _, raw := range values["_pragma"] {
+		value := stripPragmaMainSchema(strings.ToLower(raw))
+		if _, ok := trimPragmaName(value, name); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func isTruthySwitch(v string) bool {
@@ -136,19 +147,6 @@ func isTruthySwitch(v string) bool {
 		return true
 	}
 	return false
-}
-
-func isReadOnlyFileOnDisk(trimmed string) bool {
-	fsPath := trimmed
-	if bare, isURI := strings.CutPrefix(trimmed, "file:"); isURI {
-		if unescaped, err := url.PathUnescape(bare); err == nil {
-			fsPath = unescaped
-		} else {
-			fsPath = bare
-		}
-	}
-	fi, err := os.Stat(fsPath)
-	return err == nil && !fi.IsDir() && fi.Mode().Perm()&0o222 == 0
 }
 
 func isFileBackedWritableDSN(path string, values url.Values) bool {
@@ -168,7 +166,7 @@ func isFileBackedWritableDSN(path string, values url.Values) bool {
 	if isTruthySwitch(values.Get("immutable")) || isTruthySwitch(values.Get("_query_only")) || hasPragmaAssignment(values, "query_only") {
 		return false
 	}
-	return !isReadOnlyFileOnDisk(trimmed)
+	return true
 }
 
 func hasForeignKeysChoice(values url.Values) bool {
@@ -176,22 +174,9 @@ func hasForeignKeysChoice(values url.Values) bool {
 		values.Get("_foreign_keys") != "" || values.Get("_fk") != ""
 }
 
-func explicitJournalMode(values url.Values) (string, bool) {
-	if v, ok := pragmaAssignmentValue(values, "journal_mode"); ok {
-		return v, true
-	}
-	if v := strings.TrimSpace(values.Get("_journal_mode")); v != "" {
-		return v, true
-	}
-	if v := strings.TrimSpace(values.Get("_journal")); v != "" {
-		return v, true
-	}
-	return "", false
-}
-
 func hasJournalModeChoice(values url.Values) bool {
-	_, ok := explicitJournalMode(values)
-	return ok
+	return hasPragmaAssignment(values, "journal_mode") ||
+		values.Get("_journal_mode") != "" || values.Get("_journal") != ""
 }
 
 func hasSynchronousChoice(values url.Values) bool {
@@ -214,42 +199,28 @@ type filePragmaDefault struct {
 	fallback  string
 	param     string
 	enabled   bool
-	needWAL   bool
 }
 
 var fileBackedPragmaDefaults = []filePragmaDefault{
-	{hasJournalModeChoice, "journal", journalModeParam, true, false},
-	{hasSynchronousChoice, "sync", synchronousParam, true, true},
-	{hasTempStoreChoice, "temp_store", tempStoreParam, true, false},
-	{hasCacheSizeChoice, "cache_size", cacheSizeParam, includeCacheSizeDefault, false},
+	{hasJournalModeChoice, "journal", journalModeParam, true},
+	{hasTempStoreChoice, "temp_store", tempStoreParam, true},
+	{hasCacheSizeChoice, "cache_size", cacheSizeParam, includeCacheSizeDefault},
 }
 
-func walModeEffective(values url.Values, queryErr error, lowerQuery string) bool {
-	if mode, ok := explicitJournalMode(values); ok {
-		return strings.EqualFold(mode, "wal")
-	}
-	return queryErr == nil || !strings.Contains(lowerQuery, "journal")
-}
-
-func appendFileBackedDefaults(path string, values url.Values, queryErr error, lowerQuery string, add func(string)) {
-	if !isFileBackedWritableDSN(path, values) {
-		return
-	}
-	wal := walModeEffective(values, queryErr, lowerQuery)
+func appendFileBackedDefaults(values url.Values, queryErr error, lowerQuery string, add func(string)) bool {
 	for _, d := range fileBackedPragmaDefaults {
-		if !d.enabled || (d.needWAL && !wal) {
-			continue
-		}
-		if !d.hasChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, d.fallback)) {
+		if d.enabled && !d.hasChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, d.fallback)) {
 			add(d.param)
 		}
 	}
+	return !hasSynchronousChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, "sync"))
 }
 
-// withCompatDefaults adds the defaults above to a DSN, skipping either one the
-// caller already chose. _time_integer_format counts as choosing a time format:
-// modernc ignores _time_format entirely when it is set.
-func withCompatDefaults(dsn string) string {
+// buildCompatDSNs returns the DSN with all applicable defaults (fullDSN), the
+// DSN without file-backed write defaults for read-only fallback (baseDSN), and
+// whether the connection should set PRAGMA synchronous=NORMAL once SQLite
+// confirms WAL journal mode is active.
+func buildCompatDSNs(dsn string) (fullDSN, baseDSN string, wantNormalSync bool) {
 	path, query, _ := strings.Cut(dsn, "?")
 	values, queryErr := url.ParseQuery(query)
 	lowerQuery := ""
@@ -287,8 +258,77 @@ func withCompatDefaults(dsn string) string {
 	if values.Get("_txlock") == "" {
 		addFirstValue("_txlock", txLockParam)
 	}
-	appendFileBackedDefaults(path, values, queryErr, lowerQuery, add)
-	return out
+	baseDSN = out
+	if isFileBackedWritableDSN(path, values) {
+		wantNormalSync = appendFileBackedDefaults(values, queryErr, lowerQuery, add)
+	}
+	return out, baseDSN, wantNormalSync
+}
+
+// withCompatDefaults adds the defaults above to a DSN, skipping any the
+// caller already chose. _time_integer_format counts as choosing a time format:
+// modernc ignores _time_format entirely when it is set.
+func withCompatDefaults(dsn string) string {
+	full, _, _ := buildCompatDSNs(dsn)
+	return full
+}
+
+// isSQLiteReadOnlyErr reports whether err carries SQLite primary result code
+// SQLITE_READONLY (8), including extended codes such as
+// SQLITE_READONLY_DIRECTORY (1544).
+func isSQLiteReadOnlyErr(err error) bool {
+	type sqliteCoder interface {
+		error
+		Code() int
+	}
+	if se, ok := errors.AsType[sqliteCoder](err); ok {
+		return se.Code()&0xff == 8
+	}
+	return false
+}
+
+func isWALMode(ctx context.Context, conn driver.Conn) (bool, error) {
+	qc, ok := conn.(driver.QueryerContext)
+	if !ok {
+		return false, nil
+	}
+	rows, err := qc.QueryContext(ctx, "PRAGMA journal_mode", nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	vals := make([]driver.Value, 1)
+	if err := rows.Next(vals); err != nil {
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		return false, err
+	}
+	mode, _ := vals[0].(string)
+	if b, ok := vals[0].([]byte); ok {
+		mode = string(b)
+	}
+	return strings.EqualFold(mode, "wal"), nil
+}
+
+func finishConn(ctx context.Context, conn driver.Conn, wantNormalSync bool) (driver.Conn, error) {
+	if !wantNormalSync {
+		return conn, nil
+	}
+	wal, err := isWALMode(ctx, conn)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	if wal {
+		if ec, ok := conn.(driver.ExecerContext); ok {
+			if _, err := ec.ExecContext(ctx, "PRAGMA synchronous=NORMAL", nil); err != nil {
+				_ = conn.Close()
+				return nil, err
+			}
+		}
+	}
+	return conn, nil
 }
 
 // compatDriver wraps modernc's driver so the defaults reach every DSN,
@@ -297,21 +337,39 @@ func withCompatDefaults(dsn string) string {
 type compatDriver struct{ inner driver.Driver }
 
 func (d compatDriver) Open(dsn string) (driver.Conn, error) {
-	return d.inner.Open(withCompatDefaults(dsn))
+	fullDSN, baseDSN, wantNormalSync := buildCompatDSNs(dsn)
+	conn, err := d.inner.Open(fullDSN)
+	if err != nil && fullDSN != baseDSN && isSQLiteReadOnlyErr(err) {
+		return d.inner.Open(baseDSN)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return finishConn(context.Background(), conn, wantNormalSync)
 }
 
 // OpenConnector keeps database/sql on the DriverContext path (one DSN parse
 // per sql.Open rather than per connection) when the inner driver supports it.
 func (d compatDriver) OpenConnector(dsn string) (driver.Connector, error) {
-	normalized := withCompatDefaults(dsn)
+	fullDSN, baseDSN, wantNormalSync := buildCompatDSNs(dsn)
+	fallback := ""
+	if fullDSN != baseDSN {
+		fallback = baseDSN
+	}
+	var inner driver.Connector = dsnConnector{dsn: fullDSN, driver: d.inner}
 	if dc, ok := d.inner.(driver.DriverContext); ok {
-		c, err := dc.OpenConnector(normalized)
+		c, err := dc.OpenConnector(fullDSN)
 		if err != nil {
 			return nil, err
 		}
-		return compatConnector{Connector: c, driver: d}, nil
+		inner = c
 	}
-	return compatConnector{Connector: dsnConnector{dsn: normalized, driver: d.inner}, driver: d}, nil
+	return compatConnector{
+		Connector:      inner,
+		driver:         d,
+		fallbackDSN:    fallback,
+		wantNormalSync: wantNormalSync,
+	}, nil
 }
 
 // compatConnector answers Driver with the compat driver, not the one it
@@ -323,7 +381,20 @@ func (d compatDriver) OpenConnector(dsn string) (driver.Connector, error) {
 // read back.
 type compatConnector struct {
 	driver.Connector
-	driver compatDriver
+	driver         compatDriver
+	fallbackDSN    string
+	wantNormalSync bool
+}
+
+func (c compatConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil && c.fallbackDSN != "" && isSQLiteReadOnlyErr(err) {
+		return c.driver.inner.Open(c.fallbackDSN)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return finishConn(ctx, conn, c.wantNormalSync)
 }
 
 func (c compatConnector) Driver() driver.Driver { return c.driver }

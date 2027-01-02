@@ -91,6 +91,9 @@ func (d *device) meet(ctx context.Context) error {
 }
 
 func (d *device) endSession(ctx context.Context) error {
+	if err := d.finishTruncate(ctx); err != nil {
+		return err
+	}
 	s := d.now()
 	if !s.LogOut {
 		return nil
@@ -147,6 +150,9 @@ func (d *device) greet(ctx context.Context) error {
 // adopt makes a copy of nobody's h's person's. asked is the session when the
 // server was asked.
 func (d *device) adopt(ctx context.Context, asked session, h hello) error {
+	if err := d.finishTruncate(ctx); err != nil {
+		return err
+	}
 	if err := d.finishForget(ctx); err != nil {
 		return err
 	}
