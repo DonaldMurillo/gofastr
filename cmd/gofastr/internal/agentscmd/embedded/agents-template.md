@@ -1,54 +1,34 @@
 # AGENTS.md
 
-GoFastr app. Look before you build: the framework ships most of what you need.
+GoFastr app. Look before building: the framework ships most of what you need.
 
 ## Run it
 
-Start `gofastr dev` once in the background (after `go mod tidy`); never start a second.
-It rebuilds on save, reloads tabs, and sets `GOFASTR_DEV=1` (`go run .` does not).
-A 503 with `X-Gofastr-Dev` means a build error/crash: fix and save. MCP `dev_status`
-(`after_build` waits) has the error. Check via `browser_*` (`as` signs in; `browser_audit_ui`
-audits layout), `dev_request`, `dev_db_query`. Worktrees use distinct port/SQLite
-(`gofastr.settings.yml`): open the printed URL.
+Start `gofastr dev` once (`go mod tidy` first); rebuilds, reloads, sets `GOFASTR_DEV=1` (`go run .` won't). 503 + `X-Gofastr-Dev` = build error (`dev_status`). Use `browser_*` (`as`, `browser_audit_ui`), `dev_request`, `dev_db_query`. Worktrees isolate port/SQLite (`gofastr.settings.yml`).
 
 {{projectRules}}
 
-## Look it up (offline, matches your version)
+## Look it up
 
-- `gofastr docs --grep <term>`, `gofastr docs <topic>` (`backend-capability-map`, `ui-capability-map`).
-- Package detail (`battery/<name>`, `framework/ui`, `framework/headless`, …):
-  `cat "$(go list -m -f '{{.Dir}}' github.com/DonaldMurillo/gofastr)/<pkg>/agents.md"`
-- `gofastr new component [slug]` writes UI starters; `gofastr generate screen <name>` adds a screen + `site.Register`.
+- `gofastr docs --grep <term>`, `gofastr docs <topic>` (`ui-composition-recipes`, `theming`, `backend-capability-map`, `ui-capability-map`).
+- Pkg: `cat "$(go list -m -f '{{.Dir}}' github.com/DonaldMurillo/gofastr)/<pkg>/agents.md"` (`framework/ui`, `battery/<name>`).
+- UI: `gofastr generate package <name>` (`siteheader`, `sitefooter`, `docpage`), `gofastr theme init`, `gofastr new component [slug]`, `gofastr generate screen <name>` (`site.Register`).
 - MCP (`/mcp`): `dev_recipes`, `dev_verify`, `browser_taste_profile`, `browser_audit_ui`, `framework_docs_*`, `contracts_verify`.
 
-The scaffold (`main.go`, `screens*.go`, `layout.go`, `entities/`) is reference wiring.
+`main.go`/`entities/` = wiring. Replace starter `layout.go`/`screens.go` with a real shell, brand theme & composed screens.
 
 ## Rules you will break unless you read them
 
-1. Scoping: require `Scope: &entity.ScopeConfig{OwnerField: "user_id"}` for private
-   per-user records (never hand-write `WHERE user_id`), and add `MultiTenant: true` +
-   `tenant.ResolveMiddleware` for tenant-scoped data (use both when private per-user
-   records live inside a tenant). CRUD needs a session; `Public: true` opens all verbs,
-   `framework.Anyone` in `Exposure.Access` opens one (`gofastr docs access-control`).
-2. Zero CSS: no `style=`, global sheets, or app JS. Compose `framework/ui`. Custom look:
-   `framework/headless` + owned `<name>.style.css` + `gofastr generate styles` (tokens only).
-   Use `ui.Link` for links.
-3. Server-side sort/filter/pagination (`ui.DataTable`, `ui.Pagination`, `ui.FilterToolbar`)
-   via query string. Keep in-page state on its route (query/island), never `location.href`.
-4. Live data, cheapest first: `data-cui-poll` / `Builder.Poll`, signals, SSE bus only for
-   presence/collab. Never WebSockets or custom `EventSource` (`gofastr docs reactivity`).
-5. POST forms: `ui.Form(ui.FormConfig{Ctx: ctx, ...})`, or `auth.CSRFInputFromCtx(ctx)` when
-   `auth.CSRF` is mounted. Never hand-roll bcrypt/cookies/users (`auth.HashPassword`, `auth.UserEntityFields`).
-6. `framework.WithConfig` first in `NewApp`; `app.WithAuditLog` after `app.Entity` calls.
-7. Migrations: `go run . migrate generate <name>` against dev `DATABASE_URL` (`buildApp` +
-   battery `Init`). `//go:embed migrations/*.sql` lives in `package main` with
-   `framework.WithMigrations` (fullstack: delete inline v1).
-8. Keep `WithTheme(uitheme.Default())`; custom themes define every `DarkColors` key.
+1. Scoping: `Scope: &entity.ScopeConfig{OwnerField: "user_id"}` for user data (no raw `WHERE user_id`); `MultiTenant: true` + `tenant.ResolveMiddleware` for tenants (both if user-in-tenant). CRUD needs session; `Public: true` or `framework.Anyone` in `Exposure.Access` opens it (`gofastr docs access-control`).
+2. No ad-hoc CSS/JS (`style=`, global sheets) or Tailwind (`Class:` != Tailwind): read `gofastr docs ui-composition-recipes` + `framework/ui/agents.md`; compose `framework/ui` (`RecordSummary`, `MetricBand`, `HeroSplit`, `Sidebar`+`ContentRow`, `DataTable`, `DetailList`, `Timeline`, `FilterToolbar`, `Gallery`). Chrome: `gofastr generate package <name>` or `framework/headless` + `<name>.style.css` + `gofastr generate styles`. Links: `ui.Link`.
+3. Server-side sort/filter/page (`ui.DataTable`, `ui.Pagination`, `ui.FilterToolbar`) via query string. Keep state on-route (query/island), never `location.href`.
+4. Live data, cheapest first: `data-cui-poll`/`Builder.Poll`, signals, SSE only for presence/collab. No WebSockets/custom `EventSource` (`gofastr docs reactivity`).
+5. POST forms: `ui.Form(ui.FormConfig{Ctx: ctx, ...})` or `auth.CSRFInputFromCtx(ctx)` (`auth.CSRF`). Never hand-roll auth (`auth.HashPassword`, `auth.UserEntityFields`).
+6. `framework.WithConfig` first in `NewApp`; `app.WithAuditLog` after `app.Entity`.
+7. Migrations: `go run . migrate generate <name>` (`DATABASE_URL`); `//go:embed migrations/*.sql` lives in `package main` + `framework.WithMigrations` (drop v1).
+8. Brand via `uitheme.Default(uitheme.Overrides{Primary: ..., Background: ..., Dark: &uitheme.Overrides{...}})` (or `gofastr theme init`) — no flat default chrome. Pair light overrides with `Dark` + `ui.ThemeToggle`; custom `style.Theme` defines all `DarkColors`.
 9. After mutations, `ui.InvalidateScreens(w, "/path")`. Never `_, _ = db.Exec`.
-10. Done means `gofastr verify`, `gofastr audit code` (`dev_verify`), and
-    `gofastr audit ui --dir .` (`browser_audit_ui`) pass, desktop + phone renders are
-    checked, and before merging a PR `scripts/pr-review-findings.sh <N> --gate` passes.
-    DB tests use `testkit.NewIsolatedDB` and fail, never skip.
+10. Done means `gofastr verify`, `gofastr audit code` (`dev_verify`), `gofastr audit ui --dir .` (`browser_audit_ui`) pass, 1440px+390px light/dark renders look strong, and PRs pass `scripts/pr-review-findings.sh <N> --gate`. DB tests use `testkit.NewIsolatedDB`.
 
 ## Don't reinvent
 
