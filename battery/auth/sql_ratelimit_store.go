@@ -115,16 +115,20 @@ func (s *SQLRateLimitStore) sweepScopeIfDue(ctx context.Context, cfg RateLimiter
 	if !due {
 		return nil
 	}
-	scopePrefix := ratelimit.NamespaceScope(cfg.Scope) + "|"
-	const inScope = "substr(a.rl_key, 1, length(CAST($1 AS TEXT))) = $1"
-	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND attempted_at_ms <= $2`, attempts, inScope), scopePrefix, cutoffMs); err != nil {
+	ns := ratelimit.NamespaceScope(cfg.Scope)
+	scopeLo, scopeHi := ns+"|", ns+"}"
+	inScope := "a.rl_key >= $1 AND a.rl_key < $2"
+	if !s.isSQLite() {
+		inScope = `a.rl_key COLLATE "C" >= $1 AND a.rl_key COLLATE "C" < $2`
+	}
+	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND attempted_at_ms <= $3`, attempts, inScope), scopeLo, scopeHi, cutoffMs); err != nil {
 		return err
 	}
 	//gofastr:allow(txmultiwrite) retention sweep deletes expired rows independently and retries safely on partial progress
-	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND EXISTS (SELECT 1 FROM %s b WHERE b.rl_key = a.rl_key AND b.blocked_until_ms <= $2 AND a.attempted_at_ms < b.blocked_until_ms)`, attempts, inScope, blocks), scopePrefix, nowMs); err != nil {
+	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND EXISTS (SELECT 1 FROM %s b WHERE b.rl_key = a.rl_key AND b.blocked_until_ms <= $3 AND a.attempted_at_ms < b.blocked_until_ms)`, attempts, inScope, blocks), scopeLo, scopeHi, nowMs); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND blocked_until_ms <= $2`, blocks, inScope), scopePrefix, nowMs)
+	_, err := s.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS a WHERE %s AND blocked_until_ms <= $3`, blocks, inScope), scopeLo, scopeHi, nowMs)
 	return err
 }
 

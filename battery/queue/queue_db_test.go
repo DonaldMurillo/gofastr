@@ -995,6 +995,38 @@ func TestNormalizeSkipsCanonicalRows(t *testing.T) {
 	wantEq(t, n, 0)
 }
 
+func TestNormalizeRewritesOnlyLegacyRows(t *testing.T) {
+	db, q := openDBQueue(t, 0)
+	ctx := context.Background()
+	layout := query.ProbeSQLiteBindLayout(ctx, db)
+	other := time.RFC3339Nano
+	if layout == other {
+		other = legacyTimeLayout
+	}
+	at := time.Date(2026, 3, 4, 5, 6, 7, 123456000, time.UTC)
+	legacy, canonical := at.Format(other), at.Format(layout)
+	insertLegacyRow(t, db, "all", "claimed", legacy, legacy, legacy)
+	insertLegacyRow(t, db, "one", "pending", canonical, legacy, nil)
+	insertLegacyRow(t, db, "none", "pending", canonical, canonical, nil)
+	_ = mustVal(db.Exec(`CREATE TABLE writes (id TEXT)`))(t)
+	_ = mustVal(db.Exec(`CREATE TRIGGER log_writes AFTER UPDATE ON "queue_jobs" BEGIN INSERT INTO writes VALUES (new.id); END`))(t)
+	must(t, q.normalizeLegacyTimestamps(ctx))
+	for id, wantClaimed := range map[string]sql.NullString{"all": {String: canonical, Valid: true}, "one": {}, "none": {}} {
+		var created, scheduled string
+		var claimed sql.NullString
+		must(t, db.QueryRow(`SELECT CAST(created_at AS TEXT), CAST(scheduled_at AS TEXT), CAST(claimed_at AS TEXT) FROM "queue_jobs" WHERE id=$1`, id).Scan(&created, &scheduled, &claimed))
+		wantEq(t, created, canonical)
+		wantEq(t, scheduled, canonical)
+		wantEq(t, claimed, wantClaimed)
+	}
+	var writes int
+	must(t, db.QueryRow(`SELECT COUNT(*) FROM writes WHERE id='none'`).Scan(&writes))
+	wantEq(t, writes, 0)
+
+	insertLegacyRow(t, db, "bad", "pending", "2026-13-04 05:06:07+00:00", canonical, nil)
+	wantTrue(t, q.normalizeLegacyTimestamps(ctx) != nil, "an unreadable time was accepted")
+}
+
 func reopenLegacyQueue(t *testing.T, seed func(*sql.DB)) *DBQueue {
 	t.Helper()
 	db := sqltest.OpenMemory(t)

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -322,6 +324,13 @@ func TestMemoryHonorsCanceledContext(t *testing.T) {
 	if _, err := m.Search(ctx, Query{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("Search: %v", err)
 	}
+	if _, err := m.scorePrefixCandidatesLocked(ctx, []memScoredSlot{{slot: 0}}, []string{"aa", "ab"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("scorePrefixCandidatesLocked: %v", err)
+	}
+	m.vocabDirty = true
+	if _, err := m.Search(ctx, Query{Text: "alpha"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Search vocab rebuild: %v", err)
+	}
 }
 
 func TestMemoryMatchesWholeWords(t *testing.T) {
@@ -604,6 +613,34 @@ func BenchmarkMemory_Search(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func BenchmarkSQLiteFTS_BulkIndex(b *testing.B) {
+	ctx := context.Background()
+	b.ReportAllocs()
+	for range b.N {
+		b.StopTimer()
+		db, err := sql.Open("sqlite", ":memory:")
+		if err != nil {
+			b.Fatal(err)
+		}
+		db.SetMaxOpenConns(1)
+		s, err := NewSQLiteFTS(db, SQLiteFTSConfig{})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := s.EnsureSchema(ctx); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		for i := range 1000 {
+			if err := s.Index(ctx, Document{ID: fmt.Sprintf("doc-%d", i), Type: "posts", Text: synthText(i)}); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.StopTimer()
+		_ = db.Close()
 	}
 }
 
@@ -1833,5 +1870,348 @@ func TestSQLBackendsWrapACancelledStatement(t *testing.T) {
 			}
 			assertSingleID(t, b, Query{Text: "hello"}, "kept")
 		})
+	}
+}
+
+func TestMemoryIndexCompactionAndTopK(t *testing.T) {
+	m := NewMemory()
+	for i := range 90 {
+		id := fmt.Sprintf("d%03d", i)
+		term := fmt.Sprintf("pref%02d", i%15)
+		mustIndex(t, m, Document{ID: id, Type: "doc", Text: term + " common " + strings.Repeat("common ", i%4)})
+	}
+	// Multi-prefix single-term query hitting accumulatePostingScoresLocked + top-K heap siftDown/tie-break.
+	got := mustSearch(t, m, Query{Text: "pref", Type: "doc", Limit: 5, Offset: 2})
+	if len(got) != 5 {
+		t.Fatalf("multi-prefix top-K got %d, want 5", len(got))
+	}
+	if empty := mustSearch(t, m, Query{Text: "pref", Type: "missing", Limit: 5}); len(empty) != 0 {
+		t.Fatalf("filtered multi-prefix got %d, want 0", len(empty))
+	}
+	// Delete > 64 docs to trigger tombstone compaction, then query remaining docs.
+	for i := range 70 {
+		if err := m.Delete(context.Background(), fmt.Sprintf("d%03d", i)); err != nil {
+			t.Fatalf("delete %d: %v", i, err)
+		}
+	}
+	rem := mustSearch(t, m, Query{Text: "common", Limit: 50})
+	if len(rem) != 20 {
+		t.Fatalf("after compaction got %d docs, want 20", len(rem))
+	}
+	if len(m.slots) > 26 {
+		t.Fatalf("after compaction len(m.slots) = %d, want <= 26", len(m.slots))
+	}
+	// Repeatedly re-indexing one document must reclaim dead slots on compaction.
+	mReclaim := NewMemory()
+	defer mReclaim.Close()
+	for i := range 200 {
+		mustIndex(t, mReclaim, Document{ID: "only", Type: "doc", Text: fmt.Sprintf("alpha rev%d", i)})
+	}
+	if len(mReclaim.slots) > 65 {
+		t.Fatalf("Memory slots not reclaimed after 200 replacements: len=%d", len(mReclaim.slots))
+	}
+	assertSingleID(t, mReclaim, Query{Text: "alpha"}, "only")
+	// Multi-term query where second term is rarer + missing term + equal-score tie-break.
+	if rare := mustSearch(t, m, Query{Text: "common pref10", Limit: 2}); len(rare) == 0 {
+		t.Fatalf("expected hits for common pref10")
+	}
+	if three := mustSearch(t, m, Query{Text: "common pref10 pref", Limit: 2}); len(three) == 0 {
+		t.Fatalf("expected hits for 3-term query")
+	}
+	assertZeroHits(t, m, Query{Text: "common nonexistent"})
+	assertZeroHits(t, m, Query{Text: "nonexistent common"})
+	assertZeroHits(t, m, Query{Text: "common missing1 pref"})
+	assertZeroHits(t, m, Query{Text: "zzz"})
+	assertZeroHits(t, m, Query{Text: "common", Limit: 5, Offset: 100})
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, q := range []Query{{}, {Text: "common"}, {Text: "pref"}, {Text: "common pref10"}} {
+		if _, err := m.Search(gone, q); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Search(%+v) with cancelled ctx = %v, want Canceled", q, err)
+		}
+	}
+}
+
+func TestSQLiteFTSIDsBackfill(t *testing.T) {
+	db := openSQLiteFTSDB(t)
+	first := openSQLiteFTSTable(t, db, "backfill_docs")
+	mustIndex(t, first, Document{ID: "a", Text: "alpha"}, Document{ID: "b", Text: "beta"})
+	if _, err := db.Exec(`DROP TABLE backfill_docs_ids`); err != nil {
+		t.Fatalf("drop _ids: %v", err)
+	}
+	reopened := openSQLiteFTSTable(t, db, "backfill_docs")
+	if err := reopened.Delete(context.Background(), "missing"); err != nil {
+		t.Fatalf("delete missing id: %v", err)
+	}
+	if err := reopened.Delete(context.Background(), "a"); err != nil {
+		t.Fatalf("delete after backfill: %v", err)
+	}
+	assertSingleID(t, reopened, Query{Text: "beta"}, "b")
+	assertZeroHits(t, reopened, Query{Text: "alpha"})
+
+	// Simulate an older binary deleting "b" and inserting "c" directly in the
+	// main FTS table while leaving backfill_docs_ids untouched (same row count!).
+	if _, err := db.Exec(`DELETE FROM backfill_docs WHERE id = 'b'`); err != nil {
+		t.Fatalf("stale delete: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO backfill_docs (id, type, fields, owner, text) VALUES ('c', '', '{}', '', 'gamma')`); err != nil {
+		t.Fatalf("stale insert: %v", err)
+	}
+	resynced := openSQLiteFTSTable(t, db, "backfill_docs")
+	mustIndex(t, resynced, Document{ID: "c", Text: "gamma updated"})
+	assertSingleID(t, resynced, Query{Text: "gamma"}, "c")
+	if err := resynced.Delete(context.Background(), "c"); err != nil {
+		t.Fatalf("delete after stale resync: %v", err)
+	}
+	assertZeroHits(t, resynced, Query{Text: "gamma"})
+
+	// Simulate a stale _ids row pointing at another document's rowid: deleting
+	// the stale ID must not remove the unrelated document occupying that rowid.
+	stale := openSQLiteFTSTable(t, db, "stale_rowid_docs")
+	mustIndex(t, stale, Document{ID: "victim", Text: "protected"}, Document{ID: "target", Text: "removable"})
+	var victimRowID int64
+	if err := db.QueryRow(`SELECT rowid FROM stale_rowid_docs WHERE id = 'victim'`).Scan(&victimRowID); err != nil {
+		t.Fatalf("lookup victim rowid: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE stale_rowid_docs_ids SET doc_rowid = ? WHERE id = 'target'`, victimRowID); err != nil {
+		t.Fatalf("poison _ids rowid: %v", err)
+	}
+	if err := stale.Delete(context.Background(), "target"); err != nil {
+		t.Fatalf("delete with stale _ids rowid: %v", err)
+	}
+	assertSingleID(t, stale, Query{Text: "protected"}, "victim")
+	assertZeroHits(t, stale, Query{Text: "removable"})
+
+	// Mixed-version overlap: an older binary indexes after EnsureSchema, so it
+	// writes no _ids row. Nothing runs EnsureSchema again before Delete or Index.
+	mixed := openSQLiteFTSTable(t, db, "mixed_version_docs")
+	if _, err := db.Exec(`INSERT INTO mixed_version_docs (id, type, fields, owner, text) VALUES ('d1', '', '{}', '', 'secret alpha')`); err != nil {
+		t.Fatalf("legacy index d1: %v", err)
+	}
+	if err := mixed.Delete(context.Background(), "d1"); err != nil {
+		t.Fatalf("delete with no _ids row: %v", err)
+	}
+	assertZeroHits(t, mixed, Query{Text: "secret"})
+	if _, err := db.Exec(`INSERT INTO mixed_version_docs (id, type, fields, owner, text) VALUES ('d2', '', '{}', '', 'beta one')`); err != nil {
+		t.Fatalf("legacy index d2: %v", err)
+	}
+	mustIndex(t, mixed, Document{ID: "d2", Text: "beta two"})
+	assertSingleID(t, mixed, Query{Text: "beta"}, "d2")
+	assertZeroHits(t, mixed, Query{Text: "one"})
+
+	dup := openSQLiteFTSTable(t, db, "dup_id_docs")
+	mustIndex(t, dup, Document{ID: "same", Text: "keep"})
+	if _, err := db.Exec(`INSERT INTO dup_id_docs (id, type, fields, owner, text) VALUES ('same', '', '{}', '', 'ghost duplicate')`); err != nil {
+		t.Fatalf("duplicate fts row: %v", err)
+	}
+	collapsed := openSQLiteFTSTable(t, db, "dup_id_docs")
+	assertSingleID(t, collapsed, Query{Text: "ghost"}, "same")
+	assertZeroHits(t, collapsed, Query{Text: "keep"})
+	if err := collapsed.Delete(context.Background(), "same"); err != nil {
+		t.Fatalf("delete after duplicate collapse: %v", err)
+	}
+	assertZeroHits(t, collapsed, Query{Text: "ghost"})
+}
+
+// legacySQLiteWriter writes to mixed_writers as builds without _ids do.
+type legacySQLiteWriter struct{ db *sql.DB }
+
+func (w legacySQLiteWriter) Delete(ctx context.Context, id string) error {
+	_, err := w.db.ExecContext(ctx, `DELETE FROM mixed_writers_prefix WHERE rowid IN (SELECT rowid FROM mixed_writers WHERE id = ?)`, id)
+	if err != nil {
+		return err
+	}
+	_, err = w.db.ExecContext(ctx, `DELETE FROM mixed_writers WHERE id = ?`, id)
+	return err
+}
+
+func (w legacySQLiteWriter) Index(ctx context.Context, doc Document) error {
+	if err := w.Delete(ctx, doc.ID); err != nil {
+		return err
+	}
+	res, err := w.db.ExecContext(ctx, `INSERT INTO mixed_writers (id, type, fields, owner, text) VALUES (?, '', '{}', '', ?)`, doc.ID, doc.Text)
+	if err != nil {
+		return err
+	}
+	rowid, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	_, err = w.db.ExecContext(ctx, `INSERT INTO mixed_writers_prefix (rowid, owner, text) VALUES (?, '', ?)`, rowid, doc.Text)
+	return err
+}
+
+func TestSQLiteFTSMixedVersionWriters(t *testing.T) {
+	type writer interface {
+		Index(context.Context, Document) error
+		Delete(context.Context, string) error
+	}
+	db := openSQLiteFTSDB(t)
+	idx := openSQLiteFTSTable(t, db, "mixed_writers")
+	writers := []writer{legacySQLiteWriter{db}, idx}
+	words := []string{"amber", "cobalt", "indigo", "ochre", "umber", "violet"}
+	rng := rand.New(rand.NewPCG(1408, 1))
+	want := map[string]string{}
+	for step := range 300 {
+		w, id := writers[rng.IntN(2)], fmt.Sprintf("d%d", rng.IntN(12))
+		word, text := words[rng.IntN(len(words))], words[rng.IntN(len(words))]+" "+words[rng.IntN(len(words))]
+		var err error
+		if rng.IntN(3) == 0 {
+			err = w.Delete(context.Background(), id)
+			delete(want, id)
+		} else {
+			err = w.Index(context.Background(), Document{ID: id, Text: text})
+			want[id] = text
+		}
+		if err != nil {
+			t.Fatalf("step %d: %T on %s: %v", step, w, id, err)
+		}
+		assertDocTexts(t, idx, "", want)
+		assertDocTexts(t, idx, word, want)
+	}
+}
+
+// TestSQLiteFTSConcurrentWritersWait uses a driver whose transactions start
+// deferred: one that reads before it writes fails with SQLITE_BUSY_SNAPSHOT
+// when another commits in between, whatever the busy timeout.
+func TestSQLiteFTSConcurrentWritersWait(t *testing.T) {
+	dsn := "file:" + filepath.Join(t.TempDir(), "docs.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(60000)"
+	want, errs := map[string]string{}, make(chan error, 2)
+	var idx *SQLiteFTS
+	for w := range 2 {
+		db, err := sql.Open("sqlite", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		own := openSQLiteFTSTable(t, db, "docs")
+		idx, want[fmt.Sprint("kept", w)] = own, "amber"
+		go func() { errs <- writeAndDelete(own, fmt.Sprint("kept", w), fmt.Sprint("gone", w)) }()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	assertDocTexts(t, idx, "amber", want)
+}
+
+func writeAndDelete(idx *SQLiteFTS, kept, gone string) error {
+	ctx := context.Background()
+	for range 200 {
+		err := errors.Join(
+			idx.Index(ctx, Document{ID: kept, Text: "amber"}),
+			idx.Index(ctx, Document{ID: gone, Text: "amber"}),
+			idx.Delete(ctx, gone))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func assertDocTexts(t *testing.T, b Backend, word string, docs map[string]string) {
+	t.Helper()
+	var want, got []string
+	for id, text := range docs {
+		if strings.Contains(text, word) {
+			want = append(want, id+": "+text)
+		}
+	}
+	for _, r := range mustSearch(t, b, Query{Text: word, Limit: 100}) {
+		got = append(got, r.Document.ID+": "+r.Document.Text)
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("Search %q = %v, want %v", word, got, want)
+	}
+}
+
+// TestSQLiteFTSFailedWriteChangesNothing breaks one companion table at a time:
+// the write must fail and roll back, so the old text stays in the main table.
+func TestSQLiteFTSFailedWriteChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	replace := func(s *SQLiteFTS) error { return s.Index(ctx, Document{ID: "a", Text: "new"}) }
+	insert := func(s *SQLiteFTS) error { return s.Index(ctx, Document{ID: "b", Text: "new"}) }
+	remove := func(s *SQLiteFTS) error { return s.Delete(ctx, "a") }
+	for name, tc := range map[string]struct {
+		fault string
+		write func(*SQLiteFTS) error
+	}{
+		"replace, no _ids table":    {`DROP TABLE docs_ids`, replace},
+		"delete, no _ids table":     {`DROP TABLE docs_ids`, remove},
+		"delete, no prefix table":   {`DROP TABLE docs_prefix`, remove},
+		"insert, no prefix table":   {`DROP TABLE docs_prefix`, insert},
+		"insert, _ids refuses rows": {`CREATE TRIGGER no_ids BEFORE INSERT ON docs_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`, insert},
+		"delete, _ids keeps rows":   {`CREATE TRIGGER no_ids BEFORE DELETE ON docs_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`, remove},
+		"reopen, _ids keeps rows":   {`CREATE TRIGGER no_ids BEFORE DELETE ON docs_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`, func(s *SQLiteFTS) error { return s.EnsureSchema(ctx) }},
+		"reopen, _ids refuses rows": {`CREATE TRIGGER no_ids BEFORE INSERT ON docs_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`, func(s *SQLiteFTS) error { return s.EnsureSchema(ctx) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openSQLiteFTSDB(t)
+			idx := openSQLiteFTSTable(t, db, "docs")
+			mustIndex(t, idx, Document{ID: "a", Text: "old"})
+			if _, err := db.Exec(tc.fault); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.write(idx); err == nil {
+				t.Fatal("the write reported success")
+			}
+			if got := sqltest.Column(t, db, `SELECT id || ':' || text FROM docs`); !slices.Equal(got, []string{"a:old"}) {
+				t.Fatalf("rows after the failed write = %v, want [a:old]", got)
+			}
+		})
+	}
+}
+
+// cancelAfter is a context cancelled once Err has been read left times.
+type cancelAfter struct {
+	context.Context
+	left int
+}
+
+func (c *cancelAfter) Err() error {
+	if c.left--; c.left < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestMemorySearchStopsWhereverItIsCancelled(t *testing.T) {
+	for _, text := range []string{"", "alpha", "al", "beta alpha", "beta al"} {
+		for checks := 0; ; checks++ {
+			m := NewMemory()
+			t.Cleanup(func() { _ = m.Close() })
+			mustIndex(t, m, Document{ID: "1", Text: "alpha beta"}, Document{ID: "2", Text: "alpine beta"})
+			res, err := m.Search(&cancelAfter{context.Background(), checks}, Query{Text: text})
+			mustIndex(t, m, Document{ID: "3", Text: "unlocked"})
+			if err == nil {
+				if checks == 0 || len(res) == 0 {
+					t.Fatalf("%q: %d hits after %d checks", text, len(res), checks)
+				}
+				break
+			}
+			if !errors.Is(err, context.Canceled) || res != nil {
+				t.Fatalf("%q cancelled at check %d = %v, %v", text, checks, res, err)
+			}
+		}
+	}
+}
+
+func TestMemoryPagesEqualScoresInIDOrder(t *testing.T) {
+	m := NewMemory()
+	t.Cleanup(func() { _ = m.Close() })
+	for _, id := range []string{"d", "b", "e", "a", "c"} {
+		mustIndex(t, m, Document{ID: id, Text: "same"})
+	}
+	var got []string
+	for offset := 0; offset < 6; offset += 2 {
+		for _, r := range mustSearch(t, m, Query{Text: "same", Limit: 2, Offset: offset}) {
+			got = append(got, r.Document.ID)
+		}
+	}
+	if !slices.Equal(got, []string{"a", "b", "c", "d", "e"}) {
+		t.Fatalf("pages = %v", got)
 	}
 }

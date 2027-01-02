@@ -140,19 +140,14 @@
 19 battery/rtc/rtc.go New
 17 battery/rtc/turn.go validEndpointPort
 23 battery/rtc/turn.go validICEURLs
-23 battery/search/memory.go (*Memory).Search
 22 battery/search/postgres.go (*PostgresSearch).ensurePrefixTrigger
 27 battery/semantic/chunker_lang.go (*LangAware).chunkMarkdown
 22 battery/semantic/embedder_ollama.go (*OllamaEmbedder).Embed
-26 battery/semantic/hybrid.go (*MemoryKeyword).Search
 26 battery/semantic/index.go (*index).Add
 30 battery/semantic/index.go (*index).Query
 25 battery/semantic/index.go (*index).replaceLocked
-38 battery/semantic/mmr.go mmr
-26 battery/semantic/persist.go (*FlatStore).LoadSnapshot
 25 battery/semantic/routes.go indexHandler
 26 battery/semantic/semantic.go Open
-17 battery/semantic/store_flat.go (*FlatStore).Candidates
 20 battery/semantic/store_flat.go jsonValueEqual
 18 battery/semantic/store_pgvector.go (*PgVectorStore).replaceDocs
 18 battery/semantic/watcher.go (*Watcher).scan
@@ -437,7 +432,6 @@
 19 core-ui/check/trustedtypes.go skipOperand
 16 core-ui/island/presence_fanout.go (*Manager).mergeRemotePresence
 16 core-ui/localdb/localdb.go addIndex
-66 core-ui/noderender/node.go renderKind
 32 core-ui/ownstyle/check.go (*checker).checkMediaWidths
 26 core-ui/ownstyle/check.go (*checker).checkSelector
 34 core-ui/ownstyle/check.go (*checker).checkVarRefs
@@ -498,7 +492,6 @@
 18 core-ui/style/tokens.go walkTokens
 21 core-ui/uinodev1/types.go (DataTableProps).validate
 20 core-ui/uinodev1/validate.go (*walker).decodeNode
-27 core-ui/urlprefix/urlprefix.go Path
 24 core-ui/urlprefix/urlprefix.go refreshURL
 18 core-ui/urlsafe/urlsafe.go OK
 21 core-ui/widget/server.go defaultSkeleton
@@ -527,8 +520,6 @@
 21 core/acp/server.go (*Server).Serve
 23 core/acp/server.go (*serverState).startPrompt
 18 core/acp/sessions.go (*serverState).recordSession
-16 core/cache/memory.go (*MemoryCache).Get
-28 core/cache/memory.go (*MemoryCache).Set
 62 core/cliplugin/config.go DecodeProjectPlugins
 41 core/cliplugin/config.go FormatUserConfig
 29 core/cliplugin/config.go ParseUserConfig

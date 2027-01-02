@@ -42,49 +42,76 @@ func Path(u string, rule Rule) string {
 	if rule.Prefix == "" || u == "" {
 		return u
 	}
-	for _, o := range rule.Origins {
-		if rest, ok := strings.CutPrefix(u, o); ok && o != "" {
-			if rest == "" {
-				return o + rule.Prefix
-			}
-			switch rest[0] {
-			case '/':
-				return o + Path(rest, rule)
-			case '?', '#':
-				return o + rule.Prefix + rest
-			}
-		}
+	if rewritten, matched := pathOnOrigin(u, rule); matched {
+		return rewritten
 	}
 	if u[0] != '/' || strings.HasPrefix(u, "//") {
 		return u
 	}
+	if pathSegmentExcluded(u, rule) || pathKept(u, rule) {
+		return u
+	}
+	return applyPathPrefix(u, rule.Prefix)
+}
+
+func pathOnOrigin(u string, rule Rule) (string, bool) {
+	for _, o := range rule.Origins {
+		if o == "" {
+			continue
+		}
+		rest, ok := strings.CutPrefix(u, o)
+		if !ok {
+			continue
+		}
+		if rest == "" {
+			return o + rule.Prefix, true
+		}
+		if rest[0] == '/' {
+			return o + Path(rest, rule), true
+		}
+		if rest[0] == '?' || rest[0] == '#' {
+			return o + rule.Prefix + rest, true
+		}
+	}
+	return "", false
+}
+
+func pathSegmentExcluded(u string, rule Rule) bool {
 	seg := u[1:]
 	if i := strings.IndexAny(seg, "/?#"); i >= 0 {
 		seg = seg[:i]
 	}
-	if dec, err := url.PathUnescape(seg); err == nil {
-		seg, _, _ = strings.Cut(dec, "/")
-	}
-	if seg == "__gofastr" || slices.Contains(rule.Locales, seg) || "/"+seg == rule.Prefix {
-		return u
-	}
-	if rule.Keep != nil {
-		p := u
-		if i := strings.IndexAny(p, "?#"); i >= 0 {
-			p = p[:i]
-		}
-		//gofastr:allow(recovercallback) Keep is set only by a static export build (framework/static), which calls HTML on its own goroutine; Middleware's per-request rule never sets it, so no request path reaches this call.
-		if rule.Keep(p) {
-			return u
+	if strings.IndexByte(seg, '%') >= 0 {
+		if dec, err := url.PathUnescape(seg); err == nil {
+			seg, _, _ = strings.Cut(dec, "/")
 		}
 	}
+	if seg == "__gofastr" || slices.Contains(rule.Locales, seg) {
+		return true
+	}
+	return len(seg)+1 == len(rule.Prefix) && rule.Prefix[0] == '/' && rule.Prefix[1:] == seg
+}
+
+func pathKept(u string, rule Rule) bool {
+	if rule.Keep == nil {
+		return false
+	}
+	p := u
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	//gofastr:allow(recovercallback) Keep is set only by a static export build (framework/static), which calls HTML on its own goroutine; Middleware's per-request rule never sets it, so no request path reaches this call.
+	return rule.Keep(p)
+}
+
+func applyPathPrefix(u, prefix string) string {
 	if u == "/" {
-		return rule.Prefix
+		return prefix
 	}
 	if u[1] == '?' || u[1] == '#' {
-		return rule.Prefix + u[1:]
+		return prefix + u[1:]
 	}
-	return rule.Prefix + u
+	return prefix + u
 }
 
 // Refresh returns v, a Refresh header or meta refresh content, with the rule applied to its URL.

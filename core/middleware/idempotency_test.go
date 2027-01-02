@@ -1934,20 +1934,53 @@ func TestReapKeepsExhaustedBucket(t *testing.T) {
 }
 
 func TestReapDropsFullBucket(t *testing.T) {
-	s := newBucketStore(2, time.Minute, 1)
-	s.take("idle")
-	s.mu.Lock()
-	s.buckets["idle"].lastSeen = time.Now().Add(-2 * time.Minute)
-	s.mu.Unlock()
-	for i := range 63 {
-		s.take(fmt.Sprintf("other-%d", i))
+	synctest.Test(t, func(t *testing.T) {
+		s := newBucketStore(2, time.Minute, 1)
+		s.take("busy")
+		s.take("idle")
+		time.Sleep(time.Minute)
+		s.take("busy")
+		for i := range 62 {
+			s.take(fmt.Sprintf("other-%d", i))
+		}
+		if s.buckets["idle"] != nil {
+			t.Fatal("full bucket survived reap")
+		}
+		if s.buckets["busy"] == nil {
+			t.Fatal("reap dropped a bucket used since it was last full")
+		}
+	})
+}
+
+// TestBucketsAreRankedStoreWide fills a store of 1,024 keys, where a limit per
+// group of keys would already drop some. take on a dropped key starts a fresh
+// budget, so a spent key that is allowed again was dropped.
+func TestBucketsAreRankedStoreWide(t *testing.T) {
+	const limit, spent = 1024, 900
+	for name, keys := range map[string]int{"at MaxKeys nothing is dropped": limit, "over MaxKeys the fullest go first": limit + 1} {
+		t.Run(name, func(t *testing.T) {
+			s := newBucketStoreCapped(2, time.Hour, 1, limit)
+			takeEach(s, spent)
+			takeEach(s, keys)
+			if held := len(s.buckets); keys == limit && held != limit {
+				t.Errorf("%d buckets held, want all %d", held, limit)
+			}
+			if fresh := takeEach(s, spent); fresh > 0 {
+				t.Errorf("%d of %d spent keys got a fresh budget", fresh, spent)
+			}
+		})
 	}
-	s.mu.Lock()
-	_, kept := s.buckets["idle"]
-	s.mu.Unlock()
-	if kept {
-		t.Fatal("full bucket survived reap")
+}
+
+// takeEach takes one token for each of the first n addresses and counts the
+// allowed ones.
+func takeEach(s *bucketStore, n int) (allowed int) {
+	for i := range n {
+		if ok, _, _, _ := s.take(fmt.Sprint("198.51.100.", i)); ok {
+			allowed++
+		}
 	}
+	return allowed
 }
 
 func TestEvictKeepsExhaustedBucket(t *testing.T) {
@@ -2622,4 +2655,18 @@ type refusedHijack struct{ *httptest.ResponseRecorder }
 
 func (refusedHijack) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return nil, nil, io.ErrClosedPipe
+}
+
+func BenchmarkRateLimitNewKeys(b *testing.B) {
+	keys := make([]string, 50_000)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("2001:db8::%x", i)
+	}
+	for b.Loop() {
+		s := newBucketStore(60, time.Minute, 60)
+		for _, k := range keys {
+			s.take(k)
+		}
+	}
+	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*len(keys)), "ns/key")
 }

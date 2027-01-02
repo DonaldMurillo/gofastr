@@ -162,6 +162,13 @@ hand-written island, end to end").
   (`registry.IsMarkerAttr`), while refusing `data-island` outright (the
   SSE swap target). `RenderTrustedNode` and `RenderTrustedKind` are the
   first-party pair that keep action attributes for generated apps.
+  Code that writes markup without a config struct can use the same rules
+  from `core-ui/html`: `AttrList` holds attributes and writes them sorted
+  and escaped, `SetURL` leaves out a URL its policy refuses, and the
+  `Apply*Attrs` functions (`ApplyButtonAttrs`, `ApplyImageAttrs`,
+  `ApplyLinkAttrs` and the rest) add what the matching builder adds.
+  `HeadingSlug` returns the slug a `Heading` puts after `heading-` in its
+  automatic id.
 
 ---
 

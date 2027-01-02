@@ -2,359 +2,595 @@ package noderender
 
 import (
 	"fmt"
-	"maps"
+	"strconv"
 	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/html"
 	"github.com/DonaldMurillo/gofastr/core-ui/node"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
 	"github.com/DonaldMurillo/gofastr/core/render"
-	"github.com/DonaldMurillo/gofastr/internal/asciicase"
 )
 
 // RenderNode renders an untrusted tree, dropping the attributes the runtime acts on.
 func RenderNode(n node.Node) render.HTML {
-	return renderNode(n, false)
+	return renderTree(n, false)
 }
 
 // RenderTrustedNode renders a first-party tree, keeping its action attributes.
 func RenderTrustedNode(n node.Node) render.HTML {
-	return renderNode(n, true)
+	return renderTree(n, true)
 }
 
-func renderNode(n node.Node, trusted bool) render.HTML {
-	children := make([]render.HTML, 0, len(n.Children))
-	for _, c := range n.Children {
-		children = append(children, renderNode(c, trusted))
-	}
-	props := n.Props
-	if !trusted {
-		props = withoutActionAttrs(props)
-	}
-	return renderKind(n.Kind, props, children)
+func renderTree(n node.Node, trusted bool) render.HTML {
+	w := render.AcquireBuf(256)
+	r := nodeRenderer{w: w, trusted: trusted}
+	r.attrs.Reset()
+	r.writeNode(n)
+	out := w.HTML()
+	render.ReleaseBuf(w)
+	return out
 }
 
 // RenderKind renders one untrusted node's element around pre-rendered children.
 func RenderKind(kind string, props map[string]any, children []render.HTML) render.HTML {
-	return renderKind(kind, withoutActionAttrs(props), children)
+	return renderKindHTML(kind, props, children, false)
 }
 
 // RenderTrustedKind is RenderKind for a first-party node.
 func RenderTrustedKind(kind string, props map[string]any, children []render.HTML) render.HTML {
-	return renderKind(kind, props, children)
+	return renderKindHTML(kind, props, children, true)
 }
 
-func withoutActionAttrs(props map[string]any) map[string]any {
-	if len(props) == 0 {
-		return props
-	}
-	var out map[string]any
-	for k := range props {
-		lower := strings.ToLower(k)
-		if lower != "data-action" &&
-			!strings.HasPrefix(lower, "data-action-") &&
-			!strings.HasPrefix(lower, "data-param-") &&
-			!registry.IsMarkerAttr(lower) {
-			continue
-		}
-		if out == nil {
-			out = make(map[string]any, len(props))
-			maps.Copy(out, props)
-		}
-		delete(out, k)
-	}
-	if out == nil {
-		return props
-	}
+func renderKindHTML(kind string, props map[string]any, children []render.HTML, trusted bool) render.HTML {
+	w := render.AcquireBuf(256)
+	r := nodeRenderer{w: w, trusted: trusted}
+	r.attrs.Reset()
+	r.writeKind(kind, props, childSource{htmls: children})
+	out := w.HTML()
+	render.ReleaseBuf(w)
 	return out
 }
 
-func renderKind(kind string, props map[string]any, children []render.HTML) render.HTML {
-	switch kind {
+type nodeRenderer struct {
+	w       *render.Buf
+	attrs   html.AttrList
+	trusted bool
+}
 
-	case "text":
-		s := textContentProp(props)
-		if s == "" && len(children) > 0 {
-			return render.Join(children...)
-		}
-		return render.Text(s)
-	case "div":
-		return html.Div(html.DivConfig{
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			Role: propString(props, "role"), AriaLabel: propString(props, "aria-label"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "role", "aria-label"),
-		}, children...)
-	case "article":
-		return html.Article(html.ArticleConfig{
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class"),
-		}, children...)
-	case "section":
-		label, labelledBy := landmarkLabel(props, "")
-		if label == "" && labelledBy == "" {
-			if id := propString(props, "id"); id != "" {
-				label = id
-			} else {
-				label = "section"
-			}
-		}
-		return html.Section(html.SectionConfig{
-			Label: label, LabelledBy: labelledBy,
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "label", "labelledby", "aria-label", "aria-labelledby"),
-		}, children...)
-	case "main":
-		return html.Main(html.MainConfig{
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class"),
-		}, children...)
-	case "header":
-		return html.Header(html.HeaderConfig{
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class"),
-		}, children...)
-	case "footer":
-		return html.Footer(html.FooterConfig{
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class"),
-		}, children...)
-	case "nav":
-		label, labelledBy := landmarkLabel(props, "Main")
-		return html.Nav(html.NavConfig{
-			Label: label, LabelledBy: labelledBy,
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "label", "labelledby", "aria-label", "aria-labelledby"),
-		}, children...)
-	case "aside":
-		label, labelledBy := landmarkLabel(props, "Aside")
-		return html.Aside(html.AsideConfig{
-			Label: label, LabelledBy: labelledBy,
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "label", "labelledby", "aria-label", "aria-labelledby"),
-		}, children...)
+type childSource struct {
+	nodes []node.Node
+	htmls []render.HTML
+}
 
-	case "heading":
-		level := min(max(propInt(props, "level", 1), 1), 6)
-		text := propString(props, "text")
-		body := children
-		if text != "" {
-			body = append([]render.HTML{render.Text(text)}, body...)
-		}
-		return html.Heading(html.HeadingConfig{
-			Level: level,
-			ID:    propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "level", "text"),
-		}, body...)
-	case "paragraph", "p":
-		text := propString(props, "text")
-		body := children
-		if text != "" {
-			body = append([]render.HTML{render.Text(text)}, body...)
-		}
-		return html.Paragraph(textConfig(props), body...)
-	case "span":
-		text := propString(props, "text")
-		body := children
-		if text != "" {
-			body = append([]render.HTML{render.Text(text)}, body...)
-		}
-		return html.Span(textConfig(props), body...)
-	case "strong":
-		return html.Strong(textConfig(props), withTextProp(props, children)...)
-	case "em":
-		return html.Em(textConfig(props), withTextProp(props, children)...)
-	case "code":
-		return html.Code(textConfig(props), withTextProp(props, children)...)
-	case "pre":
-		return html.Pre(textConfig(props), withTextProp(props, children)...)
-	case "small":
-		return html.Small(textConfig(props), withTextProp(props, children)...)
-	case "blockquote":
-		return html.Blockquote(textConfig(props), withTextProp(props, children)...)
+func (c childSource) count() int {
+	return len(c.nodes) + len(c.htmls)
+}
 
-	case "button":
-		label := propString(props, "label")
-		if label == "" {
-			label = propString(props, "text")
-		}
-		attrs := extraAttrs(props, "id", "class", "label", "text", "type")
-		if label == "" && attrs["aria-label"] == "" {
-			if attrs == nil {
-				attrs = html.Attrs{}
-			}
-			attrs["aria-label"] = "button"
-		}
-		typ := propString(props, "type")
-		if typ == "" {
-			typ = "button"
-		}
-		return html.Button(html.ButtonConfig{
-			Label: label, Type: typ,
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: attrs,
-		})
-	case "link", "a":
-		content := render.Join(withTextProp(props, children)...)
-		if propString(props, "href") == "" || (strings.TrimSpace(string(content)) == "" &&
-			strings.TrimSpace(propString(props, "aria-label")) == "" && strings.TrimSpace(propString(props, "aria-labelledby")) == "") {
-			return html.Span(textConfig(props), withTextProp(props, children)...)
-		}
-		return html.LinkHTML(html.LinkHTMLConfig{
-			Href: propString(props, "href"), Content: content,
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "href", "text"),
-		})
-	case "input":
-		typ := propString(props, "type")
-		if typ == "" {
-			typ = "text"
-		}
-		name := propString(props, "name")
-		if name == "" {
-			name = propString(props, "id")
-		}
-		if name == "" {
-			name = "field"
-		}
-		return html.Input(html.InputConfig{
-			Type: typ, Name: name,
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "type", "name"),
-		})
-	case "label":
-		text := propString(props, "text")
-		body := children
-		if text != "" && len(children) == 0 && propString(props, "for") != "" {
-			return html.Label(html.LabelConfig{
-				For: propString(props, "for"), Text: text,
-				ID: propString(props, "id"), Class: propString(props, "class"),
-				ExtraAttrs: extraAttrs(props, "id", "class", "for", "text"),
-			})
-		}
-		attrs := map[string]string{}
-		if v := propString(props, "id"); v != "" {
-			attrs["id"] = v
-		}
-		if v := propString(props, "class"); v != "" {
-			attrs["class"] = v
-		}
-		if v := propString(props, "for"); v != "" {
-			attrs["for"] = v
-		}
-		mergeInto(attrs, extraAttrs(props, "id", "class", "for", "text"))
-		if text != "" {
-			body = append([]render.HTML{render.Text(text)}, body...)
-		}
-		return render.Tag("label", attrs, body...)
-	case "form":
-		method := propString(props, "method")
-		if method == "" {
-			method = "POST"
-		}
-		attrs := extraAttrs(props, "id", "class", "method", "action")
-		if _, set := attrs["enctype"]; !set {
-			if attrs == nil {
-				attrs = map[string]string{}
-			}
-			attrs["enctype"] = "application/json"
-		}
-		return html.Form(html.FormConfig{
-			Method: method, Action: propString(props, "action"),
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: attrs,
-		}, children...)
-	case "select":
-		return render.Tag("select", attrsFromProps(props,
-			"id", "class", "name", "required", "multiple",
-		), children...)
-	case "option":
-		text := propString(props, "text")
-		value := text
-		if v, ok := props["value"]; ok && v != nil {
-			value = propString(props, "value")
-		}
-		return html.Option(value, text, propBool(props, "selected"))
-	case "textarea":
-		name := propString(props, "name")
-		if name == "" {
-			name = "field"
-		}
-		content := textContentProp(props)
-		return html.TextArea(html.TextAreaConfig{
-			Name: name, Content: content,
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "name", "value"),
-		})
-	case "fieldset":
-		if propString(props, "legend") == "" {
-			return render.Tag("fieldset", attrsFromProps(props, "id", "class"), children...)
-		}
-		return html.FieldSet(html.FieldSetConfig{
-			Legend: propString(props, "legend"),
-			ID:     propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "legend"),
-		}, children...)
-
-	case "image", "img":
-		if propString(props, "src") == "" {
-			return ""
-		}
-		return html.Image(html.ImageConfig{
-			Src: propString(props, "src"), Alt: propString(props, "alt"),
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "src", "alt"),
-		})
-
-	case "list":
-		ordered := propBool(props, "ordered")
-		items := wrapAsListItems(children)
-		cfg := html.ListConfig{
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "ordered"),
-		}
-		if ordered {
-			return html.OrderedList(cfg, items...)
-		}
-		return html.UnorderedList(cfg, items...)
-	case "ul":
-		return html.UnorderedList(listConfig(props), wrapAsListItems(children)...)
-	case "ol":
-		return html.OrderedList(listConfig(props), wrapAsListItems(children)...)
-	case "li":
-		return html.ListItem(html.ListItemConfig{
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class"),
-		}, children...)
-
-	case "table":
-		return html.Table(html.TableConfig{
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "role"),
-		}, children...)
-	case "thead":
-		return html.Thead(tableSectionConfig(props), children...)
-	case "tbody":
-		return html.Tbody(tableSectionConfig(props), children...)
-	case "tr":
-		return html.TableRow(html.TableRowConfig{
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "role"),
-		}, children...)
-	case "th":
-		return html.TH(html.THConfig{
-			Scope: propString(props, "scope"),
-			ID:    propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "scope", "role", "text"),
-		}, withTextProp(props, children)...)
-	case "td":
-		return html.TD(html.TDConfig{
-			ID: propString(props, "id"), Class: propString(props, "class"),
-			ExtraAttrs: extraAttrs(props, "id", "class", "role", "text"),
-		}, withTextProp(props, children)...)
-
-	default:
-		return render.Raw(fmt.Sprintf("<!-- noderender: unknown kind %q -->", render.Escape(kind)))
+func (r *nodeRenderer) writeAll(c childSource) {
+	for _, n := range c.nodes {
+		r.writeNode(n)
 	}
+	for _, h := range c.htmls {
+		r.w.WriteHTML(h)
+	}
+}
+
+func (r *nodeRenderer) writeWithText(props map[string]any, c childSource) {
+	if text := propString(props, "text"); text != "" {
+		r.w.WriteEscaped(text)
+	}
+	r.writeAll(c)
+}
+
+func (r *nodeRenderer) writeListItemHTML(h render.HTML) {
+	s := string(h)
+	if len(s) >= 4 && (s[:4] == "<li " || s[:4] == "<li>") {
+		r.w.WriteHTML(h)
+		return
+	}
+	r.w.WriteString("<li>")
+	r.w.WriteHTML(h)
+	r.w.WriteString("</li>")
+}
+
+func (r *nodeRenderer) writeListItems(c childSource) {
+	for _, n := range c.nodes {
+		if n.Kind == "li" {
+			r.writeNode(n)
+			continue
+		}
+		if n.Kind == "text" && len(n.Children) > 0 {
+			r.writeListItemHTML(renderTree(n, r.trusted))
+			continue
+		}
+		r.w.WriteString("<li>")
+		r.writeNode(n)
+		r.w.WriteString("</li>")
+	}
+	for _, h := range c.htmls {
+		r.writeListItemHTML(h)
+	}
+}
+
+func (r *nodeRenderer) setIDClass(props map[string]any) {
+	if id := propString(props, "id"); id != "" {
+		r.attrs.SetExact("id", id)
+	}
+	if class := propString(props, "class"); class != "" {
+		r.attrs.SetExact("class", class)
+	}
+}
+
+func (r *nodeRenderer) collectExtra(props map[string]any, skip ...string) {
+	for k, v := range props {
+		if v == nil || keyInFold(k, skip) || (!r.trusted && isActionAttr(k)) || !attrAllowed(k) {
+			continue
+		}
+		if val, keep := attributeValue(k, v); keep {
+			r.attrs.Append(k, val)
+		}
+	}
+}
+
+func (r *nodeRenderer) collectKnown(props map[string]any, keys ...string) {
+	if len(props) == 0 {
+		return
+	}
+	for _, k := range keys {
+		v, ok := props[k]
+		if !ok || v == nil {
+			continue
+		}
+		if val, keep := attributeValue(k, v); keep {
+			r.attrs.Append(k, val)
+		}
+	}
+}
+
+func keyInFold(k string, list []string) bool {
+	for _, s := range list {
+		if strings.EqualFold(k, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func isActionAttr(k string) bool {
+	lower := strings.ToLower(k)
+	return lower == "data-action" ||
+		strings.HasPrefix(lower, "data-action-") ||
+		strings.HasPrefix(lower, "data-param-") ||
+		registry.IsMarkerAttr(lower)
+}
+
+func (r *nodeRenderer) writeOpenTag(tag string) {
+	r.w.PutByte('<')
+	r.w.WriteString(tag)
+	r.attrs.WriteTo(r.w)
+	r.w.PutByte('>')
+}
+
+func (r *nodeRenderer) writeCloseTag(tag string) {
+	r.w.WriteString("</")
+	r.w.WriteString(tag)
+	r.w.PutByte('>')
+}
+
+func (r *nodeRenderer) writeNode(n node.Node) {
+	r.writeKind(n.Kind, n.Props, childSource{nodes: n.Children})
+}
+
+func (r *nodeRenderer) writeKind(kind string, props map[string]any, cs childSource) {
+	switch kind {
+	case "text":
+		r.writeTextKind(props, cs)
+	case "div", "article", "section", "main", "header", "footer", "nav", "aside":
+		r.writeStructureKind(kind, props, cs)
+	case "heading", "paragraph", "p", "span", "strong", "em", "code", "pre", "small", "blockquote":
+		r.writeTypoKind(kind, props, cs)
+	case "button", "link", "a", "input", "label", "form", "select", "option", "textarea", "fieldset":
+		r.writeInteractiveKind(kind, props, cs)
+	case "image", "img":
+		r.writeImageKind(props)
+	case "list", "ul", "ol", "li":
+		r.writeListKind(kind, props, cs)
+	case "table", "thead", "tbody", "tr", "th", "td":
+		r.writeTableKind(kind, props, cs)
+	default:
+		r.w.WriteString("<!-- noderender: unknown kind ")
+		r.w.WriteString(strconv.Quote(render.Escape(kind)))
+		r.w.WriteString(" -->")
+	}
+}
+
+func (r *nodeRenderer) writeTextKind(props map[string]any, cs childSource) {
+	s := textContentProp(props)
+	if s == "" && cs.count() > 0 {
+		r.writeAll(cs)
+		return
+	}
+	r.w.WriteEscaped(s)
+}
+
+func (r *nodeRenderer) writeStructureKind(kind string, props map[string]any, cs childSource) {
+	switch kind {
+	case "section":
+		r.writeLandmarkKind("section", html.RoleRegion, sectionFallback(props), props, cs)
+		return
+	case "nav":
+		r.writeLandmarkKind("nav", html.RoleNavigation, "Main", props, cs)
+		return
+	case "aside":
+		r.writeLandmarkKind("aside", html.RoleComplementary, "Aside", props, cs)
+		return
+	}
+	r.attrs.Reset()
+	switch kind {
+	case "div":
+		r.collectExtra(props, "id", "class", "role", "aria-label")
+		r.setIDClass(props)
+		if role := propString(props, "role"); role != "" {
+			r.attrs.Set("role", role)
+		}
+		if al := propString(props, "aria-label"); al != "" {
+			r.attrs.Set("aria-label", al)
+		}
+	case "article", "header", "footer":
+		r.collectExtra(props, "id", "class")
+		r.setIDClass(props)
+	case "main":
+		r.collectExtra(props, "id", "class")
+		r.setIDClass(props)
+		html.ApplyMainAttrs(&r.attrs)
+	}
+	r.writeOpenTag(kind)
+	r.writeAll(cs)
+	r.writeCloseTag(kind)
+}
+
+func sectionFallback(props map[string]any) string {
+	if id := propString(props, "id"); id != "" {
+		return id
+	}
+	return "section"
+}
+
+func (r *nodeRenderer) writeLandmarkKind(tag, role, fallback string, props map[string]any, cs childSource) {
+	label, labelledBy := landmarkLabel(props, fallback)
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "label", "labelledby", "aria-label", "aria-labelledby")
+	r.setIDClass(props)
+	html.ApplyLandmarkAttrs(&r.attrs, role, label, labelledBy)
+	r.writeOpenTag(tag)
+	r.writeAll(cs)
+	r.writeCloseTag(tag)
+}
+
+var headingTags = [7]string{"", "h1", "h2", "h3", "h4", "h5", "h6"}
+
+func (r *nodeRenderer) writeTypoKind(kind string, props map[string]any, cs childSource) {
+	if kind == "heading" {
+		r.writeHeadingKind(props, cs)
+		return
+	}
+	tag := kind
+	if tag == "paragraph" {
+		tag = "p"
+	}
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "text")
+	r.setIDClass(props)
+	r.writeOpenTag(tag)
+	r.writeWithText(props, cs)
+	r.writeCloseTag(tag)
+}
+
+func (r *nodeRenderer) writeHeadingKind(props map[string]any, cs childSource) {
+	level := min(max(propInt(props, "level", 1), 1), 6)
+	tag := headingTags[level]
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "level", "text")
+	r.setIDClass(props)
+	if r.attrs.HasFold("id") {
+		r.writeOpenTag(tag)
+		r.writeWithText(props, cs)
+		r.writeCloseTag(tag)
+		return
+	}
+	sub := render.AcquireBuf(64)
+	prev := r.w
+	r.w = sub
+	r.writeWithText(props, cs)
+	r.w = prev
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "level", "text")
+	r.setIDClass(props)
+	if id := html.HeadingSlug(string(sub.Bytes())); id != "" {
+		r.attrs.Set("id", "heading-"+id)
+	}
+	r.writeOpenTag(tag)
+	r.w.WriteBytes(sub.Bytes())
+	r.writeCloseTag(tag)
+	render.ReleaseBuf(sub)
+}
+
+func (r *nodeRenderer) writeInteractiveKind(kind string, props map[string]any, cs childSource) {
+	switch kind {
+	case "button":
+		r.writeButtonKind(props)
+	case "link", "a":
+		r.writeLinkKind(props, cs)
+	case "input":
+		r.writeInputKind(props)
+	case "label":
+		r.writeLabelKind(props, cs)
+	case "form":
+		r.writeFormKind(props, cs)
+	case "select":
+		r.writeSelectKind(props, cs)
+	case "option":
+		r.writeOptionKind(props)
+	case "textarea":
+		r.writeTextAreaKind(props)
+	case "fieldset":
+		r.writeFieldSetKind(props, cs)
+	}
+}
+
+func (r *nodeRenderer) writeButtonKind(props map[string]any) {
+	label := propString(props, "label")
+	if label == "" {
+		label = propString(props, "text")
+	}
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "label", "text", "type")
+	r.setIDClass(props)
+	if label == "" && r.attrs.GetExact("aria-label") == "" {
+		r.attrs.SetExact("aria-label", "button")
+	}
+	html.ApplyButtonAttrs(&r.attrs, propString(props, "type"), label, "")
+	r.writeOpenTag("button")
+	r.w.WriteEscaped(label)
+	r.writeCloseTag("button")
+}
+
+func (r *nodeRenderer) writeLinkKind(props map[string]any, cs childSource) {
+	href := propString(props, "href")
+	if href == "" {
+		r.writeFallbackSpan(props, cs)
+		return
+	}
+	sub := render.AcquireBuf(64)
+	prev := r.w
+	r.w = sub
+	r.writeWithText(props, cs)
+	r.w = prev
+	r.attrs.Reset()
+	if strings.TrimSpace(string(sub.Bytes())) == "" &&
+		strings.TrimSpace(propString(props, "aria-label")) == "" &&
+		strings.TrimSpace(propString(props, "aria-labelledby")) == "" {
+		r.collectExtra(props, "id", "class", "text")
+		r.setIDClass(props)
+		r.writeOpenTag("span")
+		r.w.WriteBytes(sub.Bytes())
+		r.writeCloseTag("span")
+		render.ReleaseBuf(sub)
+		return
+	}
+	r.collectExtra(props, "id", "class", "href", "text")
+	r.setIDClass(props)
+	html.ApplyLinkAttrs(&r.attrs, href)
+	r.writeOpenTag("a")
+	r.w.WriteBytes(sub.Bytes())
+	r.writeCloseTag("a")
+	render.ReleaseBuf(sub)
+}
+
+func (r *nodeRenderer) writeFallbackSpan(props map[string]any, cs childSource) {
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "text")
+	r.setIDClass(props)
+	r.writeOpenTag("span")
+	r.writeWithText(props, cs)
+	r.writeCloseTag("span")
+}
+
+func (r *nodeRenderer) writeInputKind(props map[string]any) {
+	typ := propString(props, "type")
+	if typ == "" {
+		typ = "text"
+	}
+	name := propString(props, "name")
+	if name == "" {
+		name = propString(props, "id")
+	}
+	if name == "" {
+		name = "field"
+	}
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "type", "name")
+	r.setIDClass(props)
+	r.attrs.Set("type", typ)
+	r.attrs.Set("name", name)
+	r.writeOpenTag("input")
+}
+
+func (r *nodeRenderer) writeLabelKind(props map[string]any, cs childSource) {
+	text := propString(props, "text")
+	forAttr := propString(props, "for")
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "for", "text")
+	r.setIDClass(props)
+	if forAttr != "" {
+		r.attrs.Set("for", forAttr)
+	}
+	r.writeOpenTag("label")
+	if text != "" {
+		r.w.WriteEscaped(text)
+	}
+	r.writeAll(cs)
+	r.writeCloseTag("label")
+}
+
+func (r *nodeRenderer) writeFormKind(props map[string]any, cs childSource) {
+	method := propString(props, "method")
+	if method == "" {
+		method = "POST"
+	}
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "method", "action")
+	if !r.attrs.HasExact("enctype") {
+		r.attrs.SetExact("enctype", "application/json")
+	}
+	r.setIDClass(props)
+	html.ApplyFormAttrs(&r.attrs, method, propString(props, "action"))
+	r.writeOpenTag("form")
+	r.writeAll(cs)
+	r.writeCloseTag("form")
+}
+
+func (r *nodeRenderer) writeSelectKind(props map[string]any, cs childSource) {
+	r.attrs.Reset()
+	r.collectKnown(props, "id", "class", "name", "required", "multiple")
+	r.writeOpenTag("select")
+	r.writeAll(cs)
+	r.writeCloseTag("select")
+}
+
+func (r *nodeRenderer) writeOptionKind(props map[string]any) {
+	text := propString(props, "text")
+	value := text
+	if v, ok := props["value"]; ok && v != nil {
+		value = propString(props, "value")
+	}
+	r.attrs.Reset()
+	r.attrs.SetExact("value", value)
+	if propBool(props, "selected") {
+		r.attrs.SetExact("selected", "selected")
+	}
+	r.writeOpenTag("option")
+	r.w.WriteEscaped(text)
+	r.writeCloseTag("option")
+}
+
+func (r *nodeRenderer) writeTextAreaKind(props map[string]any) {
+	name := propString(props, "name")
+	if name == "" {
+		name = "field"
+	}
+	content := textContentProp(props)
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "name", "value")
+	r.setIDClass(props)
+	r.attrs.Set("name", name)
+	r.writeOpenTag("textarea")
+	if content != "" {
+		r.w.WriteEscaped(html.TextAreaContent(content))
+	}
+	r.writeCloseTag("textarea")
+}
+
+func (r *nodeRenderer) writeFieldSetKind(props map[string]any, cs childSource) {
+	legend := propString(props, "legend")
+	r.attrs.Reset()
+	if legend == "" {
+		r.collectKnown(props, "id", "class")
+		r.writeOpenTag("fieldset")
+		r.writeAll(cs)
+		r.writeCloseTag("fieldset")
+		return
+	}
+	r.collectExtra(props, "id", "class", "legend")
+	r.setIDClass(props)
+	r.writeOpenTag("fieldset")
+	r.w.WriteString("<legend>")
+	r.w.WriteEscaped(legend)
+	r.w.WriteString("</legend>")
+	r.writeAll(cs)
+	r.writeCloseTag("fieldset")
+}
+
+func (r *nodeRenderer) writeImageKind(props map[string]any) {
+	src := propString(props, "src")
+	if src == "" {
+		return
+	}
+	alt := propString(props, "alt")
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "src", "alt")
+	r.setIDClass(props)
+	html.ApplyImageAttrs(&r.attrs, src, alt)
+	r.writeOpenTag("img")
+}
+
+func (r *nodeRenderer) writeListKind(kind string, props map[string]any, cs childSource) {
+	r.attrs.Reset()
+	if kind == "li" {
+		r.collectExtra(props, "id", "class")
+		r.setIDClass(props)
+		r.writeOpenTag("li")
+		r.writeAll(cs)
+		r.writeCloseTag("li")
+		return
+	}
+	tag := "ul"
+	if kind == "ol" || (kind == "list" && propBool(props, "ordered")) {
+		tag = "ol"
+	}
+	if kind == "list" {
+		r.collectExtra(props, "id", "class", "ordered")
+	} else {
+		r.collectExtra(props, "id", "class")
+	}
+	r.setIDClass(props)
+	html.ApplyListAttrs(&r.attrs)
+	r.writeOpenTag(tag)
+	r.writeListItems(cs)
+	r.writeCloseTag(tag)
+}
+
+func (r *nodeRenderer) writeTableKind(kind string, props map[string]any, cs childSource) {
+	if kind == "th" {
+		r.writeTHKind(props, cs)
+		return
+	}
+	r.attrs.Reset()
+	switch kind {
+	case "table":
+		r.collectExtra(props, "id", "class", "role")
+		r.setIDClass(props)
+		html.ApplyTableAttrs(&r.attrs)
+	case "thead", "tbody":
+		r.collectExtra(props, "id", "class", "role")
+		r.setIDClass(props)
+		html.ApplyTableSectionAttrs(&r.attrs)
+	case "tr":
+		r.collectExtra(props, "id", "class", "role")
+		r.setIDClass(props)
+		html.ApplyTableRowAttrs(&r.attrs)
+	case "td":
+		r.collectExtra(props, "id", "class", "role", "text")
+		r.setIDClass(props)
+		html.ApplyTDAttrs(&r.attrs)
+		r.writeOpenTag("td")
+		r.writeWithText(props, cs)
+		r.writeCloseTag("td")
+		return
+	}
+	r.writeOpenTag(kind)
+	r.writeAll(cs)
+	r.writeCloseTag(kind)
+}
+
+func (r *nodeRenderer) writeTHKind(props map[string]any, cs childSource) {
+	r.attrs.Reset()
+	r.collectExtra(props, "id", "class", "scope", "role", "text")
+	r.setIDClass(props)
+	html.ApplyTHAttrs(&r.attrs, propString(props, "scope"))
+	r.writeOpenTag("th")
+	r.writeWithText(props, cs)
+	r.writeCloseTag("th")
 }
 
 func textContentProp(props map[string]any) string {
@@ -366,47 +602,6 @@ func textContentProp(props map[string]any) string {
 		s = propString(props, "content")
 	}
 	return s
-}
-func textConfig(props map[string]any) html.TextConfig {
-	return html.TextConfig{
-		ID: propString(props, "id"), Class: propString(props, "class"),
-		ExtraAttrs: extraAttrs(props, "id", "class", "text"),
-	}
-}
-
-func listConfig(props map[string]any) html.ListConfig {
-	return html.ListConfig{
-		ID: propString(props, "id"), Class: propString(props, "class"),
-		ExtraAttrs: extraAttrs(props, "id", "class"),
-	}
-}
-
-func tableSectionConfig(props map[string]any) html.TableSectionConfig {
-	return html.TableSectionConfig{
-		ID: propString(props, "id"), Class: propString(props, "class"),
-		ExtraAttrs: extraAttrs(props, "id", "class", "role"),
-	}
-}
-
-func withTextProp(props map[string]any, children []render.HTML) []render.HTML {
-	text := propString(props, "text")
-	if text != "" {
-		return append([]render.HTML{render.Text(text)}, children...)
-	}
-	return children
-}
-
-func wrapAsListItems(children []render.HTML) []render.HTML {
-	out := make([]render.HTML, 0, len(children))
-	for _, c := range children {
-		s := string(c)
-		if len(s) >= 4 && s[:4] == "<li " || (len(s) >= 4 && s[:4] == "<li>") {
-			out = append(out, c)
-			continue
-		}
-		out = append(out, html.ListItem(html.ListItemConfig{}, c))
-	}
-	return out
 }
 
 var allowedAttrs = map[string]bool{
@@ -435,35 +630,6 @@ var privilegedDataPrefixes = []string{
 	"data-fui-",
 }
 
-func extraAttrs(props map[string]any, known ...string) html.Attrs {
-	if len(props) == 0 {
-		return nil
-	}
-	skip := make(map[string]struct{}, len(known))
-	for _, k := range known {
-		skip[asciicase.Lower(k)] = struct{}{}
-	}
-	out := html.Attrs{}
-	for k, v := range props {
-		if _, ok := skip[asciicase.Lower(k)]; ok {
-			continue
-		}
-		if v == nil {
-			continue
-		}
-		if !attrAllowed(k) {
-			continue
-		}
-		if value, keep := attributeValue(k, v); keep {
-			out[k] = value
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 func attrAllowed(name string) bool {
 	lower := strings.ToLower(name)
 	if strings.HasPrefix(lower, "aria-") {
@@ -481,10 +647,6 @@ func attrAllowed(name string) bool {
 		return true
 	}
 	return allowedAttrs[lower]
-}
-
-func mergeInto(dst, src map[string]string) {
-	maps.Copy(dst, src)
 }
 
 func propString(p map[string]any, key string) string {
@@ -552,24 +714,6 @@ func propBool(p map[string]any, key string) bool {
 	}
 	b, _ := v.(bool)
 	return b
-}
-
-func attrsFromProps(p map[string]any, keys ...string) map[string]string {
-	if len(p) == 0 {
-		return nil
-	}
-	out := map[string]string{}
-	for _, k := range keys {
-		if v, ok := p[k]; ok && v != nil {
-			if value, keep := attributeValue(k, v); keep {
-				out[k] = value
-			}
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 func attributeValue(key string, value any) (string, bool) {

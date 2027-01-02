@@ -1,5 +1,5 @@
 primitive: headerlist
-summary: Reading a list-valued HTTP header across all its field lines as one comma-separated value, and parsing and matching the entity tags of an If-Match or If-None-Match list, shared by core/static, core/middleware's Compress and the process-module proxy, in internal/headerlist.
+summary: Reading a list-valued HTTP header across all its field lines as one comma-separated value, and parsing and matching the entity tags of an If-Match or If-None-Match list, and reading whether an Accept-Encoding allows gzip, shared by core/static, core/middleware's Compress, framework/pluginhost and the process-module proxy, in internal/headerlist.
 code:
   - internal/headerlist/
 invariants:
@@ -34,10 +34,18 @@ invariants:
       - test: internal/headerlist.TestETagsAndMatch
       - test: core/middleware.TestCompressRelabels304OnlyForAMatchedGzipTag
       - test: core/static.TestSplitETagPreconditionHeaders
+      - test: framework/pluginhost.TestAssetServerPreGzipAndETag
     judge: Does a change add a second loop that scans quoted entity tags out of an If-Match or If-None-Match value instead of calling headerlist.ETags?
     applies:
       - core/static/cache.go
       - core/middleware/compress.go
+      - framework/pluginhost/assets.go
+  - id: one-gzip-negotiation
+    rule: Compress and the plugin asset server decide whether a request accepts gzip with headerlist.AcceptsGzip, where a named gzip or x-gzip overrides "*" and a q that is no number refuses.
+    enforced_by:
+      - test: internal/headerlist.TestAcceptsGzip
+      - test: core/middleware.TestCompressHonorsGzipQZero
+      - test: framework/pluginhost.TestAssetServerPreGzipAndETag
 decisions:
   - id: etag-parser-lives-under-internal
     date: 2026-12-07

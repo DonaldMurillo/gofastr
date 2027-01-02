@@ -103,6 +103,39 @@ func (s *FlatStore) LoadSnapshot(path string) error {
 	if err := dec.Decode(&header); err != nil {
 		return fmt.Errorf("semantic: decode header: %w", err)
 	}
+	if err := s.validateSnapshotHeader(header); err != nil {
+		return err
+	}
+	chunks, byDoc, byID, err := decodeSnapshotChunks(dec, header)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dim != 0 && s.dim != header.Dim {
+		return errVecDim(s.dim, header.Dim)
+	}
+	s.dim = header.Dim
+	s.chunks = chunks
+	s.byDoc = byDoc
+	s.byID = byID
+	s.docAt = indexDocSlots(len(chunks), byDoc)
+	return nil
+}
+
+func indexDocSlots(n int, byDoc map[string][]int) []int {
+	at := make([]int, n)
+	for _, pos := range byDoc {
+		for j, p := range pos {
+			if p >= 0 && p < n {
+				at[p] = j
+			}
+		}
+	}
+	return at
+}
+
+func (s *FlatStore) validateSnapshotHeader(header snapshotHeader) error {
 	if header.Version != snapshotVersion {
 		return fmt.Errorf("semantic: snapshot version %d, this build supports %d", header.Version, snapshotVersion)
 	}
@@ -118,8 +151,13 @@ func (s *FlatStore) LoadSnapshot(path string) error {
 	if header.Model != storeModel || (storeDim != 0 && header.Dim != storeDim) {
 		return &ModelMismatchError{SnapshotModel: header.Model, SnapshotDim: header.Dim, StoreModel: storeModel, StoreDim: storeDim}
 	}
+	return nil
+}
+
+func decodeSnapshotChunks(dec *gob.Decoder, header snapshotHeader) ([]Chunk, map[string][]int, map[string]int, error) {
 	chunks := make([]Chunk, 0)
 	byDoc := make(map[string][]int)
+	byID := make(map[string]int)
 	for {
 		var c Chunk
 		err := dec.Decode(&c)
@@ -127,35 +165,29 @@ func (s *FlatStore) LoadSnapshot(path string) error {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("semantic: decode chunk: %w", err)
+			return nil, nil, nil, fmt.Errorf("semantic: decode chunk: %w", err)
 		}
 		if len(chunks) >= header.ChunkCount {
-			return errors.New("semantic: snapshot contains more chunks than its header")
+			return nil, nil, nil, errors.New("semantic: snapshot contains more chunks than its header")
 		}
 		if len(c.Vec) != header.Dim {
-			return errVecDim(header.Dim, len(c.Vec))
+			return nil, nil, nil, errVecDim(header.Dim, len(c.Vec))
 		}
 		if err := finiteVector(c.Vec); err != nil {
-			return err
+			return nil, nil, nil, err
 		}
 		normalize(c.Vec)
 		idx := len(chunks)
 		chunks = append(chunks, c)
 		byDoc[c.DocID] = append(byDoc[c.DocID], idx)
+		if _, exists := byID[c.ID]; !exists {
+			byID[c.ID] = idx
+		}
 	}
-
 	if len(chunks) != header.ChunkCount {
-		return errors.New("semantic: snapshot chunk count does not match its header")
+		return nil, nil, nil, errors.New("semantic: snapshot chunk count does not match its header")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.dim != 0 && s.dim != header.Dim {
-		return errVecDim(s.dim, header.Dim)
-	}
-	s.dim = header.Dim
-	s.chunks = chunks
-	s.byDoc = byDoc
-	return nil
+	return chunks, byDoc, byID, nil
 }
 
 // ModelMismatchError is returned when stored vectors came from another

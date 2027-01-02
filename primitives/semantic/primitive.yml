@@ -42,6 +42,15 @@ invariants:
     rule: FlatStore.Candidates returns the context's error when ctx is done.
     enforced_by:
       - test: battery/semantic.TestFlatStoreCandidatesHonorsCancel
+  - id: a-chunk-may-lack-an-id
+    rule: A chunk with an empty ID is indexed and found by keyword, so a stored index whose Chunker set none still opens; MemoryKeyword marks a dead slot apart from its id.
+    enforced_by:
+      - test: battery/semantic.TestHybridIndexWithoutChunkIDs
+      - test: battery/semantic.TestMemoryKeywordEmptyIDIsLive
+  - id: first-stored-duplicate-answers-its-id
+    rule: When several chunks share an ID, FlatStore.ChunkByID returns the one stored first, also after RemoveDoc, which keeps the chunks' order while any ID is shared.
+    enforced_by:
+      - test: battery/semantic.TestFlatStoreDuplicateChunkIDSurvivesRemoveDoc
 decisions:
   - id: query-shares-the-write-number-bound
     date: 2026-11-16

@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
-
 	"sort"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/core/render"
 
@@ -95,7 +95,7 @@ func referencedNames(ctx context.Context, fragments ...string) []string {
 			continue
 		}
 		names = append(names, ScanReferenced(frag)...)
-		if !needRoute && routeDepRe.MatchString(frag) {
+		if !needRoute && hasRouteDep(frag) {
 			needRoute = true
 		}
 	}
@@ -126,7 +126,11 @@ func routeSeedDue(ctx context.Context, html string) bool {
 			return true
 		}
 	}
-	return routeDepRe.MatchString(html)
+	return hasRouteDep(html)
+}
+
+func hasRouteDep(html string) bool {
+	return strings.Contains(html, `data-cui-computed-deps="`) && routeDepRe.MatchString(html)
 }
 
 var routeDepRe = lazyre.Pattern{Expr: `data-cui-computed-deps="(?:[^"]*?,)?route\.`}

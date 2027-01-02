@@ -312,9 +312,29 @@ func (p *cssPrunePlan) prune(present []byte) string {
 			mask[i/64] |= 1 << uint(i%64)
 		}
 	}
-	var out strings.Builder
-	evalPruneNodes(p.roots, mask, &out)
-	return out.String()
+	b := borrowBuilder()
+	defer returnBuilder(b)
+	evalPruneNodes(p.roots, mask, b)
+	return b.String()
+}
+
+func anyPruneNodeMatches(nodes []cssRuleNode, mask []uint64) bool {
+	for i := range nodes {
+		n := &nodes[i]
+		if n.alwaysKeep {
+			return true
+		}
+		if n.prelude != "" {
+			if n.keepEmpty || anyPruneNodeMatches(n.children, mask) {
+				return true
+			}
+			continue
+		}
+		if selectorBitsetsMatch(n.branches, mask) {
+			return true
+		}
+	}
+	return false
 }
 
 func evalPruneNodes(nodes []cssRuleNode, mask []uint64, out *strings.Builder) {
@@ -325,12 +345,10 @@ func evalPruneNodes(nodes []cssRuleNode, mask []uint64, out *strings.Builder) {
 			continue
 		}
 		if n.prelude != "" {
-			var inner strings.Builder
-			evalPruneNodes(n.children, mask, &inner)
-			if inner.Len() > 0 || n.keepEmpty {
+			if n.keepEmpty || anyPruneNodeMatches(n.children, mask) {
 				out.WriteString(n.prelude)
 				out.WriteByte('{')
-				out.WriteString(inner.String())
+				evalPruneNodes(n.children, mask, out)
 				out.WriteByte('}')
 			}
 			continue
@@ -363,18 +381,39 @@ func (ds *UIHost) buildSubsetBlock(b bundleBlock, present []byte) bundleBlock {
 		return out
 	}
 	css := b.prunePlan.prune(present)
-	out.inlineBlock, out.ok = newInlineBlock(css)
-	if !out.ok {
+	blk, ok := newInlineBlockNoGzip(css)
+	if !ok {
 		return bundleBlock{}
 	}
-	out.fitsHead = ds.fullInlineHeadFits(out.inlineBlock)
-	if !out.fitsHead {
-		scheme, ok := colorSchemeBlock()
-		if !ok || out.gz+scheme.gz > firstPaintBudget {
-			return bundleBlock{}
-		}
+	tag, bodySub := buildCompStyleTag(out.names, out.href, blk.body)
+	blk.prepareStyle(tag, bodySub)
+	// Derive a conservative compressed-size range from the single deflate pass.
+	// tagFlate is a sync-flushed deflate of <style ...>body</style>\n, so exact
+	// gzipLen(body) can differ slightly from estGZ in either direction. Only skip
+	// exact gzipLen when well inside or well outside the budget.
+	const gzMargin = 64
+	estGZ := gzipEnvelopeBytes + len(blk.tagFlate)
+	wrapperOverhead := len(tag) - len(bodySub) + gzMargin
+
+	scheme, schemeOK := colorSchemeBlock()
+	app, appOK := ds.appCSSBlock()
+	if !schemeOK {
+		return bundleBlock{}
 	}
-	out.prepareStyle(buildCompStyleTag(out.names, out.href, out.body))
+	blk.gz = estGZ
+	if appOK && scheme.gz+estGZ+gzMargin+app.gz <= firstPaintBudget {
+		out.inlineBlock, out.ok, out.fitsHead = blk, true, true
+		return out
+	}
+	if estGZ-wrapperOverhead+scheme.gz > firstPaintBudget {
+		return bundleBlock{}
+	}
+	blk.gz = gzipLen(blk.body)
+	out.inlineBlock, out.ok = blk, true
+	out.fitsHead = ds.fullInlineHeadFits(out.inlineBlock)
+	if !out.fitsHead && out.gz+scheme.gz > firstPaintBudget {
+		return bundleBlock{}
+	}
 	return out
 }
 

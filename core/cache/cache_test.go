@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"path"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +18,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
 func TestMemoryCacheSetGetRoundTrip(t *testing.T) {
@@ -200,6 +204,40 @@ func TestMemoryCacheRetentionWarning(t *testing.T) {
 			mustLogIf(t, strings.Contains(out, "WithTTL") != want || strings.Contains(out, "level=WARN") != want,
 				"ttl=%v max=%d warning=%q, want warning=%t", ttl, cap, out, want)
 		}
+	}
+}
+
+func TestCacheOmittedJSONFieldsLeaveDest(t *testing.T) {
+	type omitemptyCount struct {
+		Count int `json:"count,omitempty"`
+	}
+	type omitzeroCount struct {
+		Count int `json:"count,omitzero"`
+	}
+	ctx := context.Background()
+	backends := map[string]Cache{
+		"memory":         newMemCache(t, WithCleanupInterval(0)),
+		"memory-bounded": newMemCache(t, WithMaxEntries(10), WithCleanupInterval(0)),
+		"redis":          NewRedisCache(newGoRedisLikeClient()),
+	}
+	for name, c := range backends {
+		t.Run(name, func(t *testing.T) {
+			mustNoErr(t, c.Set(ctx, "omit", omitemptyCount{}, time.Minute))
+			got := omitemptyCount{Count: 10}
+			mustNoErr(t, c.Get(ctx, "omit", &got))
+			mustIf(t, got.Count != 10, "omitempty Get overwrote dest Count=%d", got.Count)
+
+			mustNoErr(t, c.Set(ctx, "omitzero", omitzeroCount{}, time.Minute))
+			zeroGot := omitzeroCount{Count: 10}
+			mustNoErr(t, c.Get(ctx, "omitzero", &zeroGot))
+			mustIf(t, zeroGot.Count != 10, "omitzero Get overwrote dest Count=%d", zeroGot.Count)
+
+			gos := omitemptyCount{Count: 10}
+			mustNoErr(t, GetOrSet(ctx, c, "gos", time.Minute, &gos, func(context.Context) (any, error) {
+				return omitemptyCount{}, nil
+			}))
+			mustIf(t, gos.Count != 10, "GetOrSet omitempty overwrote dest Count=%d", gos.Count)
+		})
 	}
 }
 
@@ -1439,4 +1477,176 @@ func TestRedisCacheClearFlushesOnlyWithoutAPrefix(t *testing.T) {
 		miss := NewRedisCache(&stubRedisClient{getErr: fmt.Errorf("pool: %w", signal)}).Get(ctx, "k", &got)
 		mustIf(t, !errors.Is(miss, ErrCacheMiss) || strings.Contains(miss.Error(), "redis get"), "a client's own miss = %v", miss)
 	}
+}
+
+type customTextCodec string
+
+func (c customTextCodec) MarshalText() ([]byte, error) { return []byte("t:" + string(c)), nil }
+
+func TestMemoryCacheFastPathIsolation(t *testing.T) {
+	type inner struct{ X int }
+	type pureUser struct {
+		ID   int
+		Name string
+		Sub  inner
+	}
+	type skipCases struct {
+		A int `json:"-"`
+	}
+	type omitEmpty struct {
+		Count int `json:"count,omitempty"`
+	}
+	type omitZero struct {
+		Count int `json:"count,omitzero"`
+	}
+	type strTag struct {
+		A int `json:"a,string"`
+	}
+	type unexp struct{ secret int }
+	type embedded struct{ inner }
+	type withSlice struct{ Items []int }
+	type withCodec struct{ C customTextCodec }
+
+	c, ctx := newMemCache(t, WithMaxEntries(32)), context.Background()
+	raw := []byte("hello")
+	mustNoErr(t, c.Set(ctx, "b", raw, time.Minute))
+	raw[0] = 'X'
+	var gotBytes, gotBytes2 []byte
+	mustNoErr(t, c.Get(ctx, "b", &gotBytes))
+	gotBytes[0] = 'Y'
+	mustNoErr(t, c.Get(ctx, "b", &gotBytes2))
+	mustIf(t, string(gotBytes2) != "hello", "[]byte isolation failed: %q", gotBytes2)
+
+	mustNoErr(t, c.Set(ctx, "u", pureUser{ID: 7, Name: "ada", Sub: inner{X: 3}}, time.Minute))
+	var u pureUser
+	mustNoErr(t, c.Get(ctx, "u", &u))
+	mustIf(t, u != (pureUser{ID: 7, Name: "ada", Sub: inner{X: 3}}), "pureUser = %+v", u)
+	var m map[string]any
+	mustNoErr(t, c.Get(ctx, "u", &m))
+	mustIf(t, m["Name"] != "ada", "fallback JSON decode = %+v", m)
+
+	assertFastPathScalars(t, c, ctx)
+	mustNoErr(t, c.Set(ctx, "omit", omitEmpty{}, time.Minute))
+	gotOmit := omitEmpty{Count: 10}
+	mustNoErr(t, c.Get(ctx, "omit", &gotOmit))
+	mustIf(t, gotOmit.Count != 10, "omitempty dest default overwritten: %+v", gotOmit)
+	mustNoErr(t, c.Set(ctx, "omitzero", omitZero{}, time.Minute))
+	gotZero := omitZero{Count: 10}
+	mustNoErr(t, c.Get(ctx, "omitzero", &gotZero))
+	mustIf(t, gotZero.Count != 10, "omitzero dest default overwritten: %+v", gotZero)
+	for name, v := range map[string]any{
+		"skip": skipCases{A: 1}, "str": strTag{A: 2}, "unexp": unexp{secret: 3},
+		"embed": embedded{inner{X: 4}}, "slice": withSlice{Items: []int{1}}, "codec": withCodec{C: "ok"},
+		"ptr": &pureUser{ID: 9, Name: "grace"}, "nil": nil, "omit2": omitEmpty{Count: 1},
+	} {
+		mustNoErr(t, c.Set(ctx, name, v, time.Minute))
+	}
+	var gotAny any
+	mustNoErr(t, c.Get(ctx, "embed", &gotAny))
+	mustIf(t, c.Set(ctx, "nan", math.NaN(), time.Minute) == nil, "NaN should fail JSON marshal")
+	mustIf(t, c.Set(ctx, "f32inf", float32(math.Inf(1)), time.Minute) == nil, "float32 Inf should fail JSON marshal")
+	_ = c.CheckDeployShape(deploy.Shape{Replicas: 1})
+}
+
+func TestMemoryCacheDirectCopyMatchesJSON(t *testing.T) {
+	type number struct{ N json.Number }
+	// Built by reflection: go vet refuses the repeated tag in a literal type.
+	twoTags := reflect.StructOf([]reflect.StructField{
+		{Name: "A", Type: reflect.TypeFor[int](), Tag: `json:"x"`},
+		{Name: "B", Type: reflect.TypeFor[int](), Tag: `json:"x"`},
+	})
+	oneTwo := reflect.New(twoTags).Elem()
+	oneTwo.Field(0).SetInt(1)
+	oneTwo.Field(1).SetInt(2)
+	type tagAndField struct {
+		A int `json:"B"`
+		B int
+	}
+	type cutTag struct {
+		A int `json:"x"`
+		B int `json:"x\\y"`
+	}
+	type text struct{ S string }
+	type nested struct{ T text }
+	for name, tc := range map[string]struct{ value, dest, want any }{
+		"json.Number":          {number{"abc"}, &number{}, nil},
+		"empty json.Number":    {number{""}, &number{}, number{"0"}},
+		"two tags, one name":   {oneTwo.Interface(), reflect.New(twoTags).Interface(), reflect.Zero(twoTags).Interface()},
+		"tag named as field":   {tagAndField{1, 2}, &tagAndField{}, tagAndField{A: 1}},
+		"tag cut at backslash": {cutTag{1, 2}, &cutTag{}, cutTag{}},
+		"bad UTF-8":            {"a\xffb", new(string), "a\uFFFDb"},
+		"bad UTF-8 in struct":  {text{"a\xffb"}, &text{}, text{"a\uFFFDb"}},
+		"bad UTF-8 nested":     {nested{text{"a\xffb"}}, &nested{}, nested{text{"a\uFFFDb"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for cacheName, c := range map[string]Cache{"memory": newMemCache(t), "redis": NewRedisCache(newGoRedisLikeClient())} {
+				err := c.Set(context.Background(), "k", tc.value, time.Minute)
+				mustIf(t, (err != nil) != (tc.want == nil), "%s: Set = %v", cacheName, err)
+				if tc.want == nil {
+					continue
+				}
+				mustNoErr(t, c.Get(context.Background(), "k", tc.dest))
+				got := reflect.ValueOf(tc.dest).Elem().Interface()
+				mustIf(t, got != tc.want, "%s: got %#v, want %#v", cacheName, got, tc.want)
+			}
+		})
+	}
+}
+
+func assertFastPathScalars(t *testing.T, c *MemoryCache, ctx context.Context) {
+	t.Helper()
+	var (
+		b   bool
+		s   string
+		i   int
+		i64 int64
+		u   uint
+		u64 uint64
+		f32 float32
+		f64 float64
+	)
+	mustNoErr(t, c.Set(ctx, "bool", true, time.Minute))
+	mustNoErr(t, c.Get(ctx, "bool", &b))
+	mustNoErr(t, c.Set(ctx, "str", "hi", time.Minute))
+	mustNoErr(t, c.Get(ctx, "str", &s))
+	mustNoErr(t, c.Set(ctx, "i", 42, time.Minute))
+	mustNoErr(t, c.Get(ctx, "i", &i))
+	mustNoErr(t, c.Set(ctx, "i64", int64(64), time.Minute))
+	mustNoErr(t, c.Get(ctx, "i64", &i64))
+	mustNoErr(t, c.Set(ctx, "u", uint(7), time.Minute))
+	mustNoErr(t, c.Get(ctx, "u", &u))
+	mustNoErr(t, c.Set(ctx, "u64", uint64(8), time.Minute))
+	mustNoErr(t, c.Get(ctx, "u64", &u64))
+	mustNoErr(t, c.Set(ctx, "f32", float32(1.5), time.Minute))
+	mustNoErr(t, c.Get(ctx, "f32", &f32))
+	mustNoErr(t, c.Set(ctx, "f64", 2.5, time.Minute))
+	mustNoErr(t, c.Get(ctx, "f64", &f64))
+	mustIf(t, !b || s != "hi" || i != 42 || i64 != 64 || u != 7 || u64 != 8 || f32 != 1.5 || f64 != 2.5,
+		"scalars mismatch")
+	var cross float64
+	mustNoErr(t, c.Get(ctx, "i", &cross))
+	mustIf(t, cross != 42, "cross-type int->float64 = %v", cross)
+}
+
+func BenchmarkMemoryCache_GetParallel(b *testing.B) {
+	c := NewMemoryCache(WithMaxEntries(1024), WithTTL(time.Hour), WithCleanupInterval(0))
+	defer c.Close()
+	ctx := context.Background()
+	type item struct {
+		ID   int
+		Name string
+	}
+	for i := range 512 {
+		_ = c.Set(ctx, strconv.Itoa(i), item{ID: i, Name: "cached"}, time.Hour)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		var dst item
+		i := 0
+		for pb.Next() {
+			_ = c.Get(ctx, strconv.Itoa(i&511), &dst)
+			i++
+		}
+	})
 }

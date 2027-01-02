@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -41,28 +42,52 @@ func (f *FixedWindow) Chunk(doc Document) ([]Chunk, error) {
 	if strings.TrimSpace(text) == "" {
 		return nil, nil
 	}
-	runes := []rune(text)
-	if len(runes) <= f.Size {
+	step := f.Size - min(max(f.Overlap, 0), f.Size-1)
+	runes := utf8.RuneCountInString(text)
+	if runes <= f.Size {
 		return []Chunk{newChunk(doc, 0, len(text), text)}, nil
 	}
-	step := f.Size - min(max(f.Overlap, 0), f.Size-1)
-	var chunks []Chunk
-	prevStart := 0
-	byteStart := 0
-	for start := 0; start < len(runes); start += step {
-		if start > prevStart {
-			byteStart += len(string(runes[prevStart:start]))
-			prevStart = start
+	chunks := make([]Chunk, 0, windowCount(runes, f.Size, step))
+	if runes == len(text) {
+		return appendByteWindows(chunks, doc, f.Size, step), nil
+	}
+	byteStart, byteEnd := 0, advanceRunes(text, 0, f.Size)
+	for {
+		chunks = append(chunks, newChunk(doc, byteStart, byteEnd, text[byteStart:byteEnd]))
+		if byteEnd == len(text) {
+			return chunks, nil
 		}
-		end := min(start+f.Size, len(runes))
-		chunkText := string(runes[start:end])
-		byteEnd := byteStart + len(chunkText)
-		chunks = append(chunks, newChunk(doc, byteStart, byteEnd, chunkText))
-		if end == len(runes) {
-			break
+		byteStart = advanceRunes(text, byteStart, step)
+		if byteStart >= len(text) {
+			return chunks, nil
+		}
+		byteEnd = advanceRunes(text, byteEnd, step)
+	}
+}
+
+// windowCount is 1 + ceil((n-size)/step) for n > size, written so that no sum
+// can overflow.
+func windowCount(n, size, step int) int {
+	return 2 + (n-size-1)/step
+}
+
+func appendByteWindows(chunks []Chunk, doc Document, size, step int) []Chunk {
+	text := doc.Text
+	for start := 0; ; start += step {
+		end := min(start+size, len(text))
+		chunks = append(chunks, newChunk(doc, start, end, text[start:end]))
+		if end == len(text) {
+			return chunks
 		}
 	}
-	return chunks, nil
+}
+
+func advanceRunes(s string, i, n int) int {
+	for remaining := n; remaining > 0 && i < len(s); remaining-- {
+		_, w := utf8.DecodeRuneInString(s[i:])
+		i += w
+	}
+	return i
 }
 
 func newChunk(doc Document, byteStart, byteEnd int, text string) Chunk {
@@ -83,6 +108,12 @@ func newChunk(doc Document, byteStart, byteEnd int, text string) Chunk {
 }
 
 func chunkID(docID string, start, end int) string {
-	h := sha1.Sum([]byte(fmt.Sprintf("%s:%d:%d", docID, start, end)))
+	b := make([]byte, 0, len(docID)+24)
+	b = append(b, docID...)
+	b = append(b, ':')
+	b = strconv.AppendInt(b, int64(start), 10)
+	b = append(b, ':')
+	b = strconv.AppendInt(b, int64(end), 10)
+	h := sha1.Sum(b)
 	return hex.EncodeToString(h[:8])
 }

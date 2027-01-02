@@ -175,11 +175,23 @@ func remoteTopicExpiredLocked(m *Manager, topic string, now time.Time) bool {
 	return true
 }
 
+func hasExpiredReplica(reps map[string]remoteRosterEntry, now time.Time) bool {
+	for _, entry := range reps {
+		if now.After(entry.expiresAt) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) sweepExpiredRemote() []string {
 	now := time.Now()
 	var changed []string
 	m.mu.Lock()
 	for topic, reps := range m.remoteRosters {
+		if !hasExpiredReplica(reps, now) {
+			continue
+		}
 		before := shownRosterLocked(m, topic)
 		for origin, entry := range reps {
 			if now.After(entry.expiresAt) {
@@ -261,9 +273,10 @@ func (m *Manager) haltPresenceHeartbeat() {
 }
 
 func localSeenLocked(m *Manager, topic string) map[string]string {
-	seen := make(map[string]string)
-	for _, c := range m.presenceConns {
-		if c.identity.UserID == "" || !c.hasTopic(topic) {
+	conns := m.topicConns[topic]
+	seen := make(map[string]string, len(conns))
+	for _, c := range conns {
+		if c.identity.UserID == "" {
 			continue
 		}
 		if _, ok := seen[c.identity.UserID]; !ok {
@@ -278,14 +291,8 @@ func localRosterLocked(m *Manager, topic string) []PresenceMember {
 }
 
 func localTopicsLocked(m *Manager) []string {
-	seen := make(map[string]bool)
-	for _, c := range m.presenceConns {
-		for _, t := range c.topics {
-			seen[t] = true
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for t := range seen {
+	out := make([]string, 0, len(m.topicConns))
+	for t := range m.topicConns {
 		out = append(out, t)
 	}
 	sort.Strings(out)

@@ -56,9 +56,10 @@ func (cfg FirstPaintCacheConfig) byteBudget() int64 {
 type paintStore struct {
 	cfg           FirstPaintCacheConfig
 	flights       singleflight.Group
-	mu            sync.Mutex
+	mu            sync.RWMutex
 	full, subsets paintIndex
 	bytes         int64
+	seq           uint64
 	timer         *time.Timer
 }
 
@@ -70,22 +71,27 @@ type paintIndex struct {
 type paintEntry struct {
 	block bundleBlock
 	used  time.Time
+	seq   uint64
 	tick  uint64
 	size  int64
 }
 
-const paintWindow = 1024
+// paintWindow is the adaptive admission/aging window for the default 256-entry
+// cache (16x capacity so Zipf tails stay warm). Compact mode scales it down
+// proportionally to its 64-entry capacity.
+const paintWindow = 4096
 
 type paintHistory struct {
 	seed   maphash.Seed
-	recent [paintWindow]uint64
+	recent []uint64
 	counts map[uint64]int
 	tick   uint64
 }
 
 func (h *paintHistory) observe(key subsetKey) {
-	pos := h.tick % paintWindow
-	if h.tick >= paintWindow {
+	w := uint64(len(h.recent))
+	pos := h.tick % w
+	if h.tick >= w {
 		old := h.recent[pos]
 		h.counts[old]--
 		if h.counts[old] == 0 {
@@ -96,6 +102,13 @@ func (h *paintHistory) observe(key subsetKey) {
 	h.tick++
 	h.recent[pos] = sum
 	h.counts[sum]++
+}
+
+func (c *paintStore) window() uint64 {
+	if c.cfg.Mode == FirstPaintCacheCompact {
+		return paintWindow / 4
+	}
+	return paintWindow
 }
 
 func (c *firstPaintCache) blocks() *paintStore {
@@ -146,37 +159,63 @@ func (c *paintStore) lookup(key subsetKey, record bool) *paintEntry {
 	if c.cfg.Mode == FirstPaintCacheOff {
 		return nil
 	}
+	if (c.cfg.Mode == FirstPaintCacheFixed || !record) && c.cfg.IdleTTL == 0 {
+		c.mu.RLock()
+		e := c.index(key).entries[key]
+		c.mu.RUnlock()
+		return e
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	idx := c.index(key)
 	if record && c.cfg.Mode != FirstPaintCacheFixed {
-		if idx.history == nil {
-			idx.history = &paintHistory{seed: maphash.MakeSeed(), counts: make(map[uint64]int)}
-		}
-		idx.history.observe(key)
-		if idx.history.tick%(paintWindow/2) == 0 {
-			c.trim(idx)
-		}
+		c.observeLookupLocked(idx, key)
 	}
 	e := idx.entries[key]
 	if e == nil || (idx.history == nil && c.cfg.IdleTTL == 0) {
 		return e
 	}
-	now := time.Now()
-	if c.cfg.IdleTTL > 0 && now.Sub(e.used) >= c.cfg.IdleTTL {
-		c.remove(idx, key)
+	if !c.touchEntryLocked(idx, key, e) {
 		return nil
-	}
-	e.used = now
-	if idx.history != nil {
-		e.tick = idx.history.tick
 	}
 	return e
 }
 
+func (c *paintStore) observeLookupLocked(idx *paintIndex, key subsetKey) {
+	if idx.history == nil {
+		idx.history = &paintHistory{
+			seed:   maphash.MakeSeed(),
+			recent: make([]uint64, c.window()),
+			counts: make(map[uint64]int),
+		}
+	}
+	idx.history.observe(key)
+	if idx.history.tick%(uint64(len(idx.history.recent))/2) == 0 {
+		c.trim(idx)
+	}
+}
+
+func (c *paintStore) touchEntryLocked(idx *paintIndex, key subsetKey, e *paintEntry) bool {
+	if c.cfg.IdleTTL > 0 {
+		now := time.Now()
+		if now.Sub(e.used) >= c.cfg.IdleTTL {
+			c.remove(idx, key)
+			return false
+		}
+		e.used = now
+	}
+	c.seq++
+	e.seq = c.seq
+	if idx.history != nil {
+		e.tick = idx.history.tick
+	}
+	return true
+}
+
 func (c *paintStore) trim(idx *paintIndex) {
+	w := uint64(len(idx.history.recent))
 	for k, e := range idx.entries {
-		if idx.history.tick-e.tick > paintWindow {
+		if idx.history.tick-e.tick > w {
 			c.remove(idx, k)
 		}
 	}
@@ -205,7 +244,11 @@ func (c *paintStore) put(key subsetKey, block bundleBlock) bool {
 	if idx.entries == nil {
 		idx.entries = make(map[subsetKey]*paintEntry)
 	}
-	e := &paintEntry{block: block, used: time.Now(), size: size}
+	c.seq++
+	e := &paintEntry{block: block, seq: c.seq, size: size}
+	if c.cfg.IdleTTL > 0 {
+		e.used = time.Now()
+	}
 	if idx.history != nil {
 		e.tick = idx.history.tick
 	}
@@ -239,7 +282,7 @@ func (c *paintStore) evict(indexes ...*paintIndex) {
 	var oldest *paintEntry
 	for _, idx := range indexes {
 		for key, e := range idx.entries {
-			if oldest == nil || e.used.Before(oldest.used) {
+			if oldest == nil || e.seq < oldest.seq {
 				victim, oldest = key, e
 			}
 		}
