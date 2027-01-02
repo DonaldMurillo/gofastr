@@ -23,7 +23,7 @@
   }
   const _su = (u) => _tp?.createScriptURL(u) ?? u;
 
-  const isEl = (n) => typeof Element === 'function' && n instanceof Element;
+  const isEl = (n) => n instanceof Element;
   const asEl = (n) => (isEl(n) ? n : n?.parentElement || null);
   const cl = (n, s) => { const e = asEl(n); return e && s ? EP.closest.call(e, s) : null; };
   const mt = (n, s) => EP.matches.call(n, s);
@@ -31,10 +31,10 @@
   const lo = (s) => (s || '').toLowerCase();
   const warn = (e) => console.warn('[gofastr/lazy]', e);
   const gp = (P, k, n) => Object.getOwnPropertyDescriptor(P, k).get.call(n);
-  const conn = (n) => { try { return gp(Node.prototype, 'isConnected', n); } catch (_) { return !!n?.isConnected; } };
+  const conn = (n) => gp(Node.prototype, 'isConnected', n);
   const json = (id) => { try { return JSON.parse(D.getElementById(id)?.textContent || 'null'); } catch (_) { return null; } };
   const behs = () => (rid ? json('gofastr-root-behaviors') : (W.__gofastr_behaviors || json('gofastr-behaviors'))) || {};
-  const inSc = (sc, n) => !!n && (sc === D || sc === n || sc.contains(n));
+  const inSc = (sc, n) => sc.contains(n);
   const hasHUI = (n, sc) => {
     for (; n && inSc(sc, n); n = n.parentElement) if (n.attributes) for (const a of n.attributes) if (a.name.startsWith('data-hui-')) return n;
     return null;
@@ -45,23 +45,24 @@
     return (!tgt || tgt === '_self') && lo(fAttr(f, sub, 'method')) !== 'dialog' && sub?.type !== 'image' &&
       lo(fAttr(f, sub, 'enctype')) === 'application/json' && so(fAttr(f, sub, 'action') || location.href);
   };
-  const isMS = (t) => !!(t?.multiple && t.selectedOptions && t.options);
+  const isMS = (t) => t.type === 'select-multiple';
   const fEls = (f) => [...gp(FP, 'elements', f)].filter((c) => mt(c, 'input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type));
   const snap = (t) => (isMS(t) ? [...t.options].map((o) => o.selected) : t.type === 'file' ? [...t.files] : [t.value, t.checked]);
   const snaps = (els) => new Map(els.map((c) => [c, snap(c)]));
   const fSnap = (f) => snaps(fEls(f));
   // A radio takes its group with it: checking one unchecks the others.
   const tSnap = (t) => snaps(t.type === 'radio' && t.name ? [...D.getElementsByName(t.name)].filter((c) => c.form === t.form) : [t]);
-  const isCf = (n) => isEl(n) && ga(n, 'data-cui-confirm') != null;
+  const CF = '[data-cui-confirm]';
+  const isCf = (n) => isEl(n) && mt(n, CF);
   const eqV = (a, b) => a && b && a.length === b.length && a.every((v, j) => v === b[j]);
   const rest = (t, s) => {
     if (isMS(t)) [...t.options].forEach((o, j) => { o.selected = !!s[j]; });
     else if (t.type !== 'file') { if (t.value !== s[0]) t.value = s[0]; if (t.checked !== s[1]) t.checked = s[1]; }
   };
-  const subF = (it) => { try { FP.requestSubmit.call(it.t, it.s && conn(it.s) && it.s.form === it.t ? it.s : undefined); } catch (_) {} };
+  const subF = (it) => { try { FP.requestSubmit.call(it.t, it.s?.form === it.t ? it.s : undefined); } catch (_) {} };
 
   const at = (p, s) => s.split(' ').map((k) => '[' + p + k + ']').join(',');
-  const rl = (s) => s.split(' ').map((k) => '[role="' + k + '"]').join(',');
+  const rl = (s) => at('role=', s);
   const ACT = '[data-cui-rpc],[data-kiln-tool],[data-action]', TAG = '[data-hui-tag-input-field]';
   const MR = rl('menuitem menuitemradio menuitemcheckbox');
   const RL = rl('tab option treeitem') + ',' + MR;
@@ -72,9 +73,9 @@
   const KY = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter Escape'.split(' ').concat(' ');
   const SS = ACT + ',' + at('data-cui-', 'spa confirm') + ',' + at('data-action-', 'submit type="submit"') + ',[data-fui-local-form]';
   const IS = '[data-bind],' + at('data-action-', 'input change type="input" type="change"') + ',[data-cui-rpc][data-cui-rpc-trigger="input"]';
-  const PS = '[role="separator"],' + at('data-hui-', 'resizable-handle sortable-handle sortable-item carousel-track copy');
+  const PS = '[role=separator],' + at('data-hui-', 'resizable-handle sortable-handle sortable-item carousel-track copy');
   const SH = at('data-hui-shortcut-', 'focus click');
-  const NR = RL + ',[role="radio"],[data-hui-date]';
+  const NR = RL + ',[role=radio],[data-hui-date]';
   const CB = rl('tree tablist menu menubar listbox radiogroup') + ',[data-hui-datepicker-calendar],[data-hui-theme-picker]';
   const TR = rl('textbox searchbox combobox');
   const MD = [['dropdown', '[data-cui-dropdown-wrap]'], ['popover', '[data-cui-popover-anchor]'], ['widgets', at('data-cui-', 'widget open action')], ['widgethelpers', '[data-cui-fill-input],' + HK], ['intercept', '[data-cui-intercept-close]']];
@@ -107,7 +108,7 @@
     if (rid) return null;
     for (const n of qa(SH)) {
       if (!conn(n) || cl(n, '[inert]')) continue;
-      for (const a of ['focus', 'click']) { const v = ga(n, 'data-hui-shortcut-' + a); if (v && mc(e, v)) return n; }
+      for (const a of ['focus', 'click']) if (mc(e, ga(n, 'data-hui-shortcut-' + a) || '')) return n;
     }
     return null;
   };
@@ -129,8 +130,8 @@
     const q = [], got = new Set(), off = [];
     let busy = null, done = 0, tid = 0, raf = 0, io = null;
 
-    const on = (t, fn, o) => { sc.addEventListener(t, fn, o); off.push(() => sc.removeEventListener(t, fn, o)); };
-    const stop = () => { if (tid) { (raf && typeof cancelIdleCallback === 'function' ? cancelIdleCallback : clearTimeout)(tid); tid = 0; } if (io) { io.disconnect(); io = null; } };
+    const on = (t, fn, o = true) => { sc.addEventListener(t, fn, o); off.push(() => sc.removeEventListener(t, fn, o)); };
+    const stop = () => { if (tid) { (raf ? cancelIdleCallback : clearTimeout)(tid); tid = 0; } if (io) { io.disconnect(); io = null; } };
     const isB = (n) => !!(hasHUI(n, sc) || inSc(sc, cl(n, ex)));
     const hit = (t) => {
       const m = cl(t, dir);
@@ -163,12 +164,19 @@
           usr.set(c, s);
         }
       };
-      // A confirm reads the form when it is answered, so the next item waits
-      // for that. A field edited meanwhile keeps that edit.
+      // A confirm reads the form when it is answered, so an item that can ask
+      // holds the next one until then. A GET form can ask through the leave
+      // guard. A field edited meanwhile keeps that edit.
+      const G = W.__gofastr;
+      let ask;
+      const can = (k, s) => on(k, (e) => { ask ||= isCf(e.submitter) || cl(e.target, CF + s); });
+      can('click', ':not(form)');
+      can('submit', ',[method=get]');
       const asked = async () => {
         const was = snaps([...end.keys()]);
-        await W.__gofastr.loadModule('confirm');
-        await new Promise((r) => (D.querySelector('[data-cui-confirming]') ? D.addEventListener('gofastr:confirmed', r, { once: true }) : setTimeout(r)));
+        let p = G._asked;
+        await Promise.allSettled(['rpc', 'confirm'].map((n) => G.loadModule(n)));
+        while (await new Promise((r) => setTimeout(r)), p !== G._asked) await (p = G._asked);
         for (const [c, s] of was) if (!eqV(snap(c), s)) end.delete(c);
       };
       for (const it of items) for (const [c, s] of it.fv || []) if (!usr.has(c)) { end.set(c, snap(c)); usr.set(c, s); }
@@ -177,23 +185,24 @@
         const t = it.t;
         put(it.fv || []);
         if (!conn(t)) continue;
+        ask = 0;
         try {
           // A script cannot put a file back, so a Save whose file changed is not sent.
           if (it.f && [...it.fv].some(([c, s]) => c.type === 'file' && !eqV(s, end.get(c)))) continue;
           if (it.k === 'submit') subF(it);
           else {
             const i = it.k === 'blur' ? B0 : it.i || B1, act = D.activeElement;
-            let ev;
-            try { ev = new (W[EV[it.k]] || Event)(it.k, i); } catch (_) { ev = new Event(it.k, i); }
-            (it.k === 'keydown' && mt(t, NR) && isEl(act) && conn(act) && inSc(sc, act) && mt(act, NR) && eqC(t, act) ? act : t).dispatchEvent(ev);
+            (it.k === 'keydown' && mt(t, NR) && isEl(act) && conn(act) && inSc(sc, act) && mt(act, NR) && eqC(t, act) ? act : t).dispatchEvent(new (W[EV[it.k]] || Event)(it.k, i));
           }
-          if (isCf(it.f) || isCf(it.s)) await asked();
+          if (ask || G?._leaveGuard?.asking()) await asked();
         } catch (err) { warn(err); }
       }
+      clr();
       put(end);
       if (end.has(foc) && foc === D.activeElement && eqV(snap(foc), end.get(foc))) try { foc.setSelectionRange(...sel); } catch (_) {}
     };
-    const fin = () => { done = 1; stop(); while (off.length) off.pop()(); rep(); };
+    const clr = () => { while (off.length) off.pop()(); };
+    const fin = () => { done = 1; stop(); clr(); rep(); };
     const okB = () => (rid ? W.__gofastr?.root === sc : !!W.__gofastr);
     const load = () => {
       if (done) return Promise.resolve();
@@ -216,9 +225,10 @@
             G.trigger(id, act, p);
           }
         }
-        const tried = new Set();
-        for (; G?.loadModule && q.length;) {
-          const ns = new Set(), b = behs();
+        const ns = new Set();
+        for (let had = -1; G?.loadModule && had < ns.size;) {
+          const b = behs();
+          had = ns.size;
           for (const it of q) {
             for (const node of it.m ? [it.t, it.m] : [it.t]) {
               if (!conn(node)) continue;
@@ -230,10 +240,7 @@
               if (!rid) for (const [n, s] of MD) if (cl(node, s)) ns.add(n);
             }
           }
-          const next = [...ns].filter((n) => !tried.has(n));
-          if (!next.length) break;
-          for (const n of next) tried.add(n);
-          await Promise.all(next.map((n) => G.loadModule(n).catch(() => {})));
+          await Promise.allSettled([...ns].slice(had).map((n) => G.loadModule(n)));
         }
         fin();
       })().catch((e) => {
@@ -249,15 +256,16 @@
       }));
     };
 
-    // A captured press of a submit button is a Save too.
-    const sav = (s) => s?.type === 'submit' && s.form && { f: s.form, s, fv: fSnap(s.form) };
+    // A captured press is a Save too: an RPC control sends its form. What the
+    // press itself ticked is left out, since the page already shows it ticked.
+    const sav = (s) => s?.form && { f: s.type === 'submit' || mt(s, ACT) ? s.form : 0, fv: [...fSnap(s.form)].filter(([c]) => c.type !== s.type || c.name !== s.name) };
     const cap = (e, item) => { e.preventDefault(); e.stopImmediatePropagation(); q.push(item); load(); };
     on('click', (e) => {
       if (e.defaultPrevented) return;
       const m = hit(e.target);
       if (m) cap(e, { k: 'click', t: asEl(e.target) || m, i: mkI(e, 'detail button buttons clientX clientY'), ...sav(cl(e.target, 'button,input')) });
       else { const sum = cl(e.target, 'summary'); if (inSc(sc, sum) && isB(sum)) load(); }
-    }, true);
+    });
     on('keydown', (e) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const sn = fsc(e);
@@ -266,7 +274,7 @@
       if (!inSc(sc, m)) return;
       const tagIn = mt(tgt, TAG), nomod = !(e.ctrlKey || e.metaKey || e.altKey);
       if (tagIn && e.key === 'Backspace' && !tgt.value) { cap(e, { k: 'keydown', t: tgt, i: mkI(e, KI) }); return; }
-      const ta = e.key.length === 1 && e.key !== ' ' && nomod && mt(tgt, '[role="treeitem"],' + MR);
+      const ta = e.key.length === 1 && e.key !== ' ' && nomod && mt(tgt, '[role=treeitem],' + MR);
       const pg = (e.key === 'PageUp' || e.key === 'PageDown') && nomod && inSc(sc, cl(tgt, '[data-hui-date]')) && inSc(sc, cl(tgt, '[data-hui-datepicker-calendar]'));
       if (!ta && !pg && !KY.includes(e.key)) return;
       if ((e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'button'))) return;
@@ -274,14 +282,15 @@
         if (isB(m)) load();
         return;
       }
+      const f = e.key === 'Enter' && !e.shiftKey && mt(tgt, 'textarea') && cl(tgt, 'form[data-cui-submit-on-enter]');
       const want = tagIn ? e.key === 'Enter' : mt(m, HK)
-        ? (e.key === 'Escape' && mt(tgt, '[data-cui-clear-on-esc]')) || (e.key === 'Enter' && !e.shiftKey && mt(tgt, 'textarea') && inSc(sc, cl(tgt, 'form[data-cui-submit-on-enter]')))
+        ? (e.key === 'Escape' && mt(tgt, '[data-cui-clear-on-esc]')) || inSc(sc, f || null)
         : isB(m);
-      if (want) cap(e, { k: 'keydown', t: tgt, i: mkI(e, KI) });
-    }, true);
+      if (want) cap(e, { k: 'keydown', t: tgt, i: mkI(e, KI), ...(f && { f, fv: fSnap(f) }) });
+    });
     on('keypress', (e) => {
       if (e.key === 'Enter' && !e.isComposing && inSc(sc, cl(e.target, TAG))) e.preventDefault();
-    }, true);
+    });
     on('submit', (e) => {
       if (e.defaultPrevented) return;
       const f = e.target instanceof HTMLFormElement ? e.target : cl(e.target, 'form');
@@ -289,15 +298,15 @@
       if (isCf(e.submitter) || mt(f, SS) || isJF(f, e.submitter)) {
         cap(e, { k: 'submit', t: f, f, s: e.submitter, fv: fSnap(f) });
       }
-    }, true);
+    });
     for (const k of ['input', 'change']) {
       on(k, (e) => {
-        const t = asEl(e.target) || e.target;
+        const t = asEl(e.target);
         if (!inSc(sc, cl(t, IS)) && !hasHUI(t, sc)) return;
         e.stopImmediatePropagation();
         q.push(k === 'input' ? { k, t, fv: tSnap(t), i: { ...B1, data: e.data ?? null, inputType: e.inputType || '', isComposing: !!e.isComposing } } : { k, t, fv: tSnap(t) });
         load();
-      }, true);
+      });
     }
     for (const k of ['blur', 'compositionend']) {
       on(k, (e) => {
@@ -305,7 +314,7 @@
         if (!inSc(sc, t) || !mt(t, TAG) || (k === 'blur' && !t.value?.trim())) return;
         q.push({ k, t, fv: tSnap(t) });
         load();
-      }, true);
+      });
     }
     const wp = (e) => { if (inSc(sc, cl(e.target, PS))) load(); };
     on('pointerdown', wp, CP);
@@ -314,19 +323,13 @@
     if (mode === 'hover') {
       const warm = (e) => { if (rid || hit(e.target) || inSc(sc, cl(e.target, wSel))) load(); };
       on('pointerover', warm, CP);
-      on('focusin', warm, true);
+      on('focusin', warm);
     } else if (mode === 'visible') {
-      if (typeof IntersectionObserver === 'function') {
-        io = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) load(); }, { rootMargin: '200px' });
-        if (rid) io.observe(sc);
-        else {
-          const ts = [...qa(wSel)];
-          for (const n of qa('*')) if (hasHUI(n, n)) ts.push(n);
-          for (const n of new Set(ts)) io.observe(n);
-        }
-      } else tid = setTimeout(load, 200);
+      io = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) load(); }, { rootMargin: '200px' });
+      if (rid) io.observe(sc);
+      else for (const n of qa('*')) if (mt(n, wSel) || hasHUI(n, n)) io.observe(n);
     } else if (mode === 'idle') {
-      if (typeof requestIdleCallback === 'function') { raf = 1; tid = requestIdleCallback(() => load(), { timeout: 2000 }); }
+      if (W.requestIdleCallback) { raf = 1; tid = requestIdleCallback(() => load(), { timeout: 2000 }); }
       else tid = setTimeout(load, 200);
     }
   }

@@ -297,7 +297,7 @@
   // pane) ask through here, scoped to the content the move discards,
   // passing the retry that makes their move again. The rest is what the
   // headless-carry module reads and sets.
-  NS._leaveGuard = { ok: ask, dirty, dirtyIn, within, stateOf, mark };
+  NS._leaveGuard = { ok: ask, asking: () => asking, dirty, dirtyIn, within, stateOf, mark };
 
   // The page the popstate guard compares against moves with the router:
   // every history write it makes (a click, navigate(), an RPC's

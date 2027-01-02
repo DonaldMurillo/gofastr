@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -2967,7 +2968,7 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 		`<details id="disc" data-hui-disclosure><summary id="dsum">More</summary><p>Body</p></details>` +
 		`<form id="rcbf"><input id="rcb" type="checkbox" name="flag" value="1" data-cui-rpc="/rpc/toggle" data-cui-rpc-method="POST"></form>` +
 		`<form id="cf" method="post" action="/save-tags" enctype="application/json"><button id="csub" type="submit" data-cui-confirm="Sure?">Delete</button></form>` +
-		`<template data-cui-confirm-dialog><dialog><p data-cui-confirm-part="message"></p><button type="button" data-cui-confirm-part="cancel">No</button><button type="button" data-cui-confirm-part="accept">Yes</button></dialog></template>` +
+		`<template data-cui-confirm-dialog><dialog><p data-cui-confirm-part="message"></p><button type="button" data-cui-confirm-part="cancel">No</button><button type="button" data-cui-confirm-part="accept">Yes</button><button type="button" data-cui-confirm-part="accept-danger">Yes</button></dialog></template>` +
 		`<details id="rmenu" open data-hui-menu><summary>Sort</summary><div role="menu"><button id="mr1" type="button" role="menuitemradio" aria-checked="true" tabindex="0">Alpha</button><button id="mr2" type="button" role="menuitemradio" aria-checked="false" tabindex="-1">Beta</button></div></details>` +
 		`<form id="tsave" method="post" action="/save-tags" enctype="application/json">` + tagHTML + `<input id="tsave-note" name="note" value="BEFORE"><button id="tsave-btn" type="submit">Save</button></form>` +
 		`<button id="warm-sig" type="button" data-cui-signal-inc="w">Warm</button>` +
@@ -3111,6 +3112,17 @@ func checkLazySaveFollowsUserOrder(t *testing.T, ctx context.Context, reload fun
 		}
 	}
 
+	checkLazyQuestionsHoldReplay(t, ctx, start, saved)
+
+	for _, tc := range []struct{ name, control string }{
+		{"Save", ``},
+		{"RPC button", `const b = document.getElementById('csub'); b.type = 'button'; b.setAttribute('data-cui-rpc', '/save-tags'); b.setAttribute('data-cui-rpc-method', 'POST');`},
+	} {
+		start("a question that need not be asked, "+tc.name, `document.getElementById('csub').setAttribute('data-cui-confirm-if', '.nothing');`+tc.control+confirmSave)
+		waitAtomicContains(t, saved, []string{"BEFORE"}, tc.name+" must leave out the later edit")
+		mustPoll(t, ctx, `document.getElementById('cf-note').value === 'LATER' && document.getElementById('tsave-note').value === 'AFTER'`, "replay did not go on after an unasked question: "+tc.name)
+	}
+
 	start("edit while the question is open", confirmSave)
 	mustPoll(t, ctx, `document.querySelector('body > dialog[open]') !== null`, "the confirm dialog did not open")
 	mustEval(t, ctx, `type('cf-note', 'LIVE')`)
@@ -3152,6 +3164,64 @@ func checkLazySaveFollowsUserOrder(t *testing.T, ctx context.Context, reload fun
 			t.Fatalf("%s: Save replayed %d times, want %d", tc.name, got, tc.submits)
 		}
 	}
+}
+
+type lazyQuestion struct{ name, html, act, sent string }
+
+// checkLazyQuestionsHoldReplay checks that the next queued click waits
+// for the answer to every kind of item that opens a question.
+func checkLazyQuestionsHoldReplay(t *testing.T, ctx context.Context, start func(label, js string), saved *atomic.Value) {
+	t.Helper()
+	const post = `data-cui-rpc="/save-tags" data-cui-rpc-method="POST" `
+	const sure = `data-cui-confirm="Sure?" `
+	const note = `<input id="ask-note" name="note" value="BEFORE">`
+	const key = `const key = (id, init) => document.getElementById(id).dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, ...init}));`
+	const routes = `<script type="application/json" id="gofastr-routes">[{"path":"/"},{"path":"/away"}]</script>`
+	const guarded = routes + `<form data-hui-leave-guard data-hui-leave-guard-message="Leave?"><input id="ask-guard" name="g"></form>`
+	for _, tc := range []lazyQuestion{
+		{"icon in a plain button", `<form>` + note + `<button type="button" ` + post + sure + `><b id="ask">x</b></button></form>`, `press('ask')`, "BEFORE"},
+		{"plain button outside a form", note + `<button id="ask" type="button" ` + post + `data-cui-rpc-body='{"a":"BODY"}' ` + sure + `>x</button>`, `press('ask')`, "BODY"},
+		{"checkbox", `<form>` + note + `<input id="ask" type="checkbox" name="flag" value="ON" ` + post + sure + `></form>`, `press('ask')`, "ON"},
+		{"Enter in a submit-on-enter form", `<form ` + post + sure + `data-cui-submit-on-enter>` + note + `<textarea id="ask" name="t">TEXT</textarea></form>`, `key('ask', {key:'Enter'})`, "BEFORE"},
+		{"shortcut", note + `<button type="button" data-hui-shortcut-click="mod+k" ` + post + `data-cui-rpc-body='{"a":"BODY"}' ` + sure + `>x</button>`, `key('warm-sig', {key:'k', ctrlKey:true})`, "BODY"},
+		{"row click past a leave guard", guarded + note + `<div data-hui-table data-hui-table-row-click><div data-hui-table-scroll><table><tbody><tr><td id="ask">x</td><td><a href="/away">y</a></td></tr></tbody></table></div></div>`, `type('ask-guard', 'DIRTY'); press('ask')`, ""},
+		{"GET form past a leave guard", guarded + note + `<form method="get" action="/away" data-cui-spa><button id="ask">x</button></form>`, `type('ask-guard', 'DIRTY'); press('ask')`, ""},
+	} {
+		for _, answer := range []string{"accept", "cancel"} {
+			start(tc.name+", "+answer, key+`
+				const box = document.createElement('div');
+				box.innerHTML = window.__gofastr_tp.createHTML(`+strconv.Quote(tc.html)+`);
+				document.querySelector('main').append(box);
+				`+tc.act+`; type('ask-note', 'LATER'); press('fill-after');`)
+			tc.answer(t, ctx, answer, saved)
+		}
+	}
+}
+
+func (tc lazyQuestion) answer(t *testing.T, ctx context.Context, answer string, saved *atomic.Value) {
+	t.Helper()
+	label, part := tc.name+", "+answer, answer
+	leaves := answer == "accept" && tc.sent == ""
+	if leaves {
+		part = "accept-danger"
+	}
+	mustPoll(t, ctx, `document.querySelector('body > dialog[open]') !== null`, "the question did not open: "+label)
+	if !evalBool(t, ctx, `document.getElementById('tsave-note').value === 'BEFORE'`) {
+		t.Fatalf("%s: the next click ran before the question was answered", label)
+	}
+	chromedptest.MustDo(t, ctx, leaveDialogClick(part))
+	if leaves {
+		mustPoll(t, ctx, `location.pathname === '/away'`, "the move did not go ahead: "+label)
+		return
+	}
+	mustPoll(t, ctx, `document.getElementById('ask-note').value === 'LATER' && document.getElementById('tsave-note').value === 'AFTER'`, "replay did not go on after the question: "+label)
+	if answer == "accept" {
+		waitAtomicContains(t, saved, []string{tc.sent}, label)
+	}
+	if got, _ := saved.Load().(string); strings.Contains(got, "LATER") || answer == "cancel" && got != "" {
+		t.Fatalf("%s: sent %q", label, got)
+	}
+	mustEval(t, ctx, `void document.getElementById('ask-guard')?.form.reset()`)
 }
 
 func checkLazyFailClosedGuards(t *testing.T) {

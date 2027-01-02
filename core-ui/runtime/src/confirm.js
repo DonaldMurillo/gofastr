@@ -25,7 +25,7 @@
     // A question nobody is asked answers in a task of its own: the browser
     // drops a requestSubmit made while the submit event is still going round.
     const held = _ga(el, A + '-if');
-    if (held && ![...document.querySelectorAll(held)].some((c) => c.value?.trim())) return new Promise((r) => setTimeout(() => r(live())));
+    if (held && ![...document.querySelectorAll(held)].some((c) => c.value?.trim())) return NS._asked = new Promise((r) => setTimeout(() => r(live())));
     // Regions that redraw wait while a control in them is asked about: a
     // form swapped out behind its dialog submits nothing. The mark goes
     _x('setAttribute', el, A + 'ing', '');
@@ -104,7 +104,7 @@
     const back = document.activeElement;
     const mine = { dlg, opened: false, live };
     pending = mine;
-    return new Promise((resolve) => {
+    return NS._asked = new Promise((resolve) => {
       let answer = false;
       let done = false;
       const finish = (v) => {
