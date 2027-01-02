@@ -158,59 +158,62 @@ func validateRSLConfig(cfg *RSLConfig) {
 		panic("framework.WithRSL: at least one Content entry is required")
 	}
 	for i, c := range cfg.Contents {
-		if strings.TrimSpace(c.URL) == "" {
-			panic(fmt.Sprintf("framework.WithRSL: Contents[%d].URL is required", i))
-		}
-		validateWellKnownURL("framework.WithRSL", fmt.Sprintf("Contents[%d].URL", i), c.URL)
-		if c.Server != "" {
-			validateWellKnownURL("framework.WithRSL", fmt.Sprintf("Contents[%d].Server", i), c.Server)
-		}
-		if c.Terms != "" {
-			validateWellKnownURL("framework.WithRSL", fmt.Sprintf("Contents[%d].Terms", i), c.Terms)
-		}
-		if c.LastMod != "" {
-			if _, err := parseARDRFC3339(c.LastMod); err != nil {
-				panic(fmt.Sprintf("framework.WithRSL: Contents[%d].LastMod must be RFC 3339 with UTC offset", i))
-			}
-		}
-		if len(c.Licenses) == 0 {
-			panic(fmt.Sprintf("framework.WithRSL: Contents[%d]: at least one License is required", i))
-		}
-		for j, l := range c.Licenses {
-			lp := fmt.Sprintf("framework.WithRSL: Contents[%d].Licenses[%d]", i, j)
-			validateRSLTokens(lp+".PermitsUsage", l.PermitsUsage, rslUsageTokens)
-			validateRSLTokens(lp+".ProhibitsUsage", l.ProhibitsUsage, rslUsageTokens)
-			validateRSLTokens(lp+".PermitsUser", l.PermitsUser, rslUserTokens)
-			validateRSLTokens(lp+".ProhibitsUser", l.ProhibitsUser, rslUserTokens)
-			validateRSLGeo(lp+".PermitsGeo", l.PermitsGeo)
-			validateRSLGeo(lp+".ProhibitsGeo", l.ProhibitsGeo)
-			if l.Payment != nil {
-				p := l.Payment
-				if p.Type != "" && !rslPaymentTypes[p.Type] {
-					panic(fmt.Sprintf("%s.Payment.Type %q is invalid", lp, p.Type))
-				}
-				if p.Amount != "" {
-					if p.Type == "" {
-						panic(lp + ".Payment.Type is required when Amount is set")
-					}
-					if !isValidRSLDecimal(p.Amount) {
-						panic(lp + ".Payment.Amount must be a non-negative decimal number (digits with optional fractional digits)")
-					}
-					if !isValidISO4217(p.Currency) {
-						panic(lp + ".Payment.Currency must be an uppercase 3-letter ISO 4217 code when Amount is set")
-					}
-				} else if p.Currency != "" {
-					panic(lp + ".Payment.Currency requires Amount to be set")
-				}
-				if p.Standard != "" {
-					validateWellKnownURL("framework.WithRSL", fmt.Sprintf("Contents[%d].Licenses[%d].Payment.Standard", i, j), p.Standard)
-				}
-				if p.Custom != "" {
-					validateWellKnownURL("framework.WithRSL", fmt.Sprintf("Contents[%d].Licenses[%d].Payment.Custom", i, j), p.Custom)
-				}
-			}
+		validateRSLContent(i, c)
+	}
+}
+
+func validateRSLContent(i int, c RSLContent) {
+	if strings.TrimSpace(c.URL) == "" {
+		panic(fmt.Sprintf("framework.WithRSL: Contents[%d].URL is required", i))
+	}
+	validateWellKnownURL("framework.WithRSL", fmt.Sprintf("Contents[%d].URL", i), c.URL)
+	validateWellKnownURL("framework.WithRSL", fmt.Sprintf("Contents[%d].Server", i), c.Server)
+	validateWellKnownURL("framework.WithRSL", fmt.Sprintf("Contents[%d].Terms", i), c.Terms)
+	if c.LastMod != "" {
+		if _, err := parseARDRFC3339(c.LastMod); err != nil {
+			panic(fmt.Sprintf("framework.WithRSL: Contents[%d].LastMod must be RFC 3339 with UTC offset", i))
 		}
 	}
+	if len(c.Licenses) == 0 {
+		panic(fmt.Sprintf("framework.WithRSL: Contents[%d]: at least one License is required", i))
+	}
+	for j, l := range c.Licenses {
+		validateRSLLicense(i, j, l)
+	}
+}
+
+func validateRSLLicense(i, j int, l RSLLicense) {
+	lp := fmt.Sprintf("framework.WithRSL: Contents[%d].Licenses[%d]", i, j)
+	validateRSLTokens(lp+".PermitsUsage", l.PermitsUsage, rslUsageTokens)
+	validateRSLTokens(lp+".ProhibitsUsage", l.ProhibitsUsage, rslUsageTokens)
+	validateRSLTokens(lp+".PermitsUser", l.PermitsUser, rslUserTokens)
+	validateRSLTokens(lp+".ProhibitsUser", l.ProhibitsUser, rslUserTokens)
+	validateRSLGeo(lp+".PermitsGeo", l.PermitsGeo)
+	validateRSLGeo(lp+".ProhibitsGeo", l.ProhibitsGeo)
+	if l.Payment != nil {
+		validateRSLPayment(i, j, lp, l.Payment)
+	}
+}
+
+func validateRSLPayment(i, j int, lp string, p *RSLPayment) {
+	if p.Type != "" && !rslPaymentTypes[p.Type] {
+		panic(fmt.Sprintf("%s.Payment.Type %q is invalid", lp, p.Type))
+	}
+	if p.Amount != "" {
+		if p.Type == "" {
+			panic(lp + ".Payment.Type is required when Amount is set")
+		}
+		if !isValidRSLDecimal(p.Amount) {
+			panic(lp + ".Payment.Amount must be a non-negative decimal number (digits with optional fractional digits)")
+		}
+		if !isValidISO4217(p.Currency) {
+			panic(lp + ".Payment.Currency must be an uppercase 3-letter ISO 4217 code when Amount is set")
+		}
+	} else if p.Currency != "" {
+		panic(lp + ".Payment.Currency requires Amount to be set")
+	}
+	validateWellKnownURL("framework.WithRSL", fmt.Sprintf("Contents[%d].Licenses[%d].Payment.Standard", i, j), p.Standard)
+	validateWellKnownURL("framework.WithRSL", fmt.Sprintf("Contents[%d].Licenses[%d].Payment.Custom", i, j), p.Custom)
 }
 
 func validateRSLTokens(field string, tokens []string, allowed map[string]bool) {
@@ -282,6 +285,61 @@ type xmlRSLAmount struct {
 	Value    string `xml:",chardata"`
 }
 
+func appendRSLRule(rules []xmlRSLRule, typ string, vals []string) []xmlRSLRule {
+	if len(vals) == 0 {
+		return rules
+	}
+	return append(rules, xmlRSLRule{Type: typ, Value: strings.Join(vals, " ")})
+}
+
+func buildXMLRSLPayment(base string, p *RSLPayment) *xmlRSLPayment {
+	if p == nil {
+		return nil
+	}
+	xp := &xmlRSLPayment{Type: p.Type}
+	if p.Standard != "" {
+		xp.Standard = resolveCatalogURL(base, p.Standard)
+	}
+	if p.Custom != "" {
+		xp.Custom = resolveCatalogURL(base, p.Custom)
+	}
+	if p.Amount != "" {
+		xp.Amount = &xmlRSLAmount{Currency: p.Currency, Value: p.Amount}
+	}
+	return xp
+}
+
+func buildXMLRSLLicense(base string, l RSLLicense) xmlRSLLicense {
+	var xl xmlRSLLicense
+	xl.Permits = appendRSLRule(xl.Permits, "usage", l.PermitsUsage)
+	xl.Permits = appendRSLRule(xl.Permits, "user", l.PermitsUser)
+	xl.Permits = appendRSLRule(xl.Permits, "geo", l.PermitsGeo)
+	xl.Prohibits = appendRSLRule(xl.Prohibits, "usage", l.ProhibitsUsage)
+	xl.Prohibits = appendRSLRule(xl.Prohibits, "user", l.ProhibitsUser)
+	xl.Prohibits = appendRSLRule(xl.Prohibits, "geo", l.ProhibitsGeo)
+	xl.Payment = buildXMLRSLPayment(base, l.Payment)
+	return xl
+}
+
+func buildXMLRSLContent(base string, c RSLContent) xmlRSLContent {
+	xc := xmlRSLContent{
+		URL:       c.URL,
+		LastMod:   c.LastMod,
+		Copyright: c.Copyright,
+		Licenses:  make([]xmlRSLLicense, 0, len(c.Licenses)),
+	}
+	if c.Server != "" {
+		xc.Server = resolveCatalogURL(base, c.Server)
+	}
+	if c.Terms != "" {
+		xc.Terms = resolveCatalogURL(base, c.Terms)
+	}
+	for _, l := range c.Licenses {
+		xc.Licenses = append(xc.Licenses, buildXMLRSLLicense(base, l))
+	}
+	return xc
+}
+
 func (a *App) renderRSLXML(base string) ([]byte, error) {
 	cfg := a.rsl
 	doc := xmlRSLDoc{
@@ -290,53 +348,7 @@ func (a *App) renderRSLXML(base string) ([]byte, error) {
 		Contents: make([]xmlRSLContent, 0, len(cfg.Contents)),
 	}
 	for _, c := range cfg.Contents {
-		xc := xmlRSLContent{
-			URL:       c.URL,
-			LastMod:   c.LastMod,
-			Copyright: c.Copyright,
-		}
-		if c.Server != "" {
-			xc.Server = resolveCatalogURL(base, c.Server)
-		}
-		if c.Terms != "" {
-			xc.Terms = resolveCatalogURL(base, c.Terms)
-		}
-		for _, l := range c.Licenses {
-			xl := xmlRSLLicense{}
-			if len(l.PermitsUsage) > 0 {
-				xl.Permits = append(xl.Permits, xmlRSLRule{Type: "usage", Value: strings.Join(l.PermitsUsage, " ")})
-			}
-			if len(l.PermitsUser) > 0 {
-				xl.Permits = append(xl.Permits, xmlRSLRule{Type: "user", Value: strings.Join(l.PermitsUser, " ")})
-			}
-			if len(l.PermitsGeo) > 0 {
-				xl.Permits = append(xl.Permits, xmlRSLRule{Type: "geo", Value: strings.Join(l.PermitsGeo, " ")})
-			}
-			if len(l.ProhibitsUsage) > 0 {
-				xl.Prohibits = append(xl.Prohibits, xmlRSLRule{Type: "usage", Value: strings.Join(l.ProhibitsUsage, " ")})
-			}
-			if len(l.ProhibitsUser) > 0 {
-				xl.Prohibits = append(xl.Prohibits, xmlRSLRule{Type: "user", Value: strings.Join(l.ProhibitsUser, " ")})
-			}
-			if len(l.ProhibitsGeo) > 0 {
-				xl.Prohibits = append(xl.Prohibits, xmlRSLRule{Type: "geo", Value: strings.Join(l.ProhibitsGeo, " ")})
-			}
-			if l.Payment != nil {
-				xp := &xmlRSLPayment{Type: l.Payment.Type}
-				if l.Payment.Standard != "" {
-					xp.Standard = resolveCatalogURL(base, l.Payment.Standard)
-				}
-				if l.Payment.Custom != "" {
-					xp.Custom = resolveCatalogURL(base, l.Payment.Custom)
-				}
-				if l.Payment.Amount != "" {
-					xp.Amount = &xmlRSLAmount{Currency: l.Payment.Currency, Value: l.Payment.Amount}
-				}
-				xl.Payment = xp
-			}
-			xc.Licenses = append(xc.Licenses, xl)
-		}
-		doc.Contents = append(doc.Contents, xc)
+		doc.Contents = append(doc.Contents, buildXMLRSLContent(base, c))
 	}
 	body, err := xml.MarshalIndent(doc, "", "  ")
 	if err != nil {

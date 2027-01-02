@@ -239,44 +239,46 @@ func siteNLWebConfig(search *sitesearch.Battery) framework.NLWebConfig {
 				return nil, err
 			}
 			hits := idx.Search(cmp.Or(req.DecontextualizedQuery, req.Query), 10)
-			out := make([]framework.NLWebResult, 0, len(hits))
 			var maxScore int64
 			for _, h := range hits {
-				if h.Score > maxScore {
-					maxScore = h.Score
-				}
+				maxScore = max(maxScore, h.Score)
 			}
+			out := make([]framework.NLWebResult, 0, len(hits))
 			for _, h := range hits {
-				var excerpt strings.Builder
-				for _, seg := range h.Excerpt {
-					excerpt.WriteString(seg.Text)
-				}
-				score := 50
-				if maxScore > 0 {
-					score = max(1, int((h.Score*100)/maxScore))
-				}
-				schemaType := "WebPage"
-				if strings.HasPrefix(h.URL, "/docs/") || strings.HasPrefix(h.URL, "/components/") || strings.HasPrefix(h.URL, "/headless/") {
-					schemaType = "TechArticle"
-				}
-				absURL := publicURL() + h.URL
-				desc := strings.TrimSpace(excerpt.String())
-				out = append(out, framework.NLWebResult{
-					URL:         absURL,
-					Name:        h.Title,
-					Site:        domain,
-					Score:       score,
-					Description: desc,
-					SchemaObject: map[string]any{
-						"@context":    "https://schema.org",
-						"@type":       schemaType,
-						"name":        h.Title,
-						"url":         absURL,
-						"description": desc,
-					},
-				})
+				out = append(out, siteNLWebResult(domain, h, maxScore))
 			}
 			return out, nil
+		},
+	}
+}
+
+func siteNLWebResult(domain string, h sitesearch.Result, maxScore int64) framework.NLWebResult {
+	var excerpt strings.Builder
+	for _, seg := range h.Excerpt {
+		excerpt.WriteString(seg.Text)
+	}
+	score := 50
+	if maxScore > 0 {
+		score = max(1, int((h.Score*100)/maxScore))
+	}
+	schemaType := "WebPage"
+	if strings.HasPrefix(h.URL, "/docs/") || strings.HasPrefix(h.URL, "/components/") || strings.HasPrefix(h.URL, "/headless/") {
+		schemaType = "TechArticle"
+	}
+	absURL := publicURL() + h.URL
+	desc := strings.TrimSpace(excerpt.String())
+	return framework.NLWebResult{
+		URL:         absURL,
+		Name:        h.Title,
+		Site:        domain,
+		Score:       score,
+		Description: desc,
+		SchemaObject: map[string]any{
+			"@context":    "https://schema.org",
+			"@type":       schemaType,
+			"name":        h.Title,
+			"url":         absURL,
+			"description": desc,
 		},
 	}
 }

@@ -290,10 +290,7 @@ func cloneARDEntry(e ARDEntry) ARDEntry {
 	out.Capabilities = slices.Clone(e.Capabilities)
 	out.Tags = slices.Clone(e.Tags)
 	if e.Metadata != nil {
-		out.Metadata = make(map[string]any, len(e.Metadata))
-		for k, v := range e.Metadata {
-			out.Metadata[k] = v
-		}
+		out.Metadata = maps.Clone(e.Metadata)
 	}
 	if e.Publisher != nil {
 		p := *e.Publisher
@@ -302,47 +299,51 @@ func cloneARDEntry(e ARDEntry) ARDEntry {
 	if e.TrustManifests != nil {
 		out.TrustManifests = make([]ARDTrustManifest, len(e.TrustManifests))
 		for i, tm := range e.TrustManifests {
-			c := tm
-			if tm.Subject != nil {
-				s := *tm.Subject
-				if tm.Subject.ExtensionDigests != nil {
-					s.ExtensionDigests = make(map[string]string, len(tm.Subject.ExtensionDigests))
-					for k, v := range tm.Subject.ExtensionDigests {
-						s.ExtensionDigests[k] = v
-					}
-				}
-				c.Subject = &s
-			}
-			if tm.Signature != nil {
-				sig := *tm.Signature
-				c.Signature = &sig
-			}
-			c.AdditionalSignatures = deepCloneJSONValue(tm.AdditionalSignatures)
-			if tm.TrustSchema != nil {
-				ts := *tm.TrustSchema
-				ts.VerificationMethods = slices.Clone(tm.TrustSchema.VerificationMethods)
-				c.TrustSchema = &ts
-			}
-			if tm.Attestations != nil {
-				c.Attestations = make([]ARDAttestation, len(tm.Attestations))
-				for j, att := range tm.Attestations {
-					ac := att
-					if att.Size != nil {
-						sz := *att.Size
-						ac.Size = &sz
-					}
-					c.Attestations[j] = ac
-				}
-			}
-			c.Provenance = slices.Clone(tm.Provenance)
-			if tm.Extensions != nil {
-				c.Extensions = deepCloneJSONMap(tm.Extensions)
-			}
-			out.TrustManifests[i] = c
+			out.TrustManifests[i] = cloneARDTrustManifest(tm)
 		}
 	}
 	if e.Extensions != nil {
 		out.Extensions = deepCloneJSONMap(e.Extensions)
+	}
+	return out
+}
+
+func cloneARDTrustManifest(tm ARDTrustManifest) ARDTrustManifest {
+	c := tm
+	if tm.Subject != nil {
+		s := *tm.Subject
+		s.ExtensionDigests = maps.Clone(tm.Subject.ExtensionDigests)
+		c.Subject = &s
+	}
+	if tm.Signature != nil {
+		sig := *tm.Signature
+		c.Signature = &sig
+	}
+	c.AdditionalSignatures = deepCloneJSONValue(tm.AdditionalSignatures)
+	if tm.TrustSchema != nil {
+		ts := *tm.TrustSchema
+		ts.VerificationMethods = slices.Clone(tm.TrustSchema.VerificationMethods)
+		c.TrustSchema = &ts
+	}
+	if tm.Attestations != nil {
+		c.Attestations = cloneARDAttestations(tm.Attestations)
+	}
+	c.Provenance = slices.Clone(tm.Provenance)
+	if tm.Extensions != nil {
+		c.Extensions = deepCloneJSONMap(tm.Extensions)
+	}
+	return c
+}
+
+func cloneARDAttestations(in []ARDAttestation) []ARDAttestation {
+	out := make([]ARDAttestation, len(in))
+	for i, att := range in {
+		ac := att
+		if att.Size != nil {
+			sz := *att.Size
+			ac.Size = &sz
+		}
+		out[i] = ac
 	}
 	return out
 }
@@ -354,18 +355,22 @@ func deepCloneJSONMap(in map[string]any) map[string]any {
 	return deepCloneJSONMapSeen(in, map[uintptr]bool{})
 }
 
+func enterCloneCycle(ptr uintptr, seen map[uintptr]bool) func() {
+	if ptr == 0 {
+		return func() {}
+	}
+	if seen[ptr] {
+		panic("framework.WithARD: cyclic value is not valid JSON")
+	}
+	seen[ptr] = true
+	return func() { delete(seen, ptr) }
+}
+
 func deepCloneJSONMapSeen(in map[string]any, seen map[uintptr]bool) map[string]any {
 	if in == nil {
 		return nil
 	}
-	ptr := reflect.ValueOf(in).Pointer()
-	if ptr != 0 {
-		if seen[ptr] {
-			panic("framework.WithARD: cyclic value is not valid JSON")
-		}
-		seen[ptr] = true
-		defer delete(seen, ptr)
-	}
+	defer enterCloneCycle(reflect.ValueOf(in).Pointer(), seen)()
 	out := make(map[string]any, len(in))
 	for k, v := range in {
 		out[k] = deepCloneJSONValueSeen(v, seen)
@@ -381,132 +386,146 @@ func deepCloneJSONValueSeen(v any, seen map[uintptr]bool) any {
 	if v == nil {
 		return nil
 	}
+	if out, ok := cloneKnownJSONValue(v, seen); ok {
+		return out
+	}
+	return cloneReflectJSONValue(v, seen)
+}
+
+func cloneKnownJSONValue(v any, seen map[uintptr]bool) (any, bool) {
 	switch x := v.(type) {
 	case json.RawMessage:
 		if x == nil {
-			return nil
+			return nil, true
 		}
-		return append(json.RawMessage(nil), x...)
+		return append(json.RawMessage(nil), x...), true
 	case []byte:
 		if x == nil {
-			return nil
+			return nil, true
 		}
-		return bytes.Clone(x)
+		return bytes.Clone(x), true
 	case map[string]any:
-		return deepCloneJSONMapSeen(x, seen)
+		return deepCloneJSONMapSeen(x, seen), true
 	case map[string]string:
-		return maps.Clone(x)
+		return maps.Clone(x), true
 	case []any:
-		if x == nil {
-			return nil
-		}
-		ptr := reflect.ValueOf(x).Pointer()
-		if ptr != 0 && len(x) > 0 {
-			if seen[ptr] {
-				panic("framework.WithARD: cyclic value is not valid JSON")
-			}
-			seen[ptr] = true
-			defer delete(seen, ptr)
-		}
-		out := make([]any, len(x))
-		for i, elem := range x {
-			out[i] = deepCloneJSONValueSeen(elem, seen)
-		}
-		return out
+		return cloneAnySliceSeen(x, seen), true
 	case []string:
-		return slices.Clone(x)
+		return slices.Clone(x), true
 	case time.Time:
-		return x
+		return x, true
+	default:
+		return nil, false
 	}
+}
+
+func cloneAnySliceSeen(x []any, seen map[uintptr]bool) any {
+	if x == nil {
+		return nil
+	}
+	if len(x) > 0 {
+		defer enterCloneCycle(reflect.ValueOf(x).Pointer(), seen)()
+	}
+	out := make([]any, len(x))
+	for i, elem := range x {
+		out[i] = deepCloneJSONValueSeen(elem, seen)
+	}
+	return out
+}
+
+func cloneReflectJSONValue(v any, seen map[uintptr]bool) any {
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Map:
-		if rv.IsNil() || rv.Type().Key().Kind() != reflect.String {
-			return v
-		}
-		ptr := rv.Pointer()
-		if ptr != 0 {
-			if seen[ptr] {
-				panic("framework.WithARD: cyclic value is not valid JSON")
-			}
-			seen[ptr] = true
-			defer delete(seen, ptr)
-		}
-		out := make(map[string]any, rv.Len())
-		iter := rv.MapRange()
-		for iter.Next() {
-			out[iter.Key().String()] = deepCloneJSONValueSeen(iter.Value().Interface(), seen)
-		}
-		return out
+		return cloneReflectMapSeen(rv, v, seen)
 	case reflect.Slice:
-		if rv.IsNil() {
-			return v
-		}
-		ptr := rv.Pointer()
-		if ptr != 0 && rv.Len() > 0 {
-			if seen[ptr] {
-				panic("framework.WithARD: cyclic value is not valid JSON")
-			}
-			seen[ptr] = true
-			defer delete(seen, ptr)
-		}
-		out := make([]any, rv.Len())
-		for i := range rv.Len() {
-			out[i] = deepCloneJSONValueSeen(rv.Index(i).Interface(), seen)
-		}
-		return out
+		return cloneReflectSliceSeen(rv, v, seen)
 	case reflect.Pointer:
-		if rv.IsNil() {
-			return nil
-		}
-		ptr := rv.Pointer()
-		if seen[ptr] {
-			panic("framework.WithARD: cyclic value is not valid JSON")
-		}
-		seen[ptr] = true
-		defer delete(seen, ptr)
-		if rv.Elem().Kind() == reflect.Struct {
-			if b, err := json.Marshal(v); err == nil {
-				var detached any
-				if err := jsonexact.Unmarshal(b, &detached); err == nil {
-					return detached
-				}
-			}
-			return v
-		}
-		return deepCloneJSONValueSeen(rv.Elem().Interface(), seen)
+		return cloneReflectPointerSeen(rv, v, seen)
 	case reflect.Struct:
-		if b, err := json.Marshal(v); err == nil {
-			var detached any
-			if err := jsonexact.Unmarshal(b, &detached); err == nil {
-				return detached
-			}
-		}
-		return v
+		return detachStructJSON(v)
 	default:
 		return v
 	}
 }
 
+func cloneReflectMapSeen(rv reflect.Value, orig any, seen map[uintptr]bool) any {
+	if rv.IsNil() || rv.Type().Key().Kind() != reflect.String {
+		return orig
+	}
+	defer enterCloneCycle(rv.Pointer(), seen)()
+	out := make(map[string]any, rv.Len())
+	iter := rv.MapRange()
+	for iter.Next() {
+		out[iter.Key().String()] = deepCloneJSONValueSeen(iter.Value().Interface(), seen)
+	}
+	return out
+}
+
+func cloneReflectSliceSeen(rv reflect.Value, orig any, seen map[uintptr]bool) any {
+	if rv.IsNil() {
+		return orig
+	}
+	if rv.Len() > 0 {
+		defer enterCloneCycle(rv.Pointer(), seen)()
+	}
+	out := make([]any, rv.Len())
+	for i := range rv.Len() {
+		out[i] = deepCloneJSONValueSeen(rv.Index(i).Interface(), seen)
+	}
+	return out
+}
+
+func cloneReflectPointerSeen(rv reflect.Value, orig any, seen map[uintptr]bool) any {
+	if rv.IsNil() {
+		return nil
+	}
+	defer enterCloneCycle(rv.Pointer(), seen)()
+	if rv.Elem().Kind() == reflect.Struct {
+		return detachStructJSON(orig)
+	}
+	return deepCloneJSONValueSeen(rv.Elem().Interface(), seen)
+}
+
+func detachStructJSON(v any) any {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	var detached any
+	if err := jsonexact.Unmarshal(b, &detached); err != nil {
+		return v
+	}
+	return detached
+}
+
 func validateARDConfig(cfg *ARDConfig) {
-	if cfg.Publisher != "" {
-		if !isStrictDNSName(cfg.Publisher) || cfg.Publisher == "localhost" {
-			panic("framework.WithARD: Publisher must be a valid DNS domain name")
-		}
+	if cfg.Publisher != "" && (!isStrictDNSName(cfg.Publisher) || cfg.Publisher == "localhost") {
+		panic("framework.WithARD: Publisher must be a valid DNS domain name")
 	}
-	if cfg.Host != nil {
-		if strings.TrimSpace(cfg.Host.DisplayName) == "" {
-			panic("framework.WithARD: Host.DisplayName is required when Host is set")
-		}
-		if !utf8.ValidString(cfg.Host.DisplayName) {
-			panic("framework.WithARD: Host.DisplayName must be valid UTF-8")
-		}
-		validateWellKnownURL("framework.WithARD", "Host.DocumentationURL", cfg.Host.DocumentationURL)
-		validateWellKnownURL("framework.WithARD", "Host.LogoURL", cfg.Host.LogoURL)
-	}
+	validateARDHost(cfg.Host)
 	validateWellKnownRoutePath("framework.WithARD", "RegistryPath", cfg.RegistryPath)
-	for i := range cfg.Referrals {
-		r := &cfg.Referrals[i]
+	validateARDReferrals(cfg.Referrals)
+	validateARDEntriesUniqueness(cfg.Entries)
+}
+
+func validateARDHost(h *ARDHost) {
+	if h == nil {
+		return
+	}
+	if strings.TrimSpace(h.DisplayName) == "" {
+		panic("framework.WithARD: Host.DisplayName is required when Host is set")
+	}
+	if !utf8.ValidString(h.DisplayName) {
+		panic("framework.WithARD: Host.DisplayName must be valid UTF-8")
+	}
+	validateWellKnownURL("framework.WithARD", "Host.DocumentationURL", h.DocumentationURL)
+	validateWellKnownURL("framework.WithARD", "Host.LogoURL", h.LogoURL)
+}
+
+func validateARDReferrals(refs []ARDReferral) {
+	for i := range refs {
+		r := &refs[i]
 		if !isValidAbsoluteURI(r.Identifier) {
 			panic(fmt.Sprintf("framework.WithARD: Referrals[%d].Identifier must be a valid absolute URI", i))
 		}
@@ -524,70 +543,87 @@ func validateARDConfig(cfg *ARDConfig) {
 		}
 		validateWellKnownURL("framework.WithARD", fmt.Sprintf("Referrals[%d].URL", i), r.URL)
 	}
+}
 
-	type idState struct {
-		unversioned bool
-		versions    map[string]bool
-	}
-	seen := make(map[string]*idState, len(cfg.Entries))
-	for i, e := range cfg.Entries {
+type ardEntryIDState struct {
+	unversioned bool
+	versions    map[string]bool
+}
+
+func validateARDEntriesUniqueness(entries []ARDEntry) {
+	seen := make(map[string]*ardEntryIDState, len(entries))
+	for i, e := range entries {
 		validateARDEntry(i, e)
 		st := seen[e.Identifier]
 		if st == nil {
-			st = &idState{versions: map[string]bool{}}
+			st = &ardEntryIDState{versions: map[string]bool{}}
 			seen[e.Identifier] = st
 		}
-		if e.Version == "" {
-			if st.unversioned || len(st.versions) > 0 {
-				panic(fmt.Sprintf("framework.WithARD: Entries[%d] (%s): an entry without Version must be the only entry with its Identifier", i, e.Identifier))
-			}
-			st.unversioned = true
-		} else {
-			if st.unversioned || st.versions[e.Version] {
-				panic(fmt.Sprintf("framework.WithARD: Entries[%d] (%s): duplicate (Identifier, Version) pair (%q)", i, e.Identifier, e.Version))
-			}
-			st.versions[e.Version] = true
+		recordARDEntryVersion(i, e, st)
+	}
+}
+
+func recordARDEntryVersion(i int, e ARDEntry, st *ardEntryIDState) {
+	if e.Version == "" {
+		if st.unversioned || len(st.versions) > 0 {
+			panic(fmt.Sprintf("framework.WithARD: Entries[%d] (%s): an entry without Version must be the only entry with its Identifier", i, e.Identifier))
+		}
+		st.unversioned = true
+		return
+	}
+	if st.unversioned || st.versions[e.Version] {
+		panic(fmt.Sprintf("framework.WithARD: Entries[%d] (%s): duplicate (Identifier, Version) pair (%q)", i, e.Identifier, e.Version))
+	}
+	st.versions[e.Version] = true
+}
+
+func validateUTF8Slice(prefix string, ss []string) {
+	for _, s := range ss {
+		if !utf8.ValidString(s) {
+			panic(prefix + ": invalid UTF-8")
 		}
 	}
 }
 
 func validateARDEntry(idx int, e ARDEntry) {
 	prefix := fmt.Sprintf("framework.WithARD: Entries[%d]", idx)
+	validateARDEntryBasics(prefix, e)
+	validateARDEntryMetadata(prefix, e)
+	for j, tm := range e.TrustManifests {
+		validateARDTrustManifest(fmt.Sprintf("%s.TrustManifests[%d]", prefix, j), e, tm)
+	}
+	for _, k := range slices.Sorted(maps.Keys(e.Extensions)) {
+		if ardReservedEntryKeys[k] {
+			panic(fmt.Sprintf("%s.Extensions[%q]: collides with core ARD entry term", prefix, k))
+		}
+		validateJCSValue(fmt.Sprintf("%s.Extensions[%q]", prefix, k), e.Extensions[k])
+	}
+}
+
+func validateARDEntryBasics(prefix string, e ARDEntry) {
 	if !isValidAbsoluteURI(e.Identifier) {
 		panic(prefix + ": Identifier must be a valid absolute URI")
 	}
 	if !utf8.ValidString(e.Identifier) || !utf8.ValidString(e.DisplayName) || !utf8.ValidString(e.Description) {
 		panic(prefix + ": Identifier, DisplayName, and Description must be valid UTF-8")
 	}
-	for _, s := range e.Capabilities {
-		if !utf8.ValidString(s) {
-			panic(prefix + ".Capabilities: invalid UTF-8")
-		}
-	}
-	for _, s := range e.Tags {
-		if !utf8.ValidString(s) {
-			panic(prefix + ".Tags: invalid UTF-8")
-		}
-	}
-	for _, s := range e.RepresentativeQueries {
-		if !utf8.ValidString(s) {
-			panic(prefix + ".RepresentativeQueries: invalid UTF-8")
-		}
-	}
+	validateUTF8Slice(prefix+".Capabilities", e.Capabilities)
+	validateUTF8Slice(prefix+".Tags", e.Tags)
+	validateUTF8Slice(prefix+".RepresentativeQueries", e.RepresentativeQueries)
 	if strings.TrimSpace(e.Type) == "" {
 		panic(prefix + ": Type is required")
 	}
-	hasURL := e.URL != ""
-	hasData := e.Data != nil
-	if hasURL == hasData {
+	if (e.URL != "") == (e.Data != nil) {
 		panic(prefix + ": exactly one of URL or Data must be set")
 	}
-	if hasURL {
+	if e.URL != "" {
 		validateWellKnownURL("framework.WithARD", prefix+".URL", e.URL)
-	}
-	if hasData {
+	} else {
 		validateJCSValue(prefix+".Data", e.Data)
 	}
+}
+
+func validateARDEntryMetadata(prefix string, e ARDEntry) {
 	if e.Context != nil {
 		validateJCSValue(prefix+".Context", e.Context)
 	}
@@ -601,82 +637,86 @@ func validateARDEntry(idx int, e ARDEntry) {
 			panic(fmt.Sprintf("%s.Metadata[%q]: value must be valid UTF-8 string, JCS-safe finite number, bool, or nil", prefix, k))
 		}
 	}
-	if e.Publisher != nil {
-		if strings.TrimSpace(e.Publisher.Identifier) == "" || strings.TrimSpace(e.Publisher.DisplayName) == "" {
-			panic(prefix + ".Publisher: Identifier and DisplayName are required")
+	if e.Publisher != nil && (strings.TrimSpace(e.Publisher.Identifier) == "" || strings.TrimSpace(e.Publisher.DisplayName) == "") {
+		panic(prefix + ".Publisher: Identifier and DisplayName are required")
+	}
+}
+
+func validateARDTrustManifest(tp string, e ARDEntry, tm ARDTrustManifest) {
+	if !isValidAbsoluteURI(tm.Contributor) {
+		panic(tp + ": Contributor must be an absolute URI")
+	}
+	validateARDTrustSubject(tp, e, tm.Subject)
+	validateARDTrustSignature(tp, tm)
+	if tm.AdditionalSignatures != nil {
+		validateJCSValue(tp+".AdditionalSignatures", tm.AdditionalSignatures)
+	}
+	if tm.TrustSchema != nil && (strings.TrimSpace(tm.TrustSchema.Identifier) == "" || strings.TrimSpace(tm.TrustSchema.Version) == "") {
+		panic(tp + ".TrustSchema: Identifier and Version are required")
+	}
+	validateARDTrustEvidence(tp, tm)
+}
+
+func validateARDTrustSubject(tp string, e ARDEntry, subj *ARDTrustSubject) {
+	if subj == nil {
+		return
+	}
+	if strings.TrimSpace(subj.Identifier) == "" || strings.TrimSpace(subj.Type) == "" {
+		panic(tp + ".Subject: Identifier and Type are required")
+	}
+	if subj.Identifier != e.Identifier || subj.Type != e.Type {
+		panic(tp + ".Subject: Identifier and Type must match the parent entry")
+	}
+	if subj.Digest == "" && subj.URL == "" {
+		panic(tp + ".Subject: at least one of Digest or URL is required")
+	}
+	if subj.URL != "" {
+		validateWellKnownURL("framework.WithARD", tp+".Subject.URL", subj.URL)
+	}
+	if subj.Version != "" && subj.Version != e.Version {
+		panic(tp + ".Subject.Version: must equal entry Version when set")
+	}
+}
+
+func validateARDTrustSignature(tp string, tm ARDTrustManifest) {
+	if tm.Signature == nil {
+		return
+	}
+	if tm.Subject == nil {
+		panic(tp + ": Signature requires Subject")
+	}
+	if tm.Signature.Signer != tm.Contributor {
+		panic(tp + ".Signature.Signer: must equal Contributor")
+	}
+	if strings.TrimSpace(tm.Signature.Profile) == "" || strings.TrimSpace(tm.Signature.IssuedAt) == "" || strings.TrimSpace(tm.Signature.JWS) == "" {
+		panic(tp + ".Signature: Profile, IssuedAt, and JWS are required")
+	}
+	if _, err := parseARDRFC3339(tm.Signature.IssuedAt); err != nil {
+		panic(tp + ".Signature.IssuedAt: must be RFC 3339 with a UTC offset")
+	}
+	if tm.Signature.ExpiresAt != "" {
+		if _, err := parseARDRFC3339(tm.Signature.ExpiresAt); err != nil {
+			panic(tp + ".Signature.ExpiresAt: must be RFC 3339 with a UTC offset")
 		}
 	}
-	for j, tm := range e.TrustManifests {
-		tp := fmt.Sprintf("%s.TrustManifests[%d]", prefix, j)
-		if !isValidAbsoluteURI(tm.Contributor) {
-			panic(tp + ": Contributor must be an absolute URI")
+}
+
+func validateARDTrustEvidence(tp string, tm ARDTrustManifest) {
+	for k, att := range tm.Attestations {
+		if strings.TrimSpace(att.Type) == "" || !isValidAbsoluteURI(att.URI) {
+			panic(fmt.Sprintf("%s.Attestations[%d]: Type and absolute URI are required", tp, k))
 		}
-		if tm.Subject != nil {
-			if strings.TrimSpace(tm.Subject.Identifier) == "" || strings.TrimSpace(tm.Subject.Type) == "" {
-				panic(tp + ".Subject: Identifier and Type are required")
-			}
-			if tm.Subject.Identifier != e.Identifier || tm.Subject.Type != e.Type {
-				panic(tp + ".Subject: Identifier and Type must match the parent entry")
-			}
-			if tm.Subject.Digest == "" && tm.Subject.URL == "" {
-				panic(tp + ".Subject: at least one of Digest or URL is required")
-			}
-			if tm.Subject.URL != "" {
-				validateWellKnownURL("framework.WithARD", tp+".Subject.URL", tm.Subject.URL)
-			}
-			if tm.Subject.Version != "" && tm.Subject.Version != e.Version {
-				panic(tp + ".Subject.Version: must equal entry Version when set")
-			}
-		}
-		if tm.Signature != nil {
-			if tm.Subject == nil {
-				panic(tp + ": Signature requires Subject")
-			}
-			if tm.Signature.Signer != tm.Contributor {
-				panic(tp + ".Signature.Signer: must equal Contributor")
-			}
-			if strings.TrimSpace(tm.Signature.Profile) == "" || strings.TrimSpace(tm.Signature.IssuedAt) == "" || strings.TrimSpace(tm.Signature.JWS) == "" {
-				panic(tp + ".Signature: Profile, IssuedAt, and JWS are required")
-			}
-			if _, err := parseARDRFC3339(tm.Signature.IssuedAt); err != nil {
-				panic(tp + ".Signature.IssuedAt: must be RFC 3339 with a UTC offset")
-			}
-			if tm.Signature.ExpiresAt != "" {
-				if _, err := parseARDRFC3339(tm.Signature.ExpiresAt); err != nil {
-					panic(tp + ".Signature.ExpiresAt: must be RFC 3339 with a UTC offset")
-				}
-			}
-		}
-		if tm.AdditionalSignatures != nil {
-			validateJCSValue(tp+".AdditionalSignatures", tm.AdditionalSignatures)
-		}
-		if tm.TrustSchema != nil {
-			if strings.TrimSpace(tm.TrustSchema.Identifier) == "" || strings.TrimSpace(tm.TrustSchema.Version) == "" {
-				panic(tp + ".TrustSchema: Identifier and Version are required")
-			}
-		}
-		for k, att := range tm.Attestations {
-			if strings.TrimSpace(att.Type) == "" || !isValidAbsoluteURI(att.URI) {
-				panic(fmt.Sprintf("%s.Attestations[%d]: Type and absolute URI are required", tp, k))
-			}
-			if att.Size != nil && *att.Size < 0 {
-				panic(fmt.Sprintf("%s.Attestations[%d]: Size must be non-negative", tp, k))
-			}
-		}
-		for k, prov := range tm.Provenance {
-			if strings.TrimSpace(prov.Relation) == "" || strings.TrimSpace(prov.SourceID) == "" {
-				panic(fmt.Sprintf("%s.Provenance[%d]: Relation and SourceID are required", tp, k))
-			}
-		}
-		for _, k := range slices.Sorted(maps.Keys(tm.Extensions)) {
-			validateJCSValue(fmt.Sprintf("%s.Extensions[%q]", tp, k), tm.Extensions[k])
+		if att.Size != nil && *att.Size < 0 {
+			panic(fmt.Sprintf("%s.Attestations[%d]: Size must be non-negative", tp, k))
 		}
 	}
-	for _, k := range slices.Sorted(maps.Keys(e.Extensions)) {
-		if ardReservedEntryKeys[k] {
-			panic(fmt.Sprintf("%s.Extensions[%q]: collides with core ARD entry term", prefix, k))
+	for k, prov := range tm.Provenance {
+		if strings.TrimSpace(prov.Relation) == "" || strings.TrimSpace(prov.SourceID) == "" {
+			panic(fmt.Sprintf("%s.Provenance[%d]: Relation and SourceID are required", tp, k))
 		}
-		validateJCSValue(fmt.Sprintf("%s.Extensions[%q]", prefix, k), e.Extensions[k])
+	}
+	for _, k := range slices.Sorted(maps.Keys(tm.Extensions)) {
+		validateJCSValue(fmt.Sprintf("%s.Extensions[%q]", tp, k), tm.Extensions[k])
 	}
 }
 
@@ -727,89 +767,123 @@ func validateJCSValue(field string, v any) {
 	if v == nil {
 		return
 	}
+	if validateJCSScalar(field, v) || validateJCSCollection(field, v) {
+		return
+	}
+	validateJCSReflect(field, v)
+	if _, err := jcs.Canonicalize(v); err != nil {
+		panic(fmt.Sprintf("%s: value is not JCS-canonicalizable: %v", field, err))
+	}
+}
+
+func validateJCSScalar(field string, v any) bool {
 	switch x := v.(type) {
+	case bool, int8, int16, int32, uint8, uint16, uint32, []byte:
+		return true
 	case string:
 		if !utf8.ValidString(x) {
 			panic(field + ": contains invalid UTF-8")
 		}
-		return
+		return true
 	case float32:
-		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
-			panic(field + ": contains non-finite float")
-		}
-		return
+		validateJCSFloat(field, float64(x))
+		return true
 	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) {
-			panic(field + ": contains non-finite float")
-		}
-		return
-	case bool, int8, int16, int32, uint8, uint16, uint32:
-		return
+		validateJCSFloat(field, x)
+		return true
 	case int:
-		if int64(x) < -maxSafeJCSInt64 || int64(x) > maxSafeJCSInt64 {
-			panic(field + ": integer exceeds IEEE 754 / I-JSON safe range (±(2^53-1))")
-		}
-		return
+		validateJCSInt(field, int64(x))
+		return true
 	case int64:
-		if x < -maxSafeJCSInt64 || x > maxSafeJCSInt64 {
-			panic(field + ": integer exceeds IEEE 754 / I-JSON safe range (±(2^53-1))")
-		}
-		return
+		validateJCSInt(field, x)
+		return true
 	case uint:
-		if uint64(x) > maxSafeJCSInt64 {
-			panic(field + ": integer exceeds IEEE 754 / I-JSON safe range (2^53-1)")
-		}
-		return
+		validateJCSUint(field, uint64(x))
+		return true
 	case uint64:
-		if x > maxSafeJCSInt64 {
-			panic(field + ": integer exceeds IEEE 754 / I-JSON safe range (2^53-1)")
-		}
-		return
+		validateJCSUint(field, x)
+		return true
 	case json.Number:
 		if !isValidJCSNumber(x) {
 			panic(field + ": json.Number is invalid or outside I-JSON safe integer range")
 		}
-		return
+		return true
+	default:
+		return false
+	}
+}
+
+func validateJCSFloat(field string, f float64) {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		panic(field + ": contains non-finite float")
+	}
+}
+
+func validateJCSInt(field string, n int64) {
+	if n < -maxSafeJCSInt64 || n > maxSafeJCSInt64 {
+		panic(field + ": integer exceeds IEEE 754 / I-JSON safe range (±(2^53-1))")
+	}
+}
+
+func validateJCSUint(field string, n uint64) {
+	if n > maxSafeJCSInt64 {
+		panic(field + ": integer exceeds IEEE 754 / I-JSON safe range (2^53-1)")
+	}
+}
+
+func validateJCSCollection(field string, v any) bool {
+	switch x := v.(type) {
 	case json.RawMessage:
-		if _, err := jcs.CanonicalizeJSON(x); err != nil {
-			panic(fmt.Sprintf("%s: raw JSON is not JCS-canonicalizable: %v", field, err))
-		}
-		var decoded any
-		if err := jsonexact.Unmarshal(x, &decoded); err != nil {
-			panic(fmt.Sprintf("%s: invalid raw JSON: %v", field, err))
-		}
-		validateJCSValue(field, decoded)
-		return
-	case []byte:
-		return
+		validateJCSRawJSON(field, x)
+		return true
 	case map[string]any:
-		for _, k := range slices.Sorted(maps.Keys(x)) {
-			if !utf8.ValidString(k) {
-				panic(field + ": map key contains invalid UTF-8")
-			}
-			validateJCSValue(field+"."+k, x[k])
-		}
-		return
+		validateJCSAnyMap(field, x)
+		return true
 	case map[string]string:
-		for _, k := range slices.Sorted(maps.Keys(x)) {
-			if !utf8.ValidString(k) || !utf8.ValidString(x[k]) {
-				panic(field + ": map contains invalid UTF-8")
-			}
-		}
-		return
+		validateJCSStringMap(field, x)
+		return true
 	case []any:
 		for i, elem := range x {
 			validateJCSValue(fmt.Sprintf("%s[%d]", field, i), elem)
 		}
-		return
+		return true
 	case []string:
-		for i, elem := range x {
-			if !utf8.ValidString(elem) {
-				panic(fmt.Sprintf("%s[%d]: contains invalid UTF-8", field, i))
-			}
-		}
-		return
+		validateUTF8Slice(field, x)
+		return true
+	default:
+		return false
 	}
+}
+
+func validateJCSRawJSON(field string, raw json.RawMessage) {
+	if _, err := jcs.CanonicalizeJSON(raw); err != nil {
+		panic(fmt.Sprintf("%s: raw JSON is not JCS-canonicalizable: %v", field, err))
+	}
+	var decoded any
+	if err := jsonexact.Unmarshal(raw, &decoded); err != nil {
+		panic(fmt.Sprintf("%s: invalid raw JSON: %v", field, err))
+	}
+	validateJCSValue(field, decoded)
+}
+
+func validateJCSAnyMap(field string, m map[string]any) {
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		if !utf8.ValidString(k) {
+			panic(field + ": map key contains invalid UTF-8")
+		}
+		validateJCSValue(field+"."+k, m[k])
+	}
+}
+
+func validateJCSStringMap(field string, m map[string]string) {
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		if !utf8.ValidString(k) || !utf8.ValidString(m[k]) {
+			panic(field + ": map contains invalid UTF-8")
+		}
+	}
+}
+
+func validateJCSReflect(field string, v any) {
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Func, reflect.Chan, reflect.Complex64, reflect.Complex128, reflect.UnsafePointer:
@@ -823,20 +897,21 @@ func validateJCSValue(field string, v any) {
 			validateJCSValue(fmt.Sprintf("%s[%d]", field, i), rv.Index(i).Interface())
 		}
 	case reflect.Map:
-		if rv.Type().Key().Kind() != reflect.String {
-			panic(fmt.Sprintf("%s: JSON map keys must be strings", field))
-		}
-		iter := rv.MapRange()
-		for iter.Next() {
-			k := iter.Key().String()
-			if !utf8.ValidString(k) {
-				panic(field + ": map key contains invalid UTF-8")
-			}
-			validateJCSValue(field+"."+k, iter.Value().Interface())
-		}
+		validateJCSReflectMap(field, rv)
 	}
-	if _, err := jcs.Canonicalize(v); err != nil {
-		panic(fmt.Sprintf("%s: value is not JCS-canonicalizable: %v", field, err))
+}
+
+func validateJCSReflectMap(field string, rv reflect.Value) {
+	if rv.Type().Key().Kind() != reflect.String {
+		panic(fmt.Sprintf("%s: JSON map keys must be strings", field))
+	}
+	iter := rv.MapRange()
+	for iter.Next() {
+		k := iter.Key().String()
+		if !utf8.ValidString(k) {
+			panic(field + ": map key contains invalid UTF-8")
+		}
+		validateJCSValue(field+"."+k, iter.Value().Interface())
 	}
 }
 
@@ -1100,103 +1175,101 @@ func (a *App) ardManifestEnvelope(base string, rendered []map[string]any) map[st
 	return doc
 }
 
-func (a *App) resolvedARDEntries(base string) []ARDEntry {
-	cfg := a.ard
-	out := make([]ARDEntry, 0, len(cfg.Entries)+5)
-	seenID := make(map[string]bool, len(cfg.Entries))
-	seenURL := make(map[string]bool, len(cfg.Entries))
+type ardEntryCollector struct {
+	out     []ARDEntry
+	seenID  map[string]bool
+	seenURL map[string]bool
+}
 
-	var pluginURL, pluginDigest, pluginVersion string
-	if a.agentPlugin != nil {
-		pluginURL = base + a.agentPlugin.archivePath()
-		pluginVersion = a.agentPlugin.Version
-		if archive, digest, err := a.agentPluginArchive(base); err != nil {
-			slog.Warn("ard: building agent plugin archive failed", "plugin", a.agentPlugin.Name, "error", err)
-		} else if len(archive) > 0 {
-			pluginDigest = digest
+func newARDEntryCollector(capHint int) *ardEntryCollector {
+	return &ardEntryCollector{
+		out:     make([]ARDEntry, 0, capHint),
+		seenID:  make(map[string]bool, capHint),
+		seenURL: make(map[string]bool, capHint),
+	}
+}
+
+func (c *ardEntryCollector) addIfNew(e ARDEntry) {
+	if c.seenID[e.Identifier] || (e.URL != "" && c.seenURL[e.URL]) {
+		return
+	}
+	c.seenID[e.Identifier] = true
+	if e.URL != "" {
+		c.seenURL[e.URL] = true
+	}
+	c.out = append(c.out, e)
+}
+
+func (a *App) resolvedAgentPluginMeta(base string) (pluginURL, digest, version string) {
+	if a.agentPlugin == nil {
+		return "", "", ""
+	}
+	pluginURL = base + a.agentPlugin.archivePath()
+	version = a.agentPlugin.Version
+	archive, d, err := a.agentPluginArchive(base)
+	if err != nil {
+		slog.Warn("ard: building agent plugin archive failed", "plugin", a.agentPlugin.Name, "error", err)
+		return pluginURL, "", version
+	}
+	if len(archive) > 0 {
+		digest = d
+	}
+	return pluginURL, digest, version
+}
+
+func resolveExplicitARDEntry(e ARDEntry, base, pluginURL, pluginDigest, pluginVersion string) ARDEntry {
+	c := cloneARDEntry(e)
+	if c.URL != "" {
+		c.URL = resolveCatalogURL(base, c.URL)
+	}
+	for i := range c.TrustManifests {
+		if c.TrustManifests[i].Subject != nil && c.TrustManifests[i].Subject.URL != "" {
+			c.TrustManifests[i].Subject.URL = resolveCatalogURL(base, c.TrustManifests[i].Subject.URL)
 		}
 	}
-
-	for _, e := range cfg.Entries {
-		c := cloneARDEntry(e)
-		if c.URL != "" {
-			c.URL = resolveCatalogURL(base, c.URL)
-			seenURL[c.URL] = true
-		}
-		for i := range c.TrustManifests {
-			if c.TrustManifests[i].Subject != nil && c.TrustManifests[i].Subject.URL != "" {
-				c.TrustManifests[i].Subject.URL = resolveCatalogURL(base, c.TrustManifests[i].Subject.URL)
-			}
-		}
-		if pluginURL != "" && c.URL == pluginURL {
-			if c.Digest == "" && pluginDigest != "" {
-				c.Digest = pluginDigest
-			}
-			if c.Version == "" && pluginVersion != "" {
-				c.Version = pluginVersion
-			}
-		}
-		seenID[c.Identifier] = true
-		out = append(out, c)
+	if pluginURL != "" && c.URL == pluginURL {
+		c.Digest = cmp.Or(c.Digest, pluginDigest)
+		c.Version = cmp.Or(c.Version, pluginVersion)
 	}
-	if cfg.DisableAutoEntries {
-		return out
-	}
+	return c
+}
 
-	pub := a.ardPublisherDomain(base)
-	slug := a.ardAppSlug()
-	addIfNew := func(e ARDEntry) {
-		if seenID[e.Identifier] || (e.URL != "" && seenURL[e.URL]) {
-			return
-		}
-		seenID[e.Identifier] = true
-		if e.URL != "" {
-			seenURL[e.URL] = true
-		}
-		out = append(out, e)
+func (a *App) appendAutoMCPARDEntry(col *ardEntryCollector, base, pub, slug string) {
+	if !a.mcpAutoMount || a.mcpMountDevImplied {
+		return
 	}
+	cardURL := base + "/.well-known/mcp/server-card.json"
+	if col.seenURL[cardURL] || col.seenURL[base+"/mcp/server-card"] {
+		return
+	}
+	_, version := a.MCP.ServerInfo()
+	col.addIfNew(ARDEntry{
+		Identifier:   "urn:air:" + pub + ":mcp/" + slug,
+		DisplayName:  a.mcpDisplayName(),
+		Type:         ARDTypeMCPServerCard,
+		URL:          cardURL,
+		Capabilities: a.anonymousMCPToolNames(),
+		Description:  a.mcpCardDescription(),
+		Version:      version,
+	})
+}
 
-	// 1. MCP Server Card (when framework.WithMCP is explicitly mounted, not dev-implied)
-	if a.mcpAutoMount && !a.mcpMountDevImplied {
-		cardURL := base + "/.well-known/mcp/server-card.json"
-		altURL := base + "/mcp/server-card"
-		if !seenURL[cardURL] && !seenURL[altURL] {
-			_, version := a.MCP.ServerInfo()
-			var caps []string
-			if anonymous, err := a.MCP.ListToolsFor(context.Background()); err == nil {
-				for _, t := range anonymous {
-					if t.DevImplied() {
-						continue
-					}
-					caps = append(caps, t.Name)
-				}
-				slices.Sort(caps)
-			}
-			addIfNew(ARDEntry{
-				Identifier:   "urn:air:" + pub + ":mcp/" + slug,
-				DisplayName:  a.mcpDisplayName(),
-				Type:         ARDTypeMCPServerCard,
-				URL:          cardURL,
-				Capabilities: caps,
-				Description:  a.mcpCardDescription(),
-				Version:      version,
-			})
+func (a *App) anonymousMCPToolNames() []string {
+	anonymous, err := a.MCP.ListToolsFor(context.Background())
+	if err != nil {
+		return nil
+	}
+	var caps []string
+	for _, t := range anonymous {
+		if !t.DevImplied() {
+			caps = append(caps, t.Name)
 		}
 	}
+	slices.Sort(caps)
+	return caps
+}
 
-	// 2. A2A Agent Card (when a mounted UIHost configures AgentCard)
-	if name, desc, version, ok := a.uiHostAgentCardSummary(); ok {
-		addIfNew(ARDEntry{
-			Identifier:  "urn:air:" + pub + ":agent/" + slug,
-			DisplayName: cmp.Or(name, a.mcpDisplayName()),
-			Type:        ARDTypeA2AAgentCard,
-			URL:         base + "/.well-known/agent-card.json",
-			Description: desc,
-			Version:     version,
-		})
-	}
-
-	// 3. Agent Skills (from framework.WithAgentSkills)
+func (a *App) appendAutoAgentSkillARDEntries(col *ardEntryCollector, base, pub string) {
 	for _, sk := range a.agentSkills {
 		if sk.Name == "" || sk.URL == "" {
 			continue
@@ -1205,7 +1278,7 @@ func (a *App) resolvedARDEntries(base string) []ARDEntry {
 		if sk.Type == "archive" {
 			mediaType = ARDTypeAgentSkillsZip
 		}
-		addIfNew(ARDEntry{
+		col.addIfNew(ARDEntry{
 			Identifier:  "urn:air:" + pub + ":skill/" + ardSlug(sk.Name),
 			DisplayName: sk.Name,
 			Type:        mediaType,
@@ -1214,10 +1287,39 @@ func (a *App) resolvedARDEntries(base string) []ARDEntry {
 			Digest:      sk.Digest,
 		})
 	}
+}
 
-	// 4. Agent Plugin bundle (from framework.WithAgentPlugin)
+func (a *App) resolvedARDEntries(base string) []ARDEntry {
+	cfg := a.ard
+	col := newARDEntryCollector(len(cfg.Entries) + 5)
+	pluginURL, pluginDigest, pluginVersion := a.resolvedAgentPluginMeta(base)
+	for _, e := range cfg.Entries {
+		c := resolveExplicitARDEntry(e, base, pluginURL, pluginDigest, pluginVersion)
+		col.seenID[c.Identifier] = true
+		if c.URL != "" {
+			col.seenURL[c.URL] = true
+		}
+		col.out = append(col.out, c)
+	}
+	if cfg.DisableAutoEntries {
+		return col.out
+	}
+
+	pub, slug := a.ardPublisherDomain(base), a.ardAppSlug()
+	a.appendAutoMCPARDEntry(col, base, pub, slug)
+	if name, desc, version, ok := a.uiHostAgentCardSummary(); ok {
+		col.addIfNew(ARDEntry{
+			Identifier:  "urn:air:" + pub + ":agent/" + slug,
+			DisplayName: cmp.Or(name, a.mcpDisplayName()),
+			Type:        ARDTypeA2AAgentCard,
+			URL:         base + "/.well-known/agent-card.json",
+			Description: desc,
+			Version:     version,
+		})
+	}
+	a.appendAutoAgentSkillARDEntries(col, base, pub)
 	if a.agentPlugin != nil && pluginDigest != "" {
-		addIfNew(ARDEntry{
+		col.addIfNew(ARDEntry{
 			Identifier:  "urn:air:" + pub + ":plugin/" + a.agentPlugin.Name,
 			DisplayName: cmp.Or(a.agentPlugin.DisplayName, a.agentPlugin.Name),
 			Type:        ARDTypeAgentPluginsZip,
@@ -1227,23 +1329,25 @@ func (a *App) resolvedARDEntries(base string) []ARDEntry {
 			Digest:      pluginDigest,
 		})
 	}
+	a.appendAutoRegistryARDEntry(col, base, pub, slug)
+	return col.out
+}
 
-	// 5. ARD Registry itself (when RegistryPath is enabled)
-	if cfg.RegistryPath != "" {
-		hostName := a.Config.Name
-		if cfg.Host != nil && cfg.Host.DisplayName != "" {
-			hostName = cfg.Host.DisplayName
-		}
-		addIfNew(ARDEntry{
-			Identifier:  "urn:air:" + pub + ":registry/" + slug,
-			DisplayName: cmp.Or(hostName, "GoFastr") + " ARD Registry",
-			Type:        ARDTypeAIRegistry,
-			URL:         base + cfg.RegistryPath,
-			Description: "Agentic Resource Discovery (ARD) search registry.",
-		})
+func (a *App) appendAutoRegistryARDEntry(col *ardEntryCollector, base, pub, slug string) {
+	if a.ard.RegistryPath == "" {
+		return
 	}
-
-	return out
+	hostName := a.Config.Name
+	if a.ard.Host != nil && a.ard.Host.DisplayName != "" {
+		hostName = a.ard.Host.DisplayName
+	}
+	col.addIfNew(ARDEntry{
+		Identifier:  "urn:air:" + pub + ":registry/" + slug,
+		DisplayName: cmp.Or(hostName, "GoFastr") + " ARD Registry",
+		Type:        ARDTypeAIRegistry,
+		URL:         base + a.ard.RegistryPath,
+		Description: "Agentic Resource Discovery (ARD) search registry.",
+	})
 }
 
 func (a *App) uiHostAgentCardSummary() (name, desc, version string, ok bool) {
@@ -1259,42 +1363,40 @@ func (a *App) uiHostAgentCardSummary() (name, desc, version string, ok bool) {
 	return "", "", "", false
 }
 
+func setNonEmptyString(m map[string]any, key, val string) {
+	if val != "" {
+		m[key] = val
+	}
+}
+
+func setNonEmptyStrings(m map[string]any, key string, vals []string) {
+	if len(vals) > 0 {
+		m[key] = vals
+	}
+}
+
 func renderARDEntry(e ARDEntry, includeRepQueries bool) map[string]any {
 	m := make(map[string]any, 12+len(e.Extensions))
 	if e.Context != nil {
 		m["@context"] = e.Context
 	}
 	m["identifier"] = e.Identifier
-	if e.DisplayName != "" {
-		m["displayName"] = e.DisplayName
-	}
+	setNonEmptyString(m, "displayName", e.DisplayName)
 	m["type"] = e.Type
 	if e.URL != "" {
 		m["url"] = e.URL
 	} else if e.Data != nil {
 		m["data"] = e.Data
 	}
-	if includeRepQueries && len(e.RepresentativeQueries) > 0 {
-		m["representativeQueries"] = e.RepresentativeQueries
+	if includeRepQueries {
+		setNonEmptyStrings(m, "representativeQueries", e.RepresentativeQueries)
 	}
-	if len(e.Capabilities) > 0 {
-		m["capabilities"] = e.Capabilities
-	}
-	if e.Description != "" {
-		m["description"] = e.Description
-	}
-	if len(e.Tags) > 0 {
-		m["tags"] = e.Tags
-	}
-	if e.Version != "" {
-		m["version"] = e.Version
-	}
-	if e.UpdatedAt != "" {
-		m["updatedAt"] = e.UpdatedAt
-	}
-	if e.Digest != "" {
-		m["digest"] = e.Digest
-	}
+	setNonEmptyStrings(m, "capabilities", e.Capabilities)
+	setNonEmptyString(m, "description", e.Description)
+	setNonEmptyStrings(m, "tags", e.Tags)
+	setNonEmptyString(m, "version", e.Version)
+	setNonEmptyString(m, "updatedAt", e.UpdatedAt)
+	setNonEmptyString(m, "digest", e.Digest)
 	if len(e.Metadata) > 0 {
 		m["metadata"] = e.Metadata
 	}
@@ -1304,9 +1406,7 @@ func renderARDEntry(e ARDEntry, includeRepQueries bool) map[string]any {
 	if len(e.TrustManifests) > 0 {
 		m["trustManifests"] = e.TrustManifests
 	}
-	for k, v := range e.Extensions {
-		m[k] = v
-	}
+	maps.Copy(m, e.Extensions)
 	return m
 }
 
@@ -1409,98 +1509,118 @@ func decodeARDBody(w http.ResponseWriter, r *http.Request, dst any) error {
 	return jsonexact.Unmarshal(body, dst)
 }
 
-func (a *App) handleARDSearch(w http.ResponseWriter, r *http.Request) {
-	if a.ard == nil {
-		http.NotFound(w, r)
-		return
-	}
+type parsedARDSearch struct {
+	text          string
+	federation    string
+	pageSize      int
+	offset        int
+	queryPrefixes map[string]string
+	filters       []ardFilterClause
+}
+
+func (a *App) parseARDSearchRequest(w http.ResponseWriter, r *http.Request) (parsedARDSearch, bool) {
 	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
 		a.writeARDError(w, r, http.StatusUnsupportedMediaType, ardErrorBody{
 			ErrorCode: "UNSUPPORTED_MEDIA_TYPE",
 			Message:   "Content-Type must be application/json",
 		})
-		return
+		return parsedARDSearch{}, false
 	}
 	var req ardSearchRequest
 	if err := decodeARDBody(w, r, &req); err != nil {
 		a.writeARDDecodeError(w, r, err)
-		return
+		return parsedARDSearch{}, false
 	}
+	parsed, msg := validateARDSearchRequest(req)
+	if msg != "" {
+		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: msg})
+		return parsedARDSearch{}, false
+	}
+	return parsed, true
+}
+
+func validateARDSearchRequest(req ardSearchRequest) (parsedARDSearch, string) {
 	if req.Query == nil || strings.TrimSpace(req.Query.Text) == "" {
-		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "query.text is required"})
-		return
+		return parsedARDSearch{}, "query.text is required"
 	}
 	if len(req.Query.Text) > maxARDQueryTextBytes {
-		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "query.text exceeds maximum length"})
-		return
+		return parsedARDSearch{}, "query.text exceeds maximum length"
 	}
 	fed := cmp.Or(req.Federation, "auto")
-	switch fed {
-	case "auto", "referrals", "none":
-	default:
-		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "federation must be one of auto, referrals, none"})
-		return
+	if fed != "auto" && fed != "referrals" && fed != "none" {
+		return parsedARDSearch{}, "federation must be one of auto, referrals, none"
 	}
-	pageSize := 10
-	if req.PageSize != nil {
-		if *req.PageSize < 1 || *req.PageSize > 100 {
-			a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "pageSize must be between 1 and 100"})
-			return
-		}
-		pageSize = *req.PageSize
+	pageSize, msg := parseARDSearchPageSize(req.PageSize)
+	if msg != "" {
+		return parsedARDSearch{}, msg
 	}
 	offset, err := parseARDPageToken(req.PageToken)
 	if err != nil {
-		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "invalid pageToken"})
-		return
+		return parsedARDSearch{}, "invalid pageToken"
 	}
-	queryPrefixes, err := extractARDContextPrefixes(req.Query.Context)
+	queryPrefixes, filters, err := parseARDQueryFilterAndContext(req.Query)
 	if err != nil {
-		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: err.Error()})
-		return
+		return parsedARDSearch{}, err.Error()
 	}
-	filters, err := parseARDFilters(req.Query.Filter)
-	if err != nil {
-		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: err.Error()})
-		return
-	}
+	return parsedARDSearch{
+		text:          req.Query.Text,
+		federation:    fed,
+		pageSize:      pageSize,
+		offset:        offset,
+		queryPrefixes: queryPrefixes,
+		filters:       filters,
+	}, ""
+}
 
-	base := a.resolveWellKnownBase(r)
-	entries, err := a.ardEntriesForRegistry(base)
-	if err != nil {
-		a.writeARDError(w, r, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL", Message: "failed to prepare catalog entries"})
-		return
+func parseARDSearchPageSize(raw *int) (int, string) {
+	if raw == nil {
+		return 10, ""
 	}
-	// ARD v1.0 §5.3.2: apply filters BEFORE selecting the latest version per
-	// identifier so filtering returns the newest version that satisfies filter.
-	filtered, err := applyARDFilters(entries, filters, queryPrefixes)
-	if err != nil {
-		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: err.Error()})
-		return
+	if *raw < 1 || *raw > 100 {
+		return 0, "pageSize must be between 1 and 100"
 	}
-	if !hasARDVersionFilter(filters) {
-		filtered = selectLatestARDVersions(filtered)
-	}
+	return *raw, ""
+}
 
-	type scoredEntry struct {
-		entry ARDEntry
-		score int
+func parseARDQueryFilterAndContext(q *ardQueryModel) (map[string]string, []ardFilterClause, error) {
+	if q == nil {
+		return nil, nil, nil
 	}
-	var scored []scoredEntry
-	for _, e := range filtered {
-		if sc := scoreARDEntry(e, req.Query.Text); sc > 0 {
-			scored = append(scored, scoredEntry{entry: e, score: sc})
+	queryPrefixes, err := extractARDContextPrefixes(q.Context)
+	if err != nil {
+		return nil, nil, err
+	}
+	filters, err := parseARDFilters(q.Filter)
+	if err != nil {
+		return nil, nil, err
+	}
+	return queryPrefixes, filters, nil
+}
+
+type scoredARDEntry struct {
+	entry ARDEntry
+	score int
+}
+
+func scoreAndSortARDEntries(entries []ARDEntry, query string) []scoredARDEntry {
+	var scored []scoredARDEntry
+	for _, e := range entries {
+		if sc := scoreARDEntry(e, query); sc > 0 {
+			scored = append(scored, scoredARDEntry{entry: e, score: sc})
 		}
 	}
-	slices.SortStableFunc(scored, func(x, y scoredEntry) int {
+	slices.SortStableFunc(scored, func(x, y scoredARDEntry) int {
 		if c := cmp.Compare(y.score, x.score); c != 0 {
 			return c
 		}
 		return cmp.Compare(x.entry.Identifier, y.entry.Identifier)
 	})
+	return scored
+}
 
-	start := min(offset, len(scored))
-	end := min(start+pageSize, len(scored))
+func (a *App) buildARDSearchResponse(base string, req parsedARDSearch, scored []scoredARDEntry) map[string]any {
+	start := min(req.offset, len(scored))
+	end := min(start+req.pageSize, len(scored))
 	sourceURL := base + a.ard.RegistryPath
 	results := make([]map[string]any, 0, end-start)
 	for _, item := range scored[start:end] {
@@ -1509,9 +1629,8 @@ func (a *App) handleARDSearch(w http.ResponseWriter, r *http.Request) {
 		m["source"] = sourceURL
 		results = append(results, m)
 	}
-
 	resp := map[string]any{"results": results}
-	if fed == "referrals" && len(a.ard.Referrals) > 0 {
+	if req.federation == "referrals" && len(a.ard.Referrals) > 0 {
 		refs := make([]ARDReferral, len(a.ard.Referrals))
 		for i, ref := range a.ard.Referrals {
 			ref.URL = resolveCatalogURL(base, ref.URL)
@@ -1522,7 +1641,193 @@ func (a *App) handleARDSearch(w http.ResponseWriter, r *http.Request) {
 	if end < len(scored) {
 		resp["pageToken"] = encodeARDPageToken(end)
 	}
-	a.writeARDJSON(w, r, resp)
+	return resp
+}
+
+func (a *App) handleARDSearch(w http.ResponseWriter, r *http.Request) {
+	if a.ard == nil {
+		http.NotFound(w, r)
+		return
+	}
+	parsed, ok := a.parseARDSearchRequest(w, r)
+	if !ok {
+		return
+	}
+	base := a.resolveWellKnownBase(r)
+	entries, err := a.ardEntriesForRegistry(base)
+	if err != nil {
+		a.writeARDError(w, r, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL", Message: "failed to prepare catalog entries"})
+		return
+	}
+	// ARD v1.0 §5.3.2: apply filters BEFORE selecting the latest version per
+	// identifier so filtering returns the newest version that satisfies filter.
+	filtered, err := applyARDFilters(entries, parsed.filters, parsed.queryPrefixes)
+	if err != nil {
+		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: err.Error()})
+		return
+	}
+	if !hasARDVersionFilter(parsed.filters, parsed.queryPrefixes) {
+		filtered = selectLatestARDVersions(filtered)
+	}
+	scored := scoreAndSortARDEntries(filtered, parsed.text)
+	a.writeARDJSON(w, r, a.buildARDSearchResponse(base, parsed, scored))
+}
+
+type parsedARDFacet struct {
+	req  ardExploreFacetRequest
+	segs []ardPathSegment
+}
+
+type parsedARDExplore struct {
+	facets        []parsedARDFacet
+	filters       []ardFilterClause
+	queryPrefixes map[string]string
+	qText         string
+}
+
+func parseARDFacetRequests(facets []ardExploreFacetRequest) ([]parsedARDFacet, string) {
+	if len(facets) == 0 {
+		return nil, "resultType.facets is required"
+	}
+	if len(facets) > maxARDFacets {
+		return nil, "too many facets requested"
+	}
+	parsed := make([]parsedARDFacet, 0, len(facets))
+	for _, fr := range facets {
+		pf, msg := parseOneARDFacet(fr)
+		if msg != "" {
+			return nil, msg
+		}
+		parsed = append(parsed, pf)
+	}
+	return parsed, ""
+}
+
+func parseOneARDFacet(fr ardExploreFacetRequest) (parsedARDFacet, string) {
+	if strings.TrimSpace(fr.Field) == "" {
+		return parsedARDFacet{}, "facet field is required"
+	}
+	if fr.Limit < 0 || fr.MinCount < 0 {
+		return parsedARDFacet{}, "facet limit and minCount must be non-negative"
+	}
+	if !strings.HasPrefix(fr.Field, "$") {
+		return parsedARDFacet{req: fr}, ""
+	}
+	segs, err := parseARDPathProfile(fr.Field)
+	if err != nil {
+		return parsedARDFacet{}, err.Error()
+	}
+	return parsedARDFacet{req: fr, segs: segs}, ""
+}
+
+func (a *App) parseARDExploreRequest(w http.ResponseWriter, r *http.Request) (parsedARDExplore, bool) {
+	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
+		a.writeARDError(w, r, http.StatusUnsupportedMediaType, ardErrorBody{
+			ErrorCode: "UNSUPPORTED_MEDIA_TYPE",
+			Message:   "Content-Type must be application/json",
+		})
+		return parsedARDExplore{}, false
+	}
+	var req ardExploreRequest
+	if err := decodeARDBody(w, r, &req); err != nil {
+		a.writeARDDecodeError(w, r, err)
+		return parsedARDExplore{}, false
+	}
+	parsed, msg := validateARDExploreRequest(req)
+	if msg != "" {
+		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: msg})
+		return parsedARDExplore{}, false
+	}
+	return parsed, true
+}
+
+func validateARDExploreRequest(req ardExploreRequest) (parsedARDExplore, string) {
+	if req.ResultType == nil {
+		return parsedARDExplore{}, "resultType.facets is required"
+	}
+	facets, msg := parseARDFacetRequests(req.ResultType.Facets)
+	if msg != "" {
+		return parsedARDExplore{}, msg
+	}
+	out := parsedARDExplore{facets: facets}
+	if req.Query == nil {
+		return out, ""
+	}
+	if len(req.Query.Text) > maxARDQueryTextBytes {
+		return parsedARDExplore{}, "query.text exceeds maximum length"
+	}
+	queryPrefixes, filters, err := parseARDQueryFilterAndContext(req.Query)
+	if err != nil {
+		return parsedARDExplore{}, err.Error()
+	}
+	out.queryPrefixes = queryPrefixes
+	out.filters = filters
+	out.qText = strings.TrimSpace(req.Query.Text)
+	return out, ""
+}
+
+type ardFacetBucket struct {
+	Value string `json:"value"`
+	Count int    `json:"count"`
+}
+
+func computeARDFacet(prepared []ardPreparedEntry, pf parsedARDFacet, queryPrefixes map[string]string) map[string]any {
+	limit := cmp.Or(pf.req.Limit, 20)
+	minCount := cmp.Or(pf.req.MinCount, 1)
+	counts := countARDFacetValues(prepared, pf, queryPrefixes)
+	var buckets []ardFacetBucket
+	for val, cnt := range counts {
+		if cnt >= minCount {
+			buckets = append(buckets, ardFacetBucket{Value: val, Count: cnt})
+		}
+	}
+	slices.SortFunc(buckets, func(x, y ardFacetBucket) int {
+		if c := cmp.Compare(y.Count, x.Count); c != 0 {
+			return c
+		}
+		return cmp.Compare(x.Value, y.Value)
+	})
+	otherCount := 0
+	if len(buckets) > limit {
+		for _, b := range buckets[limit:] {
+			otherCount += b.Count
+		}
+		buckets = buckets[:limit]
+	}
+	if buckets == nil {
+		buckets = []ardFacetBucket{}
+	}
+	return map[string]any{
+		"buckets":    buckets,
+		"otherCount": otherCount,
+	}
+}
+
+func countARDFacetValues(prepared []ardPreparedEntry, pf parsedARDFacet, queryPrefixes map[string]string) map[string]int {
+	counts := map[string]int{}
+	for i := range prepared {
+		seenVal := map[string]bool{}
+		for _, v := range extractARDValuesPrepared(&prepared[i], pf.req.Field, pf.segs, queryPrefixes) {
+			if s, ok := v.(string); ok && s != "" && !seenVal[s] {
+				seenVal[s] = true
+				counts[s]++
+			}
+		}
+	}
+	return counts
+}
+
+func filterARDEntriesByQueryText(entries []ARDEntry, qText string) []ARDEntry {
+	if qText == "" {
+		return entries
+	}
+	var matched []ARDEntry
+	for _, e := range entries {
+		if scoreARDEntry(e, qText) > 0 {
+			matched = append(matched, e)
+		}
+	}
+	return matched
 }
 
 func (a *App) handleARDExplore(w http.ResponseWriter, r *http.Request) {
@@ -1530,156 +1835,33 @@ func (a *App) handleARDExplore(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !handler.IsJSONContentType(r.Header.Get("Content-Type")) {
-		a.writeARDError(w, r, http.StatusUnsupportedMediaType, ardErrorBody{
-			ErrorCode: "UNSUPPORTED_MEDIA_TYPE",
-			Message:   "Content-Type must be application/json",
-		})
+	parsed, ok := a.parseARDExploreRequest(w, r)
+	if !ok {
 		return
 	}
-	var req ardExploreRequest
-	if err := decodeARDBody(w, r, &req); err != nil {
-		a.writeARDDecodeError(w, r, err)
-		return
-	}
-	if req.ResultType == nil || len(req.ResultType.Facets) == 0 {
-		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "resultType.facets is required"})
-		return
-	}
-	if len(req.ResultType.Facets) > maxARDFacets {
-		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "too many facets requested"})
-		return
-	}
-
-	type parsedFacet struct {
-		req  ardExploreFacetRequest
-		segs []ardPathSegment
-	}
-	parsedFacets := make([]parsedFacet, 0, len(req.ResultType.Facets))
-	for _, fr := range req.ResultType.Facets {
-		if strings.TrimSpace(fr.Field) == "" {
-			a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "facet field is required"})
-			return
-		}
-		if fr.Limit < 0 || fr.MinCount < 0 {
-			a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "facet limit and minCount must be non-negative"})
-			return
-		}
-		var segs []ardPathSegment
-		if strings.HasPrefix(fr.Field, "$") {
-			var err error
-			segs, err = parseARDPathProfile(fr.Field)
-			if err != nil {
-				a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: err.Error()})
-				return
-			}
-		}
-		parsedFacets = append(parsedFacets, parsedFacet{req: fr, segs: segs})
-	}
-
-	var filters []ardFilterClause
-	var queryPrefixes map[string]string
-	var qText string
-	if req.Query != nil {
-		var err error
-		if len(req.Query.Text) > maxARDQueryTextBytes {
-			a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: "query.text exceeds maximum length"})
-			return
-		}
-		queryPrefixes, err = extractARDContextPrefixes(req.Query.Context)
-		if err != nil {
-			a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: err.Error()})
-			return
-		}
-		filters, err = parseARDFilters(req.Query.Filter)
-		if err != nil {
-			a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: err.Error()})
-			return
-		}
-		qText = strings.TrimSpace(req.Query.Text)
-	}
-
 	base := a.resolveWellKnownBase(r)
 	entries, err := a.ardEntriesForRegistry(base)
 	if err != nil {
 		a.writeARDError(w, r, http.StatusInternalServerError, ardErrorBody{ErrorCode: "INTERNAL", Message: "failed to prepare catalog entries"})
 		return
 	}
-	entries, err = applyARDFilters(entries, filters, queryPrefixes)
+	entries, err = applyARDFilters(entries, parsed.filters, parsed.queryPrefixes)
 	if err != nil {
 		a.writeARDError(w, r, http.StatusBadRequest, ardErrorBody{ErrorCode: "INVALID_ARGUMENT", Message: err.Error()})
 		return
 	}
-	if !hasARDVersionFilter(filters) {
+	if !hasARDVersionFilter(parsed.filters, parsed.queryPrefixes) {
 		entries = selectLatestARDVersions(entries)
 	}
-	if qText != "" {
-		var matched []ARDEntry
-		for _, e := range entries {
-			if scoreARDEntry(e, qText) > 0 {
-				matched = append(matched, e)
-			}
-		}
-		entries = matched
-	}
+	entries = filterARDEntriesByQueryText(entries, parsed.qText)
 
 	prepared := make([]ardPreparedEntry, len(entries))
 	for i, e := range entries {
 		prepared[i] = prepareARDEntry(e)
 	}
-
-	facetsOut := make(map[string]any, len(parsedFacets))
-	for _, pf := range parsedFacets {
-		fr := pf.req
-		limit := fr.Limit
-		if limit == 0 {
-			limit = 20
-		}
-		minCount := fr.MinCount
-		if minCount == 0 {
-			minCount = 1
-		}
-		counts := map[string]int{}
-		for i := range prepared {
-			seenVal := map[string]bool{}
-			vals := extractARDValuesPrepared(&prepared[i], fr.Field, pf.segs, queryPrefixes)
-			for _, v := range vals {
-				if s, ok := v.(string); ok && s != "" && !seenVal[s] {
-					seenVal[s] = true
-					counts[s]++
-				}
-			}
-		}
-		type bucket struct {
-			Value string `json:"value"`
-			Count int    `json:"count"`
-		}
-		var buckets []bucket
-		for val, cnt := range counts {
-			if cnt >= minCount {
-				buckets = append(buckets, bucket{Value: val, Count: cnt})
-			}
-		}
-		slices.SortFunc(buckets, func(x, y bucket) int {
-			if c := cmp.Compare(y.Count, x.Count); c != 0 {
-				return c
-			}
-			return cmp.Compare(x.Value, y.Value)
-		})
-		otherCount := 0
-		if len(buckets) > limit {
-			for _, b := range buckets[limit:] {
-				otherCount += b.Count
-			}
-			buckets = buckets[:limit]
-		}
-		if buckets == nil {
-			buckets = []bucket{}
-		}
-		facetsOut[fr.Field] = map[string]any{
-			"buckets":    buckets,
-			"otherCount": otherCount,
-		}
+	facetsOut := make(map[string]any, len(parsed.facets))
+	for _, pf := range parsed.facets {
+		facetsOut[pf.req.Field] = computeARDFacet(prepared, pf, parsed.queryPrefixes)
 	}
 	a.writeARDJSON(w, r, map[string]any{
 		"resultType": "facets",
@@ -1823,52 +2005,71 @@ func parseARDFilters(raw map[string]json.RawMessage) ([]ardFilterClause, error) 
 	}
 	clauses := make([]ardFilterClause, 0, len(raw))
 	for _, k := range slices.Sorted(maps.Keys(raw)) {
-		v := raw[k]
-		if k == "" {
-			return nil, errors.New("filter key cannot be empty")
+		clause, err := parseOneARDFilter(k, raw[k])
+		if err != nil {
+			return nil, err
 		}
-		var segs []ardPathSegment
-		if strings.HasPrefix(k, "$") {
-			var err error
-			segs, err = parseARDPathProfile(k)
-			if err != nil {
-				return nil, err
-			}
-		}
-		var decoded any
-		if err := jsonexact.Unmarshal(v, &decoded); err != nil {
-			return nil, fmt.Errorf("filter[%q] has invalid JSON value", k)
-		}
-		if decoded == nil {
-			return nil, fmt.Errorf("filter[%q] value cannot be null", k)
-		}
-		if isARDFilterScalar(decoded) {
-			clauses = append(clauses, ardFilterClause{key: k, segs: segs, values: []any{decoded}})
-			continue
-		}
-		if arr, ok := decoded.([]any); ok {
-			if len(arr) > maxARDFilterValues {
-				return nil, fmt.Errorf("filter[%q] exceeds maximum of %d values", k, maxARDFilterValues)
-			}
-			for _, elem := range arr {
-				if !isARDFilterScalar(elem) {
-					return nil, fmt.Errorf("filter[%q] array elements must be non-null JSON scalars", k)
-				}
-			}
-			clauses = append(clauses, ardFilterClause{key: k, segs: segs, values: arr})
-			continue
-		}
-		return nil, fmt.Errorf("filter[%q] value must be a JSON scalar or array of JSON scalars", k)
+		clauses = append(clauses, clause)
 	}
 	return clauses, nil
 }
 
-func hasARDVersionFilter(clauses []ardFilterClause) bool {
-	for _, c := range clauses {
-		if c.key == "version" {
-			return true
+func parseOneARDFilter(k string, rawVal json.RawMessage) (ardFilterClause, error) {
+	if k == "" {
+		return ardFilterClause{}, errors.New("filter key cannot be empty")
+	}
+	var segs []ardPathSegment
+	if strings.HasPrefix(k, "$") {
+		var err error
+		segs, err = parseARDPathProfile(k)
+		if err != nil {
+			return ardFilterClause{}, err
 		}
-		if len(c.segs) == 1 && !c.segs[0].wildcard && c.segs[0].name == "version" {
+	}
+	vals, err := decodeARDFilterValues(k, rawVal)
+	if err != nil {
+		return ardFilterClause{}, err
+	}
+	return ardFilterClause{key: k, segs: segs, values: vals}, nil
+}
+
+func decodeARDFilterValues(k string, rawVal json.RawMessage) ([]any, error) {
+	var decoded any
+	if err := jsonexact.Unmarshal(rawVal, &decoded); err != nil {
+		return nil, fmt.Errorf("filter[%q] has invalid JSON value", k)
+	}
+	if decoded == nil {
+		return nil, fmt.Errorf("filter[%q] value cannot be null", k)
+	}
+	if isARDFilterScalar(decoded) {
+		return []any{decoded}, nil
+	}
+	arr, ok := decoded.([]any)
+	if !ok {
+		return nil, fmt.Errorf("filter[%q] value must be a JSON scalar or array of JSON scalars", k)
+	}
+	if len(arr) > maxARDFilterValues {
+		return nil, fmt.Errorf("filter[%q] exceeds maximum of %d values", k, maxARDFilterValues)
+	}
+	for _, elem := range arr {
+		if !isARDFilterScalar(elem) {
+			return nil, fmt.Errorf("filter[%q] array elements must be non-null JSON scalars", k)
+		}
+	}
+	return arr, nil
+}
+
+const ardVersionTermIRI = "https://agenticresourcediscovery.org/ns#version"
+
+func hasARDVersionFilter(clauses []ardFilterClause, queryPrefixes map[string]string) bool {
+	for _, c := range clauses {
+		if len(c.segs) == 0 {
+			if expandARDTerm(c.key, queryPrefixes) == ardVersionTermIRI {
+				return true
+			}
+			continue
+		}
+		if len(c.segs) == 1 && !c.segs[0].wildcard && expandARDTerm(c.segs[0].name, queryPrefixes) == ardVersionTermIRI {
 			return true
 		}
 	}
@@ -1882,18 +2083,20 @@ func applyARDFilters(entries []ARDEntry, clauses []ardFilterClause, queryPrefixe
 	var out []ARDEntry
 	for _, e := range entries {
 		pe := prepareARDEntry(e)
-		matched := true
-		for _, c := range clauses {
-			if !matchesARDFilter(&pe, c, queryPrefixes) {
-				matched = false
-				break
-			}
-		}
-		if matched {
+		if matchesAllARDFilters(&pe, clauses, queryPrefixes) {
 			out = append(out, e)
 		}
 	}
 	return out, nil
+}
+
+func matchesAllARDFilters(pe *ardPreparedEntry, clauses []ardFilterClause, queryPrefixes map[string]string) bool {
+	for _, c := range clauses {
+		if !matchesARDFilter(pe, c, queryPrefixes) {
+			return false
+		}
+	}
+	return true
 }
 
 func matchesARDFilter(pe *ardPreparedEntry, c ardFilterClause, queryPrefixes map[string]string) bool {
@@ -1919,37 +2122,8 @@ func extractARDValuesPrepared(pe *ardPreparedEntry, key string, segs []ardPathSe
 		return nil
 	}
 	if len(segs) > 0 {
-		firstVal, ok := resolveEntryMember(pe.jsonMap, pe.prefixes, segs[0].name, queryPrefixes)
-		if !ok {
-			return nil
-		}
-		nodes := []any{firstVal}
-		for _, seg := range segs[1:] {
-			var next []any
-			for _, n := range nodes {
-				if seg.wildcard {
-					switch x := n.(type) {
-					case []any:
-						next = append(next, x...)
-					case map[string]any:
-						for _, k := range slices.Sorted(maps.Keys(x)) {
-							next = append(next, x[k])
-						}
-					}
-				} else if obj, ok := n.(map[string]any); ok {
-					if child, exists := obj[seg.name]; exists {
-						next = append(next, child)
-					}
-				}
-			}
-			nodes = next
-			if len(nodes) == 0 {
-				break
-			}
-		}
-		return nodes
+		return walkARDPath(pe, segs, queryPrefixes)
 	}
-
 	val, ok := resolveEntryMember(pe.jsonMap, pe.prefixes, key, queryPrefixes)
 	if !ok {
 		return nil
@@ -1958,6 +2132,47 @@ func extractARDValuesPrepared(pe *ardPreparedEntry, key string, segs []ardPathSe
 		return arr
 	}
 	return []any{val}
+}
+
+func walkARDPath(pe *ardPreparedEntry, segs []ardPathSegment, queryPrefixes map[string]string) []any {
+	firstVal, ok := resolveEntryMember(pe.jsonMap, pe.prefixes, segs[0].name, queryPrefixes)
+	if !ok {
+		return nil
+	}
+	nodes := []any{firstVal}
+	for _, seg := range segs[1:] {
+		nodes = stepARDPathNodes(nodes, seg)
+		if len(nodes) == 0 {
+			break
+		}
+	}
+	return nodes
+}
+
+func stepARDPathNodes(nodes []any, seg ardPathSegment) []any {
+	var next []any
+	for _, n := range nodes {
+		if seg.wildcard {
+			next = appendWildcardChildren(next, n)
+		} else if obj, ok := n.(map[string]any); ok {
+			if child, exists := obj[seg.name]; exists {
+				next = append(next, child)
+			}
+		}
+	}
+	return next
+}
+
+func appendWildcardChildren(dst []any, node any) []any {
+	switch x := node.(type) {
+	case []any:
+		return append(dst, x...)
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(x)) {
+			dst = append(dst, x[k])
+		}
+	}
+	return dst
 }
 
 func entryAsJSONMap(e ARDEntry) map[string]any {
@@ -2005,41 +2220,52 @@ func extractARDContextPrefixes(ctx any) (map[string]string, error) {
 		return nil, nil
 	}
 	out := map[string]string{}
-	var walk func(any, int) error
-	walk = func(v any, depth int) error {
-		if depth > 8 {
-			return errors.New("@context nesting too deep")
-		}
-		switch x := v.(type) {
-		case map[string]any:
-			for _, k := range slices.Sorted(maps.Keys(x)) {
-				if s, ok := x[k].(string); ok {
-					if len(out) >= maxARDContextPrefixes {
-						return fmt.Errorf("@context exceeds maximum of %d prefix mappings", maxARDContextPrefixes)
-					}
-					out[k] = s
-				}
-			}
-		case map[string]string:
-			for _, k := range slices.Sorted(maps.Keys(x)) {
-				if len(out) >= maxARDContextPrefixes {
-					return fmt.Errorf("@context exceeds maximum of %d prefix mappings", maxARDContextPrefixes)
-				}
-				out[k] = x[k]
-			}
-		case []any:
-			for _, elem := range x {
-				if err := walk(elem, depth+1); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	if err := walk(ctx, 0); err != nil {
+	if err := walkARDContextPrefixes(ctx, 0, out); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func walkARDContextPrefixes(v any, depth int, out map[string]string) error {
+	if depth > 8 {
+		return errors.New("@context nesting too deep")
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		return addARDContextAnyMap(x, out)
+	case map[string]string:
+		return addARDContextStringMap(x, out)
+	case []any:
+		for _, elem := range x {
+			if err := walkARDContextPrefixes(elem, depth+1, out); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func addARDContextAnyMap(m map[string]any, out map[string]string) error {
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		val := m[k]
+		if s, ok := val.(string); ok {
+			if len(out) >= maxARDContextPrefixes {
+				return fmt.Errorf("@context exceeds maximum of %d prefix mappings", maxARDContextPrefixes)
+			}
+			out[k] = s
+		}
+	}
+	return nil
+}
+
+func addARDContextStringMap(m map[string]string, out map[string]string) error {
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		if len(out) >= maxARDContextPrefixes {
+			return fmt.Errorf("@context exceeds maximum of %d prefix mappings", maxARDContextPrefixes)
+		}
+		out[k] = m[k]
+	}
+	return nil
 }
 
 type ardPathSegment struct {
@@ -2061,78 +2287,96 @@ func parseARDPathProfile(path string) ([]ardPathSegment, error) {
 		if len(segs) >= maxARDPathSegments {
 			return nil, fmt.Errorf("JSONPath filter %q exceeds maximum of %d segments", path, maxARDPathSegments)
 		}
-		switch rest[0] {
-		case '.':
-			if strings.HasPrefix(rest, "..") {
-				return nil, fmt.Errorf("unsupported JSONPath filter %q: descendant segments are outside the ARD Filter Path Profile", path)
-			}
-			rest = rest[1:]
-			if len(rest) == 0 {
-				return nil, fmt.Errorf("invalid JSONPath filter %q: trailing dot", path)
-			}
-			if rest[0] == '*' {
-				segs = append(segs, ardPathSegment{wildcard: true})
-				rest = rest[1:]
-				continue
-			}
-			end := 0
-			for i, r := range rest {
-				if i == 0 {
-					if !(unicode.IsLetter(r) || r == '_') {
-						return nil, fmt.Errorf("invalid JSONPath filter %q: invalid shorthand name", path)
-					}
-				} else if !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_') {
-					break
-				}
-				end = i + utf8.RuneLen(r)
-			}
-			if end == 0 {
-				return nil, fmt.Errorf("invalid JSONPath filter %q: expected segment name", path)
-			}
-			segs = append(segs, ardPathSegment{name: rest[:end]})
-			rest = rest[end:]
-		case '[':
-			rest = rest[1:]
-			if strings.HasPrefix(rest, "*]") {
-				segs = append(segs, ardPathSegment{wildcard: true})
-				rest = rest[2:]
-				continue
-			}
-			if len(rest) == 0 || (rest[0] != '\'' && rest[0] != '"') {
-				return nil, fmt.Errorf("unsupported JSONPath filter %q: bracketed selector must be wildcard or quoted name", path)
-			}
-			quote := rest[0]
-			rest = rest[1:]
-			var sb strings.Builder
-			closed := false
-			for i := 0; i < len(rest); i++ {
-				if rest[i] == '\\' && i+1 < len(rest) {
-					i++
-					sb.WriteByte(rest[i])
-					continue
-				}
-				if rest[i] == quote {
-					if i+1 >= len(rest) || rest[i+1] != ']' {
-						return nil, fmt.Errorf("invalid JSONPath filter %q: expected ']'", path)
-					}
-					rest = rest[i+2:]
-					closed = true
-					break
-				}
-				sb.WriteByte(rest[i])
-			}
-			if !closed {
-				return nil, fmt.Errorf("invalid JSONPath filter %q: unterminated bracketed selector", path)
-			}
-			segs = append(segs, ardPathSegment{name: sb.String()})
-		default:
-			return nil, fmt.Errorf("invalid JSONPath filter %q: unexpected character %q", path, rest[0])
+		seg, next, err := parseARDPathSegment(path, rest)
+		if err != nil {
+			return nil, err
 		}
+		segs = append(segs, seg)
+		rest = next
 	}
 	if len(segs) == 0 || segs[0].wildcard {
 		return nil, fmt.Errorf("invalid JSONPath filter %q: first segment must be a name selector", path)
 	}
 	return segs, nil
+}
+
+func parseARDPathSegment(fullPath, rest string) (ardPathSegment, string, error) {
+	switch rest[0] {
+	case '.':
+		return parseARDDotSegment(fullPath, rest)
+	case '[':
+		return parseARDBracketSegment(fullPath, rest[1:])
+	default:
+		return ardPathSegment{}, "", fmt.Errorf("invalid JSONPath filter %q: unexpected character %q", fullPath, rest[0])
+	}
+}
+
+func parseARDDotSegment(fullPath, rest string) (ardPathSegment, string, error) {
+	if strings.HasPrefix(rest, "..") {
+		return ardPathSegment{}, "", fmt.Errorf("unsupported JSONPath filter %q: descendant segments are outside the ARD Filter Path Profile", fullPath)
+	}
+	rest = rest[1:]
+	if len(rest) == 0 {
+		return ardPathSegment{}, "", fmt.Errorf("invalid JSONPath filter %q: trailing dot", fullPath)
+	}
+	if rest[0] == '*' {
+		return ardPathSegment{wildcard: true}, rest[1:], nil
+	}
+	end, err := scanARDShorthandName(fullPath, rest)
+	if err != nil {
+		return ardPathSegment{}, "", err
+	}
+	return ardPathSegment{name: rest[:end]}, rest[end:], nil
+}
+
+func scanARDShorthandName(fullPath, rest string) (int, error) {
+	end := 0
+	for i, r := range rest {
+		if i == 0 && !(unicode.IsLetter(r) || r == '_') {
+			return 0, fmt.Errorf("invalid JSONPath filter %q: invalid shorthand name", fullPath)
+		}
+		if i > 0 && !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_') {
+			break
+		}
+		end = i + utf8.RuneLen(r)
+	}
+	if end == 0 {
+		return 0, fmt.Errorf("invalid JSONPath filter %q: expected segment name", fullPath)
+	}
+	return end, nil
+}
+
+func parseARDBracketSegment(fullPath, rest string) (ardPathSegment, string, error) {
+	if strings.HasPrefix(rest, "*]") {
+		return ardPathSegment{wildcard: true}, rest[2:], nil
+	}
+	if len(rest) == 0 || (rest[0] != '\'' && rest[0] != '"') {
+		return ardPathSegment{}, "", fmt.Errorf("unsupported JSONPath filter %q: bracketed selector must be wildcard or quoted name", fullPath)
+	}
+	name, next, err := scanARDQuotedBracket(fullPath, rest[0], rest[1:])
+	if err != nil {
+		return ardPathSegment{}, "", err
+	}
+	return ardPathSegment{name: name}, next, nil
+}
+
+func scanARDQuotedBracket(fullPath string, quote byte, rest string) (string, string, error) {
+	var sb strings.Builder
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '\\' && i+1 < len(rest) {
+			i++
+			sb.WriteByte(rest[i])
+			continue
+		}
+		if rest[i] == quote {
+			if i+1 >= len(rest) || rest[i+1] != ']' {
+				return "", "", fmt.Errorf("invalid JSONPath filter %q: expected ']'", fullPath)
+			}
+			return sb.String(), rest[i+2:], nil
+		}
+		sb.WriteByte(rest[i])
+	}
+	return "", "", fmt.Errorf("invalid JSONPath filter %q: unterminated bracketed selector", fullPath)
 }
 
 func ardURNPublisher(identifier string) (string, bool) {
@@ -2171,46 +2415,49 @@ func selectLatestARDVersions(entries []ARDEntry) []ARDEntry {
 }
 
 func pickLatestARDEntry(grp []ARDEntry) ARDEntry {
-	allSemver := true
-	parsedSV := make([]ardSemver, len(grp))
+	if best, ok := pickLatestBySemver(grp); ok {
+		return best
+	}
+	if best, ok := pickLatestByUpdatedAt(grp); ok {
+		return best
+	}
+	return grp[0]
+}
+
+func pickLatestBySemver(grp []ARDEntry) (ARDEntry, bool) {
+	parsed := make([]ardSemver, len(grp))
 	for i, e := range grp {
 		sv, ok := parseARDSemver(e.Version)
 		if !ok {
-			allSemver = false
-			break
+			return ARDEntry{}, false
 		}
-		parsedSV[i] = sv
+		parsed[i] = sv
 	}
-	if allSemver {
-		best := 0
-		for i := 1; i < len(grp); i++ {
-			if compareARDSemver(parsedSV[i], parsedSV[best]) > 0 {
-				best = i
-			}
+	best := 0
+	for i := 1; i < len(grp); i++ {
+		if compareARDSemver(parsed[i], parsed[best]) > 0 {
+			best = i
 		}
-		return grp[best]
 	}
+	return grp[best], true
+}
 
-	allTime := true
-	parsedTime := make([]time.Time, len(grp))
+func pickLatestByUpdatedAt(grp []ARDEntry) (ARDEntry, bool) {
+	parsed := make([]time.Time, len(grp))
 	for i, e := range grp {
 		ts, err := parseARDRFC3339(e.UpdatedAt)
 		if err != nil {
-			allTime = false
-			break
+			return ARDEntry{}, false
 		}
-		parsedTime[i] = ts
+		parsed[i] = ts
 	}
-	if allTime {
-		best := 0
-		for i := 1; i < len(grp); i++ {
-			if parsedTime[i].After(parsedTime[best]) {
-				best = i
-			}
+	best := 0
+	for i := 1; i < len(grp); i++ {
+		if parsed[i].After(parsed[best]) {
+			best = i
 		}
-		return grp[best]
 	}
-	return grp[0]
+	return grp[best], true
 }
 
 type ardSemver struct {
@@ -2241,61 +2488,72 @@ func compareASCIIDigits(a, b string) int {
 	return cmp.Compare(a, b)
 }
 
+func isValidSemverIdentList(s string, rejectLeadingZeroNumeric bool) ([]string, bool) {
+	if s == "" {
+		return nil, false
+	}
+	ids := strings.Split(s, ".")
+	for _, id := range ids {
+		if !isValidSemverIdent(id, rejectLeadingZeroNumeric) {
+			return nil, false
+		}
+	}
+	return ids, true
+}
+
+func isValidSemverIdent(id string, rejectLeadingZeroNumeric bool) bool {
+	if id == "" {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if !isSemverIdentChar(id[i]) {
+			return false
+		}
+	}
+	return !rejectLeadingZeroNumeric || !isASCIIDigits(id) || len(id) == 1 || id[0] != '0'
+}
+
+func parseSemverCore(core string) ([3]int, bool) {
+	var nums [3]int
+	parts := strings.Split(core, ".")
+	if len(parts) != 3 {
+		return nums, false
+	}
+	for i, p := range parts {
+		if !isASCIIDigits(p) || (len(p) > 1 && p[0] == '0') {
+			return nums, false
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return nums, false
+		}
+		nums[i] = n
+	}
+	return nums, true
+}
+
 func parseARDSemver(s string) (ardSemver, bool) {
 	if s == "" {
 		return ardSemver{}, false
 	}
 	core, build, hasBuild := strings.Cut(s, "+")
 	if hasBuild {
-		if build == "" {
+		if _, ok := isValidSemverIdentList(build, false); !ok {
 			return ardSemver{}, false
-		}
-		for _, id := range strings.Split(build, ".") {
-			if id == "" {
-				return ardSemver{}, false
-			}
-			for i := 0; i < len(id); i++ {
-				if !isSemverIdentChar(id[i]) {
-					return ardSemver{}, false
-				}
-			}
 		}
 	}
 	core, pre, hasPre := strings.Cut(core, "-")
-	parts := strings.Split(core, ".")
-	if len(parts) != 3 {
+	nums, ok := parseSemverCore(core)
+	if !ok {
 		return ardSemver{}, false
-	}
-	var nums [3]int
-	for i, p := range parts {
-		if !isASCIIDigits(p) || (len(p) > 1 && p[0] == '0') {
-			return ardSemver{}, false
-		}
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return ardSemver{}, false
-		}
-		nums[i] = n
 	}
 	sv := ardSemver{major: nums[0], minor: nums[1], patch: nums[2]}
 	if hasPre {
-		if pre == "" {
+		ids, ok := isValidSemverIdentList(pre, true)
+		if !ok {
 			return ardSemver{}, false
 		}
-		sv.prerelease = strings.Split(pre, ".")
-		for _, id := range sv.prerelease {
-			if id == "" {
-				return ardSemver{}, false
-			}
-			for i := 0; i < len(id); i++ {
-				if !isSemverIdentChar(id[i]) {
-					return ardSemver{}, false
-				}
-			}
-			if isASCIIDigits(id) && len(id) > 1 && id[0] == '0' {
-				return ardSemver{}, false
-			}
-		}
+		sv.prerelease = ids
 	}
 	return sv, true
 }
@@ -2355,6 +2613,34 @@ func parseARDRFC3339(s string) (time.Time, error) {
 
 // --- Lexical relevance scoring for POST /search (0..100) ---
 
+func scoreRepresentativeQueries(queries []string, q string, tokens []string) int {
+	score := 0
+	for _, rq := range queries {
+		lrq := asciicase.Lower(rq)
+		if lrq == q {
+			return 100
+		}
+		if strings.Contains(lrq, q) || strings.Contains(q, lrq) {
+			score = max(score, 90)
+		}
+		score = max(score, tokenOverlapScore(tokens, ardTokens(lrq, 0), 85))
+	}
+	return score
+}
+
+func ardEntryCorpus(e ARDEntry, name, desc string) []string {
+	var corpus []string
+	for _, text := range []string{name, desc, e.Identifier, e.Type} {
+		corpus = append(corpus, ardTokens(text, 0)...)
+	}
+	for _, list := range [][]string{e.Capabilities, e.Tags, e.RepresentativeQueries} {
+		for _, item := range list {
+			corpus = append(corpus, ardTokens(item, 0)...)
+		}
+	}
+	return corpus
+}
+
 func scoreARDEntry(e ARDEntry, query string) int {
 	q := asciicase.Lower(strings.TrimSpace(query))
 	if q == "" {
@@ -2364,18 +2650,9 @@ func scoreARDEntry(e ARDEntry, query string) int {
 	if len(tokens) == 0 {
 		return 0
 	}
-	score := 0
-	for _, rq := range e.RepresentativeQueries {
-		lrq := asciicase.Lower(rq)
-		if lrq == q {
-			return 100
-		}
-		if strings.Contains(lrq, q) || strings.Contains(q, lrq) {
-			score = max(score, 90)
-		}
-		if ov := tokenOverlapScore(tokens, ardTokens(lrq, 0), 85); ov > score {
-			score = ov
-		}
+	score := scoreRepresentativeQueries(e.RepresentativeQueries, q, tokens)
+	if score == 100 {
+		return 100
 	}
 	name := asciicase.Lower(e.DisplayName)
 	desc := asciicase.Lower(e.Description)
@@ -2385,28 +2662,20 @@ func scoreARDEntry(e ARDEntry, query string) int {
 	if desc != "" && strings.Contains(desc, q) {
 		score = max(score, 70)
 	}
+	score = max(score, tokenOverlapScore(tokens, ardEntryCorpus(e, name, desc), 75))
+	return min(score, 100)
+}
 
-	var corpus []string
-	corpus = append(corpus, ardTokens(name, 0)...)
-	corpus = append(corpus, ardTokens(desc, 0)...)
-	corpus = append(corpus, ardTokens(e.Identifier, 0)...)
-	corpus = append(corpus, ardTokens(e.Type, 0)...)
-	for _, c := range e.Capabilities {
-		corpus = append(corpus, ardTokens(c, 0)...)
+func matchesDocTokenPrefix(qt string, docSet map[string]bool) bool {
+	if len(qt) < 3 {
+		return false
 	}
-	for _, t := range e.Tags {
-		corpus = append(corpus, ardTokens(t, 0)...)
+	for dt := range docSet {
+		if len(dt) >= 3 && (strings.HasPrefix(dt, qt) || strings.HasPrefix(qt, dt)) {
+			return true
+		}
 	}
-	for _, rq := range e.RepresentativeQueries {
-		corpus = append(corpus, ardTokens(rq, 0)...)
-	}
-	if ov := tokenOverlapScore(tokens, corpus, 75); ov > score {
-		score = ov
-	}
-	if score > 100 {
-		score = 100
-	}
-	return score
+	return false
 }
 
 func tokenOverlapScore(queryTokens, docTokens []string, ceiling int) int {
@@ -2419,28 +2688,14 @@ func tokenOverlapScore(queryTokens, docTokens []string, ceiling int) int {
 	}
 	hits := 0
 	for _, qt := range queryTokens {
-		if docSet[qt] {
+		if docSet[qt] || matchesDocTokenPrefix(qt, docSet) {
 			hits++
-			continue
-		}
-		if len(qt) < 3 {
-			continue
-		}
-		for dt := range docSet {
-			if len(dt) >= 3 && (strings.HasPrefix(dt, qt) || strings.HasPrefix(qt, dt)) {
-				hits++
-				break
-			}
 		}
 	}
 	if hits == 0 {
 		return 0
 	}
-	sc := (hits * ceiling) / len(queryTokens)
-	if sc == 0 {
-		sc = 1
-	}
-	return sc
+	return max(1, (hits*ceiling)/len(queryTokens))
 }
 
 func ardTokens(s string, limit int) []string {

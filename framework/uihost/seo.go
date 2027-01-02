@@ -466,13 +466,6 @@ func (ds *UIHost) robotsSitemapURL(cfg *RobotsConfig, basePath string) string {
 	return ""
 }
 
-func (ds *UIHost) robotsDiscoveryBaseURL() string {
-	if base := ds.pinnedBaseURL(); base != "" {
-		return base
-	}
-	return strings.TrimRight(ds.getAppBaseURL(), "/")
-}
-
 func (ds *UIHost) robotsAgentmapURL(cfg *RobotsConfig, basePath string) string {
 	if cfg.AgentmapURL != "" {
 		return cfg.AgentmapURL
@@ -482,7 +475,7 @@ func (ds *UIHost) robotsAgentmapURL(cfg *RobotsConfig, basePath string) string {
 	if path == "" {
 		return ""
 	}
-	if base := ds.robotsDiscoveryBaseURL(); base != "" {
+	if base := ds.discoveryBaseURL(); base != "" {
 		return joinBaseURL(base, basePath) + path
 	}
 	return ""
@@ -496,7 +489,7 @@ func (ds *UIHost) robotsLicenseURL(cfg *RobotsConfig, basePath string) string {
 	if rslPath == "" {
 		return ""
 	}
-	if base := ds.robotsDiscoveryBaseURL(); base != "" {
+	if base := ds.discoveryBaseURL(); base != "" {
 		return joinBaseURL(base, basePath) + rslPath
 	}
 	return ""

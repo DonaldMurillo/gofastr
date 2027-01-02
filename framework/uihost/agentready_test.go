@@ -2307,13 +2307,13 @@ func TestARDDiscoveryLinksAndAgentmap(t *testing.T) {
 	}
 	wantContains(t, appRobots, "\n\nAgentmap: https://evil.example/a\nLicense: https://app.example/sub/license.xml\n")
 
-	// Link header rejects delimiter injection in discovery paths and strips DEL/HTAB from markdownAlternate.
+	// Link header rejects delimiter injection in discovery paths and strips DEL/control bytes from markdownAlternate.
 	appBaseHost.SetRSLPath(`/bad>;rel="evil"`)
 	injRec := get(appBaseHost, "/")
 	if strings.Contains(injRec.Header().Get("Link"), `rel="evil"`) || strings.Contains(injRec.Header().Get("Link"), `rel="license"`) {
 		t.Errorf("Link header leaked injected RSL path: %q", injRec.Header().Get("Link"))
 	}
-	if got := markdownAlternate("/docs\t\x7f/page"); got != "/docs/page/llm.md" {
-		t.Errorf("markdownAlternate kept tab or DEL: %q", got)
+	if got := markdownAlternate("/docs\r\n\x7f/page"); got != "/docs/page/llm.md" {
+		t.Errorf("markdownAlternate kept control or DEL: %q", got)
 	}
 }

@@ -202,7 +202,7 @@ For a hosted MCP server with user consent, [delegated agent access](auth.md#dele
 | `/.well-known/did.json` | `framework.WithDIDWeb(cfg)` (or auto-mounted by `WithARD` when `SigningKey` is set) |
 | `/plugin.json`, `/mcp.json` (when MCP servers are active) & `/.well-known/agent-plugins/<name>.zip` | `framework.WithAgentPlugin(cfg)` (Agent Plugins 1.1.0 portable bundle) |
 | `/license.xml` | `framework.WithRSL(cfg)` (Really Simple Licensing 1.0 XML + `rel="license"` links & `robots.txt` `License:`) |
-| `/ask` | `framework.WithNLWeb(cfg)` (NLWeb GET/POST JSON & SSE natural-language query endpoint) |
+| `/ask` | `framework.WithNLWeb(cfg)` (NLWeb GET/POST JSON natural-language query endpoint) |
 | `/.well-known/oauth-protected-resource` | `framework.WithOAuthProtectedResource(cfg)` (RFC 9728; requires HTTPS URLs) |
 | `/.well-known/oauth-authorization-server` | `framework.WithOAuthAuthorizationServer(cfg)` (RFC 8414) |
 | `/auth.md` | `framework.WithAuthMD(cfg)` |
@@ -255,7 +255,7 @@ When mounted alongside `uihost.UIHost`, `WithARD` automatically wires `rel="ai-c
 
 - **Agent Plugins 1.1.0 (`framework.WithAgentPlugin`):** serves `/plugin.json`, a deterministic `application/agent-plugins+zip` archive at `/.well-known/agent-plugins/<name>.zip` bundling `plugin.json`, optional `mcp.json`, and `skills/<skill>/SKILL.md`, plus `/mcp.json` whenever `MCPServers` is configured or `WithMCP()` is active without `DisableAutoMCP`.
 - **Really Simple Licensing 1.0 (`framework.WithRSL`):** serves `application/rsl+xml; charset=utf-8` at `/license.xml` (or `cfg.Path`) declaring machine-readable AI usage permissions/prohibitions and compensation terms, and wires `rel="license"` into HTML `<head>`, HTTP `Link` headers (when `WithAgentReady` or `WithAgentLinkHeaders` is active), and `/robots.txt` (`License:` when `WithRobots` is paired with a pinned `BaseURL` or `RobotsConfig.LicenseURL`).
-- **NLWeb (`framework.WithNLWeb`):** mounts `GET` and `POST` at `/ask` (or `cfg.Path`), accepting `query`, `site`, `prev`, `decontextualized_query`, `query_id`, `mode` (`list`, `summarize`, or `generate`), and `streaming`. Responses default to Schema.org JSON and stream `text/event-stream` SSE when `streaming=true`/`1` or `Accept: text/event-stream` is requested (with `Vary: Accept`).
+- **NLWeb (`framework.WithNLWeb`):** mounts `GET` and `POST` at `/ask` (or `cfg.Path`), accepting `query`, `site`, `prev`, `decontextualized_query`, `query_id`, `mode` (`list`, `summarize`, or `generate`), and `streaming`. Responses return Schema.org JSON (`application/json`); explicit `streaming=true`/`1` is rejected with `400 INVALID_ARGUMENT` (GoFastr keeps SSE strictly push-only on `/__gofastr/sse`).
 
 <!-- gofastr:compile
 import (
@@ -316,7 +316,7 @@ framework.WithOAuthProtectedResource(framework.OAuthProtectedResourceConfig{
 
 ## Base URL & proxy trust
 
-`uihost` discovery URLs (`/llms.txt`, `/.well-known/agent-card.json`, `Link` headers) resolve in order: `WithAgentReady{BaseURL}`, then `WithSitemap{BaseURL}`, then request scheme + `r.Host`. `/robots.txt` `Agentmap:` and `License:` directives resolve `WithAgentReady{BaseURL}`, then `WithSitemap{BaseURL}`, then `AppConfig.BaseURL` (forwarded by `App.Mount`), and are omitted unless a pinned `BaseURL` or explicit `RobotsConfig.AgentmapURL` / `LicenseURL` is set. Framework-owned well-known endpoints (`/.well-known/api-catalog`, `/.well-known/mcp.json`, `/.well-known/mcp/server-card.json`, `/.well-known/agent-skills/index.json`, `/.well-known/ai-catalog.json`, `/.well-known/ard.json`, `/.well-known/did.json`, `/plugin.json`, `/mcp.json`, `/.well-known/agent-plugins/<name>.zip`, `/license.xml`, `/ask`, `/.well-known/ucp`, etc.) read `AppConfig.BaseURL` (not `WithAgentReady.BaseURL`), then fall back to request scheme + `r.Host`.
+`uihost` discovery URLs (`/llms.txt`, unsigned `/.well-known/agent-card.json`, `Link` headers, and `/robots.txt` `Agentmap:` / `License:` directives) resolve in order: `WithAgentReady{BaseURL}`, then `WithSitemap{BaseURL}`, then `AppConfig.BaseURL` (forwarded by `App.Mount`), then request scheme + `r.Host` (except `/robots.txt`, which omits `Agentmap:` and `License:` unless a pinned `BaseURL` or explicit `RobotsConfig.AgentmapURL` / `LicenseURL` is set). Signed agent cards (`AgentCardConfig.SigningKeys`) still require an explicit `WithAgentReady{BaseURL}` or `WithSitemap{BaseURL}` on `UIHost`. Framework-owned well-known endpoints (`/.well-known/api-catalog`, `/.well-known/mcp.json`, `/.well-known/mcp/server-card.json`, `/.well-known/agent-skills/index.json`, `/.well-known/ai-catalog.json`, `/.well-known/ard.json`, `/.well-known/did.json`, `/plugin.json`, `/mcp.json`, `/.well-known/agent-plugins/<name>.zip`, `/license.xml`, `/ask`, `/.well-known/ucp`, etc.) read `AppConfig.BaseURL` (not `WithAgentReady.BaseURL`), then fall back to request scheme + `r.Host` (and `App.ExportStatic` requires `AppConfig.BaseURL` to export framework discovery files).
 
 Apps from `gofastr init` and `gofastr generate app` pass `APP_BASE_URL` to `AppConfig.BaseURL`, so set it to the public origin when you deploy. Unset, the well-known endpoints use the request.
 
@@ -337,7 +337,7 @@ Behind a TLS-terminating proxy, set `BaseURL` (on `AppConfig.BaseURL`, and `With
 | `framework.WithDIDWeb(cfg)` | W3C `did:web` DID Document at `/.well-known/did.json` |
 | `framework.WithAgentPlugin(cfg)` | Agent Plugins 1.1.0 `/plugin.json`, `/.well-known/agent-plugins/<name>.zip`, and `/mcp.json` (when MCP servers are configured or `WithMCP()` is active) |
 | `framework.WithRSL(cfg)` | RSL 1.0 XML license at `/license.xml` + `rel="license"` links and `robots.txt` `License:` |
-| `framework.WithNLWeb(cfg)` | NLWeb natural-language query endpoint at `GET`/`POST /ask` (JSON default, SSE on `streaming=true` or `Accept: text/event-stream`) |
+| `framework.WithNLWeb(cfg)` | NLWeb natural-language query endpoint at `GET`/`POST /ask` (Schema.org JSON; `streaming=true` returns `400`) |
 | `framework.WithMCPIntrospection()` | Read-only `app_*` and `contracts_*` tools |
 | `framework.WithLiveAdminIntrospection(cfg)` | Admin-gated, redacted, audited live diagnostics (`/.admin/introspect` + `admin_introspect` MCP tool) |
 | `framework.WithMCPTools(register)` | Custom MCP tools (pass `mcptools.Register` for `framework_docs_*`) |
@@ -358,6 +358,6 @@ Behind a TLS-terminating proxy, set `BaseURL` (on `AppConfig.BaseURL`, and `With
 - **Enabling `WithMarkdownNegotiation` without `WithPublicLLMMD`.** Negotiated markdown relies on the per-screen renderer and falls back to HTML without `WithPublicLLMMD`.
 - **Calling `WithMCP()` and manually mounting `/mcp`.** Route conflict panics at startup—pick one.
 - **Serving `/llms-full.txt` without linking it in `/llms.txt`.** Agents read `/llms.txt` first; add an entry pointing to `/llms-full.txt`.
-- **Signing the agent card or ARD catalog without setting `BaseURL`.** `AgentCardConfig.SigningKeys` requires a pinned `UIHost` (or `AppConfig`) `BaseURL` and `ARDConfig.SigningKey` requires `AppConfig.BaseURL`; both panic at boot if unpinned.
+- **Signing the agent card or ARD catalog without setting `BaseURL`.** `AgentCardConfig.SigningKeys` requires an explicit `WithAgentReady{BaseURL}` or `WithSitemap{BaseURL}` on `UIHost`, and `ARDConfig.SigningKey` requires `AppConfig.BaseURL`; both panic at boot if unpinned.
 - **Setting both `URL` and `Data` (or neither) on a `framework.ARDEntry`.** ARD §4.3 requires value-or-reference mutual exclusivity; `WithARD` panics at option construction time on invalid entries, duplicate `(Identifier, Version)` pairs, or mismatched trust manifest `Signature.Signer` / `Contributor`.
 - **Checking auth inline inside a tool handler instead of `mcp.WithToolGate` or `mcp.Gated`.** Bare handler-body checks run only at `tools/call` and leave the tool's schema visible in `tools/list` and `list_changed` notifications; pass `mcp.WithToolGate` (or wrap with `mcp.Gated`) so unauthorized callers cannot discover or invoke the tool.

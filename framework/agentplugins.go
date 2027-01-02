@@ -225,6 +225,16 @@ func validateAgentPluginConfig(cfg *AgentPluginConfig) {
 	if !isValidAgentPluginName(cfg.Name) {
 		panic(fmt.Sprintf("framework.WithAgentPlugin: invalid Name %q (1-64 chars, [a-z0-9.-], start with [a-z0-9], no trailing '.'/'-', no '--' or '..')", cfg.Name))
 	}
+	validateAgentPluginURLs(cfg)
+	validateWellKnownRoutePath("framework.WithAgentPlugin", "ArchivePath", cfg.ArchivePath)
+	validateAgentPluginExtensions(cfg.Extensions)
+	validateAgentPluginSkills(cfg.Skills)
+	for _, name := range slices.Sorted(maps.Keys(cfg.MCPServers)) {
+		validateAgentPluginMCPServer(name, cfg.MCPServers[name])
+	}
+}
+
+func validateAgentPluginURLs(cfg *AgentPluginConfig) {
 	for _, f := range [][2]string{
 		{"Homepage", cfg.Homepage},
 		{"Repository", cfg.Repository},
@@ -236,9 +246,11 @@ func validateAgentPluginConfig(cfg *AgentPluginConfig) {
 	if cfg.Author != nil && cfg.Author.URL != "" {
 		validateWellKnownURL("framework.WithAgentPlugin", "Author.URL", cfg.Author.URL)
 	}
-	validateWellKnownRoutePath("framework.WithAgentPlugin", "ArchivePath", cfg.ArchivePath)
-	for _, ns := range slices.Sorted(maps.Keys(cfg.Extensions)) {
-		ext := cfg.Extensions[ns]
+}
+
+func validateAgentPluginExtensions(exts map[string]map[string]any) {
+	for _, ns := range slices.Sorted(maps.Keys(exts)) {
+		ext := exts[ns]
 		if strings.TrimSpace(ns) == "" {
 			panic("framework.WithAgentPlugin: Extensions namespace cannot be empty")
 		}
@@ -247,8 +259,11 @@ func validateAgentPluginConfig(cfg *AgentPluginConfig) {
 		}
 		validateJCSValue(fmt.Sprintf("framework.WithAgentPlugin: Extensions[%q]", ns), ext)
 	}
+}
+
+func validateAgentPluginSkills(skills []AgentPluginSkill) {
 	seenSkill := map[string]bool{}
-	for i, sk := range cfg.Skills {
+	for i, sk := range skills {
 		if !isValidAgentPluginName(sk.Name) {
 			panic(fmt.Sprintf("framework.WithAgentPlugin: Skills[%d].Name %q is invalid", i, sk.Name))
 		}
@@ -260,84 +275,97 @@ func validateAgentPluginConfig(cfg *AgentPluginConfig) {
 		}
 		seenSkill[sk.Name] = true
 	}
-	for _, name := range slices.Sorted(maps.Keys(cfg.MCPServers)) {
-		srv := cfg.MCPServers[name]
-		if strings.TrimSpace(name) == "" {
-			panic("framework.WithAgentPlugin: MCPServers key cannot be empty")
+}
+
+func validateAgentPluginMCPServer(name string, srv AgentPluginMCPServer) {
+	if strings.TrimSpace(name) == "" {
+		panic("framework.WithAgentPlugin: MCPServers key cannot be empty")
+	}
+	validateAgentPluginMCPExtensions(name, srv.Extensions)
+	switch srv.Type {
+	case "streamable-http", "sse":
+		validateAgentPluginRemoteMCP(name, srv)
+	case "stdio":
+		validateAgentPluginStdioMCP(name, srv)
+	default:
+		panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Type must be streamable-http, sse, or stdio", name))
+	}
+}
+
+func validateAgentPluginMCPExtensions(name string, exts map[string]any) {
+	if len(exts) == 0 {
+		return
+	}
+	for _, extNS := range slices.Sorted(maps.Keys(exts)) {
+		if strings.TrimSpace(extNS) == "" {
+			panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Extensions namespace cannot be empty", name))
 		}
-		if len(srv.Extensions) > 0 {
-			for _, extNS := range slices.Sorted(maps.Keys(srv.Extensions)) {
-				if strings.TrimSpace(extNS) == "" {
-					panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Extensions namespace cannot be empty", name))
-				}
-				if _, ok := srv.Extensions[extNS].(map[string]any); !ok {
-					panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Extensions[%q] must be a JSON object", name, extNS))
-				}
-			}
-			validateJCSValue(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Extensions", name), srv.Extensions)
+		if _, ok := exts[extNS].(map[string]any); !ok {
+			panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Extensions[%q] must be a JSON object", name, extNS))
 		}
-		switch srv.Type {
-		case "streamable-http", "sse":
-			if strings.TrimSpace(srv.URL) == "" {
-				panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: URL is required for type %q", name, srv.Type))
-			}
-			validateAgentPluginRemoteURL("MCPServers."+name+".URL", srv.URL)
-			seenHeaders := map[string]bool{}
-			for _, hk := range slices.Sorted(maps.Keys(srv.Headers)) {
-				if !isValidHTTPHeaderName(hk) {
-					panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Headers[%q]: invalid HTTP header name", name, hk))
-				}
-				lower := asciicase.Lower(hk)
-				if seenHeaders[lower] {
-					panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Headers: case-insensitive duplicate header %q", name, hk))
-				}
-				seenHeaders[lower] = true
-				if !isValidHTTPHeaderValue(srv.Headers[hk]) {
-					panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Headers[%q]: invalid HTTP header value", name, hk))
-				}
-			}
-			if srv.Command != "" || len(srv.Args) > 0 || len(srv.Env) > 0 || srv.Cwd != "" {
-				panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: stdio fields not permitted on type %q", name, srv.Type))
-			}
-		case "stdio":
-			if strings.TrimSpace(srv.Command) == "" {
-				panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Command is required for stdio", name))
-			}
-			if srv.URL != "" || len(srv.Headers) > 0 {
-				panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: URL/Headers not permitted on stdio", name))
-			}
-			if srv.Cwd != "" && !isValidAgentPluginCwd(srv.Cwd) {
-				panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Cwd must be a relative path without '..' segments or control bytes", name))
-			}
-			for _, envKey := range slices.Sorted(maps.Keys(srv.Env)) {
-				if strings.EqualFold(envKey, "PLUGIN_ROOT") || strings.EqualFold(envKey, "PLUGIN_DATA") {
-					panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Env must not override %s", name, envKey))
-				}
-			}
-		default:
-			panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Type must be streamable-http, sse, or stdio", name))
+	}
+	validateJCSValue(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Extensions", name), exts)
+}
+
+func validateAgentPluginRemoteMCP(name string, srv AgentPluginMCPServer) {
+	if strings.TrimSpace(srv.URL) == "" {
+		panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: URL is required for type %q", name, srv.Type))
+	}
+	validateAgentPluginRemoteURL("MCPServers."+name+".URL", srv.URL)
+	validateAgentPluginHeaders(name, srv.Headers)
+	if srv.Command != "" || len(srv.Args) > 0 || len(srv.Env) > 0 || srv.Cwd != "" {
+		panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: stdio fields not permitted on type %q", name, srv.Type))
+	}
+}
+
+func validateAgentPluginHeaders(name string, headers map[string]string) {
+	seenHeaders := map[string]bool{}
+	for _, hk := range slices.Sorted(maps.Keys(headers)) {
+		if !isValidHTTPHeaderName(hk) {
+			panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Headers[%q]: invalid HTTP header name", name, hk))
+		}
+		lower := asciicase.Lower(hk)
+		if seenHeaders[lower] {
+			panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Headers: case-insensitive duplicate header %q", name, hk))
+		}
+		seenHeaders[lower] = true
+		if !isValidHTTPHeaderValue(headers[hk]) {
+			panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q].Headers[%q]: invalid HTTP header value", name, hk))
 		}
 	}
 }
 
-func isValidAgentPluginName(s string) bool {
-	if len(s) < 1 || len(s) > 64 {
-		return false
+func validateAgentPluginStdioMCP(name string, srv AgentPluginMCPServer) {
+	if strings.TrimSpace(srv.Command) == "" {
+		panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Command is required for stdio", name))
 	}
-	first := s[0]
-	if !((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9')) {
+	if srv.URL != "" || len(srv.Headers) > 0 {
+		panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: URL/Headers not permitted on stdio", name))
+	}
+	if srv.Cwd != "" && !isValidAgentPluginCwd(srv.Cwd) {
+		panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Cwd must be a relative path without '..' segments or control bytes", name))
+	}
+	for _, envKey := range slices.Sorted(maps.Keys(srv.Env)) {
+		if strings.EqualFold(envKey, "PLUGIN_ROOT") || strings.EqualFold(envKey, "PLUGIN_DATA") {
+			panic(fmt.Sprintf("framework.WithAgentPlugin: MCPServers[%q]: Env must not override %s", name, envKey))
+		}
+	}
+}
+
+func isLowerAlnum(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
+
+func isValidAgentPluginName(s string) bool {
+	if len(s) < 1 || len(s) > 64 || !isLowerAlnum(s[0]) {
 		return false
 	}
 	last := s[len(s)-1]
-	if last == '.' || last == '-' {
-		return false
-	}
-	if strings.Contains(s, "--") || strings.Contains(s, "..") {
+	if last == '.' || last == '-' || strings.Contains(s, "--") || strings.Contains(s, "..") {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-') {
+		if c := s[i]; !isLowerAlnum(c) && c != '.' && c != '-' {
 			return false
 		}
 	}

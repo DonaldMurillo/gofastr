@@ -963,6 +963,16 @@ func (a *App) Mount(m Mountable) *App {
 			pl.SetPathLocales(a.pathLocales)
 		}
 	}
+	a.wireMountDiscovery(m)
+	m.Mount(a.router)
+	a.wireMountFanout(m)
+	a.wireMountSessionKeys(m)
+	a.wireMountEmbedHost(m)
+	a.wireMountSharedPages(m)
+	return a
+}
+
+func (a *App) wireMountDiscovery(m Mountable) {
 	if a.Config.BaseURL != "" {
 		if discovery, ok := m.(interface{ SetAppBaseURL(string) }); ok {
 			discovery.SetAppBaseURL(a.Config.BaseURL)
@@ -983,12 +993,6 @@ func (a *App) Mount(m Mountable) *App {
 			discovery.SetRSLPath(a.rsl.routePath())
 		}
 	}
-	m.Mount(a.router)
-	a.wireMountFanout(m)
-	a.wireMountSessionKeys(m)
-	a.wireMountEmbedHost(m)
-	a.wireMountSharedPages(m)
-	return a
 }
 
 func (a *App) checkMountEntityCollisions(m Mountable) {

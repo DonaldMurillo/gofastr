@@ -2546,9 +2546,15 @@ func TestARD_RegistrySearchExploreAndList(t *testing.T) {
 	wantEq(t, len(refs), 1)
 	checkAnyEq(t, refs[0].(map[string]any)["url"], "https://partner.example/ard/search")
 
-	// 2. Explicit version filter (both bare "version" and JSONPath "$.version") returns older matching versions.
-	for _, vf := range []string{`{"version":["1.0.0","2.0.0"]}`, `{"$.version":["1.0.0","2.0.0"]}`} {
-		verRec := postJSON("/ard/search", `{"query":{"text":"Chicago","filter":`+vf+`}}`)
+	// 2. Explicit version filter (bare, JSONPath, full IRI, and @context-prefixed) returns older matching versions.
+	for _, q := range []string{
+		`{"query":{"text":"Chicago","filter":{"version":["1.0.0","2.0.0"]}}}`,
+		`{"query":{"text":"Chicago","filter":{"$.version":["1.0.0","2.0.0"]}}}`,
+		`{"query":{"text":"Chicago","filter":{"https://agenticresourcediscovery.org/ns#version":["1.0.0","2.0.0"]}}}`,
+		`{"query":{"text":"Chicago","filter":{"$['https://agenticresourcediscovery.org/ns#version']":["1.0.0","2.0.0"]}}}`,
+		`{"query":{"@context":{"ard":"https://agenticresourcediscovery.org/ns#"},"text":"Chicago","filter":{"ard:version":["1.0.0","2.0.0"]}}}`,
+	} {
+		verRec := postJSON("/ard/search", q)
 		checkStatus(t, verRec, http.StatusOK)
 		wantEq(t, len(decodeJSON[map[string]any](t, verRec)["results"].([]any)), 2)
 	}
@@ -2899,9 +2905,8 @@ func TestAgentPluginRSLAndNLWeb(t *testing.T) {
 		WithRSL(RSLConfig{Contents: []RSLContent{{URL: "/", Licenses: []RSLLicense{{Payment: &RSLPayment{Type: "purchase", Amount: "1.00", Currency: "usd"}}}}}})
 	})
 
-	// 3. NLWeb: GET JSON, POST JSON, SSE streaming, split Accept headers, q=0 refusal, Vary: Accept, repeated prev, 400 errors.
+	// 3. NLWeb: GET JSON, POST JSON, streaming=true rejection (400), repeated prev, and 400 validation errors.
 	getRec := getOK(t, a, "/ask?query=routing&prev=first&prev=second")
-	checkContains(t, strings.Join(getRec.Header().Values("Vary"), ","), "Accept")
 	wantTrue(t, slices.Equal(lastPrev, []string{"first", "second"}), fmt.Sprintf("repeated prev = %v", lastPrev))
 	getAsk := decodeJSON[map[string]any](t, getRec)
 	wantTrue(t, getAsk["query_id"].(string) != "", "expected generated query_id")
@@ -2920,28 +2925,18 @@ func TestAgentPluginRSLAndNLWeb(t *testing.T) {
 	postDoc := decodeJSON[map[string]any](t, postRec)
 	checkAnyEq(t, postDoc["query_id"], "q-42")
 
-	sseRec := getOK(t, a, "/ask?query=routing&streaming=true")
-	checkContains(t, sseRec.Header().Get("Content-Type"), "text/event-stream")
-	checkContains(t, strings.Join(sseRec.Header().Values("Vary"), ","), "Accept")
-	checkContains(t, sseRec.Body.String(), `"message_type":"result"`)
-	checkContains(t, sseRec.Body.String(), `"message_type":"complete"`)
+	// Explicit streaming=true is rejected (GoFastr enforces push-only SSE on /__gofastr/sse).
+	streamRec := serveReq(t, a.router, http.MethodGet, "/ask?query=routing&streaming=true", nil)
+	checkStatus(t, streamRec, http.StatusBadRequest)
+	checkAnyEq(t, decodeJSON[map[string]any](t, streamRec)["errorCode"], "INVALID_ARGUMENT")
 
-	// Split Accept header lines (second line requests text/event-stream) must select SSE.
-	splitSSE := httptest.NewRequest(http.MethodGet, "/ask?query=routing", nil)
-	splitSSE.Header.Add("Accept", "application/json;q=0.5")
-	splitSSE.Header.Add("Accept", "text/event-stream;q=1.0")
-	splitRec := httptest.NewRecorder()
-	a.router.ServeHTTP(splitRec, splitSSE)
-	checkStatus(t, splitRec, http.StatusOK)
-	checkContains(t, splitRec.Header().Get("Content-Type"), "text/event-stream")
-
-	// Accept: text/event-stream;q=0 must refuse SSE and answer JSON.
-	qZero := httptest.NewRequest(http.MethodGet, "/ask?query=routing", nil)
-	qZero.Header.Set("Accept", "text/event-stream;q=0, application/json")
-	qZeroRec := httptest.NewRecorder()
-	a.router.ServeHTTP(qZeroRec, qZero)
-	checkStatus(t, qZeroRec, http.StatusOK)
-	checkContains(t, qZeroRec.Header().Get("Content-Type"), "application/json")
+	// Accept: text/event-stream still answers JSON when streaming is not requested.
+	acceptSSE := httptest.NewRequest(http.MethodGet, "/ask?query=routing", nil)
+	acceptSSE.Header.Set("Accept", "text/event-stream")
+	acceptRec := httptest.NewRecorder()
+	a.router.ServeHTTP(acceptRec, acceptSSE)
+	checkStatus(t, acceptRec, http.StatusOK)
+	checkContains(t, acceptRec.Header().Get("Content-Type"), "application/json")
 
 	checkStatus(t, serveReq(t, a.router, http.MethodGet, "/ask", nil), http.StatusBadRequest)
 	checkStatus(t, serveReq(t, a.router, http.MethodGet, "/ask?query=x&mode=invalid", nil), http.StatusBadRequest)
@@ -3266,8 +3261,7 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	wantTrue(t, slices.Equal(zNames, []string{"plugin.json", "skills/alpha/SKILL.md", "skills/zebra/SKILL.md"}), fmt.Sprintf("zip order %v", zNames))
 
 	// NLWeb: Cache-Control private no-store, Vary Cookie/Authorization, ?site= not reflected into res.Site,
-	// standalone Accept: text/event-stream;q=0 and wildcard Accept: text/event-stream;q=0.5, */*;q=1.0 -> JSON,
-	// POST prev comma-string, 415 non-JSON, query/prev length caps.
+	// POST streaming=true rejected with 400, POST prev comma-string, 415 non-JSON, query/prev length caps.
 	spoofRec := getOK(t, fw, "/ask?query=hello&site=evil.example")
 	checkEq(t, spoofRec.Header().Get("Cache-Control"), "private, no-store")
 	varyAll := strings.Join(spoofRec.Header().Values("Vary"), ",")
@@ -3275,14 +3269,7 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	checkContains(t, varyAll, "Authorization")
 	checkAnyEq(t, decodeJSON[map[string]any](t, spoofRec)["results"].([]any)[0].(map[string]any)["site"], "registry.example")
 
-	for _, hdr := range []string{"text/event-stream;q=0", "text/event-stream;q=0.5, */*;q=1.0"} {
-		req := httptest.NewRequest(http.MethodGet, "/ask?query=hello", nil)
-		req.Header.Set("Accept", hdr)
-		rec := httptest.NewRecorder()
-		fw.router.ServeHTTP(rec, req)
-		checkStatus(t, rec, http.StatusOK)
-		checkContains(t, rec.Header().Get("Content-Type"), "application/json")
-	}
+	checkStatus(t, postJSON("/ask", `{"query":"hello","streaming":true}`), http.StatusBadRequest)
 
 	csvPrevRec := postJSON("/ask", `{"query":"hello","prev":"one, two"}`)
 	checkStatus(t, csvPrevRec, http.StatusOK)
@@ -3426,6 +3413,33 @@ func TestARD_SwarmRegressions(t *testing.T) {
 			checkContains(t, string(data), `"static_tool"`)
 		}
 	}
+
+	// 6. ExportStatic without AppConfig.BaseURL must skip discovery files rather than baking http://example.com.
+	unpinnedExp := NewApp(WithMCP(), WithARD(ARDConfig{}))
+	unpinnedSite := app.NewApp("unpinned-export")
+	unpinnedSite.Register("/", &staticTestScreen{}, nil)
+	unpinnedExp.Mount(uihost.New(unpinnedSite))
+	unpinnedDir := t.TempDir()
+	wantNoErr(t, unpinnedExp.ExportStatic(t.Context(), unpinnedDir, ""))
+	_, statErr := os.Stat(filepath.Join(unpinnedDir, ".well-known/ai-catalog.json"))
+	wantTrue(t, errors.Is(statErr, os.ErrNotExist), "unpinned ExportStatic must not write example.com discovery files")
+
+	// 7. App.Mount forwards AppConfig.BaseURL into UIHost Link headers and unsigned agent card (no Vary: Host).
+	fwdSite := app.NewApp("fwd-base")
+	fwdSite.Register("/", &staticTestScreen{}, nil)
+	fwdHost := uihost.New(fwdSite, uihost.WithAgentReady(uihost.AgentReadyConfig{
+		AgentCard: &uihost.AgentCardConfig{Name: "Fwd", MCPEndpoint: "/mcp"},
+	}))
+	fwdApp := startedApp(t, NewUIHostApp(fwdHost,
+		WithConfig(AppConfig{BaseURL: "https://pinned.example"}),
+		WithARD(ARDConfig{}),
+	))
+	pageRec := getOK(t, fwdApp, "/", withHost("spoof.invalid"))
+	checkContains(t, pageRec.Header().Get("Link"), "<https://pinned.example/.well-known/ai-catalog.json>")
+	checkNotContains(t, strings.Join(pageRec.Header().Values("Vary"), ","), "Host")
+	cardRec := getOK(t, fwdApp, "/.well-known/agent-card.json", withHost("spoof.invalid"))
+	checkContains(t, cardRec.Body.String(), "https://pinned.example/mcp")
+	checkNotContains(t, strings.Join(cardRec.Header().Values("Vary"), ","), "Host")
 }
 
 type staticTestScreen struct{}

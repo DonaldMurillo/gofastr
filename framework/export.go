@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 
 	"github.com/DonaldMurillo/gofastr/framework/static"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
@@ -87,8 +89,7 @@ type appDiscoveryExportContributor struct {
 func (*appDiscoveryExportContributor) ExportStart(context.Context) error { return nil }
 func (*appDiscoveryExportContributor) ExportPage(string, string) error   { return nil }
 
-func (c *appDiscoveryExportContributor) ExportFiles(ctx context.Context) (map[string][]byte, error) {
-	a := c.app
+func (a *App) discoveryExportPaths() []string {
 	var paths []string
 	if a.ard != nil {
 		paths = append(paths, ARDCatalogPath, ARDManifestPath)
@@ -99,13 +100,7 @@ func (c *appDiscoveryExportContributor) ExportFiles(ctx context.Context) (map[st
 	if a.rsl != nil {
 		paths = append(paths, a.rsl.routePath())
 	}
-	if a.agentPlugin != nil {
-		paths = append(paths, AgentPluginManifestPath)
-		if a.hasAgentPluginMCP() {
-			paths = append(paths, AgentPluginMCPPath)
-		}
-		paths = append(paths, a.agentPlugin.archivePath())
-	}
+	paths = append(paths, a.agentPluginExportPaths()...)
 	if a.authMD != nil {
 		paths = append(paths, "/auth.md")
 	}
@@ -118,7 +113,28 @@ func (c *appDiscoveryExportContributor) ExportFiles(ctx context.Context) (map[st
 	if len(a.agentSkills) > 0 {
 		paths = append(paths, "/.well-known/agent-skills/index.json")
 	}
+	return paths
+}
+
+func (a *App) agentPluginExportPaths() []string {
+	if a.agentPlugin == nil {
+		return nil
+	}
+	paths := []string{AgentPluginManifestPath}
+	if a.hasAgentPluginMCP() {
+		paths = append(paths, AgentPluginMCPPath)
+	}
+	return append(paths, a.agentPlugin.archivePath())
+}
+
+func (c *appDiscoveryExportContributor) ExportFiles(ctx context.Context) (map[string][]byte, error) {
+	a := c.app
+	paths := a.discoveryExportPaths()
 	if len(paths) == 0 {
+		return nil, nil
+	}
+	if strings.TrimRight(a.Config.BaseURL, "/") == "" {
+		slog.Warn("framework: ExportStatic skipped framework discovery files because AppConfig.BaseURL is unset; set AppConfig.BaseURL to export discovery documents with absolute URLs", "skipped", len(paths))
 		return nil, nil
 	}
 	files := make(map[string][]byte, len(paths))

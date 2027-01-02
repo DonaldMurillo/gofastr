@@ -145,7 +145,7 @@ invariants:
     enforced_by:
       - test: framework.TestDIDWebAndARDSigning
   - id: agent-plugin-rsl-nlweb-conform
-    rule: WithAgentPlugin serves schema-valid Agent Plugins 1.1.0 /plugin.json, /mcp.json and a deterministic ZIP archive with matching ARD digest; WithRSL serves valid RSL 1.0 XML as application/rsl+xml; WithNLWeb answers GET and POST /ask in both JSON and SSE streaming modes.
+    rule: WithAgentPlugin serves schema-valid Agent Plugins 1.1.0 /plugin.json, /mcp.json and a deterministic ZIP archive with matching ARD digest; WithRSL serves valid RSL 1.0 XML as application/rsl+xml; WithNLWeb answers GET and POST /ask in JSON mode and rejects streaming=true with 400.
     enforced_by:
       - test: framework.TestAgentPluginRSLAndNLWeb
 decisions:

@@ -288,9 +288,7 @@ site.WithTheme(t)`, "theming"),
     SessionStore: auth.NewEntitySessionStore(db, "auth_sessions"),
 })
 authMgr.Use(auth.NewCorePlugin())
-if err := authMgr.Init(app); err != nil {
-    log.Fatal(err)
-}
+authMgr.Init(app)
 app.Use(auth.SessionMiddleware(authMgr))`, "auth"),
 			goConcept("Access control", "Limit access by role and owner.",
 				"entities.go", `app.Entity("notes", framework.EntityConfig{
@@ -302,21 +300,17 @@ app.Use(auth.SessionMiddleware(authMgr))`, "auth"),
         },
     },
 })`, "access-control"),
-			goConcept("Migrations", "Auto-migrate in dev, ordered files in prod.",
-				"main.go", `if err := framework.AutoMigrate(db, app.Registry); err != nil {
-    log.Fatal(err)
-}`, "migrations"),
-			goConcept("Entities", "One declaration makes the table, routes, validation, OpenAPI and MCP tools.",
+			goConcept("Migrations", "Auto-migrate in dev; SQL files in prod.",
+				"main.go", `framework.AutoMigrate(db, app.Registry)`, "migrations"),
+			goConcept("Entities", "One declaration builds table, API, OpenAPI and MCP.",
 				"main.go", `app.Entity("posts", framework.EntityConfig{
     Exposure: &framework.ExposureConfig{Public: true},
-    Fields: []schema.Field{
-        {Name: "title", Type: schema.String, Required: true},
-    },
+    Fields:   []schema.Field{{Name: "title", Type: schema.String, Required: true}},
 })`, "entity-declarations"),
 		},
 		Next: []hubNextLink{
-			{"Agents", "/agents", "MCP tools and discovery endpoints."},
-			{"Interactivity", "/interactivity", "Islands, signals, and forms."},
+			{"Agents", "/agents", "MCP tools and discovery."},
+			{"Interactivity", "/interactivity", "Islands, signals and forms."},
 		},
 	}
 }

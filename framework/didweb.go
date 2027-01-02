@@ -119,9 +119,18 @@ func buildResolvedDIDWeb(cfg DIDWebConfig) *resolvedDIDWeb {
 	if cfg.Domain != "" && domain == "" {
 		panic("framework.WithDIDWeb: Domain must be a valid DNS domain name (optional :port)")
 	}
+	return &resolvedDIDWeb{
+		domain:      domain,
+		keys:        resolveDIDWebKeys(cfg.Keys),
+		alsoKnownAs: validateDIDWebAlsoKnownAs(cfg.AlsoKnownAs),
+		services:    resolveDIDWebServices(cfg.Services),
+	}
+}
+
+func resolveDIDWebKeys(in []DIDWebKey) []resolvedDIDKey {
 	seen := map[string]bool{}
-	keys := make([]resolvedDIDKey, 0, len(cfg.Keys))
-	for i, k := range cfg.Keys {
+	keys := make([]resolvedDIDKey, 0, len(in))
+	for i, k := range in {
 		rk, err := resolveDIDWebKey(k)
 		if err != nil {
 			panic(fmt.Sprintf("framework.WithDIDWeb: Keys[%d]: %v", i, err))
@@ -132,15 +141,23 @@ func buildResolvedDIDWeb(cfg DIDWebConfig) *resolvedDIDWeb {
 		seen[rk.kid] = true
 		keys = append(keys, rk)
 	}
+	return keys
+}
+
+func validateDIDWebAlsoKnownAs(in []string) []string {
 	var aka []string
-	for i, raw := range cfg.AlsoKnownAs {
+	for i, raw := range in {
 		if !isValidAbsoluteURI(raw) {
 			panic(fmt.Sprintf("framework.WithDIDWeb: AlsoKnownAs[%d] must be a valid absolute URI", i))
 		}
 		aka = append(aka, raw)
 	}
-	services := make([]DIDWebService, 0, len(cfg.Services))
-	for i, s := range cfg.Services {
+	return aka
+}
+
+func resolveDIDWebServices(in []DIDWebService) []DIDWebService {
+	services := make([]DIDWebService, 0, len(in))
+	for i, s := range in {
 		if !isValidDIDServiceID(s.ID) {
 			panic(fmt.Sprintf("framework.WithDIDWeb: Services[%d].ID must be a '#fragment' or absolute URI", i))
 		}
@@ -155,12 +172,7 @@ func buildResolvedDIDWeb(cfg DIDWebConfig) *resolvedDIDWeb {
 		}
 		services = append(services, DIDWebService{ID: s.ID, Type: s.Type, ServiceEndpoint: ep})
 	}
-	return &resolvedDIDWeb{
-		domain:      domain,
-		keys:        keys,
-		alsoKnownAs: aka,
-		services:    services,
-	}
+	return services
 }
 
 func isValidDIDKeyID(kid string) bool {
@@ -264,28 +276,35 @@ func isStrictDNSName(s string) bool {
 		return false
 	}
 	// Reject bare IPv4 literals (all-numeric labels are invalid TLDs anyway).
-	labels := strings.Split(s, ".")
 	allNumeric := true
-	for _, label := range labels {
-		if len(label) == 0 || len(label) > 63 {
+	for label := range strings.SplitSeq(s, ".") {
+		nonDigit, ok := validateDNSLabel(label)
+		if !ok {
 			return false
 		}
-		if label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for i := 0; i < len(label); i++ {
-			c := label[i]
-			isDigit := c >= '0' && c <= '9'
-			isAlpha := c >= 'a' && c <= 'z'
-			if !isAlpha && !isDigit && c != '-' {
-				return false
-			}
-			if !isDigit {
-				allNumeric = false
-			}
+		if nonDigit {
+			allNumeric = false
 		}
 	}
 	return !allNumeric
+}
+
+func validateDNSLabel(label string) (hasNonDigit, ok bool) {
+	if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		return false, false
+	}
+	for i := 0; i < len(label); i++ {
+		c := label[i]
+		isDigit := c >= '0' && c <= '9'
+		isAlpha := c >= 'a' && c <= 'z'
+		if !isAlpha && !isDigit && c != '-' {
+			return false, false
+		}
+		if !isDigit {
+			hasNonDigit = true
+		}
+	}
+	return hasNonDigit, true
 }
 
 func resolveDIDWebKey(k DIDWebKey) (resolvedDIDKey, error) {
@@ -372,27 +391,35 @@ func (a *App) validateDIDWebARDConsistency(base string) {
 	if a.ardSigner == nil {
 		return
 	}
-	if a.didWeb != nil {
-		if a.didWeb.domain != "" && a.ard != nil && a.ard.Publisher != "" {
-			if didWebDomainHost(a.didWeb.domain) != a.ard.Publisher {
-				panic(fmt.Sprintf("framework.WithARD: SigningKey requires ARDConfig.Publisher (%q) to match DIDWebConfig.Domain (%q)", a.ard.Publisher, a.didWeb.domain))
-			}
-		}
-		for _, k := range a.didWeb.keys {
-			if k.kid == a.ardSigner.kid && !jwksEqual(k.jwk, a.ardSigner.jwk) {
-				panic(fmt.Sprintf("framework.WithDIDWeb: KeyID %q collides with ARDConfig.SigningKey using a different public key", k.kid))
-			}
+	a.validateDIDWebKeyConsistency()
+	a.validateDIDWebBaseConsistency(base)
+}
+
+func (a *App) validateDIDWebKeyConsistency() {
+	if a.didWeb == nil {
+		return
+	}
+	if a.didWeb.domain != "" && a.ard != nil && a.ard.Publisher != "" &&
+		didWebDomainHost(a.didWeb.domain) != a.ard.Publisher {
+		panic(fmt.Sprintf("framework.WithARD: SigningKey requires ARDConfig.Publisher (%q) to match DIDWebConfig.Domain (%q)", a.ard.Publisher, a.didWeb.domain))
+	}
+	for _, k := range a.didWeb.keys {
+		if k.kid == a.ardSigner.kid && !jwksEqual(k.jwk, a.ardSigner.jwk) {
+			panic(fmt.Sprintf("framework.WithDIDWeb: KeyID %q collides with ARDConfig.SigningKey using a different public key", k.kid))
 		}
 	}
+}
+
+func (a *App) validateDIDWebBaseConsistency(base string) {
 	baseHost, baseAuthority, loopback := didWebBaseAuthority(base)
-	if !loopback {
-		if baseAuthority == "" {
-			panic(fmt.Sprintf("framework.WithARD: SigningKey requires AppConfig.BaseURL host %q to be a valid DNS domain for did:web", baseHost))
-		}
-		resolved := a.didWebDomain(base)
-		if resolved != baseAuthority {
-			panic(fmt.Sprintf("framework.WithARD: SigningKey requires did:web authority %q to match AppConfig.BaseURL authority %q", resolved, baseAuthority))
-		}
+	if loopback {
+		return
+	}
+	if baseAuthority == "" {
+		panic(fmt.Sprintf("framework.WithARD: SigningKey requires AppConfig.BaseURL host %q to be a valid DNS domain for did:web", baseHost))
+	}
+	if resolved := a.didWebDomain(base); resolved != baseAuthority {
+		panic(fmt.Sprintf("framework.WithARD: SigningKey requires did:web authority %q to match AppConfig.BaseURL authority %q", resolved, baseAuthority))
 	}
 }
 
@@ -426,14 +453,88 @@ func (a *App) didWebDomain(base string) string {
 	return "agent.localhost"
 }
 
+type didKeyCollector struct {
+	did     string
+	methods []map[string]any
+	rels    map[string][]string
+	seenRel map[string]map[string]bool
+	seenKID map[string]bool
+}
+
+func newDIDKeyCollector(did string) *didKeyCollector {
+	return &didKeyCollector{
+		did:     did,
+		rels:    map[string][]string{},
+		seenRel: map[string]map[string]bool{},
+		seenKID: map[string]bool{},
+	}
+}
+
+func (c *didKeyCollector) addPurposes(fullID string, purposes []string) {
+	for _, p := range purposes {
+		if c.seenRel[p] == nil {
+			c.seenRel[p] = map[string]bool{}
+		}
+		if !c.seenRel[p][fullID] {
+			c.seenRel[p][fullID] = true
+			c.rels[p] = append(c.rels[p], fullID)
+		}
+	}
+}
+
+func (c *didKeyCollector) addKey(rk resolvedDIDKey) {
+	fullID := c.did + "#" + rk.kid
+	if !c.seenKID[rk.kid] {
+		c.seenKID[rk.kid] = true
+		c.methods = append(c.methods, map[string]any{
+			"id":           fullID,
+			"type":         "JsonWebKey2020",
+			"controller":   c.did,
+			"publicKeyJwk": deepCloneJSONMap(rk.jwk),
+		})
+	}
+	c.addPurposes(fullID, rk.purposes)
+}
+
+func (c *didKeyCollector) writeTo(doc map[string]any) {
+	if len(c.methods) == 0 {
+		return
+	}
+	doc["verificationMethod"] = c.methods
+	for _, relName := range []string{"assertionMethod", "authentication", "capabilityInvocation", "capabilityDelegation"} {
+		if ids := c.rels[relName]; len(ids) > 0 {
+			doc[relName] = ids
+		}
+	}
+}
+
+func buildDIDServices(did, base string, services []DIDWebService) []map[string]any {
+	svcs := make([]map[string]any, 0, len(services))
+	for _, s := range services {
+		id := s.ID
+		if strings.HasPrefix(id, "#") {
+			id = did + id
+		}
+		ep := deepCloneJSONValue(s.ServiceEndpoint)
+		if epStr, ok := ep.(string); ok {
+			ep = resolveCatalogURL(base, epStr)
+		}
+		svcs = append(svcs, map[string]any{
+			"id":              id,
+			"type":            s.Type,
+			"serviceEndpoint": ep,
+		})
+	}
+	return svcs
+}
+
 func (a *App) handleDIDWeb(w http.ResponseWriter, r *http.Request) {
 	if a.didWeb == nil && (a.ard == nil || a.ardSigner == nil) {
 		http.NotFound(w, r)
 		return
 	}
 	base := a.resolveWellKnownBase(r)
-	domain := a.didWebDomain(base)
-	did := "did:web:" + domain
+	did := "did:web:" + a.didWebDomain(base)
 
 	doc := map[string]any{
 		"@context": []string{
@@ -443,39 +544,9 @@ func (a *App) handleDIDWeb(w http.ResponseWriter, r *http.Request) {
 		"id": did,
 	}
 
-	var methods []map[string]any
-	rels := map[string][]string{}
-	seenRel := map[string]map[string]bool{}
-	seenKID := map[string]bool{}
-	addPurposes := func(fullID string, purposes []string) {
-		for _, p := range purposes {
-			if seenRel[p] == nil {
-				seenRel[p] = map[string]bool{}
-			}
-			if !seenRel[p][fullID] {
-				seenRel[p][fullID] = true
-				rels[p] = append(rels[p], fullID)
-			}
-		}
-	}
-	addKey := func(rk resolvedDIDKey) {
-		fullID := did + "#" + rk.kid
-		if seenKID[rk.kid] {
-			addPurposes(fullID, rk.purposes)
-			return
-		}
-		seenKID[rk.kid] = true
-		methods = append(methods, map[string]any{
-			"id":           fullID,
-			"type":         "JsonWebKey2020",
-			"controller":   did,
-			"publicKeyJwk": deepCloneJSONMap(rk.jwk),
-		})
-		addPurposes(fullID, rk.purposes)
-	}
-
+	keys := newDIDKeyCollector(did)
 	if a.ardSigner != nil {
-		addKey(resolvedDIDKey{
+		keys.addKey(resolvedDIDKey{
 			kid:      a.ardSigner.kid,
 			jwk:      a.ardSigner.jwk,
 			purposes: []string{"assertionMethod"},
@@ -483,40 +554,16 @@ func (a *App) handleDIDWeb(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.didWeb != nil {
 		for _, rk := range a.didWeb.keys {
-			addKey(rk)
+			keys.addKey(rk)
 		}
 		if len(a.didWeb.alsoKnownAs) > 0 {
 			doc["alsoKnownAs"] = slices.Clone(a.didWeb.alsoKnownAs)
 		}
 		if len(a.didWeb.services) > 0 {
-			svcs := make([]map[string]any, 0, len(a.didWeb.services))
-			for _, s := range a.didWeb.services {
-				id := s.ID
-				if strings.HasPrefix(id, "#") {
-					id = did + id
-				}
-				ep := deepCloneJSONValue(s.ServiceEndpoint)
-				if epStr, ok := ep.(string); ok {
-					ep = resolveCatalogURL(base, epStr)
-				}
-				svcs = append(svcs, map[string]any{
-					"id":              id,
-					"type":            s.Type,
-					"serviceEndpoint": ep,
-				})
-			}
-			doc["service"] = svcs
+			doc["service"] = buildDIDServices(did, base, a.didWeb.services)
 		}
 	}
-
-	if len(methods) > 0 {
-		doc["verificationMethod"] = methods
-		for _, relName := range []string{"assertionMethod", "authentication", "capabilityInvocation", "capabilityDelegation"} {
-			if ids := rels[relName]; len(ids) > 0 {
-				doc[relName] = ids
-			}
-		}
-	}
+	keys.writeTo(doc)
 
 	w.Header().Set("Content-Type", DIDWebMediaType+"; charset=utf-8")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
