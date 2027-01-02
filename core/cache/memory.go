@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/deploy"
 	"github.com/DonaldMurillo/gofastr/internal/expiryheap"
@@ -331,6 +332,7 @@ var (
 	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
 	textMarshalerType   = reflect.TypeFor[encoding.TextMarshaler]()
 	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+	jsonNumberType      = reflect.TypeFor[json.Number]()
 	pureValueTypeCache  sync.Map // reflect.Type -> bool (pure JSON-identical value struct with no float/pointer/slice/map/any)
 )
 
@@ -372,7 +374,7 @@ func isPureStructField(f reflect.StructField) bool {
 	case reflect.Bool, reflect.String,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return !hasCustomCodec(ft)
+		return ft != jsonNumberType && !hasCustomCodec(ft)
 	case reflect.Struct:
 		return isPureValueStruct(ft)
 	default:
@@ -384,18 +386,49 @@ func computePureValueStruct(t reflect.Type) bool {
 	if t.Kind() != reflect.Struct || hasCustomCodec(t) {
 		return false
 	}
+	names := make(map[string]bool)
 	for i := range t.NumField() {
 		f := t.Field(i)
-		if f.Anonymous || !isPureStructField(f) {
+		if f.Anonymous || !isPureStructField(f) || !claimJSONNames(names, f) {
 			return false
 		}
 	}
 	return true
 }
 
+// claimJSONNames reports whether no earlier field took f's Go name or JSON
+// tag name. encoding/json drops fields that share a name.
+func claimJSONNames(names map[string]bool, f reflect.StructField) bool {
+	tagName, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	if names[f.Name] || names[tagName] {
+		return false
+	}
+	names[f.Name] = true
+	if tagName != "" {
+		names[tagName] = true
+	}
+	return true
+}
+
+func hasInvalidUTF8(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.String:
+		return !utf8.ValidString(v.String())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if hasInvalidUTF8(v.Field(i)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func storeDirectValue(value any) (any, bool) {
 	switch v := value.(type) {
-	case string, bool,
+	case string:
+		return v, utf8.ValidString(v)
+	case bool,
 		int, int8, int16, int32, int64,
 		uint, uint8, uint16, uint32, uint64:
 		return v, true
@@ -410,7 +443,7 @@ func storeDirectValue(value any) (any, bool) {
 		return nil, false
 	}
 	t := reflect.TypeOf(value)
-	if t != nil && t.Kind() == reflect.Struct && isPureValueStruct(t) {
+	if t != nil && t.Kind() == reflect.Struct && isPureValueStruct(t) && !hasInvalidUTF8(reflect.ValueOf(value)) {
 		return value, true
 	}
 	return nil, false

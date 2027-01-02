@@ -240,22 +240,8 @@ func (m *Memory) Search(ctx context.Context, query Query) ([]Result, error) {
 		return nil, nil
 	}
 
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		m.mu.RLock()
-		if len(terms) == 0 || !m.vocabDirty {
-			break
-		}
-		m.mu.RUnlock()
-		m.mu.Lock()
-		if err := ctx.Err(); err != nil {
-			m.mu.Unlock()
-			return nil, err
-		}
-		m.rebuildVocabLocked()
-		m.mu.Unlock()
+	if err := m.rLockFresh(ctx, len(terms) > 0); err != nil {
+		return nil, err
 	}
 	defer m.mu.RUnlock()
 
@@ -274,6 +260,28 @@ func (m *Memory) Search(ctx context.Context, query Query) ([]Result, error) {
 		page[i] = Result{Document: doc, Score: c.score}
 	}
 	return page, nil
+}
+
+// rLockFresh returns holding the read lock, with the vocabulary up to date if
+// needVocab is set. On error it holds no lock.
+func (m *Memory) rLockFresh(ctx context.Context, needVocab bool) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		m.mu.RLock()
+		if !needVocab || !m.vocabDirty {
+			return nil
+		}
+		m.mu.RUnlock()
+		m.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			m.mu.Unlock()
+			return err
+		}
+		m.rebuildVocabLocked()
+		m.mu.Unlock()
+	}
 }
 
 func (m *Memory) selectResultSlots(scored []memScoredSlot, rawOffset, limit int) []memScoredSlot {

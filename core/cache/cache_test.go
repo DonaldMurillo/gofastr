@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"path"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -1545,6 +1546,46 @@ func TestMemoryCacheFastPathIsolation(t *testing.T) {
 	mustIf(t, c.Set(ctx, "nan", math.NaN(), time.Minute) == nil, "NaN should fail JSON marshal")
 	mustIf(t, c.Set(ctx, "f32inf", float32(math.Inf(1)), time.Minute) == nil, "float32 Inf should fail JSON marshal")
 	_ = c.CheckDeployShape(deploy.Shape{Replicas: 1})
+}
+
+func TestMemoryCacheDirectCopyMatchesJSON(t *testing.T) {
+	type number struct{ N json.Number }
+	// Built by reflection: go vet refuses the repeated tag in a literal type.
+	twoTags := reflect.StructOf([]reflect.StructField{
+		{Name: "A", Type: reflect.TypeFor[int](), Tag: `json:"x"`},
+		{Name: "B", Type: reflect.TypeFor[int](), Tag: `json:"x"`},
+	})
+	oneTwo := reflect.New(twoTags).Elem()
+	oneTwo.Field(0).SetInt(1)
+	oneTwo.Field(1).SetInt(2)
+	type tagAndField struct {
+		A int `json:"B"`
+		B int
+	}
+	type text struct{ S string }
+	type nested struct{ T text }
+	for name, tc := range map[string]struct{ value, dest, want any }{
+		"json.Number":         {number{"abc"}, &number{}, nil},
+		"empty json.Number":   {number{""}, &number{}, number{"0"}},
+		"two tags, one name":  {oneTwo.Interface(), reflect.New(twoTags).Interface(), reflect.Zero(twoTags).Interface()},
+		"tag named as field":  {tagAndField{1, 2}, &tagAndField{}, tagAndField{A: 1}},
+		"bad UTF-8":           {"a\xffb", new(string), "a\uFFFDb"},
+		"bad UTF-8 in struct": {text{"a\xffb"}, &text{}, text{"a\uFFFDb"}},
+		"bad UTF-8 nested":    {nested{text{"a\xffb"}}, &nested{}, nested{text{"a\uFFFDb"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for cacheName, c := range map[string]Cache{"memory": newMemCache(t), "redis": NewRedisCache(newGoRedisLikeClient())} {
+				err := c.Set(context.Background(), "k", tc.value, time.Minute)
+				mustIf(t, (err != nil) != (tc.want == nil), "%s: Set = %v", cacheName, err)
+				if tc.want == nil {
+					continue
+				}
+				mustNoErr(t, c.Get(context.Background(), "k", tc.dest))
+				got := reflect.ValueOf(tc.dest).Elem().Interface()
+				mustIf(t, got != tc.want, "%s: got %#v, want %#v", cacheName, got, tc.want)
+			}
+		})
+	}
 }
 
 func assertFastPathScalars(t *testing.T, c *MemoryCache, ctx context.Context) {

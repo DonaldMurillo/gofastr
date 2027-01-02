@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"sync"
@@ -1980,24 +1981,22 @@ func TestSQLiteFTSIDsBackfill(t *testing.T) {
 	assertSingleID(t, stale, Query{Text: "protected"}, "victim")
 	assertZeroHits(t, stale, Query{Text: "removable"})
 
-	// Mixed-version overlap: an older binary indexes without writing _ids.
-	// EnsureSchema backfills the map; Delete and Index then use the rowid path.
-	_ = openSQLiteFTSTable(t, db, "mixed_version_docs")
+	// Mixed-version overlap: an older binary indexes after EnsureSchema, so it
+	// writes no _ids row. Nothing runs EnsureSchema again before Delete or Index.
+	mixed := openSQLiteFTSTable(t, db, "mixed_version_docs")
 	if _, err := db.Exec(`INSERT INTO mixed_version_docs (id, type, fields, owner, text) VALUES ('d1', '', '{}', '', 'secret alpha')`); err != nil {
 		t.Fatalf("legacy index d1: %v", err)
 	}
-	synced := openSQLiteFTSTable(t, db, "mixed_version_docs")
-	if err := synced.Delete(context.Background(), "d1"); err != nil {
-		t.Fatalf("delete after ids backfill: %v", err)
+	if err := mixed.Delete(context.Background(), "d1"); err != nil {
+		t.Fatalf("delete with no _ids row: %v", err)
 	}
-	assertZeroHits(t, synced, Query{Text: "secret"})
+	assertZeroHits(t, mixed, Query{Text: "secret"})
 	if _, err := db.Exec(`INSERT INTO mixed_version_docs (id, type, fields, owner, text) VALUES ('d2', '', '{}', '', 'beta one')`); err != nil {
 		t.Fatalf("legacy index d2: %v", err)
 	}
-	reindexed := openSQLiteFTSTable(t, db, "mixed_version_docs")
-	mustIndex(t, reindexed, Document{ID: "d2", Text: "beta two"})
-	assertSingleID(t, reindexed, Query{Text: "beta"}, "d2")
-	assertZeroHits(t, reindexed, Query{Text: "one"})
+	mustIndex(t, mixed, Document{ID: "d2", Text: "beta two"})
+	assertSingleID(t, mixed, Query{Text: "beta"}, "d2")
+	assertZeroHits(t, mixed, Query{Text: "one"})
 
 	dup := openSQLiteFTSTable(t, db, "dup_id_docs")
 	mustIndex(t, dup, Document{ID: "same", Text: "keep"})
@@ -2011,4 +2010,80 @@ func TestSQLiteFTSIDsBackfill(t *testing.T) {
 		t.Fatalf("delete after duplicate collapse: %v", err)
 	}
 	assertZeroHits(t, collapsed, Query{Text: "ghost"})
+}
+
+// legacySQLiteWriter writes to mixed_writers as builds without _ids do.
+type legacySQLiteWriter struct{ db *sql.DB }
+
+func (w legacySQLiteWriter) Delete(ctx context.Context, id string) error {
+	_, err := w.db.ExecContext(ctx, `DELETE FROM mixed_writers_prefix WHERE rowid IN (SELECT rowid FROM mixed_writers WHERE id = ?)`, id)
+	if err != nil {
+		return err
+	}
+	_, err = w.db.ExecContext(ctx, `DELETE FROM mixed_writers WHERE id = ?`, id)
+	return err
+}
+
+func (w legacySQLiteWriter) Index(ctx context.Context, doc Document) error {
+	if err := w.Delete(ctx, doc.ID); err != nil {
+		return err
+	}
+	res, err := w.db.ExecContext(ctx, `INSERT INTO mixed_writers (id, type, fields, owner, text) VALUES (?, '', '{}', '', ?)`, doc.ID, doc.Text)
+	if err != nil {
+		return err
+	}
+	rowid, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	_, err = w.db.ExecContext(ctx, `INSERT INTO mixed_writers_prefix (rowid, owner, text) VALUES (?, '', ?)`, rowid, doc.Text)
+	return err
+}
+
+func TestSQLiteFTSMixedVersionWriters(t *testing.T) {
+	type writer interface {
+		Index(context.Context, Document) error
+		Delete(context.Context, string) error
+	}
+	db := openSQLiteFTSDB(t)
+	idx := openSQLiteFTSTable(t, db, "mixed_writers")
+	writers := []writer{legacySQLiteWriter{db}, idx}
+	words := []string{"amber", "cobalt", "indigo", "ochre", "umber", "violet"}
+	rng := rand.New(rand.NewPCG(1408, 1))
+	want := map[string]string{}
+	for step := range 300 {
+		w, id := writers[rng.IntN(2)], fmt.Sprintf("d%d", rng.IntN(12))
+		word, text := words[rng.IntN(len(words))], words[rng.IntN(len(words))]+" "+words[rng.IntN(len(words))]
+		var err error
+		if rng.IntN(3) == 0 {
+			err = w.Delete(context.Background(), id)
+			delete(want, id)
+		} else {
+			err = w.Index(context.Background(), Document{ID: id, Text: text})
+			want[id] = text
+		}
+		if err != nil {
+			t.Fatalf("step %d: %T on %s: %v", step, w, id, err)
+		}
+		assertDocTexts(t, idx, "", want)
+		assertDocTexts(t, idx, word, want)
+	}
+}
+
+func assertDocTexts(t *testing.T, b Backend, word string, docs map[string]string) {
+	t.Helper()
+	var want, got []string
+	for id, text := range docs {
+		if strings.Contains(text, word) {
+			want = append(want, id+": "+text)
+		}
+	}
+	for _, r := range mustSearch(t, b, Query{Text: word, Limit: 100}) {
+		got = append(got, r.Document.ID+": "+r.Document.Text)
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("Search %q = %v, want %v", word, got, want)
+	}
 }

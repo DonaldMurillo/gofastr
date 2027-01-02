@@ -385,10 +385,40 @@ func TestMemoryKeywordTotalLenTracks(t *testing.T) {
 	_ = kw.Delete(bg, "b")
 	_ = kw.Delete(bg, "missing")
 	mustIf(t, kw.totalLen != 1, "totalLen = %d", kw.totalLen)
-	if err := kw.Index(bg, "", "ignored empty id"); err == nil {
-		t.Fatal("empty keyword id accepted")
+}
+
+func TestMemoryKeywordEmptyIDIsLive(t *testing.T) {
+	kw := NewMemoryKeyword()
+	mustNoErr(t, kw.Index(bg, "", "quokka"))
+	for i := range 70 {
+		mustNoErr(t, kw.Index(bg, "churn", fmt.Sprintf("wombat v%d", i)))
 	}
-	mustIf(t, kw.totalLen != 1, "empty id mutated totalLen = %d", kw.totalLen)
+	mustIf(t, len(kw.docIDs) > 66, "no compaction ran: %d slots", len(kw.docIDs))
+	mustIf(t, keywordHits(t, kw, "quokka") != 1, "the document with the empty id was lost")
+	mustIf(t, keywordHits(t, kw, "wombat") != 1, "replaced documents still match")
+	mustNoErr(t, kw.Index(bg, "", "numbat"))
+	mustIf(t, keywordHits(t, kw, "quokka") != 0 || keywordHits(t, kw, "numbat") != 1, "re-indexing the empty id kept the old text")
+	mustNoErr(t, kw.Delete(bg, ""))
+	mustIf(t, keywordHits(t, kw, "numbat") != 0, "the deleted empty id still matches")
+}
+
+func TestHybridIndexWithoutChunkIDs(t *testing.T) {
+	noID := fnChunker(func(d Document) ([]Chunk, error) { return []Chunk{{DocID: d.ID, Text: d.Text}}, nil })
+	emb := NewStubEmbedder(8)
+	vec := must(emb.Embed(bg, []string{"hello world"}))(t)[0]
+	stored := writeEdgeSnapshot(t, snapshotHeader{Version: snapshotVersion, Model: emb.Name(), Dim: 8, ChunkCount: 1},
+		Chunk{DocID: "old", Text: "hello world", Vec: vec})
+	dir := t.TempDir()
+	mustNoErr(t, os.Rename(stored, filepath.Join(dir, "store.snap")))
+
+	idx := openTestIndex(t, Options{Embedder: emb, Chunker: noID, Keyword: NewMemoryKeyword(), Path: dir})
+	hits := mustQueryHits(t, idx, Query{Text: "hello", Hybrid: true})
+	mustIf(t, !slices.Equal(hitDocIDs(hits), []string{"old"}), "stored index: hits %v", hitDocIDs(hits))
+
+	fresh := openTestIndex(t, Options{Embedder: emb, Chunker: noID, Keyword: NewMemoryKeyword()})
+	addDocs(t, fresh, doc("new", "hello again"))
+	hits = mustQueryHits(t, fresh, Query{Text: "hello", Hybrid: true})
+	mustIf(t, !slices.Equal(hitDocIDs(hits), []string{"new"}), "new index: hits %v", hitDocIDs(hits))
 }
 
 func openSQLiteKeyword(t *testing.T) KeywordBackend {

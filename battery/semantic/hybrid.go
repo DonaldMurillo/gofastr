@@ -2,7 +2,6 @@ package semantic
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -46,7 +45,8 @@ func fuseRRF(vec, kw []Hit) []Hit {
 type MemoryKeyword struct {
 	mu       sync.RWMutex
 	docByID  map[string]uint32
-	docIDs   []string   // empty string marks a deleted/replaced slot
+	docIDs   []string
+	live     []bool     // false marks a deleted/replaced slot
 	docLens  []int      // token count per slot
 	docTerms [][]string // unique terms per slot for O(terms) delete
 	postings map[string][]kwPosting
@@ -79,6 +79,7 @@ func (m *MemoryKeyword) removeSlotLocked(id string, slot uint32) {
 	}
 	m.totalLen -= m.docLens[slot]
 	m.docIDs[slot] = ""
+	m.live[slot] = false
 	m.docLens[slot] = 0
 	m.docTerms[slot] = nil
 	delete(m.docByID, id)
@@ -92,6 +93,7 @@ func (m *MemoryKeyword) maybeCompactLocked() {
 	remap, newIDs, newLens, newTerms := m.compactSlotsLocked()
 	m.compactPostingsLocked(remap)
 	m.docIDs = newIDs
+	m.live = slices.Repeat([]bool{true}, len(newIDs))
 	m.docLens = newLens
 	m.docTerms = newTerms
 	m.deadOps = 0
@@ -104,7 +106,7 @@ func (m *MemoryKeyword) compactSlotsLocked() ([]uint32, []string, []int, [][]str
 	newLens := make([]int, 0, live)
 	newTerms := make([][]string, 0, live)
 	for oldSlot, id := range m.docIDs {
-		if id == "" {
+		if !m.live[oldSlot] {
 			continue
 		}
 		ns := uint32(len(newIDs))
@@ -121,7 +123,7 @@ func (m *MemoryKeyword) compactPostingsLocked(remap []uint32) {
 	for term, plist := range m.postings {
 		kept := plist[:0]
 		for _, p := range plist {
-			if m.docIDs[p.slot] != "" {
+			if m.live[p.slot] {
 				p.slot = remap[p.slot]
 				kept = append(kept, p)
 			}
@@ -142,9 +144,6 @@ func (m *MemoryKeyword) Index(ctx context.Context, id, text string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if id == "" {
-		return errors.New("semantic: keyword document id must be non-empty")
-	}
 	tokens := keywordTokens(text)
 	tf := make(map[string]int, len(tokens))
 	for _, t := range tokens {
@@ -162,6 +161,7 @@ func (m *MemoryKeyword) Index(ctx context.Context, id, text string) error {
 	}
 	slot := uint32(len(m.docIDs))
 	m.docIDs = append(m.docIDs, id)
+	m.live = append(m.live, true)
 	m.docLens = append(m.docLens, len(tokens))
 	m.docTerms = append(m.docTerms, terms)
 	m.docByID[id] = slot
@@ -255,7 +255,7 @@ func (m *MemoryKeyword) accumulateBM25Locked(ctx context.Context, plist []kwPost
 		if i&1023 == 0 && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if m.docIDs[p.slot] == "" {
+		if !m.live[p.slot] {
 			continue
 		}
 		tf := float64(p.tf)
