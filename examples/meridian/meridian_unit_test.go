@@ -103,16 +103,19 @@ func TestAnonymousListDrawsRefusalNotRows(t *testing.T) {
 	}
 }
 
-func flatCatalog(t *testing.T, name string) map[string]string {
+func mustOK(t testing.TB, err error) {
 	t.Helper()
-	raw, err := localeFS.ReadFile("locales/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func flatCatalog(t *testing.T, name string) map[string]string {
+	t.Helper()
+	raw, err := localeFS.ReadFile("locales/" + name)
+	mustOK(t, err)
 	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
+	mustOK(t, json.Unmarshal(raw, &doc))
 	out := map[string]string{}
 	var walk func(prefix string, node map[string]any)
 	walk = func(prefix string, node map[string]any) {
@@ -133,9 +136,7 @@ func flatCatalog(t *testing.T, name string) map[string]string {
 
 func TestSpanishCatalogMatchesPhrases(t *testing.T) {
 	c, err := i18n.LoadJSONCatalog(localeFS, "locales")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustOK(t, err)
 	for _, is := range i18n.CheckCatalog(c, "es", i18n.Skip("entity.", "ui.json."), i18n.Require("ui.", "meridian.", "app.", "uihost.")) {
 		t.Errorf("%s: %s (English %q, Spanish %q)", is.Key, is.Problem, is.English, is.Text)
 	}
@@ -144,19 +145,11 @@ func TestSpanishCatalogMatchesPhrases(t *testing.T) {
 type yamlEntitySpec struct {
 	Name   string `yaml:"name"`
 	Fields []struct {
-		Name   string   `yaml:"name"`
-		Values []string `yaml:"values"`
+		Name   string
+		Values []string
 	} `yaml:"fields"`
-	Display struct {
-		Views []struct {
-			Key string `yaml:"key"`
-		} `yaml:"views"`
-	} `yaml:"display"`
-	States struct {
-		Transitions []struct {
-			Key string `yaml:"key"`
-		} `yaml:"transitions"`
-	} `yaml:"states"`
+	Display struct{ Views []struct{ Key string } }       `yaml:"display"`
+	States  struct{ Transitions []struct{ Key string } } `yaml:"states"`
 }
 
 func addDeclaredEntityKeys(known map[string]bool, e yamlEntitySpec) {
@@ -165,8 +158,7 @@ func addDeclaredEntityKeys(known map[string]bool, e yamlEntitySpec) {
 		known[base+k] = true
 	}
 	for _, f := range e.Fields {
-		known[base+"fields."+f.Name+".label"] = true
-		known[base+"fields."+f.Name+".help"] = true
+		known[base+"fields."+f.Name+".label"], known[base+"fields."+f.Name+".help"] = true, true
 		for _, v := range f.Values {
 			known[base+"fields."+f.Name+".values."+v] = true
 		}
@@ -181,15 +173,9 @@ func addDeclaredEntityKeys(known map[string]bool, e yamlEntitySpec) {
 
 func TestSpanishCatalogNamesDeclaredEntities(t *testing.T) {
 	raw, err := os.ReadFile("gofastr.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var spec struct {
-		Entities []yamlEntitySpec `yaml:"entities"`
-	}
-	if err := yaml.Unmarshal(raw, &spec); err != nil {
-		t.Fatal(err)
-	}
+	mustOK(t, err)
+	var spec struct{ Entities []yamlEntitySpec }
+	mustOK(t, yaml.Unmarshal(raw, &spec))
 	known := map[string]bool{}
 	for _, e := range spec.Entities {
 		addDeclaredEntityKeys(known, e)
@@ -216,10 +202,7 @@ func bootFigures(t *testing.T) (r any) {
 			r = p
 		}
 	}()
-	if err := RegisterGenerated(fwApp, nil, db); err != nil {
-		return err
-	}
-	return nil
+	return RegisterGenerated(fwApp, nil, db)
 }
 
 func TestFiguresPassBootCheck(t *testing.T) {
@@ -231,36 +214,36 @@ func TestFiguresPassBootCheck(t *testing.T) {
 func TestBrokenFigureStopsBoot(t *testing.T) {
 	cases := []struct {
 		name  string
-		brk   func() func()
+		brk   func(*testing.T)
 		wants []string
 	}{
-		{"revenue stat", func() func() {
-			saved := revenueStats
-			revenueStats = slices.Clone(saved)
+		{"revenue stat", func(t *testing.T) {
+			s := revenueStats
+			t.Cleanup(func() { revenueStats = s })
+			revenueStats = slices.Clone(s)
 			revenueStats[1].field = "total"
-			return func() { revenueStats = saved }
 		}, []string{`admin page "revenue"`, `stat "Collected"`, "total"}},
-		{"revenue chart", func() func() {
-			saved := revenueCharts
-			revenueCharts = slices.Clone(saved)
+		{"revenue chart", func(t *testing.T) {
+			s := revenueCharts
+			t.Cleanup(func() { revenueCharts = s })
+			revenueCharts = slices.Clone(s)
 			revenueCharts[1].groupBy = "channel"
-			return func() { revenueCharts = saved }
 		}, []string{`admin page "revenue"`, `chart "Payments by method"`, "channel"}},
-		{"billing figure", func() func() {
-			saved := billingFigures
-			billingFigures = slices.Clone(saved)
+		{"billing figure", func(t *testing.T) {
+			s := billingFigures
+			t.Cleanup(func() { billingFigures = s })
+			billingFigures = slices.Clone(s)
 			billingFigures[0].where = `state = "open"`
-			return func() { billingFigures = saved }
 		}, []string{`customers side panel "billing"`, `stat "Outstanding"`, "state"}},
-		{"heatmap cell", func() func() {
-			saved := paymentStatuses
-			paymentStatuses = append(slices.Clone(saved), "bounced")
-			return func() { paymentStatuses = saved }
+		{"heatmap cell", func(t *testing.T) {
+			s := paymentStatuses
+			t.Cleanup(func() { paymentStatuses = s })
+			paymentStatuses = append(slices.Clone(s), "bounced")
 		}, []string{`admin page "revenue"`, `stat "Payments by method and status"`, "bounced"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			defer c.brk()()
+			c.brk(t)
 			r := bootFigures(t)
 			if r == nil {
 				t.Fatal("Meridian booted with broken figure")
@@ -333,17 +316,13 @@ func setupMaskedCustomersApp(t *testing.T) *framework.App {
 	fwApp := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	entities.RegisterAll(fwApp)
 	customers, err := fwApp.Registry.Get("customers")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustOK(t, err)
 	for i, f := range customers.Config.Fields {
 		if f.Name == "mrr" {
 			customers.Config.Fields[i].Mask = func(context.Context, any) any { return "hidden" }
 		}
 	}
-	if err := framework.AutoMigrate(db, fwApp.Registry); err != nil {
-		t.Fatal(err)
-	}
+	mustOK(t, framework.AutoMigrate(db, fwApp.Registry))
 	return fwApp
 }
 
@@ -361,20 +340,16 @@ func TestBridgedEventsReachOnlyTheirOwnersWebhook(t *testing.T) {
 	ctx := context.Background()
 	subOf := func(owner string) webhook.Subscriber {
 		sub, err := mgr.SubscribeIn(ctx, webhook.Scope{Owner: owner}, webhook.Subscriber{URL: "https://example.com/" + owner, Secret: "x"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustOK(t, err)
 		return sub
 	}
 	aliceHook, bobHook := subOf("alice"), subOf("bob")
 	t.Cleanup(webhook.BridgeWithOptions(fwApp.Events(), mgr, nil, webhookBridgeOptions(fwApp, finder)...))
 
 	mrr := "42424242424"
-	if _, err := entities.NewCustomersRepo(fwApp).Create(handler.SetUser(ctx, users["alice"]), entities.CustomersInput{Name: "Acme", Email: "acme@example.io", Mrr: &mrr}); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for len(listPayloads(ctx, store, aliceHook.ID)) == 0 && time.Now().Before(deadline) {
+	_, err := entities.NewCustomersRepo(fwApp).Create(handler.SetUser(ctx, users["alice"]), entities.CustomersInput{Name: "Acme", Email: "acme@example.io", Mrr: &mrr})
+	mustOK(t, err)
+	for deadline := time.Now().Add(3 * time.Second); len(listPayloads(ctx, store, aliceHook.ID)) == 0 && time.Now().Before(deadline); {
 		time.Sleep(5 * time.Millisecond)
 	}
 	got := listPayloads(ctx, store, aliceHook.ID)
@@ -423,37 +398,24 @@ func (a lifecycleActor) GetID() string      { return a.id }
 func (a lifecycleActor) GetEmail() string   { return "ops@meridian.dev" }
 func (a lifecycleActor) GetRoles() []string { return nil }
 
-type lifecycleFixtures struct{}
 type fixtures struct{ customer, plan string }
 
-func lifecycleApp(t *testing.T) (context.Context, *framework.App) {
+func lifecycleApp(t *testing.T) (context.Context, *framework.App, fixtures) {
 	t.Helper()
 	db := sqltest.OpenMemory(t)
 	fwApp := framework.NewApp(framework.WithDB(db), framework.WithoutDefaultMiddleware())
 	entities.RegisterAll(fwApp)
-	if err := framework.AutoMigrate(db, fwApp.Registry); err != nil {
-		t.Fatalf("automigrate: %v", err)
-	}
+	mustOK(t, framework.AutoMigrate(db, fwApp.Registry))
 	ctx := handler.SetUser(context.Background(), lifecycleActor{id: "u1"})
 	customer, err := entities.NewCustomersRepo(fwApp).Create(ctx, entities.CustomersInput{Name: "Acme", Email: "acme@example.io"})
-	if err != nil {
-		t.Fatalf("seed customer: %v", err)
-	}
+	mustOK(t, err)
 	plan, err := entities.NewPlansRepo(fwApp).Create(ctx, entities.PlansInput{Name: "Pro", Slug: "pro", Price: "99"})
-	if err != nil {
-		t.Fatalf("seed plan: %v", err)
-	}
-	return context.WithValue(ctx, lifecycleFixtures{}, fixtures{customer: customer.ID, plan: plan.ID}), fwApp
-}
-
-func lifecycleFixturesFrom(ctx context.Context) fixtures {
-	f, _ := ctx.Value(lifecycleFixtures{}).(fixtures)
-	return f
+	mustOK(t, err)
+	return ctx, fwApp, fixtures{customer: customer.ID, plan: plan.ID}
 }
 
 func TestInvoiceLifecycleIsEnforced(t *testing.T) {
-	ctx, fwApp := lifecycleApp(t)
-	f := lifecycleFixturesFrom(ctx)
+	ctx, fwApp, f := lifecycleApp(t)
 	invoices := entities.NewInvoicesRepo(fwApp)
 	inv, err := invoices.Create(ctx, entities.InvoicesInput{CustomerId: f.customer, Number: "T-1", Amount: "10"})
 	if err != nil || inv.Status == nil || *inv.Status != entities.InvoicesStatusDraft {
@@ -466,20 +428,24 @@ func TestInvoiceLifecycleIsEnforced(t *testing.T) {
 	if _, err := invoices.Transition(ctx, inv.ID, entities.InvoicesMoveMarkPaid); err == nil {
 		t.Fatal("mark_paid from draft must be refused")
 	}
-	if issued, err := invoices.Transition(ctx, inv.ID, entities.InvoicesMoveIssue); err != nil || issued.Status == nil || *issued.Status != entities.InvoicesStatusOpen {
-		t.Fatalf("issue = %+v, %v", issued, err)
-	}
-	if pastDue, err := invoices.Transition(ctx, inv.ID, entities.InvoicesMoveMarkPastDue); err != nil || pastDue.Status == nil || *pastDue.Status != entities.InvoicesStatusPastDue {
-		t.Fatalf("mark_past_due = %+v, %v", pastDue, err)
-	}
-	if paid, err := invoices.Transition(ctx, inv.ID, entities.InvoicesMoveMarkPaid); err != nil || paid.Status == nil || *paid.Status != entities.InvoicesStatusPaid || paid.PaidOn == nil {
-		t.Fatalf("mark_paid = %+v, %v", paid, err)
+	for _, tc := range []struct {
+		move     entities.InvoicesMove
+		want     entities.InvoicesStatusValue
+		wantPaid bool
+	}{
+		{entities.InvoicesMoveIssue, entities.InvoicesStatusOpen, false},
+		{entities.InvoicesMoveMarkPastDue, entities.InvoicesStatusPastDue, false},
+		{entities.InvoicesMoveMarkPaid, entities.InvoicesStatusPaid, true},
+	} {
+		got, err := invoices.Transition(ctx, inv.ID, tc.move)
+		if err != nil || got.Status == nil || *got.Status != tc.want || (tc.wantPaid && got.PaidOn == nil) {
+			t.Fatalf("%s = %+v, %v", tc.move, got, err)
+		}
 	}
 }
 
 func TestSubscriptionLifecycleIsEnforced(t *testing.T) {
-	ctx, fwApp := lifecycleApp(t)
-	f := lifecycleFixturesFrom(ctx)
+	ctx, fwApp, f := lifecycleApp(t)
 	subs := entities.NewSubscriptionsRepo(fwApp)
 	sub, err := subs.Create(ctx, entities.SubscriptionsInput{CustomerId: f.customer, PlanId: f.plan})
 	if err != nil || sub.Status == nil || *sub.Status != entities.SubscriptionsStatusTrialing {
@@ -507,15 +473,13 @@ func TestSubscriptionLifecycleIsEnforced(t *testing.T) {
 }
 
 func TestIssueStampsIssuedOn(t *testing.T) {
-	ctx, fwApp := lifecycleApp(t)
-	f := lifecycleFixturesFrom(ctx)
+	ctx, fwApp, f := lifecycleApp(t)
 	invoices := entities.NewInvoicesRepo(fwApp)
 	inv, err := invoices.Create(ctx, entities.InvoicesInput{CustomerId: f.customer, Number: "T-3", Amount: "10"})
 	if err != nil || inv.IssuedOn != nil {
 		t.Fatalf("draft invoice = %+v (%v)", inv, err)
 	}
-	issued, err := invoices.Transition(ctx, inv.ID, entities.InvoicesMoveIssue)
-	if err != nil || issued.IssuedOn == nil || *issued.IssuedOn == "" {
+	if issued, err := invoices.Transition(ctx, inv.ID, entities.InvoicesMoveIssue); err != nil || issued.IssuedOn == nil || *issued.IssuedOn == "" {
 		t.Fatalf("issue left issued_on blank: %+v (%v)", issued, err)
 	}
 }

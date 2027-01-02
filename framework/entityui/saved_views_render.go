@@ -106,6 +106,9 @@ func (b *ListBuilder) viewTools(ctx context.Context, s *listState) render.HTML {
 }
 
 func (b *ListBuilder) saveViewTool(ctx context.Context, s *listState) render.HTML {
+	if s.filterBad {
+		return ""
+	}
 	changed := s.q.Has(s.p.filter) || s.q.Has(s.p.cols)
 	if s.savedID == "" {
 		changed = s.filterText != "" || s.q.Has(s.p.cols)

@@ -17,3 +17,5 @@ func killTestProcessTree(cmd *exec.Cmd) error {
 	}
 	return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 }
+
+func livereloadBinaryPath(path string) string { return path }
