@@ -2655,7 +2655,7 @@ func checkLazyControlsAndInputReplay(t *testing.T) {
 		fmt.Fprint(w, `{"ok":true}`)
 	})
 	body := `<input id="target-in" type="text"><button id="fill-btn" type="button" data-cui-fill-input="#target-in" data-cui-fill-text="hello">Fill</button>` +
-		`<form id="jform" method="post" action="/json-save" enctype="application/json"><input name="x" value="1"><button id="jsub" type="submit">Send</button></form>` +
+		`<form id="jform" method="post" action="/json-save" enctype="application/json"><input name="x" type="email" multiple value="a@b.test"><button id="jsub" type="submit">Send</button></form>` +
 		widget.HydrationTagLazy("interaction")
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -2700,10 +2700,10 @@ func checkLazyInputSequenceReplay(t *testing.T) {
 	})
 	mux.HandleFunc("GET /app.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-		fmt.Fprint(w, `window.__seen=[];window.__fileSeen=0;document.addEventListener('input',e=>{if(window.__gofastr&&e.target.id==='seq')window.__seen.push(e.target.value);});document.addEventListener('change',e=>{if(window.__gofastr&&e.target.id==='up')window.__fileSeen++;});`)
+		fmt.Fprint(w, `window.__seen=[];window.__fileSeen=0;window.__msSeen=[];document.addEventListener('input',e=>{if(window.__gofastr&&e.target.id==='seq')window.__seen.push(e.target.value);});document.addEventListener('change',e=>{if(!window.__gofastr)return;if(e.target.id==='up')window.__fileSeen++;if(e.target.id==='ms')window.__msSeen=[...e.target.selectedOptions].map(o=>o.value);});`)
 	})
 	body := `<div data-component="probe"><input id="seq" data-bind="q" data-action-input="type"></div>` +
-		`<div data-hui-field><input id="up" type="file"></div>` +
+		`<div data-hui-field><input id="up" type="file"><select id="ms" multiple><option value="a">A</option><option value="b">B</option></select></div>` +
 		`<button id="after-file" data-cui-signal-inc="n">+</button><output id="n-out" data-cui-signal="n">0</output>` +
 		`<script defer src="/app.js"></script>` + widget.HydrationTagLazy("interaction")
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
@@ -2720,6 +2720,9 @@ func checkLazyInputSequenceReplay(t *testing.T) {
 		const el = document.getElementById('seq');
 		el.value = 'a'; el.dispatchEvent(new Event('input', {bubbles:true}));
 		el.value = 'ab'; el.dispatchEvent(new Event('input', {bubbles:true}));
+		const ms = document.getElementById('ms');
+		ms.options[0].selected = true; ms.options[1].selected = true;
+		ms.dispatchEvent(new Event('change', {bubbles:true}));
 		const up = document.getElementById('up'), dt = new DataTransfer();
 		dt.items.add(new File(['hi'], 'note.txt', {type:'text/plain'}));
 		up.files = dt.files;
@@ -2732,7 +2735,7 @@ func checkLazyInputSequenceReplay(t *testing.T) {
 		t.Fatal("hydration.js was never requested on input")
 	}
 	releaseJS()
-	mustPoll(t, ctx, `window.__seen.join(',') === 'a,ab' && document.getElementById('seq').value === 'ab' && window.__fileSeen === 1 && document.getElementById('n-out').textContent === '1'`, "queued input/file/click sequence did not replay cleanly")
+	mustPoll(t, ctx, `window.__seen.join(',') === 'a,ab' && document.getElementById('seq').value === 'ab' && window.__msSeen.join(',') === 'a,b' && [...document.getElementById('ms').selectedOptions].map(o=>o.value).join(',') === 'a,b' && window.__fileSeen === 1 && document.getElementById('n-out').textContent === '1'`, "queued input/multiselect/file/click sequence did not replay cleanly")
 	checkLazyMountActionFiresOnce(t)
 }
 
@@ -2789,13 +2792,16 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	mustEval(t, sctx, `const el = document.getElementById('vol'); el.value = '75'; el.dispatchEvent(new Event('input', {bubbles:true}));`)
 	mustPoll(t, sctx, `document.querySelector('[data-hui-slider-output]')?.textContent === '75'`, "cold Slider input did not hydrate and sync output")
 
-	// 3. Space and ArrowLeft caret movement in cold combobox input are not swallowed.
+	// 3. IME composition, ArrowLeft caret movement, and Space in cold combobox input are not swallowed.
 	var cHits sync.Map
 	cSrv := lazyHydrationServer(t, `<main><div data-hui-combobox><input id="cb" role="combobox" data-hui-combobox-input value="abc"></div></main>`+widget.HydrationTagLazy("interaction"), &cHits)
 	cctx := behaviorBrowserCtx(t)
 	chromedptest.MustDo(t, cctx, chromedp.Navigate(cSrv.URL))
 	mustPoll(t, cctx, `document.readyState === 'complete'`, "combobox page never loaded")
-	mustEval(t, cctx, `const cb = document.getElementById('cb'); cb.focus(); cb.setSelectionRange(3, 3);`)
+	if !evalBool(t, cctx, `(() => { const cb = document.getElementById('cb'); cb.focus(); return cb.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', isComposing:true, bubbles:true, cancelable:true})); })()`) {
+		t.Fatal("IME composing keydown was cancelled by lazy keydown capture")
+	}
+	mustEval(t, cctx, `document.getElementById('cb').setSelectionRange(3, 3);`)
 	chromedptest.MustDo(t, cctx, chromedp.KeyEvent("\u0302"))
 	chromedptest.MustDo(t, cctx, chromedp.SendKeys(chromedp.ID("cb"), " "))
 	mustPoll(t, cctx, `document.getElementById('cb').value === 'ab c' && window.__gofastr !== undefined`, "ArrowLeft caret movement or Space in cold combobox input was swallowed")

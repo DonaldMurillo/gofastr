@@ -324,7 +324,7 @@ func (ds *UIHost) writeDocument(w http.ResponseWriter, r *http.Request, ctx cont
 	}
 	parts := ds.buildChromeParts(ctx, page, path, who.sessionID, who.presence, true, comp, inline, status)
 	if who.shared {
-		if ds.screenLazyJS(path) != app.LazyNever {
+		if parts.lazyMode != app.LazyNever {
 			ds.writeVisitorChrome(parts, confirmTpl+widgets)
 		} else if hasNativePostForm(parts.page, widgets) {
 			ds.writeVisitorCSRFOnly(parts)
@@ -667,6 +667,7 @@ type chromeParts struct {
 	headAfterComp  *strings.Builder
 	headTail       *strings.Builder
 	scripts        *strings.Builder
+	lazyMode       string
 }
 
 func (c chromeParts) release() {
@@ -713,8 +714,8 @@ func hasOfflineFormMarkers(html string) bool {
 
 func (ds *UIHost) effectiveLazyJS(page, pagePath string, inline *inlineHead) (mode string, offlineForms bool) {
 	mode = ds.screenLazyJS(pagePath)
-	if mode == "" || mode == app.LazyNever {
-		return mode, false
+	if mode == "" {
+		return "", false
 	}
 	if hasOfflineFormMarkers(page) || (inline != nil && hasOfflineFormMarkers(inline.markup)) {
 		return app.LazyIdle, true
@@ -747,6 +748,7 @@ func (ds *UIHost) buildChromeParts(ctx context.Context, page, pagePath, sessionI
 		headAfterComp:  headAfterComp,
 		headTail:       headTail,
 		scripts:        scripts,
+		lazyMode:       lazyMode,
 	}
 }
 

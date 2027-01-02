@@ -443,7 +443,7 @@ func (b *Builder) hasLazyScreen() bool {
 		return false
 	}
 	for _, p := range b.Host.App.Router.Paths() {
-		if scr, ok := b.Host.App.Router.ScreenByPattern(p); ok && scr != nil && scr.LazyJS != "" && scr.LazyJS != coreapp.LazyNever {
+		if scr, ok := b.Host.App.Router.ScreenByPattern(p); ok && scr != nil && scr.LazyJS != "" {
 			return true
 		}
 	}

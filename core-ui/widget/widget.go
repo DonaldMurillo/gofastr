@@ -576,8 +576,7 @@ func RuntimeTag() string { return fullRuntime.tag() }
 // HydrationTag loads signals and demand modules once per document with HydrationHandler.
 func HydrationTag() string { return hydrationRuntime.tag() }
 
-// HydrationTagLazy loads signals and demand modules lazily using the declared
-// trigger mode ("interaction", "hover", "visible", or "idle") with HydrationHandler.
+// HydrationTagLazy loads signals and demand modules lazily with HydrationHandler.
 func HydrationTagLazy(mode string) string {
 	validateLazyMode("widget.HydrationTagLazy", mode)
 	return lazyHydrationTag(mode)
@@ -591,8 +590,7 @@ func HydrationTagFor(rootID string) string {
 	return rootTag(rootID)
 }
 
-// HydrationTagForLazy hydrates signals and root-aware controls inside rootID lazily
-// using the declared trigger mode ("interaction", "hover", "visible", or "idle").
+// HydrationTagForLazy hydrates signals and root-aware controls inside rootID lazily.
 func HydrationTagForLazy(rootID, mode string) string {
 	if strings.TrimSpace(rootID) == "" {
 		panic("widget.HydrationTagForLazy: missing root ID")
@@ -601,8 +599,7 @@ func HydrationTagForLazy(rootID, mode string) string {
 	return lazyRootTag(rootID, mode)
 }
 
-// HydrationHandler serves scripts for HydrationTag, HydrationTagLazy, HydrationTagFor,
-// and HydrationTagForLazy at "GET /__gofastr/".
+// HydrationHandler serves HydrationTag* scripts at "GET /__gofastr/".
 func HydrationHandler() http.Handler {
 	r := router.New()
 	mountScripts(r, hydrationRuntime)

@@ -1,5 +1,4 @@
-// GoFastr lazy runtime loader: defers runtime/hydration scripts until a trigger fires,
-// capturing and replaying pre-hydration interactions in FIFO order (jsaction-inspired).
+// GoFastr lazy runtime loader.
 (() => {
   'use strict';
   const D = document, W = window, el = D.currentScript;
@@ -8,7 +7,6 @@
   if (!/^(interaction|hover|visible|idle)$/.test(mode)) return;
 
   const rootID = el.getAttribute('data-cui-hydration-root') || '';
-  // Fail-closed: only same-origin <base>/__gofastr/*.js paths with no traversal segments.
   const sameOrigin = (u) => { try { return new URL(u, location.href).origin === location.origin; } catch (_) { return false; } };
   const ownPath = (() => { try { return new URL(el.src, location.href).pathname; } catch (_) { return ''; } })();
   const pfx = ownPath.endsWith('/__gofastr/lazy.js') ? ownPath.slice(0, -7) : '/__gofastr/';
@@ -48,7 +46,14 @@
     return (!tgt || tgt === '_self') && fAttr(f, sub, 'method').toLowerCase() !== 'dialog' && sub?.type !== 'image' &&
       fAttr(f, sub, 'enctype').toLowerCase() === 'application/json' && sameOrigin(fAttr(f, sub, 'action') || location.href);
   };
-  const fSig = (f) => [...gp(FP, 'elements', f)].map((c) => mt(c, 'input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type) ? c.name + '\0' + c.checked + '\0' + (c.multiple ? [...c.selectedOptions].map((o) => o.value).join('\x02') : c.value) : '').join('\x01');
+  const isMSel = (t) => !!(t?.multiple && t.selectedOptions && t.options);
+  const fSig = (f) => [...gp(FP, 'elements', f)].map((c) => mt(c, 'input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type) ? c.name + '\0' + c.checked + '\0' + (isMSel(c) ? [...c.selectedOptions].map((o) => o.value).join('\x02') : c.value) : '').join('\x01');
+  const snap = (t) => (isMSel(t) ? [...t.options].map((o) => o.selected) : [t.value, t.checked]);
+  const rest = (t, s) => {
+    if (isMSel(t)) [...t.options].forEach((o, j) => { o.selected = !!s[j]; });
+    else { if (t.type !== 'file') t.value = s[0]; t.checked = s[1]; }
+  };
+  const sameSnap = (t, s) => (isMSel(t) ? [...t.options].every((o, j) => o.selected === !!s[j]) : (t.type === 'file' || t.value === s[0]) && t.checked === s[1]);
   const submitForm = (it) => {
     const sub = it.s && conn(it.s) && it.s.form === it.t ? it.s : undefined;
     try { FP.requestSubmit.call(it.t, sub); } catch (_) {}
@@ -121,22 +126,21 @@
     const NKEYS = new Set([' ', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
     const replayAll = () => {
       const items = q.splice(0), fin = new Map();
-      for (const it of items) if (isIC(it.k) && !fin.has(it.t)) fin.set(it.t, [it.t.value, it.t.checked]);
+      for (const it of items) if (isIC(it.k) && !fin.has(it.t)) fin.set(it.t, snap(it.t));
       for (let i = 0; i < items.length; i++) {
         const it = items[i], t = it.t;
         if (!conn(t)) continue;
         try {
           if (it.k === 'submit') { if (fSig(t) === it.sig) submitForm(it); continue; }
-          const ic = isIC(it.k), file = t.type === 'file';
-          if (ic) { if (!file) t.value = it.v; t.checked = it.c; }
+          const ic = isIC(it.k);
+          if (ic) rest(t, it.s);
           let ev;
           try { ev = it.k === 'click' ? new MouseEvent('click', it.i) : it.k === 'keydown' ? new KeyboardEvent('keydown', it.i) : new Event(it.k, BASE); }
           catch (_) { ev = new Event(it.k, BASE); }
           t.dispatchEvent(ev);
           if (ic && !items.slice(i + 1).some((n) => n.t === t && isIC(n.k))) {
             const f = fin.get(t);
-            if (f && !file && t.value === it.v) t.value = f[0];
-            if (f && t.checked === it.c) t.checked = f[1];
+            if (f && sameSnap(t, it.s)) rest(t, f);
           }
         } catch (err) { console.warn('[gofastr/lazy]', err); }
       }
@@ -200,7 +204,7 @@
       if (m) cap(e, { k: 'click', t: asEl(e.target) || m, i: mkInit(e, 'detail button buttons clientX clientY') });
     }, true);
     on('keydown', (e) => {
-      if (e.defaultPrevented || !KEYS.includes(e.key)) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !KEYS.includes(e.key)) return;
       const m = cl(e.target, KSEL), tgt = asEl(e.target) || m;
       if (!inSc(sc, m) || (e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'button'))) return;
       if (mt(tgt, 'input,textarea') && (NKEYS.has(e.key) || (e.shiftKey && (e.key.startsWith('Arrow') || (e.key === 'Enter' && mt(tgt, 'textarea')))))) {
@@ -224,7 +228,7 @@
         if (!inSc(sc, cl(e.target, ISEL))) return;
         e.stopImmediatePropagation();
         const t = asEl(e.target) || e.target;
-        q.push({ k, t, v: t.value, c: t.checked });
+        q.push({ k, t, s: snap(t) });
         load();
       }, true);
     }

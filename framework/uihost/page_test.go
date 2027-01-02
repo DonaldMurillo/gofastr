@@ -2452,6 +2452,8 @@ func TestLazyJSScreenChrome(t *testing.T) {
 	a.Register("/never", tabBody, nil, app.LazyJS(app.LazyNever))
 	a.Register("/shared-never", tabBody, nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyNever))
 	a.Register("/shared-never-post", htmlComp(`<main><form method="post" action="/login"><button type="submit">Go</button></form></main>`), nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyNever))
+	a.Register("/never-confirm", htmlComp(`<main><form method="post" action="/del" data-cui-confirm="Delete?"><button type="submit">Del</button></form></main>`), nil, app.LazyJS(app.LazyNever))
+	a.Register("/shared-never-confirm", htmlComp(`<main><form method="post" action="/del" data-cui-confirm="Delete?"><button type="submit">Del</button></form></main>`), nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyNever))
 	a.Register("/lazy", tabBody, nil, app.LazyJS(app.LazyInteraction))
 	a.Register("/lazy-form", htmlComp(`<main><form data-cui-spa method="post" action="/save"><button type="submit">Save</button></form></main>`), nil, app.LazyJS(app.LazyInteraction))
 	a.Register("/shared-lazy", tabBody, nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyHover))
@@ -2467,6 +2469,9 @@ func TestLazyJSScreenChrome(t *testing.T) {
 	sharedNeverPost := getOK(t, r, "/shared-never-post")
 	wantContains(t, sharedNeverPost, `/__gofastr/visitor.js?v=`, `data-cui-visitor=""`)
 	wantAbsent(t, sharedNeverPost, `/__gofastr/runtime.js`, `/__gofastr/manifest.js`, `/__gofastr/lazy.js`, `rel="preload"`, `gofastr-sse`)
+	for _, path := range []string{"/never-confirm", "/shared-never-confirm"} {
+		wantContains(t, getOK(t, r, path), `data-cui-lazy="idle"`, `rel="preload"`)
+	}
 
 	lazyBody := getOK(t, r, "/lazy")
 	wantContains(t, lazyBody,

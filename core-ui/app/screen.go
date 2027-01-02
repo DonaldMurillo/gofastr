@@ -151,8 +151,7 @@ type Screen struct {
 	// default), PreloadHover, PreloadVisible, or PreloadEager.
 	Preload string
 
-	// LazyJS declares when a cold full-document load of this screen loads GoFastr's client runtime:
-	// "" (eager defer, the default), LazyInteraction, LazyHover, LazyVisible, LazyIdle, or LazyNever.
+	// LazyJS sets the cold-load runtime mode (LazyInteraction, LazyHover, LazyVisible, LazyIdle, or LazyNever).
 	LazyJS string
 
 	group *ScreenGroup
