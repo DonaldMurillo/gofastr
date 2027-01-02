@@ -16,7 +16,7 @@ func ensureMultiSelectBehavior() {
 	ensureDisclosureBehavior()
 	uiregistry.RegisterBuiltinsOnce(&ensureMultiSelectBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(MultiSelectBehaviorName, behaviorsFS.MustString("multiselect.js"),
-			uiregistry.Markers("[data-hui-multiselect]"),
+			uiregistry.Markers("[data-hui-multiselect]"), uiregistry.LazyLoad(uiregistry.LazyIdle),
 			uiregistry.Requires(DisclosureBehaviorName))
 	})
 }

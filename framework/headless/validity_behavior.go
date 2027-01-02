@@ -15,6 +15,6 @@ var ensureValidityBehaviorOnce sync.Once
 func ensureValidityBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureValidityBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(ValidityBehaviorName, behaviorsFS.MustString("validity.js"),
-			uiregistry.Markers("[data-hui-field]", "[data-hui-choice]", "[data-hui-validation-live]"), uiregistry.RootScoped())
+			uiregistry.Markers("[data-hui-field]", "[data-hui-choice]", "[data-hui-validation-live]"), uiregistry.LazyLoad(uiregistry.LazyIdle, "[data-hui-validation-live]"), uiregistry.RootScoped())
 	})
 }

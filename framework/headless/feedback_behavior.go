@@ -16,6 +16,6 @@ func ensureFeedbackBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureFeedbackBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(FeedbackBehaviorName, behaviorsFS.MustString("feedback.js"),
 			uiregistry.Markers("[data-hui-copy]", "[data-hui-toast-stack]",
-				"[data-cui-toast-stack]", "[data-hui-network-retry]"))
+				"[data-cui-toast-stack]", "[data-hui-network-retry]"), uiregistry.LazyLoad(uiregistry.LazyIdle, "[data-hui-toast-ttl-ms]"))
 	})
 }

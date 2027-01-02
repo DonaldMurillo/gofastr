@@ -751,7 +751,11 @@ helpful pre-flight read for human reviewers.
    behaviour): the loader has the requirement registered before the
    module's script runs, on every load path. The host serves it at
    `/__gofastr/runtime/<name>.js`, the kernel scans the markers, and
-   the module loads once when one appears. Keep the module contract
+   the module loads once when one appears. Add
+   `registry.LazyLoad(registry.LazyIdle)` if the control must work before
+   the reader acts on it, so an `app.LazyJS` screen loads it at `idle`,
+   or `registry.LazyEager` if an action before the JS is in would be
+   lost, so the screen loads the normal runtime. Keep the module contract
    (`window.__gofastr.loadedModules[name] = true` on attach, a scanner
    under `window.__gofastr._moduleScanners[name]`), bind by attribute
    only, and use your own `data-` prefix: a `data-cui-*` marker is

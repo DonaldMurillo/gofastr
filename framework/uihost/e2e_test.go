@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -31,6 +32,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal/browser"
 	_ "github.com/DonaldMurillo/gofastr/framework/ui" // registers component styles & options compiler
@@ -77,6 +79,14 @@ func e2eEval[T any](t *testing.T, ctx context.Context, js string) T {
 	var v T
 	chromedptest.MustDo(t, ctx, chromedptest.EvalInto(js, &v))
 	return v
+}
+
+// e2eHolds evaluates js, and is false while the page is being replaced.
+func e2eHolds(ctx context.Context, js string) func() bool {
+	return func() bool {
+		var ok bool
+		return chromedp.Do(ctx, chromedptest.EvalInto(js, &ok)) == nil && ok
+	}
 }
 
 type plainSiteComp struct {
@@ -1413,4 +1423,68 @@ func TestPropertyUIHostRuntimeTemporal(t *testing.T) {
 		t.Fatalf("expected DefaultActionsWithForms to create new items, count stayed at %d (steps=%d)", store.count(), res.Steps)
 	}
 	t.Logf("uihost runtime temporal run: steps=%d serverItems=2->%d", res.Steps, store.count())
+}
+
+// Each screen asks for the interaction mode and holds a control that cannot wait for it.
+func TestE2E_LazyJSServesControlsThatCannotWait(t *testing.T) {
+	a := app.NewApp("lazy-controls")
+	picker := string(headless.Combobox(headless.ComboboxProps{ID: "cb", Name: "q", Label: "Owner", Island: &headless.Island{Endpoint: "/owners", Signal: "owners"}, Pick: &headless.ComboboxPick{Name: "owner", Value: "42", Label: "Ann"}}, nil))
+	for path, body := range map[string]string{
+		"/sent":  `<h1>Sent</h1>`,
+		"/draft": `<textarea id="d" data-cui-persist-storage="lazy"></textarea>`,
+		"/count": `<textarea id="s"></textarea><span id="n" data-cui-charcount-source="#s">0</span>`,
+		"/when":  `<div id="w" data-hui-when="c" data-hui-when-value="x"><input></div><select name="c"><option>y</option></select>`,
+		"/pick":  `<form action="/sent">` + picker + `<button id="save">Save</button></form>`,
+	} {
+		a.Register(path, htmlComp("<main>"+body+"</main>"), nil, app.LazyJS(app.LazyInteraction))
+	}
+	ds := New(a)
+	r := router.New()
+	ds.Mount(r)
+	srv, ctx := e2eServer(t, r), e2eExecCtx(t)
+	for _, tc := range []struct {
+		path, done string
+		acts       []chromedp.Action[chromedp.Void]
+	}{
+		{"/sent", `!localStorage.setItem('gofastr.persist.lazy', 'old draft')`, nil},
+		{"/draft", `document.getElementById('d').value === 'old draft'`, nil},
+		{"/count", `document.getElementById('n').textContent.includes('3')`, []chromedp.Action[chromedp.Void]{chromedp.Focus("#s"), chromedp.KeyEvent("abc")}},
+		{"/when", `document.getElementById('w').hidden`, nil},
+		{"/pick", `location.pathname === '/sent' && new URLSearchParams(location.search).get('owner') === ''`, []chromedp.Action[chromedp.Void]{
+			chromedp.Focus("#cb"), chromedp.Evaluate[chromedp.Void](`document.getElementById('cb').select()`), chromedp.KeyEvent("\b"), chromedp.KeyEvent("\t"), chromedp.Click("#save")}},
+	} {
+		chromedptest.MustDof(t, ctx, tc.path, append([]chromedp.Action[chromedp.Void]{chromedp.Navigate(srv.URL + tc.path)}, tc.acts...)...)
+		pollUntil(t, e2eHolds(ctx, tc.done), 10*time.Second, tc.path+": "+tc.done)
+	}
+}
+
+// A screen with a registered keydown interaction gives the module its keys, and
+// leaves them to a link, a button and a field outside the module's scope.
+func TestE2E_LazyJSRegisteredKeys(t *testing.T) {
+	registry.IsolateForTest(t)
+	registry.RegisterBehavior("grid-keys", `(() => { document.addEventListener('keydown', (e) => { if (e.target.closest('[data-grid]')) window.gridKeys = (window.gridKeys || '') + e.key; }); window.__gofastr.loadedModules['grid-keys'] = true; })();`,
+		registry.Markers("[data-grid]"), registry.Interactions(registry.Interaction{Event: "keydown", Keys: []string{"Enter", "k"}, Scope: "[data-grid]"}))
+	a := app.NewApp("lazy-keys")
+	a.Register("/", htmlComp(`<main><div id="grid" data-grid tabindex="0">Grid</div><a id="link" href="/there">Go</a>`+
+		`<button id="btn" type="button" popovertarget="pop">Open</button><div id="pop" popover>P</div><form action="/there"><input id="field" name="q"></form></main>`), nil, app.LazyJS(app.LazyInteraction))
+	a.Register("/there", htmlComp(`<main><h1>There</h1></main>`), nil)
+	ds := New(a)
+	r := router.New()
+	ds.Mount(r)
+	srv, ctx := e2eServer(t, r), e2eExecCtx(t)
+	k := chromedptest.Send(input.DispatchKeyEvent, input.DispatchKeyEventParams{Type: "keyDown", Key: "k", Code: "KeyK", Text: "k", WindowsVirtualKeyCode: 75})
+	for _, tc := range []struct {
+		focus, did string
+		keys       []chromedp.Action[chromedp.Void]
+	}{
+		{"#grid", `window.gridKeys === 'Enterk'`, []chromedp.Action[chromedp.Void]{chromedptest.PressEnter(), k}},
+		{"#link", `location.pathname === '/there'`, []chromedp.Action[chromedp.Void]{chromedptest.PressEnter()}},
+		{"#btn", `document.getElementById('pop').matches(':popover-open')`, []chromedp.Action[chromedp.Void]{chromedptest.PressEnter()}},
+		{"#field", `document.getElementById('field').value === 'k'`, []chromedp.Action[chromedp.Void]{k}},
+		{"#field", `location.pathname === '/there'`, []chromedp.Action[chromedp.Void]{chromedptest.PressEnter()}},
+	} {
+		chromedptest.MustDof(t, ctx, "open "+tc.focus, chromedp.Navigate(srv.URL+"/"), e2ePoll(`window.__gofastr?.loadedModules?.['grid-keys'] === true`, 10*time.Second), chromedp.Focus(tc.focus))
+		chromedptest.MustDof(t, ctx, "press on "+tc.focus, tc.keys...)
+		pollUntil(t, e2eHolds(ctx, tc.did), 10*time.Second, tc.focus+": "+tc.did)
+	}
 }

@@ -14,7 +14,7 @@ var ensureDisclosureBehaviorOnce sync.Once
 func ensureDisclosureBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureDisclosureBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(DisclosureBehaviorName, behaviorsFS.MustString("disclosure.js"),
-			uiregistry.Markers("[data-hui-disclosure]"),
+			uiregistry.Markers("[data-hui-disclosure]"), uiregistry.LazyLoad(uiregistry.LazyIdle, "[data-hui-disclosure-persist]"),
 			uiregistry.Requires("overlay"))
 	})
 }

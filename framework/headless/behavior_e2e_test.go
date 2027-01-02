@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 
 	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
@@ -2560,6 +2561,7 @@ func TestE2E_LazyHydration(t *testing.T) {
 	t.Run("fill-input click, JSON form submit, and multi-input sequence replay", checkLazyControlsAndInputReplay)
 	t.Run("tree keyboard, slider input, and native Space/Enter preservation", checkLazyTreeSliderAndKeys)
 	t.Run("disclosure summary, RPC checkbox, confirm submitter, and submit replay order", checkLazyDisclosureConfirmAndSubmitOrder)
+	t.Run("input during a wait joins the queue, and questions can be answered", checkLazyQueueWhileWaiting)
 	t.Run("keys and clicks the live control ignores stay the browser's", checkLazyLeavesBrowserInput)
 	t.Run("a loaded module does not see events queued behind a slow one", func(t *testing.T) {
 		checkLazyHoldsTagInput(t, "/__gofastr/runtime/headless-tabs.js", func(tags string) string {
@@ -2570,7 +2572,7 @@ func TestE2E_LazyHydration(t *testing.T) {
 		})
 	})
 	t.Run("duplicate root skips startup and foreign scripts are refused", checkLazyFailClosedGuards)
-	t.Run("registered keydown interaction specs and standalone input helpers", checkLazyRegisteredKeyAndInputHelpers)
+	t.Run("registered keys start a standalone page and input helpers are captured", checkLazyRegisteredKeyAndInputHelpers)
 }
 
 func checkLazyInteractionReplay(t *testing.T) {
@@ -2940,13 +2942,26 @@ func waitAtomicContains(t *testing.T, v *atomic.Value, wants []string, label str
 	t.Fatalf("%s: got %q, want one of %v", label, got, wants)
 }
 
-func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
+// lazyPage is one cold document whose server records what it is sent and can
+// hold back the script of the module named by slow.
+type lazyPage struct {
+	ctx                           context.Context
+	url                           string
+	checked, saved, slow, missing atomic.Value
+	gate                          sync.RWMutex
+	log                           atomic.Value // every save since the last start
+	logMu                         sync.Mutex
+}
+
+func newLazyPage(t *testing.T) *lazyPage {
+	t.Helper()
+	p := &lazyPage{ctx: behaviorBrowserCtx(t)}
+	p.log.Store("")
 	rtJS, err := runtime.RuntimeJS()
 	if err != nil {
 		t.Fatal(err)
 	}
 	tagHTML := string(TagInput(TagInputProps{ID: "tags", Name: "tags", Label: "Tags"}, nil))
-	var rpcChecked, savedTags, slow, missing atomic.Value
 	mux := http.NewServeMux()
 	base := widget.HydrationHandler()
 	mux.HandleFunc("GET /__gofastr/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
@@ -2955,10 +2970,12 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 	})
 	mux.HandleFunc("GET /__gofastr/runtime/", func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/__gofastr/runtime/"), ".js")
-		if name == slow.Load() {
+		if name == p.slow.Load() {
 			time.Sleep(300 * time.Millisecond)
+			p.gate.RLock()
+			defer p.gate.RUnlock()
 		}
-		if name == missing.Load() {
+		if name == p.missing.Load() {
 			http.NotFound(w, r)
 			return
 		}
@@ -2972,13 +2989,16 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 	mux.HandleFunc("GET /__gofastr/", base.ServeHTTP)
 	mux.HandleFunc("POST /rpc/toggle", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		rpcChecked.Store(string(body))
+		p.checked.Store(string(body))
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"ok":true}`)
 	})
 	saveTags := func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		savedTags.Store(string(body))
+		p.saved.Store(string(body))
+		p.logMu.Lock()
+		p.log.Store(p.log.Load().(string) + string(body))
+		p.logMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"ok":true}`)
 	}
@@ -2999,12 +3019,34 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 		fmt.Fprint(w, page7)
 	})
 	s7 := httptest.NewServer(middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(mux))
-	defer s7.Close()
-	ctx7 := behaviorBrowserCtx(t)
-	reload := func(label string) {
-		chromedptest.MustDo(t, ctx7, chromedp.Navigate(s7.URL))
-		mustPoll(t, ctx7, `document.readyState === 'complete' && window.__gofastr === undefined`, label)
-	}
+	t.Cleanup(s7.Close)
+	p.url = s7.URL
+	return p
+}
+
+func (p *lazyPage) reload(t *testing.T, label string) {
+	t.Helper()
+	chromedptest.MustDo(t, p.ctx, chromedp.Navigate(p.url))
+	mustPoll(t, p.ctx, `document.readyState === 'complete' && window.__gofastr === undefined`, label)
+}
+
+// start reloads the page and runs js on it in one task, so all of it is queued.
+func (p *lazyPage) start(t *testing.T, label, js string) {
+	t.Helper()
+	p.saved.Store("")
+	p.reload(t, label)
+	p.log.Store("")
+	mustEval(t, p.ctx, `(() => {
+		window.type = (id, v) => { const c = document.getElementById(id); c.value = v; c.dispatchEvent(new InputEvent('input', {bubbles:true})); };
+		window.press = (id) => document.getElementById(id).click();
+		`+js+`
+	})()`)
+}
+
+func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
+	p := newLazyPage(t)
+	ctx7 := p.ctx
+	reload := func(label string) { t.Helper(); p.reload(t, label) }
 
 	// 7a. Cold disclosure summary opens natively and loads headless-disclosure.
 	reload("page7 never loaded")
@@ -3015,7 +3057,7 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 	reload("page7 reload b failed")
 	chromedptest.MustDo(t, ctx7, chromedp.Click(chromedp.ID("rcb")))
 	mustPoll(t, ctx7, `document.getElementById('rcb').checked === true && window.__gofastr?.loadedModules?.rpc === true`, "cold RPC checkbox did not toggle or load rpc")
-	waitAtomicContains(t, &rpcChecked, []string{"flag=1", `"flag":"1"`}, "cold RPC checkbox")
+	waitAtomicContains(t, &p.checked, []string{"flag=1", `"flag":"1"`}, "cold RPC checkbox")
 
 	// 7c. Cold confirm submitter opens confirm dialog and submits on accept.
 	reload("page7 reload c failed")
@@ -3038,17 +3080,17 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 	// 7f. Cold TagInput Enter followed by Save submit replays submit on a fresh task past suppressSubmit.
 	reload("page7 reload f failed")
 	mustEval(t, ctx7, `(() => { const f = document.querySelector('[data-hui-tag-input-field]'); f.value = 'saved'; f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true})); document.getElementById('tsave-btn').click(); })()`)
-	waitAtomicContains(t, &savedTags, []string{"saved"}, "cold TagInput Enter + Save submit")
+	waitAtomicContains(t, &p.saved, []string{"saved"}, "cold TagInput Enter + Save submit")
 
 	// 7g. Synchronous submit replay sends BEFORE and runs a later queued fill-input click afterwards.
-	savedTags.Store("")
+	p.saved.Store("")
 	reload("page7 reload g failed")
 	mustEval(t, ctx7, `(() => { document.getElementById('warm-sig').click(); document.getElementById('tsave-btn').click(); document.getElementById('fill-after').click(); })()`)
-	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "submit must send BEFORE, not post-submit AFTER")
+	waitAtomicContains(t, &p.saved, []string{"BEFORE"}, "submit must send BEFORE, not post-submit AFTER")
 	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'AFTER'`, "post-submit fill-input click did not run after submit")
 
 	// 7h. Live edit scheduled after submit must not leak into Save while remaining in the field.
-	savedTags.Store("")
+	p.saved.Store("")
 	reload("live edit")
 	mustEval(t, ctx7, `(() => {
 		const warm = document.getElementById('warm-sig');
@@ -3061,11 +3103,11 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 		warm.click();
 		document.getElementById('tsave-btn').click();
 	})()`)
-	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "save must exclude edits made after submit")
+	waitAtomicContains(t, &p.saved, []string{"BEFORE"}, "save must exclude edits made after submit")
 	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'LIVE'`, "post-submit live edit did not stay in field")
 
 	// 7i. Native edit made after clicking Save while scripts load still submits BEFORE and keeps LATER in field.
-	savedTags.Store("")
+	p.saved.Store("")
 	reload("post-submit cold edit")
 	mustEval(t, ctx7, `(() => {
 		const note = document.getElementById('tsave-note');
@@ -3073,27 +3115,19 @@ func checkLazyDisclosureConfirmAndSubmitOrder(t *testing.T) {
 		note.value = 'LATER';
 		note.dispatchEvent(new InputEvent('input', {bubbles:true}));
 	})()`)
-	waitAtomicContains(t, &savedTags, []string{"BEFORE"}, "post-submit cold edit must not drop or alter Save")
+	waitAtomicContains(t, &p.saved, []string{"BEFORE"}, "post-submit cold edit must not drop or alter Save")
 	mustPoll(t, ctx7, `document.getElementById('tsave-note').value === 'LATER'`, "post-submit cold edit did not remain in field")
 
-	checkLazySaveFollowsUserOrder(t, ctx7, reload, &savedTags, &slow, &missing)
+	checkLazySaveFollowsUserOrder(t, p)
 }
 
 // checkLazySaveFollowsUserOrder holds replay to the order the user acted in:
 // a Save sends the form as it stood at Save, earlier queued actions included
 // and later edits left out, and the later edits stay on the page.
-func checkLazySaveFollowsUserOrder(t *testing.T, ctx context.Context, reload func(string), saved, slow, missing *atomic.Value) {
+func checkLazySaveFollowsUserOrder(t *testing.T, p *lazyPage) {
 	t.Helper()
-	start := func(label, js string) {
-		t.Helper()
-		saved.Store("")
-		reload(label)
-		mustEval(t, ctx, `(() => {
-			window.type = (id, v) => { const c = document.getElementById(id); c.value = v; c.dispatchEvent(new InputEvent('input', {bubbles:true})); };
-			window.press = (id) => document.getElementById(id).click();
-			`+js+`
-		})()`)
-	}
+	ctx, saved := p.ctx, &p.saved
+	start := func(label, js string) { t.Helper(); p.start(t, label, js) }
 
 	start("radio edit after Save", `
 		const form = document.getElementById('tsave');
@@ -3133,7 +3167,7 @@ func checkLazySaveFollowsUserOrder(t *testing.T, ctx context.Context, reload fun
 	}
 
 	checkLazyQuestionsHoldReplay(t, ctx, start, saved)
-	checkLazyRPCReadsItsFormFirst(t, ctx, start, saved, slow, missing)
+	checkLazyRPCReadsItsFormFirst(t, ctx, start, saved, &p.slow, &p.missing)
 
 	for _, tc := range []struct{ name, control string }{
 		{"Save", ``},
@@ -3206,6 +3240,7 @@ func checkLazyQuestionsHoldReplay(t *testing.T, ctx context.Context, start func(
 		{"shortcut", note + `<button type="button" data-hui-shortcut-click="mod+k" ` + post + `data-cui-rpc-body='{"a":"BODY"}' ` + sure + `>x</button>`, `key('warm-sig', {key:'k', ctrlKey:true})`, "BODY"},
 		{"shortcut on a button in a form", `<form>` + note + `<button type="button" data-hui-shortcut-click="mod+k" ` + post + sure + `>x</button></form>`, `key('warm-sig', {key:'k', ctrlKey:true})`, "BEFORE"},
 		{"row click past a leave guard", guarded + note + `<div data-hui-table data-hui-table-row-click><div data-hui-table-scroll><table><tbody><tr><td id="ask">x</td><td><a href="/away">y</a></td></tr></tbody></table></div></div>`, `type('ask-guard', 'DIRTY'); press('ask')`, ""},
+		{"menu link past a leave guard", guarded + note + `<div data-hui-menu role="menu"><a id="ask" role="menuitem" href="/away">x</a></div>`, `type('ask-guard', 'DIRTY'); press('ask')`, ""},
 		{"GET form past a leave guard", guarded + note + `<form method="get" action="/away" data-cui-spa><button id="ask">x</button></form>`, `type('ask-guard', 'DIRTY'); press('ask')`, ""},
 	} {
 		for _, answer := range []string{"accept", "cancel"} {
@@ -3302,6 +3337,129 @@ func (tc lazyQuestion) answer(t *testing.T, ctx context.Context, answer string, 
 		t.Fatalf("%s: sent %q", label, got)
 	}
 	mustEval(t, ctx, `void document.getElementById('ask-guard')?.form.reset()`)
+}
+
+// wait sets up js on a fresh page with the rpc script held back, and returns
+// once replay waits for it. The button #ask sends its form by RPC.
+func (p *lazyPage) wait(t *testing.T, label, js string) (release func()) {
+	t.Helper()
+	p.slow.Store("rpc")
+	p.gate.Lock()
+	release = sync.OnceFunc(func() { p.slow.Store(""); p.gate.Unlock() })
+	t.Cleanup(release)
+	p.start(t, label, `
+		const form = document.getElementById('tsave'), ask = form.appendChild(document.createElement('button'));
+		Object.assign(ask, {id: 'ask', type: 'button'});
+		ask.setAttribute('data-cui-rpc', '/save-tags');
+		ask.setAttribute('data-cui-rpc-method', 'POST');
+		const fill = document.getElementById('fill-after'), next = fill.cloneNode(true);
+		next.id = 'fill-new';
+		next.setAttribute('data-cui-fill-text', 'NEW');
+		fill.after(next);
+		window.seen = []; window.asked = 0;
+		document.getElementById('tsave-note').addEventListener('input', (e) => window.seen.push(e.target.value));
+		document.addEventListener('click', (e) => { window.asked += e.target.matches('#ask, #csub'); });
+		`+js)
+	mustPoll(t, p.ctx, `window.asked === 1`, "replay did not start: "+label)
+	return release
+}
+
+// settled polls until the loader leaves the page's clicks alone and done holds.
+func (p *lazyPage) settled(t *testing.T, label, done string) {
+	t.Helper()
+	mustPoll(t, p.ctx, `(() => { let live = false; document.addEventListener('click', () => { live = true; }, {once:true}); document.getElementById('warm-sig').click(); return live; })()`, "clicks are still captured: "+label)
+	mustPoll(t, p.ctx, done, "replay did not end as it should: "+label)
+}
+
+// checkLazyQueueWhileWaiting checks input that arrives while replay waits for
+// the rpc module or for an answer.
+func checkLazyQueueWhileWaiting(t *testing.T) {
+	p := newLazyPage(t)
+	const note = `document.getElementById('tsave-note').value`
+	for _, tc := range []struct{ label, queued, meanwhile, done, sent string }{
+		{"a click", `press('ask'); press('fill-after')`, `fill-new`, note + ` === 'NEW' && window.seen.join() === 'AFTER,NEW'`, ""},
+		{"a Save after an edit the page no longer shows", `press('ask'); type('tsave-note', 'LATER')`, `tsave-btn`, note + ` === 'LATER'`, "LATER"},
+		{"an edit after a queued Save", `press('ask'); type('tsave-note', 'SENT'); press('tsave-btn'); type('tsave-note', 'LATER')`, ``, note + ` === 'LIVE'`, "SENT"},
+	} {
+		release := p.wait(t, tc.label, tc.queued)
+		if tc.meanwhile == "" {
+			mustEval(t, p.ctx, `type('tsave-note', 'LIVE')`)
+		} else {
+			chromedptest.MustDo(t, p.ctx, chromedp.Click(chromedp.ID(tc.meanwhile)))
+		}
+		if got := evalString(t, p.ctx, `window.seen.filter((v) => v !== 'LIVE' && v !== 'LATER' && v !== 'SENT').join()`); got != "" {
+			t.Errorf("%s: %q ran before the items queued ahead of it", tc.label, got)
+		}
+		release()
+		p.settled(t, tc.label, tc.done)
+		if tc.sent != "" {
+			waitAtomicContains(t, &p.log, []string{`"note":"` + tc.sent}, tc.label)
+		}
+	}
+	for _, tc := range []struct{ queued, typed, want string }{
+		{``, "xy", "xyz"},
+		{`; type('tsave-note', 'LATER'); document.activeElement.setSelectionRange(2, 2)`, "", "LAzTER"},
+	} {
+		release := p.wait(t, "caret", `document.getElementById('tsave-note').focus(); press('ask')`+tc.queued)
+		chromedptest.MustDo(t, p.ctx, chromedp.KeyEvent(tc.typed))
+		release()
+		p.settled(t, "caret", `document.activeElement.id === 'tsave-note'`)
+		chromedptest.MustDo(t, p.ctx, chromedp.KeyEvent("z"))
+		if got := evalString(t, p.ctx, note); !strings.Contains(got, tc.want) {
+			t.Errorf("replay moved the caret of the field being edited: %q does not hold %q", got, tc.want)
+		}
+	}
+	checkLazyQuestionWhileWaiting(t, p)
+
+	// A module that cannot load is given up, and the page stays usable.
+	for _, module := range []string{"rpc", "widgethelpers"} {
+		p.missing.Store(module)
+		done := `window.asked === 1 && window.__gofastr?.loadedModules?.widgethelpers === true && ` + note + ` === 'AFTER'`
+		if module == "widgethelpers" {
+			done = `window.asked === 1 && window.__gofastr?.loadedModules?.rpc === true`
+		}
+		p.wait(t, "no "+module, `press('ask'); press('fill-after')`)()
+		p.settled(t, "no "+module, done)
+	}
+	p.missing.Store("")
+}
+
+// checkLazyQuestionWhileWaiting answers a confirm dialog with real input while
+// the rpc script is still loading. Its buttons carry a hook lazy.js captures.
+func checkLazyQuestionWhileWaiting(t *testing.T, p *lazyPage) {
+	t.Helper()
+	button := func(part string) chromedp.Action[chromedp.Void] {
+		return chromedp.Click(chromedp.CSS(`body > dialog [data-cui-confirm-part="` + part + `"]`))
+	}
+	for _, tc := range []struct {
+		label  string
+		answer []chromedp.Action[chromedp.Void]
+		sent   bool
+	}{
+		{"accept by mouse", []chromedp.Action[chromedp.Void]{button("accept")}, true},
+		{"accept by keyboard", []chromedp.Action[chromedp.Void]{chromedp.KeyEvent("\t"), chromedptest.PressEnter()}, true},
+		{"cancel by mouse", []chromedp.Action[chromedp.Void]{button("cancel")}, false},
+		{"cancel by keyboard", []chromedp.Action[chromedp.Void]{chromedptest.PressEnter()}, false},
+		{"cancel by Escape", []chromedp.Action[chromedp.Void]{chromedp.KeyEvent("\x1b")}, false},
+	} {
+		release := p.wait(t, tc.label, `
+			for (const b of document.querySelector('template').content.querySelectorAll('button')) b.setAttribute('data-hui-action', '');
+			document.getElementById('cf').insertAdjacentElement('beforeend', Object.assign(document.createElement('input'), {name: 'note', value: 'SENT'}));
+			press('csub'); press('fill-after');`)
+		mustPoll(t, p.ctx, `document.querySelector('body > dialog[open]')?.contains(document.activeElement)`, "the question did not open: "+tc.label)
+		chromedptest.MustDo(t, p.ctx, tc.answer...)
+		mustPoll(t, p.ctx, `document.querySelector('body > dialog') === null`, "the question did not close: "+tc.label)
+		if evalString(t, p.ctx, `window.seen.join()`) != "" {
+			t.Errorf("%s: the next click ran before the rpc module had read the form", tc.label)
+		}
+		release()
+		p.settled(t, tc.label, `document.getElementById('tsave-note').value === 'AFTER' && document.querySelector('body > dialog') === null`)
+		if tc.sent {
+			waitAtomicContains(t, &p.saved, []string{`"note":"SENT"`}, tc.label)
+		} else if got := p.saved.Load(); got != "" {
+			t.Errorf("%s: sent %v", tc.label, got)
+		}
+	}
 }
 
 type lazyInput struct{ sel, event string }
@@ -3474,12 +3632,14 @@ func checkLazyRegisteredKeyAndInputHelpers(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /__gofastr/runtime/custom-ia.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-		fmt.Fprint(w, `(() => { document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && document.querySelector('[data-ia-scope]')) window.__iaKey = e.key; }); window.__gofastr.loadedModules['custom-ia'] = true; })();`)
+		fmt.Fprint(w, `(() => { document.addEventListener('keydown', (e) => { window.iaKeys = (window.iaKeys || '') + e.key; }); window.__gofastr.loadedModules['custom-ia'] = true; })();`)
 	})
 	mux.HandleFunc("GET /__gofastr/", base.ServeHTTP)
-	tag := strings.Replace(widget.HydrationTagLazy("interaction"), `id="gofastr-behaviors">{`, `id="gofastr-behaviors">{"custom-ia":{"s":["[data-ia-scope]"],"x":[{"event":"keydown","keys":["Enter"],"scope":"[data-ia-scope]"}]},`, 1)
+	tag := strings.Replace(widget.HydrationTagLazy("interaction"), `id="gofastr-behaviors">{`, `id="gofastr-behaviors">{"custom-ia":{"s":["[data-ia-scope]"],"x":[{"event":"keydown","keys":["Enter","k"],"scope":"[data-ia-scope]"}]},`, 1)
 	page := `<!doctype html><html><head><title>lazy-helpers</title></head><body><main>` +
 		`<div data-ia-scope><span id="ia-target" tabindex="0">Scope</span></div>` +
+		`<a id="link" href="#went">Go</a><button id="btn" type="button" popovertarget="pop">Open</button><div id="pop" popover>P</div>` +
+		`<form id="ask" action="#sent" method="get"><input id="field" name="q"></form>` +
 		`<textarea id="draft" data-cui-persist-storage="lazy-draft"></textarea>` +
 		`<textarea id="grow" data-cui-autogrow></textarea>` +
 		`</main>` + tag + `</body></html>`
@@ -3495,9 +3655,32 @@ func checkLazyRegisteredKeyAndInputHelpers(t *testing.T) {
 		mustPoll(t, ctx, `document.readyState === 'complete' && window.__gofastr === undefined`, label)
 	}
 
-	reload("custom keydown spec page never loaded")
-	mustEval(t, ctx, `(() => { const el = document.getElementById('ia-target'); el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true})); })()`)
-	mustPoll(t, ctx, `window.__gofastr?.loadedModules?.['custom-ia'] === true && window.__iaKey === 'Enter'`, "registered keydown interaction spec did not hydrate and replay Enter")
+	// The first press of a registered key starts the page and stays the browser's,
+	// wherever it lands. The next press reaches the module.
+	pressK := chromedptest.Send(input.DispatchKeyEvent, input.DispatchKeyEventParams{Type: "keyDown", Key: "k", Code: "KeyK", Text: "k", WindowsVirtualKeyCode: 75})
+	for _, tc := range []struct {
+		focus, did string
+		key        chromedp.Action[chromedp.Void]
+	}{
+		{"ia-target", `true`, chromedptest.PressEnter()},
+		{"link", `location.hash === '#went'`, chromedptest.PressEnter()},
+		{"btn", `document.getElementById('pop').matches(':popover-open')`, chromedptest.PressEnter()},
+		{"field", `location.search === '?q='`, chromedptest.PressEnter()},
+		{"field", `document.getElementById('field').value === 'k'`, pressK},
+	} {
+		reload("registered key page never loaded")
+		chromedptest.MustDo(t, ctx, chromedp.Focus("#"+tc.focus), tc.key)
+		mustPoll(t, ctx, tc.did, "a registered key did not do what the browser does on #"+tc.focus)
+		if tc.did == `location.search === '?q='` {
+			continue // a new document
+		}
+		mustPoll(t, ctx, `window.__gofastr?.loadedModules?.['custom-ia'] === true`, "a registered key did not start the page from #"+tc.focus)
+		if got := evalString(t, ctx, `window.iaKeys || ''`); got != "" {
+			t.Errorf("#%s: the press that started the page was replayed as %q", tc.focus, got)
+		}
+		chromedptest.MustDo(t, ctx, chromedp.Focus("#ia-target"), pressK)
+		mustPoll(t, ctx, `window.iaKeys === 'k'`, "the next registered key did not reach its module")
+	}
 
 	reload("persist-storage page never loaded")
 	mustEval(t, ctx, `(() => { localStorage.clear(); const d = document.getElementById('draft'); d.value = 'saved draft'; d.dispatchEvent(new InputEvent('input', {bubbles:true, data:'saved draft', inputType:'insertText'})); })()`)

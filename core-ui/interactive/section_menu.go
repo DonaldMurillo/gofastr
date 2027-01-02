@@ -32,7 +32,7 @@ var sectionMenuBehOnce sync.Once
 func ensureSectionMenuBehavior() {
 	registry.RegisterBuiltinsOnce(&sectionMenuBehOnce, func() {
 		_ = registry.RegisterBehavior("sectionmenu", sectionMenuJS,
-			registry.Markers(`[data-cui-comp="cui-section-menu"]`),
+			registry.Markers(`[data-cui-comp="cui-section-menu"]`), registry.LazyLoad(registry.LazyIdle),
 			registry.Requires("activelink"))
 	})
 }

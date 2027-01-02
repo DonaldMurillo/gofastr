@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -30,7 +31,9 @@ type BehaviorEntry struct {
 	// OnRequest marks an API module that loads only through loadModule or Requires.
 	OnRequest  bool
 	RootScoped bool
+	Lazy       map[string]LazyClass
 
+	lazyAll    LazyClass
 	sourceHash string
 	markerSubs []string
 }
@@ -66,6 +69,32 @@ func OnRequest() BehaviorOption { return func(e *BehaviorEntry) { e.OnRequest = 
 // LoadIdle defers the load to idle time after first paint.
 func LoadIdle() BehaviorOption { return func(e *BehaviorEntry) { e.Idle = true } }
 
+// LazyClass is how an app.LazyJS screen loads its runtime when it holds a control that cannot wait.
+type LazyClass string
+
+const (
+	LazyIdle  LazyClass = "idle"
+	LazyEager LazyClass = "eager"
+)
+
+// LazyLoad gives the selectors, by default every marker, a class: idle, or eager for no lazy loading.
+func LazyLoad(class LazyClass, selectors ...string) BehaviorOption {
+	return func(e *BehaviorEntry) {
+		if class != LazyIdle && class != LazyEager {
+			panic(fmt.Sprintf("registry.LazyLoad: class %q is not LazyIdle or LazyEager", class))
+		}
+		if e.Lazy == nil {
+			e.Lazy = map[string]LazyClass{}
+		}
+		for _, s := range selectors {
+			e.Lazy[s] = class
+		}
+		if len(selectors) == 0 {
+			e.lazyAll = class
+		}
+	}
+}
+
 // Requires names the modules that must be loaded and registered before this one.
 func Requires(names ...string) BehaviorOption {
 	return func(e *BehaviorEntry) { e.Requires = append(e.Requires, names...) }
@@ -81,13 +110,10 @@ func Interactions(specs ...Interaction) BehaviorOption {
 	}
 }
 
-// Behavior is the handle RegisterBehavior returns.
 type Behavior struct{ e *BehaviorEntry }
 
-// Name returns the registered name.
 func (b *Behavior) Name() string { return b.e.Name }
 
-// Entry returns the underlying entry.
 func (b *Behavior) Entry() *BehaviorEntry { return b.e }
 
 var (
@@ -198,6 +224,7 @@ func RegisterBehavior(name, js string, opts ...BehaviorOption) *Behavior {
 	}
 	validateBehaviorMarkers(name, e)
 	validateBehaviorInteractions(name, e.Interactions)
+	resolveLazy(name, e)
 	e.Requires = dedupeBehaviorRequires(name, e.Requires)
 	sum := sha256.Sum256([]byte(e.Source))
 	e.sourceHash = hex.EncodeToString(sum[:8])
@@ -220,6 +247,34 @@ func validateBehaviorMarkers(name string, e *BehaviorEntry) {
 			panic(fmt.Sprintf("registry.RegisterBehavior(%s): marker %q must be an attribute selector on a data- attribute, [data-x] or [data-x=\"v\"]", name, m))
 		}
 	}
+}
+
+func resolveLazy(name string, e *BehaviorEntry) {
+	if e.OnRequest && e.Lazy != nil {
+		panic("registry.RegisterBehavior(" + name + "): OnRequest takes no LazyLoad — no markup loads an on-request module")
+	}
+	for s := range e.Lazy {
+		if _, _, _, ok := parseBehaviorMarker(s); !ok {
+			panic(fmt.Sprintf("registry.RegisterBehavior(%s): LazyLoad selector %q must be an attribute selector on a data- attribute, [data-x] or [data-x=\"v\"]", name, s))
+		}
+	}
+	all := e.lazyAll
+	if all == "" && slices.ContainsFunc(e.Interactions, keydownOutsideWidget) {
+		all = LazyIdle
+	}
+	if all == "" {
+		return
+	}
+	lazy := map[string]LazyClass{}
+	for _, m := range e.Markers {
+		lazy[m] = all
+	}
+	maps.Copy(lazy, e.Lazy)
+	e.Lazy = lazy
+}
+
+func keydownOutsideWidget(ia Interaction) bool {
+	return ia.Event == "keydown" && (strings.Contains(ia.Scope, ",") || !strings.HasPrefix(ia.Scope, "[data-cui-widget]:not([hidden])"))
 }
 
 func validateBehaviorInteractions(name string, interactions []Interaction) {
@@ -309,9 +364,9 @@ func storeBehaviorEntry(name string, e *BehaviorEntry) *Behavior {
 	if existing, ok := behaviors[name]; ok {
 		if !sameBehavior(existing, e) {
 			panic(fmt.Sprintf("registry.RegisterBehavior: duplicate name %q with a different definition. Pick a unique name in one of the two call sites\n"+
-				"  existing: source=%s markers=%v idle=%v requires=%v interactions=%v\n"+
-				"  new:      source=%s markers=%v idle=%v requires=%v interactions=%v",
-				name, existing.sourceHash, existing.Markers, existing.Idle, existing.Requires, existing.Interactions, e.sourceHash, e.Markers, e.Idle, e.Requires, e.Interactions))
+				"  existing: source=%s markers=%v idle=%v lazy=%v requires=%v interactions=%v\n"+
+				"  new:      source=%s markers=%v idle=%v lazy=%v requires=%v interactions=%v",
+				name, existing.sourceHash, existing.Markers, existing.Idle, existing.Lazy, existing.Requires, existing.Interactions, e.sourceHash, e.Markers, e.Idle, e.Lazy, e.Requires, e.Interactions))
 		}
 		return &Behavior{e: existing}
 	}
@@ -383,32 +438,45 @@ type BehaviorMarkerMatch struct {
 	Name string
 }
 
-// BehaviorMarkerIndex returns a read-only map from data-* attribute name to matching behaviors.
-// Callers must not mutate the returned map or its slices.
-func BehaviorMarkerIndex() map[string][]BehaviorMarkerMatch {
+// BehaviorMarkerIndex maps each data-* attribute name to its behaviors. Callers must not change it.
+func BehaviorMarkerIndex() map[string][]BehaviorMarkerMatch { return markerIndexes().load }
+
+// LazyIndex is BehaviorMarkerIndex for the LazyLoad selectors, each named by its class.
+func LazyIndex() map[string][]BehaviorMarkerMatch { return markerIndexes().lazy }
+
+type markerIndex struct {
+	load, lazy map[string][]BehaviorMarkerMatch
+}
+
+func markerIndexes() *markerIndex {
 	Prepare()
 	mu.RLock()
-	if markerIndexCache != nil {
-		idx := markerIndexCache
-		mu.RUnlock()
+	idx := markerIndexCache
+	mu.RUnlock()
+	if idx != nil {
 		return idx
 	}
-	mu.RUnlock()
 
 	mu.Lock()
+	defer mu.Unlock()
 	if markerIndexCache == nil {
-		idx := make(map[string][]BehaviorMarkerMatch, len(behaviors))
+		idx := &markerIndex{load: make(map[string][]BehaviorMarkerMatch, len(behaviors)), lazy: map[string][]BehaviorMarkerMatch{}}
 		for _, e := range behaviors {
-			for _, sub := range e.markerSubs {
-				attr, _, _ := strings.Cut(sub, "=")
-				idx[attr] = append(idx[attr], BehaviorMarkerMatch{Sub: sub, Name: e.Name})
+			indexMarkers(idx.load, e.Name, e.markerSubs)
+			for s, class := range e.Lazy {
+				indexMarkers(idx.lazy, string(class), precomputeMarkerSubs([]string{s}))
 			}
 		}
 		markerIndexCache = idx
 	}
-	idx := markerIndexCache
-	mu.Unlock()
-	return idx
+	return markerIndexCache
+}
+
+func indexMarkers(idx map[string][]BehaviorMarkerMatch, name string, subs []string) {
+	for _, sub := range subs {
+		attr, _, _ := strings.Cut(sub, "=")
+		idx[attr] = append(idx[attr], BehaviorMarkerMatch{Sub: sub, Name: name})
+	}
 }
 
 // MarkerSubstring returns a marker selector as it appears in rendered HTML.
@@ -424,7 +492,7 @@ func MarkerSubstring(selector string) string {
 }
 
 func sameBehavior(a, b *BehaviorEntry) bool {
-	return a.Name == b.Name && a.sourceHash == b.sourceHash && a.Idle == b.Idle && a.OnRequest == b.OnRequest && a.RootScoped == b.RootScoped && slices.Equal(a.Markers, b.Markers) && slices.Equal(a.Requires, b.Requires) && sameInteractions(a.Interactions, b.Interactions)
+	return a.Name == b.Name && a.sourceHash == b.sourceHash && a.Idle == b.Idle && a.OnRequest == b.OnRequest && a.RootScoped == b.RootScoped && slices.Equal(a.Markers, b.Markers) && maps.Equal(a.Lazy, b.Lazy) && slices.Equal(a.Requires, b.Requires) && sameInteractions(a.Interactions, b.Interactions)
 }
 
 func sameInteractions(a, b []Interaction) bool {

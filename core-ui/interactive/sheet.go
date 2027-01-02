@@ -20,7 +20,7 @@ var phoneSheetBehOnce sync.Once
 func ensurePhoneSheetBehavior() {
 	registry.RegisterBuiltinsOnce(&phoneSheetBehOnce, func() {
 		_ = registry.RegisterBehavior("phonesheet", phoneSheetJS,
-			registry.Markers(`[data-cui-comp="cui-phone-sheet"]`))
+			registry.Markers(`[data-cui-comp="cui-phone-sheet"]`), registry.LazyLoad(registry.LazyIdle))
 	})
 }
 

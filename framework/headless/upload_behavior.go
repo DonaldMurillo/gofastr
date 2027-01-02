@@ -32,7 +32,7 @@ var (
 func ensureUploadBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureUploadBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(UploadBehaviorName, behaviorsFS.MustString("upload.js"),
-			uiregistry.Markers("[data-hui-drop]", "[data-hui-drop-trigger]"))
+			uiregistry.Markers("[data-hui-drop]", "[data-hui-drop-trigger]"), uiregistry.LazyLoad(uiregistry.LazyIdle, "[data-hui-drop]"))
 	})
 }
 

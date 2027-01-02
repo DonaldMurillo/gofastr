@@ -11,49 +11,54 @@ import (
 type demandLoadMarker struct {
 	Marker string
 	Module string
+	Lazy   registry.LazyClass
 }
 
 var demandLoadMarkers = []demandLoadMarker{
-	{"data-cui-rpc", "rpc"},
-	{"data-kiln-tool", "rpc"},
-	{"data-cui-fill-input", "widgethelpers"},
-	{"data-cui-tick-elapsed", "widgethelpers"},
-	{"data-cui-persist-storage", "widgethelpers"},
-	{"data-cui-charcount-source", "widgethelpers"},
-	{"data-cui-clear-on-esc", "widgethelpers"},
-	{"data-cui-submit-on-enter", "widgethelpers"},
-	{"data-cui-disable-when-invalid", "widgethelpers"},
-	{"data-cui-computed", "computed"},
-	{"data-cui-compute", "compute"},
-	{"data-cui-popover-anchor", "popover"},
-	{"data-cui-push", "sse"},
-	{"data-hui-system-offline", "sse"},
-	{"data-cui-widget", "widgets"},
-	{"data-cui-open", "widgets"},
-	{"data-cui-autogrow", "textarea"},
-	{"data-cui-dropdown-wrap", "dropdown"},
-	{"data-cui-reveal", "reveal"},
-	{"data-cui-animate-signal", "animate"},
-	{"data-cui-drag-dismiss", "dragdismiss"},
-	{"data-cui-poll", "poll"},
-	{"data-cui-vt", "transition"},
-	{"data-cui-vt-kinds", "transition"},
+	{"data-cui-rpc", "rpc", ""},
+	{"data-kiln-tool", "rpc", ""},
+	{"data-cui-fill-input", "widgethelpers", ""},
+	{"data-cui-tick-elapsed", "widgethelpers", registry.LazyIdle},
+	{"data-cui-persist-storage", "widgethelpers", registry.LazyIdle},
+	{"data-cui-charcount-source", "widgethelpers", registry.LazyIdle},
+	{"data-cui-clear-on-esc", "widgethelpers", ""},
+	{"data-cui-submit-on-enter", "widgethelpers", ""},
+	{"data-cui-disable-when-invalid", "widgethelpers", registry.LazyIdle},
+	{"data-cui-computed", "computed", registry.LazyIdle},
+	{"data-cui-compute", "compute", ""},
+	{"data-cui-popover-anchor", "popover", ""},
+	{"data-cui-push", "sse", ""},
+	{"data-hui-system-offline", "sse", ""},
+	{"data-cui-widget", "widgets", ""},
+	{"data-cui-open", "widgets", ""},
+	{"data-cui-autogrow", "textarea", registry.LazyIdle},
+	{"data-cui-dropdown-wrap", "dropdown", ""},
+	{"data-cui-reveal", "reveal", registry.LazyIdle},
+	{"data-cui-animate-signal", "animate", ""},
+	{"data-cui-drag-dismiss", "dragdismiss", ""},
+	{"data-cui-poll", "poll", ""},
+	{"data-cui-vt", "transition", ""},
+	{"data-cui-vt-kinds", "transition", ""},
 }
 
 var (
 	demandMarkerOnce   sync.Once
 	demandMarkerByAttr map[string]string
+	lazyMarkerByAttr   map[string]string
 )
 
-func demandMarkerAttrMap() map[string]string {
+func demandMarkerAttrMaps() (load, lazy map[string]string) {
 	demandMarkerOnce.Do(func() {
-		m := make(map[string]string, len(demandLoadMarkers))
+		demandMarkerByAttr = make(map[string]string, len(demandLoadMarkers))
+		lazyMarkerByAttr = map[string]string{}
 		for _, d := range demandLoadMarkers {
-			m[d.Marker] = d.Module
+			demandMarkerByAttr[d.Marker] = d.Module
+			if d.Lazy != "" {
+				lazyMarkerByAttr[d.Marker] = string(d.Lazy)
+			}
 		}
-		demandMarkerByAttr = m
 	})
-	return demandMarkerByAttr
+	return demandMarkerByAttr, lazyMarkerByAttr
 }
 
 // NeededModules returns the sorted demand modules whose markers appear in pageHTML, with their requirements.
@@ -74,13 +79,26 @@ func NeededModules(pageHTML string) []string {
 		out = append(out, name)
 	}
 
-	scanDataMarkers(pageHTML, registry.BehaviorMarkerIndex(), add)
+	load, _ := demandMarkerAttrMaps()
+	scanDataMarkers(pageHTML, load, registry.BehaviorMarkerIndex(), add)
 	sort.Strings(out)
 	return out
 }
 
-func scanDataMarkers(pageHTML string, behByAttr map[string][]registry.BehaviorMarkerMatch, add func(string)) {
-	markers := demandMarkerAttrMap()
+// LazyClassOf returns the strictest class a control in html needs, or "" when all can wait for lazy.js.
+func LazyClassOf(html string) registry.LazyClass {
+	seen := map[string]bool{}
+	_, lazy := demandMarkerAttrMaps()
+	scanDataMarkers(html, lazy, registry.LazyIndex(), func(class string) { seen[class] = true })
+	for _, class := range []registry.LazyClass{registry.LazyEager, registry.LazyIdle} {
+		if seen[string(class)] {
+			return class
+		}
+	}
+	return ""
+}
+
+func scanDataMarkers(pageHTML string, markers map[string]string, behByAttr map[string][]registry.BehaviorMarkerMatch, add func(string)) {
 	for pos := 0; pos < len(pageHTML); {
 		rel := strings.Index(pageHTML[pos:], "data-")
 		if rel < 0 {

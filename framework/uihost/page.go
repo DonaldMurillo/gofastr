@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core-ui/app"
 	"github.com/DonaldMurillo/gofastr/core-ui/component"
 	"github.com/DonaldMurillo/gofastr/core-ui/registry"
+	"github.com/DonaldMurillo/gofastr/core-ui/runtime"
 	"github.com/DonaldMurillo/gofastr/core-ui/seo"
 	"github.com/DonaldMurillo/gofastr/core-ui/store"
 	"github.com/DonaldMurillo/gofastr/core-ui/widget"
@@ -300,7 +302,8 @@ type documentViewer struct {
 func (ds *UIHost) writeDocument(w http.ResponseWriter, r *http.Request, ctx context.Context, html render.HTML, path string, who documentViewer, comp component.Component, status int) {
 	page := scrubTitleInvisibles(string(html))
 	tplCtx := render.WithIDScopeFrom(ctx, context.Background())
-	widgets, toastSheets := widgetSSRHTMLCtx(tplCtx, r)
+	open := ssrOpenWidgets(r)
+	widgets, toastSheets := widgetSSRHTMLCtx(tplCtx, open)
 	confirmTpl := string(preset.ConfirmTemplateHTML(tplCtx))
 	if strings.Contains(page, "data-cui-dictate") {
 		page = injectDictateTemplate(tplCtx, page)
@@ -320,6 +323,7 @@ func (ds *UIHost) writeDocument(w http.ResponseWriter, r *http.Request, ctx cont
 		markup:     widgets,
 		sheets:     toastSheets,
 		confirmTpl: confirmTpl,
+		idle:       slices.ContainsFunc(open, closesItself),
 	}
 	parts := ds.buildChromeParts(ctx, page, path, who.sessionID, who.presence, true, comp, inline, status)
 	if who.shared {
@@ -473,13 +477,10 @@ func injectWidgetSSR(page, widgets string) string {
 	return replaceChromeMarker(page, "</body>", widgets+"</body>", "widget chrome")
 }
 
-func widgetSSRHTMLCtx(ctx context.Context, r *http.Request) (string, []string) {
-	b := borrowBuilder()
-	defer returnBuilder(b)
-	var toastSheets []string
-	u := r.URL
-	q := u.Query()
-	for _, d := range widget.AvailableOn(u.Path) {
+func ssrOpenWidgets(r *http.Request) []*widget.Definition {
+	var out []*widget.Definition
+	q := r.URL.Query()
+	for _, d := range widget.AvailableOn(r.URL.Path) {
 		var open bool
 		switch {
 		case d.DeepLinkKey != "" && d.DeepLinkValue != "":
@@ -489,9 +490,23 @@ func widgetSSRHTMLCtx(ctx context.Context, r *http.Request) (string, []string) {
 		default:
 			continue
 		}
-		if !open || !d.OfferedTo(r) {
-			continue
+		if open && d.OfferedTo(r) {
+			out = append(out, d)
 		}
+	}
+	return out
+}
+
+// closesItself reports a widget whose Escape, outside click, focus trap or drag only its module handles.
+func closesItself(d *widget.Definition) bool {
+	return d.Backdrop || d.CloseOnEscape || d.CloseOnClickOutside || d.DragDismiss
+}
+
+func widgetSSRHTMLCtx(ctx context.Context, open []*widget.Definition) (string, []string) {
+	b := borrowBuilder()
+	defer returnBuilder(b)
+	var toastSheets []string
+	for _, d := range open {
 		chrome := widget.RenderChromeCtx(ctx, d)
 		if preset.IsToastStack(d) {
 			live, held := registry.ScanSplit(chrome)
@@ -739,6 +754,7 @@ type inlineHead struct {
 	markup     string
 	sheets     []string
 	confirmTpl string
+	idle       bool // markup holds an open widget that cannot wait for a press
 }
 
 type chromeParts struct {
@@ -794,12 +810,6 @@ func hasOfflineFormMarkers(html string) bool {
 	return strings.Contains(html, "data-cui-spa") || strings.Contains(html, "data-cui-confirm") || strings.Contains(html, "data-hui-leave-guard")
 }
 
-// hasDragMarkers reports a control moved by a pointer drag. lazy.js cannot
-// replay a drag: script cannot recreate the pointer's capture.
-func hasDragMarkers(html string) bool {
-	return strings.Contains(html, "data-hui-resizable-handle") || strings.Contains(html, "data-hui-sortable-grip") || strings.Contains(html, "data-fui-canvas")
-}
-
 func (ds *UIHost) effectiveLazyJS(page, pagePath string, inline *inlineHead) (mode string, offlineForms bool) {
 	mode = ds.screenLazyJS(pagePath)
 	if mode == "" {
@@ -813,11 +823,19 @@ func (ds *UIHost) effectiveLazyJS(page, pagePath string, inline *inlineHead) (mo
 		}
 		return "", false
 	}
-	if hasOfflineFormMarkers(page) || (inline != nil && hasOfflineFormMarkers(inline.markup)) {
-		return app.LazyIdle, true
+	idle := false
+	if inline != nil {
+		page, idle = page+inline.markup, inline.idle
 	}
-	if mode != app.LazyNever && (hasDragMarkers(page) || (inline != nil && hasDragMarkers(inline.markup))) {
-		return app.LazyIdle, false
+	offlineForms = hasOfflineFormMarkers(page)
+	if mode == app.LazyNever && !offlineForms {
+		return mode, false
+	}
+	switch class := runtime.LazyClassOf(page); {
+	case class == registry.LazyEager:
+		return "", false
+	case offlineForms || idle || class == registry.LazyIdle:
+		return app.LazyIdle, offlineForms
 	}
 	return mode, false
 }

@@ -14,6 +14,6 @@ var ensureRailBehaviorOnce sync.Once
 func ensureRailBehavior() {
 	uiregistry.RegisterBuiltinsOnce(&ensureRailBehaviorOnce, func() {
 		_ = uiregistry.RegisterBehavior(RailBehaviorName, behaviorsFS.MustString("rail.js"),
-			uiregistry.Markers("[data-hui-rail]"))
+			uiregistry.Markers("[data-hui-rail]"), uiregistry.LazyLoad(uiregistry.LazyIdle))
 	})
 }

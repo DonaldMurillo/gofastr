@@ -27,5 +27,5 @@ var (
 	_ = registry.RegisterBehavior("sitesearch-static", staticJS,
 		registry.Markers("[data-cui-static]"), registry.LoadIdle(), registry.Requires("sitesearch"))
 	_ = registry.RegisterBehavior("sitesearch-page", pageJS,
-		registry.Markers("[data-search-page]"), registry.Requires("sitesearch"))
+		registry.Markers("[data-search-page]"), registry.LazyLoad(registry.LazyIdle), registry.Requires("sitesearch"))
 )

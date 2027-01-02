@@ -90,12 +90,8 @@ func TestDemandLoadModuleNamesMatchEmbeddedModules(t *testing.T) {
 	}
 }
 
-// TestDemandLoadMarkersMatchRuntimeJS enforces the Go-side and
-// JS-side demand-load tables stay aligned. The runtime.js file is the
-// source of truth for the runtime behaviour; the Go table mirrors it
-// for server-side preload emission. Drift here would mean some
-// modules get preloaded but never executed (or vice-versa).
-func TestDemandLoadMarkersMatchRuntimeJS(t *testing.T) {
+func runtimeJSMarkers(t *testing.T) (jsPairs map[demandLoadMarker]bool, jsModules map[string]bool) {
+	t.Helper()
 	src := composedRuntime(t)
 	// Extract module names from the `{ name: 'foo', selector: '...' }`
 	// entries inside the DEMAND-LOAD SCANNERS block.
@@ -111,16 +107,27 @@ func TestDemandLoadMarkersMatchRuntimeJS(t *testing.T) {
 	re := regexp.MustCompile(`\{\s*name:\s*'([a-z0-9_-]+)',\s*selector:\s*'([^']*)'`)
 	attr := regexp.MustCompile(`\[([a-z0-9-]+)`)
 	matches := re.FindAllStringSubmatch(block, -1)
-	jsModules := map[string]bool{}
-	jsPairs := map[demandLoadMarker]bool{}
+	jsModules = map[string]bool{}
+	jsPairs = map[demandLoadMarker]bool{}
 	for _, m := range matches {
 		jsModules[m[1]] = true
 		for _, a := range attr.FindAllStringSubmatch(m[2], -1) {
-			jsPairs[demandLoadMarker{a[1], m[1]}] = true
+			jsPairs[demandLoadMarker{Marker: a[1], Module: m[1]}] = true
 		}
 	}
+	return jsPairs, jsModules
+}
+
+// TestDemandLoadMarkersMatchRuntimeJS enforces the Go-side and
+// JS-side demand-load tables stay aligned. The runtime.js file is the
+// source of truth for the runtime behaviour; the Go table mirrors it
+// for server-side preload emission. Drift here would mean some
+// modules get preloaded but never executed (or vice-versa).
+func TestDemandLoadMarkersMatchRuntimeJS(t *testing.T) {
+	jsPairs, jsModules := runtimeJSMarkers(t)
 	goPairs := map[demandLoadMarker]bool{}
 	for _, p := range demandLoadMarkers {
+		p.Lazy = ""
 		goPairs[p] = true
 		if !jsPairs[p] {
 			t.Errorf("Go maps %s to %q but runtime.js does not", p.Marker, p.Module)
