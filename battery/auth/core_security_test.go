@@ -26,7 +26,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/mcp"
-	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/core/schema"
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/access"
@@ -37,6 +36,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/internal/scrubtest"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // ─── Shared logging capture helper ──────────────────────────────────────────
@@ -1718,38 +1718,43 @@ func TestAuthConfig_DevMode_RelaxedDefaults(t *testing.T) {
 	}
 }
 
-func TestLogin_TimingSafe_NoEnumerationByResponseTime(t *testing.T) {
-	rl := RateLimiterConfig{MaxAttempts: 1000, Window: time.Hour, BlockDuration: time.Hour}
-	r := newAuthRig(t, rigProd(), rigConfig(func(c *AuthConfig) {
-		c.SessionCookie = "session_id"
-		c.LoginRateLimit = &rl
-	}), rigCore())
-	r.seedUser("existing@example.com", "realpassword")
+// costHasher records the bcrypt cost of every hash a login checks.
+type costHasher struct{ checked *[]int }
 
-	measure(t, r.router, "existing@example.com", "wrongpassword")
-	measure(t, r.router, "missing@example.com", "anypassword")
-
-	const samples = 15
-	exist := make([]time.Duration, 0, samples)
-	missing := make([]time.Duration, 0, samples)
-	for range samples {
-		exist = append(exist, measure(t, r.router, "existing@example.com", "wrongpassword"))
-		missing = append(missing, measure(t, r.router, "missing@example.com", "anypassword"))
-	}
-	slices.Sort(exist)
-	slices.Sort(missing)
-	existMedian, missingMedian := exist[samples/2], missing[samples/2]
-	t.Logf("existing-median=%v  missing-median=%v", existMedian, missingMedian)
-	if missingMedian*2 < existMedian {
-		t.Fatalf("login is user-enumerable via timing: existing=%v missing=%v", existMedian, missingMedian)
-	}
+func (costHasher) Hash(p string) (string, error) { return BcryptHasher{}.Hash(p) }
+func (h costHasher) Verify(p, hash string) bool {
+	cost, _ := bcrypt.Cost([]byte(hash))
+	*h.checked = append(*h.checked, cost)
+	return BcryptHasher{}.Verify(p, hash)
 }
 
-func measure(t *testing.T, r *router.Router, email, password string) time.Duration {
-	t.Helper()
-	start := time.Now()
-	serveJSON(r, http.MethodPost, "/auth/login", map[string]string{"email": email, "password": password})
-	return time.Since(start)
+// Hashing is nearly all of a login's time, so this compares the hashes each
+// path checks. Timing the two on a busy machine compares its other work.
+func TestLogin_TimingSafe_NoEnumerationByResponseTime(t *testing.T) {
+	var checked []int
+	for _, h := range []PasswordHasher{costHasher{&checked}, BcryptHasher{}} {
+		dummyHashes.Delete(hasherKey(h))
+		t.Cleanup(func() { dummyHashes.Delete(hasherKey(h)) })
+	}
+	withDefaultHasher(t, costHasher{&checked})
+	r := newAuthRig(t, rigProd(), rigConfig(func(c *AuthConfig) { c.SessionCookie = "session_id" }), rigCore())
+	r.seedUser("existing@example.com", "realpassword")
+	hashesChecked := func(email string) []int {
+		t.Helper()
+		checked = nil
+		wantCode(t, serveJSON(r.router, http.MethodPost, "/auth/login", map[string]string{"email": email, "password": "wrongpassword"}), http.StatusUnauthorized)
+		return checked
+	}
+	exist, missing := hashesChecked("existing@example.com"), hashesChecked("missing@example.com")
+	if !slices.Equal(exist, []int{bcryptCost}) || !slices.Equal(missing, exist) {
+		t.Fatalf("login is user-enumerable via timing: a known email checks hashes of cost %v, an unknown one %v; want one of cost %d each", exist, missing, bcryptCost)
+	}
+
+	DefaultHasher = BcryptHasher{}
+	stored := mustOK(HashPassword("realpassword"))(t)
+	if want, got := mustOK(bcrypt.Cost([]byte(stored)))(t), mustOK(bcrypt.Cost([]byte(dummyHashFor(DefaultHasher))))(t); got != want {
+		t.Fatalf("login is user-enumerable via timing: the default hasher stores cost %d and the dummy has cost %d", want, got)
+	}
 }
 
 func TestAuthNotedOnlyWithMiddleware(t *testing.T) {

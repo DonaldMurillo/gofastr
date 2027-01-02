@@ -1198,10 +1198,7 @@ func (m tipMode) String() string {
 }
 
 func noAnchorPositioning() chromedp.Action[chromedp.Void] {
-	return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `(() => { const s = CSS.supports.bind(CSS); CSS.supports = (...a) => /anchor|position-area/.test(a.join(':')) ? false : s(...a); })()`})
-		return err
-	})
+	return onNewDocument(`(() => { const s = CSS.supports.bind(CSS); CSS.supports = (...a) => /anchor|position-area/.test(a.join(':')) ? false : s(...a); })()`)
 }
 
 func tooltipBodyPage(t *testing.T, mode tipMode, body string, w, h int64, pre ...chromedp.Action[chromedp.Void]) context.Context {
@@ -1461,10 +1458,7 @@ func TestTooltipNestedLetsGoOfTheOuter(t *testing.T) {
 
 func TestTooltipLeavesAnEscapeAlreadyTaken(t *testing.T) {
 	chromedptest.Parallel(t)
-	taker := chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window.__takeEscape) e.preventDefault(); }, true)`})
-		return err
-	})
+	taker := onNewDocument(`document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && window.__takeEscape) e.preventDefault(); }, true)`)
 	ctx := tooltipPage(t, true, taker)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	hoverID(t, ctx, "trigger")
@@ -1709,20 +1703,44 @@ func TestTooltipRisesIntoTheTopLayerOutOfAClippingBox(t *testing.T) {
 	fatalIf(t, hit != "tip", "the part of the pop past the clipping box is not drawn (hit %q): it is not in the top layer", hit)
 }
 
+// onNewDocument runs js in each page before the page's own scripts.
+func onNewDocument(js string) chromedp.Action[chromedp.Void] {
+	return chromedptest.Send(page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: js})
+}
+
+// holdLeaveTimers keeps every timer a pointerout handler starts while
+// window.__hold is true in window.__held instead of running it, so how long
+// the next pointer move takes to arrive cannot close the pop.
+const holdLeaveTimers = `(() => {
+	window.__held = [];
+	let leaving = false;
+	window.addEventListener('pointerout', () => { leaving = true; }, true);
+	window.addEventListener('pointerout', () => { leaving = false; });
+	const set = window.setTimeout.bind(window), clear = window.clearTimeout.bind(window);
+	window.setTimeout = (fn, delay, ...args) => leaving && window.__hold ? -window.__held.push({ delay, cancelled: false }) : set(fn, delay, ...args);
+	window.clearTimeout = (id) => { if (id < 0) window.__held[-id - 1].cancelled = true; else clear(id); };
+})()`
+
 func TestTooltipCanBeHoveredAndClosesWhenThePointerLeaves(t *testing.T) {
 	chromedptest.Parallel(t)
-	ctx := tooltipPage(t, true)
+	ctx := tooltipPage(t, true, onNewDocument(holdLeaveTimers))
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	hoverID(t, ctx, "trigger")
-	mustPollJS(t, ctx, `document.getElementById('tip').matches(':popover-open')`, "hover did not open the pop")
+	waitOpen(t, ctx, "tip", "hover did not open the pop")
 	trigger, pop := rectOf(t, ctx, "trigger"), rectOf(t, ctx, "tip")
+	mustExecJS(t, ctx, `window.__hold = true`)
 	movePointer(t, ctx, (trigger.Left+trigger.Right)/2, (trigger.Bottom+pop.Top)/2)
+	mustPollJS(t, ctx, `window.__held.length === 1 && !window.__held[0].cancelled`, "the gap between trigger and pop did not start the close timer")
+	var delay float64
+	evalJS(t, ctx, `window.__held[0].delay`, &delay)
+	fatalIf(t, delay < 100 || !tipOpen(ctx, "tip"), "in the gap the pop is open %v and closes after %vms; want open, and at least 100ms to reach it", tipOpen(ctx, "tip"), delay)
 	movePointer(t, ctx, (pop.Left+pop.Right)/2, (pop.Top+pop.Bottom)/2)
+	mustPollJS(t, ctx, `window.__held.every((timer) => timer.cancelled)`, "reaching the pop did not cancel the close timer")
 	settle()
 	fatalIf(t, !tipOpen(ctx, "tip"), "the pop closed while the pointer was over it")
+	mustExecJS(t, ctx, `window.__hold = false`)
 	movePointer(t, ctx, 880, 580)
-	settle()
-	fatalIf(t, tipOpen(ctx, "tip"), "the pop stayed open after the pointer left the trigger and the pop")
+	mustPollJS(t, ctx, `!document.getElementById('tip').matches(':popover-open')`, "the pop stayed open after the pointer left the trigger and the pop")
 }
 
 func TestTooltipEscapeDismissesWithoutMovingThePointer(t *testing.T) {
@@ -1778,10 +1796,7 @@ func TestTooltipEscapeLeavesTheDialogOpen(t *testing.T) {
 
 func TestTooltipPlacesItselfWithoutAnchorPositioning(t *testing.T) {
 	chromedptest.Parallel(t)
-	noAnchor := chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
-		_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `(() => { const s = CSS.supports.bind(CSS); CSS.supports = (...a) => /anchor|position-area/.test(a.join(':')) ? false : s(...a); })()`})
-		return err
-	})
+	noAnchor := onNewDocument(`(() => { const s = CSS.supports.bind(CSS); CSS.supports = (...a) => /anchor|position-area/.test(a.join(':')) ? false : s(...a); })()`)
 	ctx := tooltipPage(t, false, noAnchor)
 	mustPollJS(t, ctx, moduleLoaded("headless-tooltip"), "headless-tooltip did not load")
 	hoverID(t, ctx, "trigger")
