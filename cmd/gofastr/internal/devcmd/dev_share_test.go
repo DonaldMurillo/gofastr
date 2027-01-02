@@ -30,11 +30,16 @@ import (
 
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/cli"
 	"github.com/DonaldMurillo/gofastr/cmd/gofastr/internal/clitest"
+	"github.com/DonaldMurillo/gofastr/core-ui/app"
+	"github.com/DonaldMurillo/gofastr/core/render"
+	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
 	"github.com/DonaldMurillo/gofastr/framework/localca"
 	"github.com/DonaldMurillo/gofastr/framework/localrun"
+	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/devpreview"
 	"github.com/DonaldMurillo/gofastr/internal/treetest"
+	xhtml "golang.org/x/net/html"
 )
 
 const testPreviewHost = "example-preview.trycloudflare.com"
@@ -666,6 +671,83 @@ func TestPreviewGatewayServesRuntimeModules(t *testing.T) {
 	before := called.Load()
 	if w := previewResponse(g, r); w.Code != http.StatusNotFound || called.Load() != before {
 		t.Fatalf("POST to runtime module: %d", w.Code)
+	}
+}
+
+type previewPageHTML string
+
+func (p previewPageHTML) Render() render.HTML { return render.HTML(p) }
+
+func frameworkScriptSrc(n *xhtml.Node) (string, bool) {
+	if n.Type != xhtml.ElementNode || n.Data != "script" {
+		return "", false
+	}
+	for _, attr := range n.Attr {
+		if attr.Key == "src" && strings.HasPrefix(attr.Val, "/__gofastr/") {
+			p, _, _ := strings.Cut(attr.Val, "?")
+			return p, true
+		}
+	}
+	return "", false
+}
+
+func renderedFrameworkScripts(t *testing.T, h http.Handler, paths ...string) []string {
+	t.Helper()
+	seen := map[string]bool{}
+	var out []string
+	for _, pagePath := range paths {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost"+pagePath, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("render %s: status %d", pagePath, w.Code)
+		}
+		doc, err := xhtml.Parse(strings.NewReader(w.Body.String()))
+		if err != nil {
+			t.Fatalf("parse %s: %v", pagePath, err)
+		}
+		for n := range doc.Descendants() {
+			if p, ok := frameworkScriptSrc(n); ok && !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+func TestPreviewGatewayServesRenderedPageScripts(t *testing.T) {
+	a := app.NewApp("preview-scripts")
+	a.Register("/", previewPageHTML("<p>home</p>"), nil)
+	a.Register("/shared", previewPageHTML("<p>shared</p>"), nil, app.Shared(app.SharedPage{}))
+	r := router.New()
+	uihost.New(a).Mount(r)
+
+	scripts := renderedFrameworkScripts(t, r, "/", "/shared")
+	for _, want := range []string{"/__gofastr/runtime.js", "/__gofastr/visitor.js"} {
+		if !slices.Contains(scripts, want) {
+			t.Fatalf("rendered pages did not load %s (got %v)", want, scripts)
+		}
+	}
+
+	var called atomic.Int32
+	g := testPreview(t, "", countingApp(&called))
+	c := pairPreview(t, g)
+	for _, p := range scripts {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			if code, reached := previewReaches(t, g, c, &called, method, p); code != http.StatusOK || !reached {
+				t.Errorf("%s %s: %d %v", method, p, code, reached)
+			}
+		}
+	}
+	if code, reached := previewReaches(t, g, c, &called, http.MethodGet, "/__gofastr/visitor"); code != http.StatusNotFound || reached {
+		t.Errorf("GET /__gofastr/visitor: %d %v, want 404", code, reached)
+	}
+	req := previewRequest(http.MethodPost, "/__gofastr/visitor.js")
+	req.AddCookie(c)
+	req.Header.Set("Origin", "https://"+testPreviewHost)
+	before := called.Load()
+	if w := previewResponse(g, req); w.Code != http.StatusNotFound || called.Load() != before {
+		t.Fatalf("POST /__gofastr/visitor.js: %d", w.Code)
 	}
 }
 

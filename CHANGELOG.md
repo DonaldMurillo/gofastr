@@ -62,6 +62,7 @@ few lines, and link the PR or the docs page for the rest.
 
 ### Fixed
 
+- **`gofastr dev --share` now allows `/__gofastr/visitor.js` (GET and HEAD)** so shared pages load their visitor bootstrap script through the preview gateway while keeping `/__gofastr/visitor` blocked.
 - **Headless keyboard controls no longer intercept `Alt`, `Ctrl`, or `Meta` arrow and navigation shortcuts** (such as `Alt+Left` browser back). Added shared `window.__gofastr._modKey` in the core kernel and applied it across `tabs`, `tree`, `menu`, `resizable`, `sortablelist`, `combobox`, `collections`, and the other headless/runtime key handlers while keeping `Shift` behaviour unchanged.
 - **The back-to-top button no longer stays hidden while scrolled down after a multi-entry `IntersectionObserver` callback.** `headless-navigation` now reads the newest entry (`es[es.length - 1]`) instead of the oldest (`es[0]`).
 - **SQLite queue claims now wait while a settle in the same process is in flight or retrying**, preventing heavy claim traffic from starving `Ack`, `Nack`, or release past the 10-second settle timeout and running a finished job again. This covers one process only; see [Background jobs](framework/docs/content/queue.md#lanes-and-leases-dbqueue).

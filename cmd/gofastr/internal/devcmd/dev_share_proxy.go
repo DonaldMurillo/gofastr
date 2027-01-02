@@ -122,7 +122,7 @@ func previewRuntimeModule(p string) bool {
 
 var previewAssets = []string{
 	"/__gofastr/runtime.js", "/__gofastr/color-scheme.js", "/__gofastr/actions.js",
-	"/__gofastr/manifest.js", "/__gofastr/app.css", "/__gofastr/comp-bundle.css",
+	"/__gofastr/manifest.js", "/__gofastr/visitor.js", "/__gofastr/app.css", "/__gofastr/comp-bundle.css",
 }
 
 func (g *previewGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
