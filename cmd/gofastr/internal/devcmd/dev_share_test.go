@@ -646,7 +646,7 @@ func TestPreviewGatewayServesRuntimeModules(t *testing.T) {
 	g := testPreview(t, "", countingApp(&called))
 	c := pairPreview(t, g)
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		for _, path := range []string{"/__gofastr/runtime/headless-menu.js", "/__gofastr/runtime/rpc.js", "/__gofastr/runtime/site_ping.js"} {
+		for _, path := range []string{"/__gofastr/lazy.js", "/__gofastr/runtime/headless-menu.js", "/__gofastr/runtime/rpc.js", "/__gofastr/runtime/site_ping.js"} {
 			if code, reached := previewReaches(t, g, c, &called, method, path); code != http.StatusOK || !reached {
 				t.Errorf("%s %s: %d %v", method, path, code, reached)
 			}

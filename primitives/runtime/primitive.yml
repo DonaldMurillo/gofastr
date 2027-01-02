@@ -411,9 +411,17 @@ invariants:
     enforced_by:
       - test: core-ui/runtime.TestStaleChromeSkipsNextPage
   - id: lazy-replay-follows-the-users-order
-    rule: When lazy.js replays events captured before the runtime loaded, each queued edit, Save and RPC or kiln control press runs in the user's order against the fields as the user had them at that event, a field the user did not change keeps what an earlier replayed item wrote, items after an RPC or kiln control press, by pointer or shortcut, wait until the rpc module has read its form or failed to load, but not for the server's answer, items after one that opens a data-cui-confirm or leave-guard question wait for its answer, and the fields end on the user's latest values. A Save whose chosen file changed after it is not sent, because script cannot restore the old file.
+    rule: When lazy.js replays events captured before the runtime loaded, each queued edit, Save, RPC or kiln form submit and RPC or kiln control press runs in the user's order against the fields as the user had them at that event, a field the user did not change keeps what an earlier replayed item wrote, items after an RPC or kiln form submit or control press, by pointer or shortcut, wait until the rpc module has read its form or failed to load, but not for the server's answer, items after one that opens a data-cui-confirm or leave-guard question wait for its answer, and the fields end on the user's latest values. A Save whose chosen file changed after it is not sent, because script cannot restore the old file. No module's own listener sees a queued event before its turn, also when that module has already loaded.
     enforced_by:
       - test: framework/headless.TestE2E_LazyHydration
+  - id: lazy-takes-only-what-the-live-control-would
+    rule: "Before the runtime loads, lazy.js cancels a key or click only when the live control would act on it: a key its module does not read, a moving or typing key with Alt, Ctrl or Meta on a control that is not a text field taking it, and a Ctrl, Meta, Shift or Alt click on a link stay the browser's."
+    enforced_by:
+      - test: framework/headless.TestE2E_LazyHydration
+  - id: drag-screens-load-at-idle
+    rule: A screen whose page holds a resizable handle, a sortable grip or a canvas and asks for the interaction, hover or visible lazy mode is served in idle mode, because lazy.js does not replay a drag.
+    enforced_by:
+      - test: framework/uihost.TestLazyJSScreenChrome
 decisions:
   - id: anchored-popover-placement-stays-in-script
     date: 2026-11-28

@@ -794,6 +794,12 @@ func hasOfflineFormMarkers(html string) bool {
 	return strings.Contains(html, "data-cui-spa") || strings.Contains(html, "data-cui-confirm") || strings.Contains(html, "data-hui-leave-guard")
 }
 
+// hasDragMarkers reports a control moved by a pointer drag. lazy.js cannot
+// replay a drag: script cannot recreate the pointer's capture.
+func hasDragMarkers(html string) bool {
+	return strings.Contains(html, "data-hui-resizable-handle") || strings.Contains(html, "data-hui-sortable-grip") || strings.Contains(html, "data-fui-canvas")
+}
+
 func (ds *UIHost) effectiveLazyJS(page, pagePath string, inline *inlineHead) (mode string, offlineForms bool) {
 	mode = ds.screenLazyJS(pagePath)
 	if mode == "" {
@@ -809,6 +815,9 @@ func (ds *UIHost) effectiveLazyJS(page, pagePath string, inline *inlineHead) (mo
 	}
 	if hasOfflineFormMarkers(page) || (inline != nil && hasOfflineFormMarkers(inline.markup)) {
 		return app.LazyIdle, true
+	}
+	if mode != app.LazyNever && (hasDragMarkers(page) || (inline != nil && hasDragMarkers(inline.markup))) {
+		return app.LazyIdle, false
 	}
 	return mode, false
 }

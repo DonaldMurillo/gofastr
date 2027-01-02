@@ -1272,7 +1272,7 @@ func assertMayReach(t *testing.T, s *ResolvedSurface, label string, in, out []st
 func TestGrantReachesOnlyItsSurfaceAndDeclaredPrefixes(t *testing.T) {
 	h := middlewareHost(t)
 	grant := grantFor(t, h)
-	for _, ok := range []string{"/embed/dashboard", "/embed/dashboard/rows", "/__gofastr/action", "/api/posts", "/api/posts/42"} {
+	for _, ok := range []string{"/embed/dashboard", "/embed/dashboard/rows", "/__gofastr/action", "/__gofastr/lazy.js", "/api/posts", "/api/posts/42"} {
 		if rec, _ := serveGrant(h, http.MethodPost, ok, grant, nil); rec.Code == http.StatusForbidden {
 			t.Errorf("%s was refused; it is in reach", ok)
 		}

@@ -2560,6 +2560,15 @@ func TestE2E_LazyHydration(t *testing.T) {
 	t.Run("fill-input click, JSON form submit, and multi-input sequence replay", checkLazyControlsAndInputReplay)
 	t.Run("tree keyboard, slider input, and native Space/Enter preservation", checkLazyTreeSliderAndKeys)
 	t.Run("disclosure summary, RPC checkbox, confirm submitter, and submit replay order", checkLazyDisclosureConfirmAndSubmitOrder)
+	t.Run("keys and clicks the live control ignores stay the browser's", checkLazyLeavesBrowserInput)
+	t.Run("a loaded module does not see events queued behind a slow one", func(t *testing.T) {
+		checkLazyHoldsTagInput(t, "/__gofastr/runtime/headless-tabs.js", func(tags string) string {
+			return `<form method="post" action="/save" enctype="application/json">` + tags + `<button id="save">Save</button></form>` + string(tabsStrip("held", "One", "Two")) + widget.HydrationTagLazy("interaction")
+		})
+		checkLazyHoldsTagInput(t, "/__gofastr/hydration-root.js", func(tags string) string {
+			return `<script defer src="/__gofastr/runtime/headless-collections.js"></script><main id="area">` + tags + `</main>` + widget.HydrationTagForLazy("area", "interaction")
+		})
+	})
 	t.Run("duplicate root skips startup and foreign scripts are refused", checkLazyFailClosedGuards)
 }
 
@@ -2616,12 +2625,13 @@ func checkLazyInteractionReplay(t *testing.T) {
 func checkLazyDeferredTrigger(t *testing.T, id, mode, prefix, triggerExpr string) {
 	t.Helper()
 	var hits sync.Map
-	body := prefix + `<main id="` + id + `">` + string(tabsStrip(id, "One", "Two")) + `</main>` +
+	body := prefix + `<button id="off-root">Out</button><main id="` + id + `">` + string(tabsStrip(id, "One", "Two")) + `</main>` +
 		widget.HydrationTagForLazy(id, mode)
 	srv := lazyHydrationServer(t, body, &hits)
 	ctx := behaviorBrowserCtx(t)
 	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
 	mustPoll(t, ctx, `document.readyState === 'complete'`, mode+" page never loaded")
+	mustEval(t, ctx, `for (const e of [new PointerEvent('pointerover', {bubbles:true}), new FocusEvent('focusin', {bubbles:true})]) document.getElementById('off-root').dispatchEvent(e)`)
 	time.Sleep(150 * time.Millisecond)
 	if hitCount(&hits, "/__gofastr/hydration-root.js") != 0 {
 		t.Fatalf("%s root loaded before trigger", mode)
@@ -3228,6 +3238,8 @@ func checkLazyRPCReadsItsFormFirst(t *testing.T, ctx context.Context, start func
 		{"checkbox", `<form>` + note + `<input id="ask" type="checkbox" name="flag" value="ON" ` + post + `></form>`, `press('ask')`, `"note":"BEFORE","flag":"ON"`},
 		{"control around its fields", `<div ` + post + `>` + note + `<b id="ask">x</b></div>`, `press('ask')`, "BEFORE"},
 		{"kiln button", `<form data-cui-trusted>` + note + `<button id="ask" type="button" data-kiln-tool="save">x</button></form>`, `press('ask')`, "BEFORE"},
+		{"kiln form", `<form data-cui-trusted data-kiln-tool="save">` + note + `<button id="ask">x</button></form>`, `press('ask')`, "BEFORE"},
+		{"RPC form", `<form ` + post + `>` + note + `<button id="ask">x</button></form>`, `press('ask')`, "BEFORE"},
 		{"shortcut on a button", `<form>` + note + `<button type="button" data-hui-shortcut-click="mod+k" ` + post + `>x</button></form>`, chord, "BEFORE"},
 		{"shortcut that names its button", `<form>` + note + `<button id="ask" type="button" ` + post + `>x</button></form><i data-hui-shortcut-click="mod+k" data-hui-shortcut-target="#ask"></i>`, chord, "BEFORE"},
 		{"shortcut on a submit button", `<form method="post" action="/save-tags" enctype="application/json">` + note + `<button data-hui-shortcut-click="mod+k">x</button></form>`, chord, "BEFORE"},
@@ -3289,6 +3301,125 @@ func (tc lazyQuestion) answer(t *testing.T, ctx context.Context, answer string, 
 		t.Fatalf("%s: sent %q", label, got)
 	}
 	mustEval(t, ctx, `void document.getElementById('ask-guard')?.form.reset()`)
+}
+
+type lazyInput struct{ sel, event string }
+
+// checkLazyLeavesBrowserInput checks that a cold page cancels a key or click
+// only when the live control would act on it.
+func checkLazyLeavesBrowserInput(t *testing.T) {
+	body := `<main>` + string(tabsStrip("k", "One", "Two")) +
+		string(DatePicker(DatePickerProps{ID: "dp", Label: "Date", Name: "d", Month: "2026-11", Island: Island{Endpoint: "/island/cal", Signal: "dp-cal"}}, nil)) +
+		string(Carousel(CarouselProps{ID: "slides", Label: "Slides", Slides: []CarouselSlide{{Content: render.Text("One")}, {Content: render.Text("Two")}}}, nil)) +
+		string(Tree(TreeProps{ID: "t", Label: "Files", Nodes: []TreeNode{{ID: "a", Label: "src"}, {ID: "z", Label: "zebra"}}}, nil)) +
+		string(TagInput(TagInputProps{ID: "tags", Name: "tags", Label: "Tags"}, nil)) +
+		`<div data-hui-combobox><input id="cb" role="combobox" data-hui-combobox-input value="abc"></div>` +
+		`<div role="listbox" data-hui-combobox-listbox><a id="opt" role="option" href="#opt">Option</a></div>` +
+		`<div role="menu" data-hui-menu><a id="item" role="menuitem" href="#item">Item</a></div>` +
+		`<div data-hui-table data-hui-table-row-click><div data-hui-table-scroll><table><tbody><tr><td id="cell">x</td><td><a id="row" href="#row">y</a></td></tr></tbody></table></div></div>` +
+		`<button id="sig" data-cui-signal-inc="n">+</button></main>` + widget.HydrationTagLazy("interaction")
+	var hits sync.Map
+	srv := lazyHydrationServer(t, body, &hits)
+	ctx := behaviorBrowserCtx(t)
+	reload := func() {
+		chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+		mustPoll(t, ctx, `document.readyState === 'complete' && window.__gofastr === undefined`, "cold page never loaded")
+	}
+	// wrong lists the events that did not go the way asked, all in one task so the page stays cold.
+	wrong := func(native bool, rows []lazyInput) string {
+		js := `(() => { const bad = [], key = (k, m) => new KeyboardEvent('keydown', {key:k, bubbles:true, cancelable:true, ...m}), click = (m) => new MouseEvent('click', {bubbles:true, cancelable:true, ...m});
+			const send = (name, sel, e) => { let native = false; const see = (x) => { native = !x.defaultPrevented; x.preventDefault(); };
+				addEventListener(e.type, see); document.querySelector(sel).dispatchEvent(e); removeEventListener(e.type, see);
+				if (native !== ` + strconv.FormatBool(native) + `) bad.push(name); };`
+		for _, r := range rows {
+			js += fmt.Sprintf("send(%q, %q, %s);\n", r.sel+" "+r.event, r.sel, r.event)
+		}
+		return evalString(t, ctx, js+`return bad.join('\n'); })()`)
+	}
+	const tab, day, slide, item, tag = `[role=tab]`, `[data-hui-date="2026-11-10"]`, `[data-hui-carousel-track]`, `[role=treeitem]`, `[data-hui-tag-input-field]`
+	left := []lazyInput{
+		{tab, `key('ArrowLeft', {altKey:true})`}, {tab, `key('Home', {ctrlKey:true})`}, {tab, `key('ArrowUp')`},
+		{day, `key('ArrowLeft', {altKey:true})`}, {day, `key('ArrowRight', {metaKey:true})`}, {day, `key('PageDown', {ctrlKey:true})`},
+		{slide, `key('ArrowLeft', {altKey:true})`}, {slide, `key('ArrowRight', {shiftKey:true})`}, {slide, `key('ArrowDown')`},
+		{item, `key('ArrowLeft', {altKey:true})`}, {item, `key('c', {ctrlKey:true})`},
+		{tag, `key('a', {ctrlKey:true})`}, {"#cb", `key('ArrowLeft', {altKey:true})`}, {"#item", `key('ArrowLeft', {altKey:true})`},
+	}
+	for _, link := range []string{"#opt", "#item", "#row"} {
+		for _, mod := range []string{"ctrlKey", "metaKey", "shiftKey", "altKey"} {
+			left = append(left, lazyInput{link, `click({` + mod + `:true})`})
+		}
+	}
+	reload()
+	if bad := wrong(true, left); bad != "" {
+		t.Errorf("the cold page cancelled:\n%s", bad)
+	}
+	if n := hitCount(&hits, "/__gofastr/hydration.js"); n != 0 {
+		t.Errorf("input left to the browser loaded the runtime %d times", n)
+	}
+	reload()
+	if bad := wrong(false, []lazyInput{
+		{tab, `key('ArrowLeft')`}, {tab, `key('Home')`}, {day, `key('ArrowLeft')`}, {day, `key('PageUp', {shiftKey:true})`},
+		{slide, `key('ArrowRight')`}, {item, `key('ArrowLeft')`}, {item, `key('Enter', {ctrlKey:true})`}, {item, `key('c')`},
+		{tag, `key('Enter', {ctrlKey:true})`}, {"#cb", `key('ArrowDown', {altKey:true})`}, {"#item", `key('ArrowDown')`},
+		{"#opt", `click()`}, {"#item", `click()`}, {"#cell", `click()`}, {"#sig", `click({ctrlKey:true})`},
+	}); bad != "" {
+		t.Errorf("the cold page did not take:\n%s", bad)
+	}
+	reload()
+	mustEval(t, ctx, `(() => { const f = document.querySelector('`+tag+`'); f.value = 'alpha'; f.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', ctrlKey:true, bubbles:true, cancelable:true})); })()`)
+	mustPoll(t, ctx, `document.querySelector('input[type=hidden][name=tags]')?.value === 'alpha'`, "Ctrl+Enter in a cold TagInput did not commit the tag")
+}
+
+// checkLazyHoldsTagInput queues a tag, holds one script back, and checks that
+// the collections module, already in, does not act on later events first.
+func checkLazyHoldsTagInput(t *testing.T, held string, page func(tags string) string) {
+	t.Helper()
+	body := page(string(TagInput(TagInputProps{ID: "tags", Name: "tags", Label: "Tags"}, nil)))
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	var saved atomic.Value
+	base := widget.HydrationHandler()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /__gofastr/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == held {
+			<-gate
+		}
+		base.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("POST /save", func(w http.ResponseWriter, r *http.Request) {
+		sent, _ := io.ReadAll(r.Body)
+		saved.Store(string(sent))
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><title>held</title></head><body>`+body+`</body></html>`)
+	})
+	srv := httptest.NewServer(middleware.SecurityHeaders(middleware.SecurityHeadersConfig{})(mux))
+	t.Cleanup(srv.Close)
+	t.Cleanup(release)
+	const tags = `[...document.querySelectorAll('input[type=hidden][name=tags]')].map((i) => i.value).join()`
+	ctx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, ctx, chromedp.Navigate(srv.URL))
+	mustPoll(t, ctx, `document.readyState === 'complete'`, "page never loaded: "+held)
+	mustEval(t, ctx, `window.send = (value, e) => { const f = document.querySelector('[data-hui-tag-input-field]'); f.value = value; f.dispatchEvent(e); };
+		send('first', new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
+		document.getElementById('save')?.click();
+		document.querySelector('[role=tab]')?.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true, cancelable:true}));`)
+	mustPoll(t, ctx, modLoadedExpr(CollectionsBehaviorName), "collections never loaded while waiting for "+held)
+	mustEval(t, ctx, `send('later', new FocusEvent('blur')); send('last,', new CompositionEvent('compositionend', {bubbles:true}));`)
+	if got := evalString(t, ctx, tags); got != "" {
+		t.Errorf("%s: tags %q were committed before replay", held, got)
+	}
+	release()
+	mustPoll(t, ctx, tags+` === 'first,later,last'`, "replay did not commit the tags in order after "+held)
+	if strings.Contains(body, `id="save"`) {
+		waitAtomicContains(t, &saved, []string{"first"}, "Save before the later tags")
+		if got, _ := saved.Load().(string); strings.Contains(got, "later") || strings.Contains(got, "last") {
+			t.Errorf("Save sent a tag entered after it: %q", got)
+		}
+	}
 }
 
 func checkLazyFailClosedGuards(t *testing.T) {

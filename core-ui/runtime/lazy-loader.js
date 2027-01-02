@@ -46,7 +46,7 @@
       lo(fAttr(f, sub, 'enctype')) === 'application/json' && so(fAttr(f, sub, 'action') || location.href);
   };
   const isMS = (t) => t.type === 'select-multiple';
-  const fEls = (n) => [...(n instanceof HTMLFormElement ? gp(FP, 'elements', n) : n.querySelectorAll('*'))].filter((c) => mt(c, 'input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type));
+  const fEls = (n) => [...(n instanceof HTMLFormElement ? gp(FP, 'elements', n) : [n, ...n.querySelectorAll('*')])].filter((c) => mt(c, 'input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type));
   const snap = (t) => (isMS(t) ? [...t.options].map((o) => o.selected) : t.type === 'file' ? [...t.files] : [t.value, t.checked]);
   const snaps = (els) => new Map(els.map((c) => [c, snap(c)]));
   const fSnap = (f) => snaps(fEls(f));
@@ -66,20 +66,33 @@
   const RP = '[data-cui-rpc],[data-kiln-tool]', RC = ':is(' + RP + '):not(form)', ACT = RP + ',[data-action]', TAG = '[data-hui-tag-input-field]';
   const MR = rl('menuitem menuitemradio menuitemcheckbox');
   const RL = rl('tab option treeitem') + ',' + MR;
-  const CS = ACT + ',' + at('data-cui-', 'signal-set signal-inc signal-toggle open toast dropdown popover-trigger fill-input intercept-close action') + ',[data-fui-lightbox]';
+  const CS = ACT + ',' + at('data-cui-', 'signal-set signal-inc signal-toggle open toast dropdown fill-input action') + ',[data-fui-lightbox]';
   const CT = RL + ',button,' + rl('button switch checkbox radio') + ',[data-hui-table-row-click]';
   const HK = '[data-cui-clear-on-esc],form[data-cui-submit-on-enter]';
-  const KS = RL + ',' + rl('combobox separator radio') + ',' + at('data-hui-', 'multiselect carousel-track datepicker-grid sortable-handle sortable-item') + ',' + TAG + ',' + HK;
-  const KY = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter Escape'.split(' ').concat(' ');
+  // The keys each control's own module acts on. 1 is a text field, which takes
+  // them with any modifier; 2 ignores Shift too.
+  const KT = [
+    ['[role=tab],[role=separator][aria-orientation=vertical]', /^(ArrowLeft|ArrowRight|Home|End)$/],
+    ['[data-hui-carousel-track]', /^(ArrowLeft|ArrowRight|Home|End)$/, 2],
+    ['[role=separator]:not([aria-orientation=vertical])', /^(ArrowUp|ArrowDown|Home|End)$/],
+    ['[role=separator],[role=treeitem]', /^( |Enter)$/],
+    ['[role=treeitem],' + MR, /^(Arrow.+|Home|End|[^ ])$/],
+    ['a[role^=menuitem]', /^ $/],
+    ['[role=radio],[data-hui-date]', /^(Arrow.+|Home|End)$/],
+    ['[data-hui-date]', /^Page/],
+    ['[role=combobox]', /^(ArrowUp|ArrowDown|Enter)$/, 1],
+    [TAG, /^Enter$/, 1],
+  ];
   const SS = ACT + ',' + at('data-cui-', 'spa confirm') + ',' + at('data-action-', 'submit type="submit"') + ',[data-fui-local-form]';
   const IS = '[data-bind],' + at('data-action-', 'input change type="input" type="change"') + ',[data-cui-rpc][data-cui-rpc-trigger="input"]';
-  const PS = '[role=separator],' + at('data-hui-', 'resizable-handle sortable-handle sortable-item carousel-track copy');
+  const PS = '[role=separator],' + at('data-hui-', 'sortable-item carousel-track copy');
   const SH = at('data-hui-shortcut-', 'focus click');
   const NR = RL + ',[role=radio],[data-hui-date]';
   const CB = rl('tree tablist menu menubar listbox radiogroup') + ',[data-hui-datepicker-calendar],[data-hui-theme-picker]';
   const TR = rl('textbox searchbox combobox');
-  const MD = [['dropdown', '[data-cui-dropdown-wrap]'], ['popover', '[data-cui-popover-anchor]'], ['widgets', at('data-cui-', 'widget open action')], ['widgethelpers', '[data-cui-fill-input],' + HK], ['intercept', '[data-cui-intercept-close]']];
+  const MD = [['dropdown', '[data-cui-dropdown-wrap]'], ['popover', '[data-cui-popover-anchor]'], ['widgets', at('data-cui-', 'widget open action')], ['widgethelpers', '[data-cui-fill-input],' + HK]];
   const B1 = { bubbles: true, cancelable: true, composed: true }, B0 = { bubbles: false, composed: true }, CP = { capture: true, passive: true }, KI = 'key code location repeat';
+  const md = (e) => e.ctrlKey || e.altKey || e.metaKey;
   const mkI = (ev, ks) => {
     const i = { ...B1 };
     if (ev.type === 'click') i.view = W;
@@ -130,13 +143,21 @@
     const q = [], got = new Set(), off = [];
     let busy, tid, io;
 
-    const on = (t, fn, o = true) => { sc.addEventListener(t, fn, o); off.push(() => sc.removeEventListener(t, fn, o)); };
+    // On window, so the loader sees an event before any module's own capture
+    // listener, also when it answers for one root.
+    const on = (t, fn, o = true) => {
+      const f = (e) => { const t = asEl(e.target) || D.body; if (inSc(sc, t)) fn(e, t); };
+      W.addEventListener(t, f, o);
+      off.push(() => W.removeEventListener(t, f, o));
+    };
     const stop = () => { (W.cancelIdleCallback || clearTimeout)(tid); io?.disconnect(); };
     const isB = (n) => !!(hasHUI(n, sc) || inSc(sc, cl(n, ex)));
-    const hit = (t) => {
-      const m = cl(t, dir);
-      if (inSc(sc, m)) { const a = cl(t, 'a[href]'); return a && a !== m && !mt(a, dir) ? null : m; }
-      const c = cl(t, CT);
+    // A plain link keeps its click, and so does any link when a modifier asks
+    // for a new tab, unless it carries a control that cancels every click.
+    const hit = (e) => {
+      const t = e.target, a = cl(t, 'a[href]'), m = cl(t, dir), c = cl(t, CT);
+      if (inSc(sc, m)) return a && a !== m && !mt(a, dir) ? null : m;
+      if (a && (a !== c || e.shiftKey || md(e))) return null;
       return c && inSc(sc, c) && !(c.form && mt(c, 'button:not([type]),button[type="submit"]')) && isB(c) ? c : null;
     };
     const add = (u) => got.has(u) ? Promise.resolve() : new Promise((ok, bad) => {
@@ -149,7 +170,6 @@
       s.onerror = () => { delete s._cuiLazyPending; s.remove(); bad(new Error(u)); };
       D.head.appendChild(s);
     });
-    const NK = new Set([' ', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
     const eqC = (a, b) => { const ca = cl(a, CB), cb = cl(b, CB); return !!(ca && cb && (ca === cb || ca.contains(cb) || cb.contains(ca))); };
     const EV = { click: 'MouseEvent', keydown: 'KeyboardEvent', input: 'InputEvent', blur: 'FocusEvent' };
     // Replay repeats the user's own order. Queued edits and Saves carry field snapshots
@@ -170,7 +190,7 @@
       const G = W.__gofastr;
       let ask, rpc;
       on('click', (e) => { ask ||= cl(e.target, CF + ':not(form)'); rpc ||= cl(e.target, RC); });
-      on('submit', (e) => { ask ||= isCf(e.submitter) || cl(e.target, CF + ',[method=get]'); });
+      on('submit', (e) => { rpc ||= cl(e.target, RP); ask ||= isCf(e.submitter) || cl(e.target, CF + ',[method=get]'); });
       const asked = async () => {
         const was = snaps([...end.keys()]);
         let p = G._asked;
@@ -259,55 +279,47 @@
     // page already shows it ticked.
     const sav = (n) => {
       const s = cl(n, RC) || cl(n, 'button,input');
-      return s && { f: s.type === 'submit' || mt(s, ACT), fv: [...fSnap(s.form || s)].filter(([c]) => c.type !== n.type || c.name !== n.name) };
+      return s && { f: s.type === 'submit' || mt(s, ACT), fv: [...fSnap(s.form || s)].filter(([c]) => c.type !== n.type || c.name !== n.name || !/^(checkbox|radio)$/.test(n.type)) };
     };
     const cap = (e, item) => { e.preventDefault(); e.stopImmediatePropagation(); q.push(item); load(); };
-    on('click', (e) => {
+    on('click', (e, t) => {
       if (e.defaultPrevented) return;
-      const m = hit(e.target);
-      if (m) cap(e, { k: 'click', t: asEl(e.target) || m, i: mkI(e, 'detail button buttons clientX clientY'), ...sav(e.target) });
-      else { const sum = cl(e.target, 'summary'); if (inSc(sc, sum) && isB(sum)) load(); }
+      const m = hit(e);
+      if (m) cap(e, { k: 'click', t, i: mkI(e, 'detail button buttons clientX clientY'), ...sav(t) });
+      else { const sum = cl(t, 'summary'); if (inSc(sc, sum) && isB(sum)) load(); }
     });
-    on('keydown', (e) => {
+    on('keydown', (e, t) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const sn = fsc(e);
       if (sn) {
         const to = ga(sn, 'data-hui-shortcut-target');
-        cap(e, { k: 'keydown', t: asEl(e.target) || D.body, m: sn, i: mkI(e, KI), ...sav(to && (sn.querySelector(to) || D.querySelector(to)) || sn) });
+        cap(e, { k: 'keydown', t, m: sn, i: mkI(e, KI), ...sav(to && (sn.querySelector(to) || D.querySelector(to)) || sn) });
         return;
       }
-      const m = cl(e.target, KS), tgt = asEl(e.target) || m;
-      if (!inSc(sc, m)) return;
-      const tagIn = mt(tgt, TAG), nomod = !(e.ctrlKey || e.metaKey || e.altKey);
-      const bs = tagIn && e.key === 'Backspace' && !tgt.value;
-      const ta = e.key.length === 1 && e.key !== ' ' && nomod && mt(tgt, '[role=treeitem],' + MR);
-      const pg = (e.key === 'PageUp' || e.key === 'PageDown') && nomod && inSc(sc, cl(tgt, '[data-hui-date]')) && inSc(sc, cl(tgt, '[data-hui-datepicker-calendar]'));
-      if (!ta && !pg && !bs && !KY.includes(e.key)) return;
-      if ((e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'button'))) return;
-      if (mt(tgt, 'input,textarea') && (NK.has(e.key) || (e.shiftKey && (e.key.startsWith('Arrow') || (e.key === 'Enter' && mt(tgt, 'textarea')))))) {
-        if (isB(m)) load();
-        return;
+      const k = e.key, grip = mt(t, '[data-hui-sortable-grip]');
+      // Alt, Ctrl or Meta with a moving or typing key is the browser's (Back).
+      const field = mt(t, 'input,textarea,select,[contenteditable]'), mod = md(e) && !/^( |Enter)$/.test(k);
+      const f = k === 'Enter' && !e.shiftKey && mt(t, 'textarea') && cl(t, 'form[data-cui-submit-on-enter]');
+      if (f || (k === 'Escape' && (t.value && mt(t, '[role=combobox],[data-cui-clear-on-esc]') || cl(t, 'details[data-hui-disclosure][open]'))) ||
+        (k === 'Backspace' && !t.value && mt(t, TAG)) ||
+        ((grip || mt(t, '[data-hui-sortable-item]')) && (k === ' ' || (grip && k === 'Enter') || (q.length && !mod && /^(Arrow|Esc)/.test(k)))) ||
+        KT.some(([s, r, x]) => r.test(k) && isB(cl(t, s)) && (x === 1 || !(field || mod || (x && e.shiftKey))))) {
+        cap(e, { k: 'keydown', t, i: mkI(e, KI), ...(f ? { f, fv: fSnap(f) } : sav(t)) });
       }
-      const f = e.key === 'Enter' && !e.shiftKey && mt(tgt, 'textarea') && cl(tgt, 'form[data-cui-submit-on-enter]');
-      const want = tagIn ? bs || e.key === 'Enter' : mt(m, HK)
-        ? (e.key === 'Escape' && mt(tgt, '[data-cui-clear-on-esc]')) || inSc(sc, f || null)
-        : isB(m);
-      if (want) cap(e, { k: 'keydown', t: tgt, i: mkI(e, KI), ...(f ? { f, fv: fSnap(f) } : sav(tgt)) });
     });
     on('keypress', (e) => {
-      if (e.key === 'Enter' && !e.isComposing && inSc(sc, cl(e.target, TAG))) e.preventDefault();
+      if (e.key === 'Enter' && !e.isComposing && cl(e.target, TAG)) e.preventDefault();
     });
     on('submit', (e) => {
       if (e.defaultPrevented) return;
       const f = e.target instanceof HTMLFormElement ? e.target : cl(e.target, 'form');
-      if (!inSc(sc, f) || f._cuiLazyNative) return;
+      if (!f || f._cuiLazyNative) return;
       if (isCf(e.submitter) || mt(f, SS) || isJF(f, e.submitter)) {
         cap(e, { k: 'submit', t: f, f, s: e.submitter, fv: fSnap(f) });
       }
     });
     for (const k of ['input', 'change']) {
-      on(k, (e) => {
-        const t = asEl(e.target);
+      on(k, (e, t) => {
         if (!inSc(sc, cl(t, IS)) && !hasHUI(t, sc)) return;
         e.stopImmediatePropagation();
         q.push({ k, t, fv: tSnap(t), i: { ...B1, data: e.data ?? null, inputType: e.inputType || '', isComposing: !!e.isComposing } });
@@ -315,19 +327,19 @@
       });
     }
     for (const k of ['blur', 'compositionend']) {
-      on(k, (e) => {
-        const t = asEl(e.target);
-        if (!inSc(sc, t) || !mt(t, TAG) || (k === 'blur' && !t.value?.trim())) return;
+      on(k, (e, t) => {
+        if (!mt(t, TAG) || (k === 'blur' && !t.value?.trim())) return;
+        e.stopImmediatePropagation();
         q.push({ k, t, fv: tSnap(t) });
         load();
       });
     }
-    const wp = (e) => { if (inSc(sc, cl(e.target, PS))) load(); };
+    const wp = (e, t) => { if (inSc(sc, cl(t, PS))) load(); };
     on('pointerdown', wp, CP);
     if (mode !== 'hover') on('pointerover', wp, CP);
 
     if (mode === 'hover') {
-      const warm = (e) => { if (rid || hit(e.target) || inSc(sc, cl(e.target, wSel))) load(); };
+      const warm = (e, t) => { if (rid || hit(e) || inSc(sc, cl(t, wSel))) load(); };
       on('pointerover', warm, CP);
       on('focusin', warm);
     } else if (mode === 'visible') {

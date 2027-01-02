@@ -34,6 +34,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/router"
 	fdb "github.com/DonaldMurillo/gofastr/framework/db"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
+	"github.com/DonaldMurillo/gofastr/framework/headless"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	_ "github.com/DonaldMurillo/gofastr/framework/ui" // registers confirm dialog template
 	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
@@ -2459,6 +2460,12 @@ func TestLazyJSScreenChrome(t *testing.T) {
 	a.Register("/lazy", tabBody, nil, app.LazyJS(app.LazyInteraction))
 	a.Register("/lazy-form", htmlComp(`<main><form data-cui-spa method="post" action="/save"><button type="submit">Save</button></form></main>`), nil, app.LazyJS(app.LazyInteraction))
 	a.Register("/shared-lazy", tabBody, nil, app.Shared(app.SharedPage{}), app.LazyJS(app.LazyHover))
+	pane := htmlComp(string(headless.Resizable(headless.ResizableProps{ID: "rz", Axis: "vertical", Label: "Pane", Min: 200, Max: 600, Initial: 300}, nil, render.Raw("<p>Body</p>"))))
+	a.Register("/resizable", pane, nil, app.LazyJS(app.LazyInteraction))
+	a.Register("/never-resizable", pane, nil, app.LazyJS(app.LazyNever))
+	a.Register("/sortable", htmlComp(string(headless.SortableList(headless.SortableListProps{Label: "Order", RPCPath: "/order", Items: []headless.SortableItem{{Key: "a", Label: "A"}}}, nil))), nil, app.LazyJS(app.LazyHover))
+	a.Register("/canvas", htmlComp(`<canvas data-fui-canvas="{}"></canvas>`), nil, app.LazyJS(app.LazyVisible))
+	a.Register("/carousel", htmlComp(string(headless.Carousel(headless.CarouselProps{ID: "slides", Label: "Slides", Slides: []headless.CarouselSlide{{Content: render.Text("One")}, {Content: render.Text("Two")}}}, nil))), nil, app.LazyJS(app.LazyInteraction))
 	ds := New(a)
 	r := router.New()
 	ds.Mount(r)
@@ -2487,6 +2494,17 @@ func TestLazyJSScreenChrome(t *testing.T) {
 
 	lazyForm := getOK(t, r, "/lazy-form")
 	wantContains(t, lazyForm, `data-cui-lazy="idle"`, `rel="preload"`)
+
+	// A drag cannot be replayed, so its screen loads at idle. A carousel scrolls natively.
+	for path, want := range map[string]string{"/resizable": app.LazyIdle, "/sortable": app.LazyIdle, "/canvas": app.LazyIdle, "/carousel": app.LazyInteraction} {
+		page := getOK(t, r, path)
+		wantContains(t, page, `data-cui-lazy="`+want+`"`)
+		wantAbsent(t, page, `rel="preload"`)
+	}
+	wantAbsent(t, getOK(t, r, "/never-resizable"), `data-cui-lazy=`, `/__gofastr/runtime.js`)
+	if mode, off := ds.effectiveLazyJS("<main></main>", "/lazy", &inlineHead{markup: `<i data-hui-sortable-grip></i>`}); mode != app.LazyIdle || off {
+		t.Fatalf("SSR-open widget with a drag control: effectiveLazyJS = (%q, %v), want (%q, false)", mode, off, app.LazyIdle)
+	}
 
 	sharedLazy := getOK(t, r, "/shared-lazy")
 	wantContains(t, sharedLazy, `/__gofastr/visitor.js?v=`, `data-cui-lazy="hover"`, `/__gofastr/lazy.js?v=`+widget.LazyHash())
