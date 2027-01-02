@@ -51,11 +51,14 @@ var styleDeflaters = flatepool.Cache{
 	MaxIdle: 2,
 }
 
+const gzipEnvelopeBytes = 18
+
 func deflateSyncBlock(s string) ([]byte, uint32) {
 	if s == "" {
 		return nil, 0
 	}
 	var out bytes.Buffer
+	out.Grow(len(s)/3 + 64)
 	fw := styleDeflaters.Get()
 	fw.Reset(&out)
 	defer styleDeflaters.Put(fw)
@@ -63,7 +66,7 @@ func deflateSyncBlock(s string) ([]byte, uint32) {
 	if err := fw.Flush(); err != nil {
 		return nil, 0
 	}
-	return out.Bytes(), crc32.ChecksumIEEE([]byte(s))
+	return bytes.Clone(out.Bytes()), crc32.ChecksumIEEE([]byte(s))
 }
 
 func buildCompStyleTag(names []string, href, body string) (tag, css string) {
@@ -100,7 +103,7 @@ func (blk *inlineBlock) prepareStyle(tag, css string) {
 	blk.tagFlate, blk.tagCRC = deflateSyncBlock(tag)
 }
 
-func newInlineBlock(body string) (inlineBlock, bool) {
+func newInlineBlockNoGzip(body string) (inlineBlock, bool) {
 	if strings.IndexByte(body, 0) >= 0 {
 		return inlineBlock{}, false
 	}
@@ -114,9 +117,17 @@ func newInlineBlock(body string) (inlineBlock, bool) {
 	sum := sha256.Sum256([]byte(body))
 	return inlineBlock{
 		body: body,
-		gz:   gzipLen(body),
 		hash: "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'",
 	}, true
+}
+
+func newInlineBlock(body string) (inlineBlock, bool) {
+	blk, ok := newInlineBlockNoGzip(body)
+	if !ok {
+		return inlineBlock{}, false
+	}
+	blk.gz = gzipLen(blk.body)
+	return blk, true
 }
 
 func newStyleBlock(css string) (inlineBlock, bool) {
@@ -184,7 +195,6 @@ func (c *countWriter) Write(p []byte) (int, error) {
 
 func gzipLen(parts ...string) int {
 	// RFC 1952 gzip with an empty header is 10 header bytes + raw deflate + 8 trailer bytes.
-	const gzipEnvelopeBytes = 18
 	var n countWriter
 	fw := styleDeflaters.Get()
 	fw.Reset(&n)
@@ -202,6 +212,8 @@ type firstPaintCache struct {
 	app            inlineBlock
 	appOK          bool
 	tokens         map[string]bool
+	shortMu        sync.RWMutex
+	shortSheets    map[string]shortSheet
 	storeOnce      sync.Once
 	store          *paintStore
 	behaviorOnce   sync.Once
@@ -262,8 +274,31 @@ func (ds *UIHost) fullInlineHeadFits(comp inlineBlock) bool {
 	if !appOK || !schemeOK {
 		return false
 	}
-	return scheme.gz+comp.gz+app.gz <= firstPaintBudget ||
-		gzipLen(scheme.body, comp.body, app.body) <= firstPaintBudget
+	if scheme.gz+comp.gz+app.gz <= firstPaintBudget {
+		return true
+	}
+	return gzipLen(scheme.body, comp.body, app.body) <= firstPaintBudget
+}
+
+func (ds *UIHost) shortSheetFor(e *registry.Entry, theme style.Theme, th, ver string) shortSheet {
+	c := &ds.firstPaint
+	key := e.Name + ":" + th
+	c.shortMu.RLock()
+	if s, ok := c.shortSheets[key]; ok && s.version == ver {
+		c.shortMu.RUnlock()
+		return s
+	}
+	c.shortMu.RUnlock()
+
+	s := shortenSingleSheet(e.ServedCSSForHash(theme, th), c.tokens)
+	s.version = ver
+	c.shortMu.Lock()
+	if c.shortSheets == nil {
+		c.shortSheets = make(map[string]shortSheet)
+	}
+	c.shortSheets[key] = s
+	c.shortMu.Unlock()
+	return s
 }
 
 func (ds *UIHost) bundleBlockFor(names []string) bundleBlock {
@@ -291,12 +326,22 @@ func (ds *UIHost) buildBundleBlock(kept []string, entries []*registry.Entry, the
 		versions = append(versions, e.VersionForHash(theme, th))
 	}
 	key.version = hashStrings(versions...)
-	sheets := make([]string, 0, len(entries))
-	for _, e := range entries {
-		sheets = append(sheets, e.ServedCSSForHash(theme, th))
-	}
 	ds.appCSSBlock()
-	blk, ok := newStyleBlock(shortenSheets(sheets, ds.firstPaint.tokens, minify.Enabled()))
+	var joined string
+	if minify.Enabled() {
+		shorts := make([]shortSheet, len(entries))
+		for i, e := range entries {
+			shorts[i] = ds.shortSheetFor(e, theme, th, versions[i])
+		}
+		joined = joinShortSheets(shorts)
+	} else {
+		sheets := make([]string, len(entries))
+		for i, e := range entries {
+			sheets[i] = e.ServedCSSForHash(theme, th)
+		}
+		joined = strings.Join(sheets, "\n")
+	}
+	blk, ok := newStyleBlock(joined)
 	if !ok {
 		return bundleBlock{}
 	}

@@ -68,6 +68,11 @@ invariants:
       - test: core-ui/urlprefix.TestMiddlewareFlushKeepsBuffer
       - test: core-ui/urlprefix.TestFlushHoldsBufferedHTML
       - test: core-ui/urlprefix.TestFlushWhileSniffingSettlesTheType
+  - id: html-reads-as-the-tokenizer-does
+    rule: HTML finds tags with x/net's html.Tokenizer, so a link inside a comment, a script (double-escaped ones too), other raw text or a quoted end-tag attribute is not touched, markup left open at the end of the page keeps the rewrites before it, and only an unfinished tag returns the page unchanged.
+    enforced_by:
+      - test: core-ui/urlprefix.TestHTMLReadsMarkupAsTheTokenizerDoes
+      - test: core-ui/urlprefix.TestHTMLKeepsUnfinishedMarkup
   - id: html-detection-is-case-insensitive
     rule: HTML detection is case-insensitive and ignores parameters, including malformed or whitespace-delimited parameters, accepting surrounding whitespace but rejecting text/htmlish, an empty type, application/json and application/xhtml+xml.
     enforced_by:
@@ -102,3 +107,11 @@ decisions:
       - option: Copy the files under every locale prefix, as the live router serves them.
         why: The export would hold one copy of every file per locale for links that can share one.
     upholds: [path-prefixes-root-relative-only]
+  - id: no-hand-written-html-scanner
+    date: 2027-01-02
+    status: accepted
+    decision: HTML keeps html.Tokenizer although it allocates for every attribute.
+    rejected:
+      - option: A byte scanner that looks only for the tags to rewrite (#1408).
+        why: It was about 6 times faster, but 13 percent of random pages read differently. One case rewrote a string inside a double-escaped script and broke the page's JavaScript, and matching the tokenizer means writing its script states again.
+    upholds: [html-reads-as-the-tokenizer-does]

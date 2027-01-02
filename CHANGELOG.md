@@ -39,6 +39,15 @@ few lines, and link the PR or the docs page for the rest.
     the reader finishes.
   - Code that runs `PRAGMA journal_mode=DELETE` on an open connection should
     also run `PRAGMA synchronous=FULL`.
+- **SQLite search finds a document's row without a scan**
+  ([#1408](https://github.com/DonaldMurillo/gofastr/pull/1408)).
+  `SQLiteFTS.EnsureSchema` adds a `<table>_ids` table, so replacing or
+  deleting a document no longer reads the whole index. Adding a new one
+  still does. An older build can keep using the same database.
+- **Plugin assets are sent gzipped and with an ETag**
+  ([#1408](https://github.com/DonaldMurillo/gofastr/pull/1408)). This covers
+  `AssetServer.AddBytes` and files from an `embed.FS`; HTML stays
+  uncompressed, and any other filesystem is read on each request as before.
 - **Shared progressive hydration engine across all runtime bundles** ([#1360](https://github.com/DonaldMurillo/gofastr/issues/1360), [#1400](https://github.com/DonaldMurillo/gofastr/issues/1400)). Extracted marker discovery, scanner activation, `_detach` callbacks, and the single `MutationObserver` into `core-ui/runtime/frag/hydrate.js`, shared verbatim by `runtime.js`, `static`, `embed-runtime.js`, `hydration.js`, and `hydration-root.js`, and moved the scoped module allowlist check to the top of `loadModule` in `frag/loader.js` before the cache lookup. Scoped containers now rescan emptied signal elements, document bundles skip nodes removed in the same mutation batch, and explicit out-of-scope loads reject before consulting the cache.
 
 ### Fixed
