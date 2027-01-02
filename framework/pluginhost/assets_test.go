@@ -1478,6 +1478,7 @@ func TestAssetServerPreGzipAndETag(t *testing.T) {
 
 	for _, path := range []string{"/__p/app.js", "/__p/extra.js"} {
 		assertPreGzipAndETag(t, rt, path, body)
+		assertGzipETagThroughCompress(t, rt, path)
 	}
 	assertExtraGzipCases(t, rt, pngBody, htmlBody)
 }
@@ -1523,6 +1524,30 @@ func assertExtraGzipCases(t *testing.T, rt *router.Router, pngBody, htmlBody []b
 		if recHTML.Code != http.StatusOK || recHTML.Header().Get("Content-Encoding") != "" || !bytes.Equal(recHTML.Body.Bytes(), htmlBody) {
 			t.Fatalf("%s should not be pre-gzipped: code=%d ce=%q", path, recHTML.Code, recHTML.Header().Get("Content-Encoding"))
 		}
+	}
+}
+
+func assertGzipETagThroughCompress(t *testing.T, rt *router.Router, path string) {
+	t.Helper()
+	h := middleware.Compress()(rt)
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("%s compress wrap: code=%d ce=%q", path, rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" || !strings.HasSuffix(etag, `-gzip"`) {
+		t.Fatalf("%s compress wrap ETag = %q", path, etag)
+	}
+	req304 := httptest.NewRequest(http.MethodGet, path, nil)
+	req304.Header.Set("Accept-Encoding", "gzip")
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	h.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+		t.Fatalf("%s compress wrap 304: code=%d len=%d etag=%q", path, rec304.Code, rec304.Body.Len(), rec304.Header().Get("ETag"))
 	}
 }
 

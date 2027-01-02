@@ -22,6 +22,7 @@ type FlatStore struct {
 	chunks []Chunk
 	byDoc  map[string][]int
 	byID   map[string]int
+	docAt  []int
 }
 
 // NewFlatStore returns an empty store sized for vectors of dimension dim.
@@ -70,6 +71,7 @@ func (s *FlatStore) Add(_ context.Context, chunks []Chunk) error {
 		idx := len(s.chunks)
 		s.chunks = append(s.chunks, c)
 		s.byDoc[c.DocID] = append(s.byDoc[c.DocID], idx)
+		s.docAt = append(s.docAt, len(s.byDoc[c.DocID])-1)
 		if _, exists := s.byID[c.ID]; !exists {
 			s.byID[c.ID] = idx
 		}
@@ -105,6 +107,9 @@ func (s *FlatStore) swapRemoveChunkLocked(p int) {
 	}
 	s.chunks[last] = Chunk{}
 	s.chunks = s.chunks[:last]
+	if len(s.docAt) > last {
+		s.docAt = s.docAt[:last]
+	}
 	if hadDups {
 		s.reindexChunkIDLocked(removedID)
 	}
@@ -125,12 +130,12 @@ func (s *FlatStore) reindexChunkIDLocked(id string) {
 func (s *FlatStore) relocateTailChunkLocked(last, dst int) {
 	moved := s.chunks[last]
 	s.chunks[dst] = moved
-	docPos := s.byDoc[moved.DocID]
-	for j, dp := range docPos {
-		if dp == last {
-			docPos[j] = dst
-			break
+	if last < len(s.docAt) {
+		j := s.docAt[last]
+		if pos := s.byDoc[moved.DocID]; j >= 0 && j < len(pos) && pos[j] == last {
+			pos[j] = dst
 		}
+		s.docAt[dst] = j
 	}
 	if idx, exists := s.byID[moved.ID]; exists && idx == last {
 		s.byID[moved.ID] = dst

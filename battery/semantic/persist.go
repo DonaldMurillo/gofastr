@@ -119,7 +119,20 @@ func (s *FlatStore) LoadSnapshot(path string) error {
 	s.chunks = chunks
 	s.byDoc = byDoc
 	s.byID = byID
+	s.docAt = indexDocSlots(len(chunks), byDoc)
 	return nil
+}
+
+func indexDocSlots(n int, byDoc map[string][]int) []int {
+	at := make([]int, n)
+	for _, pos := range byDoc {
+		for j, p := range pos {
+			if p >= 0 && p < n {
+				at[p] = j
+			}
+		}
+	}
+	return at
 }
 
 func (s *FlatStore) validateSnapshotHeader(header snapshotHeader) error {

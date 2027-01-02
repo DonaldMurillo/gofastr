@@ -374,7 +374,8 @@ func writePreparedAsset(w http.ResponseWriter, r *http.Request, p preparedPayloa
 	}
 	if etag != "" {
 		h.Set("ETag", etag)
-		if etagMatches(r.Header.Values("If-None-Match"), etag) {
+		inm := r.Header.Values("If-None-Match")
+		if etagMatches(inm, etag) || (useGzip && etagMatches(inm, p.etag)) {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}

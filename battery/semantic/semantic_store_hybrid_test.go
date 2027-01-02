@@ -1277,4 +1277,19 @@ func TestFlatStoreDuplicateChunkIDSurvivesRemoveDoc(t *testing.T) {
 	if !ok || got.DocID != "d2" || got.Text != "second" {
 		t.Fatalf("ChunkByID after removing first duplicate = (%+v, %v), want d2/second", got, ok)
 	}
+	wide := NewFlatStore(3, "test")
+	var first, second []Chunk
+	for i := range 40 {
+		first = append(first, Chunk{ID: fmt.Sprintf("a%02d", i), DocID: "da", Text: "a", Vec: vec3(1, 0, 0)})
+		second = append(second, Chunk{ID: fmt.Sprintf("b%02d", i), DocID: "db", Text: "b", Vec: vec3(0, 1, 0)})
+	}
+	mustNoErr(t, wide.Add(bg, first))
+	mustNoErr(t, wide.Add(bg, second))
+	mustNoErr(t, wide.RemoveDoc(bg, "da"))
+	mustIf(t, len(wide.chunks) != 40, "remaining chunks=%d", len(wide.chunks))
+	for i, p := range wide.byDoc["db"] {
+		mustIf(t, p < 0 || p >= len(wide.chunks) || wide.chunks[p].DocID != "db" || wide.docAt[p] != i, "stale byDoc slot %d -> %d", i, p)
+	}
+	kept, found := wide.ChunkByID("b00")
+	mustIf(t, !found || kept.DocID != "db", "lost remaining chunk")
 }
