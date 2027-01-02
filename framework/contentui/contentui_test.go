@@ -58,8 +58,10 @@ func TestCheckNamesWhatIsWrong(t *testing.T) {
 	if err := article.Check(doc(t, good)); err != nil {
 		t.Errorf("a good document: %v", err)
 	}
+	if err := article.Check(content.Document{Blocks: []content.Block{{Type: content.Callout, Props: map[string]any{"title": "  "}}}}); err != nil {
+		t.Errorf("blank callout should pass Check and drop on Normalize: %v", err)
+	}
 	for name, c := range map[string]struct{ blocks, want string }{
-		"blank callout":            {`{"type":"callout","props":{"title":"  "}}`, "title"},
 		"string heading":           {`{"type":"heading","props":{"level":"4"},"text":[{"text":"x"}]}`, "level"},
 		"string open":              {`{"type":"toggle","props":{"summary":"t","open":"true"}}`, "open"},
 		"numeric open":             {`{"type":"toggle","props":{"summary":"t","open":1}}`, "open"},

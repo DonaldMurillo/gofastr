@@ -193,6 +193,103 @@ func TestAnUpdateConvertsAndAnotherFieldLeavesTheDocument(t *testing.T) {
 	}
 }
 
+func TestEmptyCalloutResavesLegacyRecord(t *testing.T) {
+	b := newBlog(t, contentui.Field{Set: article})
+	legacy := `{"version":1,"blocks":[{"type":"paragraph","text":[{"text":"Hello "},{"text":"you","marks":[{"type":"bold"}]}]},{"type":"callout","props":{"variant":"info","title":"  "},"blocks":[{"type":"paragraph","text":[{"text":" "}]}]}]}`
+	const id = "legacy-1"
+	if _, err := b.db.Exec(`INSERT INTO posts (id, title, main_text) VALUES (?, ?, ?)`, id, "Old title", legacy); err != nil {
+		t.Fatal(err)
+	}
+	form := string(component.RenderComponentCtx(context.Background(), b.ui.Record("posts", id)))
+	if !strings.Contains(form, "<textarea") || !strings.Contains(form, "Hello **you**</textarea>") || strings.Contains(form, "cannot open this document") {
+		t.Errorf("legacy record form not editable:\n%s", form)
+	}
+	tiptapField := contentui.Field{Set: article, Editor: contentui.Editor{
+		Format: prosemirror.Tiptap().Format(),
+		Input: func(c contentui.EditorContext) render.HTML {
+			return render.HTML(`<div data-tiptap-editor>` + c.Document + `</div>`)
+		},
+	}}
+	tiptapForm := string(tiptapField.Kind().Input(entityui.InputContext{Ctx: t.Context(), Value: legacy}))
+	if !strings.Contains(tiptapForm, "data-tiptap-editor") || strings.Contains(tiptapForm, "cannot open this document") {
+		t.Errorf("legacy record not editable in Tiptap:\n%s", tiptapForm)
+	}
+	if code, body := b.send("PATCH", "/posts/"+id, map[string]any{"title": "New title", "mainText": json.RawMessage(legacy)}); code != http.StatusOK || b.stored("main_text") != hello {
+		t.Fatalf("resave legacy record: %d %s (stored %s)", code, body, b.stored("main_text"))
+	}
+	var title string
+	if err := b.db.QueryRow(`SELECT title FROM posts WHERE id = ?`, id).Scan(&title); err != nil || title != "New title" {
+		t.Fatalf("title = %q (%v)", title, err)
+	}
+	if _, err := b.db.Exec(`UPDATE posts SET main_text = ? WHERE id = ?`, legacy, id); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := b.send("PATCH", "/posts/"+id, map[string]any{
+		"title":    "Form title",
+		"mainText": "Hello **you**\n\n```content-block\n{\"type\":\"callout\"}\n```",
+	}); code != http.StatusOK || b.stored("main_text") != hello {
+		t.Fatalf("form resave: %d %s (stored %s)", code, body, b.stored("main_text"))
+	}
+}
+
+func TestEmptyCalloutDroppedAcrossWritePaths(t *testing.T) {
+	b := newBlog(t, contentui.Field{Set: article, Formats: []content.Format{
+		prosemirror.Tiptap().With("callout").Format(),
+		lexical.New(lexical.Options{Blocks: []string{"callout"}}),
+	}})
+	for name, v := range map[string]any{
+		"json nested empty": json.RawMessage(`{"blocks":[{"type":"paragraph","text":[{"text":"Hello "},{"text":"you","marks":[{"type":"bold"}]}]},{"type":"callout","blocks":[{"type":"callout"}]}]}`),
+		"markdown form":     "Hello **you**\n\n```content-block\n{\"type\":\"callout\",\"props\":{\"title\":\"  \"}}\n```",
+		"html":              map[string]any{"format": "html", "value": `<p>Hello <b>you</b></p><aside data-callout="info" data-title="  "><p> </p></aside>`},
+		"tiptap":            map[string]any{"format": "tiptap", "value": json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello "},{"type":"text","text":"you","marks":[{"type":"bold"}]}]},{"type":"callout","attrs":{"variant":"info","title":" "},"content":[{"type":"paragraph"}]}]}`)},
+		"lexical":           map[string]any{"format": "lexical", "value": json.RawMessage(`{"root":{"type":"root","children":[{"type":"paragraph","children":[{"type":"text","text":"Hello "},{"type":"text","text":"you","format":1}]},{"type":"callout","variant":"info","title":" ","children":[{"type":"paragraph","children":[]}]}]}}`)},
+	} {
+		if code, body := b.send("POST", "/posts", map[string]any{"title": name, "mainText": v}); code != http.StatusCreated || b.stored("main_text") != hello {
+			t.Errorf("%s: %d %s (stored %s)", name, code, body, b.stored("main_text"))
+		}
+	}
+	if code, body := b.send("POST", "/posts", map[string]any{"title": "only", "mainText": json.RawMessage(`{"blocks":[{"type":"callout"}]}`)}); code != http.StatusBadRequest || !strings.Contains(body, "is required") {
+		t.Errorf("required empty callout: %d %s", code, body)
+	}
+	if code, body := b.send("POST", "/posts", map[string]any{"title": "opt", "mainText": "Hello **you**", "sideNote": json.RawMessage(`{"blocks":[{"type":"callout","props":{"title":"  "}}]}`)}); code != http.StatusCreated || b.stored("side_note") != "" {
+		t.Errorf("optional empty callout: %d %s (stored %q)", code, body, b.stored("side_note"))
+	}
+}
+
+func TestCalloutKeepsRealAndRefusesInvalidAcrossPaths(t *testing.T) {
+	b := newBlog(t, contentui.Field{Set: article, Formats: []content.Format{
+		prosemirror.Tiptap().With("callout").Format(),
+		lexical.New(lexical.Options{Blocks: []string{"callout"}}),
+	}})
+	for name, raw := range map[string]string{
+		"title":   `{"blocks":[{"type":"callout","props":{"title":"Note"}}]}`,
+		"text":    `{"blocks":[{"type":"callout","blocks":[{"type":"paragraph","text":[{"text":"hi"}]}]}]}`,
+		"image":   `{"blocks":[{"type":"callout","blocks":[{"type":"image","props":{"src":"/a.png"}}]}]}`,
+		"divider": `{"blocks":[{"type":"callout","blocks":[{"type":"divider"}]}]}`,
+	} {
+		if code, body := b.send("POST", "/posts", map[string]any{"title": name, "mainText": json.RawMessage(raw)}); code != http.StatusCreated || !strings.Contains(b.stored("main_text"), `"type":"callout"`) {
+			t.Errorf("keep %s: %d %s (stored %s)", name, code, body, b.stored("main_text"))
+		}
+	}
+	for name, tc := range map[string]struct {
+		v    any
+		want string
+	}{
+		"json bad variant":    {json.RawMessage(`{"blocks":[{"type":"callout","props":{"variant":"bogus"}}]}`), "variant must be one of"},
+		"json unknown prop":   {json.RawMessage(`{"blocks":[{"type":"callout","props":{"extra":"x"}}]}`), `has a property \"extra\" it does not know`},
+		"json direct text":    {json.RawMessage(`{"blocks":[{"type":"callout","text":[{"text":"hi"}]}]}`), "holds text, which it has no place for"},
+		"json invalid child":  {json.RawMessage(`{"blocks":[{"type":"callout","blocks":[{"type":"product_card"}]}]}`), "sku is required"},
+		"html bad variant":    {map[string]any{"format": "html", "value": `<aside data-callout="bogus"></aside>`}, "variant must be one of"},
+		"md bad variant":      {"```content-block\n{\"type\":\"callout\",\"props\":{\"variant\":\"bogus\"}}\n```", "variant must be one of"},
+		"tiptap bad variant":  {map[string]any{"format": "tiptap", "value": json.RawMessage(`{"type":"doc","content":[{"type":"callout","attrs":{"variant":"bogus"}}]}`)}, "variant must be one of"},
+		"lexical bad variant": {map[string]any{"format": "lexical", "value": json.RawMessage(`{"root":{"type":"root","children":[{"type":"callout","variant":"bogus","children":[]}]}}`)}, "variant must be one of"},
+	} {
+		if code, body := b.send("POST", "/posts", map[string]any{"title": name, "mainText": tc.v}); code != http.StatusBadRequest || !strings.Contains(body, tc.want) {
+			t.Errorf("refuse %s: %d %s (want %q)", name, code, body, tc.want)
+		}
+	}
+}
+
 func (b *blog) screens(value string) (form, detail string) {
 	b.t.Helper()
 	if code, body := b.send("POST", "/posts", map[string]any{"title": "x", "mainText": json.RawMessage(value)}); code != http.StatusCreated {

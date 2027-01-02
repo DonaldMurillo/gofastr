@@ -135,13 +135,15 @@ The marks are `bold`, `italic`, `underline`, `strike`, `code`, `highlight`,
 `subscript`, `superscript` and `link` (`href`, `title`).
 
 A document is cleaned when it is read: neighbouring runs with the same marks are
-joined and blank paragraphs are dropped. `Document` also has `Text` for a
+joined and empty paragraphs, headings and callouts (no nonblank title and no
+non-empty child blocks) are dropped. `Document` also has `Text` for a
 search column, `Excerpt` for a summary, and `Headings` for a table of contents
 whose links match the `id`s on the page. Blank headings take no ID.
 
 Use JSON numbers and booleans for numeric and boolean properties. For example,
 write `{"level":4}` and `{"open":true}`. Each mark can appear once per span.
-Code blocks take plain text, and a callout needs a nonblank title or child blocks.
+Code blocks take plain text, and an empty callout is dropped on save rather
+than refused (a callout with invalid properties or child blocks is still refused).
 The native reader rejects invalid UTF-8 and unpaired Unicode surrogate escapes.
 
 ## Use another editor

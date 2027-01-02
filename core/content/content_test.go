@@ -118,6 +118,71 @@ func TestSameContentIsTheSameBytes(t *testing.T) {
 	}
 }
 
+func TestEmptyCalloutDroppedOnNormalize(t *testing.T) {
+	keep := para(text("Keep"))
+	for name, b := range map[string]content.Block{
+		"bare":              {Type: content.Callout},
+		"blank title":       {Type: content.Callout, Props: props("title", "  \t ")},
+		"variant and blank": {Type: content.Callout, Props: props("variant", "warning", "title", "")},
+		"empty paragraphs":  {Type: content.Callout, Blocks: []content.Block{para(text("   ")), {Type: content.Paragraph}}},
+		"nested empty":      {Type: content.Callout, Blocks: []content.Block{{Type: content.Callout, Props: props("title", " "), Blocks: []content.Block{para()}}}},
+	} {
+		t.Run("drop/"+name, func(t *testing.T) {
+			if !(content.Document{Blocks: []content.Block{b}}).Empty() {
+				t.Errorf("empty callout was not empty")
+			}
+			got := (content.Document{Blocks: []content.Block{keep, b}}).Normalize()
+			if len(got.Blocks) != 1 || got.Blocks[0].Type != content.Paragraph {
+				t.Errorf("got %+v, want only paragraph", got.Blocks)
+			}
+		})
+	}
+	for name, b := range map[string]content.Block{
+		"title":         {Type: content.Callout, Props: props("title", "Heads up")},
+		"text child":    {Type: content.Callout, Blocks: []content.Block{para(text("Body"))}},
+		"image child":   {Type: content.Callout, Blocks: []content.Block{{Type: content.Image, Props: props("src", "/a.png")}}},
+		"divider":       {Type: content.Callout, Blocks: []content.Block{{Type: content.Divider}}},
+		"bad variant":   {Type: content.Callout, Props: props("variant", "bogus")},
+		"unknown prop":  {Type: content.Callout, Props: props("extra", "x")},
+		"unknown nil":   {Type: content.Callout, Props: map[string]any{"extra": nil}},
+		"numeric title": {Type: content.Callout, Props: props("title", 42.0)},
+		"direct text":   {Type: content.Callout, Text: []content.Span{text("  ")}},
+	} {
+		t.Run("keep/"+name, func(t *testing.T) {
+			got := (content.Document{Blocks: []content.Block{b}}).Normalize()
+			if len(got.Blocks) != 1 || got.Blocks[0].Type != content.Callout {
+				t.Errorf("callout was dropped: %+v", got.Blocks)
+			}
+		})
+	}
+}
+
+func TestEmptyCalloutOpensEditableAcrossFormats(t *testing.T) {
+	legacy := content.Document{Blocks: []content.Block{
+		para(text("Keep")),
+		{Type: content.Callout, Props: props("variant", "info", "title", "  "), Blocks: []content.Block{para(text(" "))}},
+	}}
+	for _, f := range []content.Format{
+		content.JSON{},
+		content.HTML{},
+		content.Markdown{},
+		prosemirror.Tiptap().Format(),
+		prosemirror.Tiptap().With("callout").Format(),
+		lexical.New(lexical.Options{}),
+		lexical.New(lexical.Options{Blocks: []string{"callout"}}),
+	} {
+		raw, err := content.Open(f, legacy)
+		if err != nil {
+			t.Errorf("%s: Open failed: %v", f.Name(), err)
+			continue
+		}
+		back, err := f.Decode(raw)
+		if err != nil || len(back.Blocks) != 1 || back.Blocks[0].Type != content.Paragraph {
+			t.Errorf("%s: decoded %+v (%v)", f.Name(), back.Blocks, err)
+		}
+	}
+}
+
 func TestNormalizeIsStable(t *testing.T) {
 	for seed := range uint64(300) {
 		once := contenttest.Document(rand.New(rand.NewPCG(seed, 1))).Normalize()
