@@ -29,12 +29,14 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/fanout"
 	"github.com/DonaldMurillo/gofastr/core/handler"
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/middleware"
 	"github.com/DonaldMurillo/gofastr/core/render"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	fdb "github.com/DonaldMurillo/gofastr/framework/db"
 	fembed "github.com/DonaldMurillo/gofastr/framework/embed"
 	"github.com/DonaldMurillo/gofastr/framework/tenant"
 	_ "github.com/DonaldMurillo/gofastr/framework/ui" // registers confirm dialog template
+	"github.com/DonaldMurillo/gofastr/internal/renderdiag"
 	xhtml "golang.org/x/net/html"
 )
 
@@ -2536,4 +2538,32 @@ func TestLazyJSScreenChrome(t *testing.T) {
 	extBody := getOK(t, rExt, "/never")
 	wantContains(t, extBody, `<script defer src="/__gofastr/runtime.js`, `<script defer src="/desktop-bridge.js">`)
 	wantAbsent(t, extBody, `data-cui-lazy=`)
+}
+
+func BenchmarkSharedPageHitThroughMiddleware(b *testing.B) {
+	a := app.NewApp("Meridian")
+	body := strings.Repeat("<section><h2>Article</h2><p>Fast shared page content rendered once and served from memory.</p></section>", 350)
+	a.Register("/shared", htmlComp(body), nil, app.Shared(app.SharedPage{Entities: []string{"posts"}}))
+	host := New(a)
+	r := router.New()
+	r.Use(
+		middleware.Compress(),
+		middleware.MetricsMiddleware(middleware.NewMetrics()),
+		middleware.Timeout(5*time.Second),
+	)
+	host.Mount(r)
+	req := httptest.NewRequest(http.MethodGet, "/shared", nil).WithContext(renderdiag.ProductionContext(b, context.Background()))
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
+	// Warm the shared page cache once before measuring hits.
+	warm := httptest.NewRecorder()
+	r.ServeHTTP(warm, req)
+	if warm.Code != http.StatusOK || warm.Header().Get("Content-Encoding") != "gzip" || warm.Header().Get("ETag") == "" {
+		b.Fatalf("warm shared page failed: status=%d ce=%q etag=%q", warm.Code, warm.Header().Get("Content-Encoding"), warm.Header().Get("ETag"))
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+	}
 }

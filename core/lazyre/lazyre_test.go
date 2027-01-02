@@ -49,3 +49,44 @@ func TestInvalidExprPanicsOnFirstUse(t *testing.T) {
 	}()
 	p.MatchString("x")
 }
+
+func TestCompileCache(t *testing.T) {
+	const expr = `^[a-z]+-[0-9]+$`
+	re1, err := Compile(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	re2, err := Compile(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if re1 != re2 {
+		t.Fatal("Compile returned a different *regexp.Regexp for the same expression")
+	}
+	if !re1.MatchString("abc-123") || re1.MatchString("ABC") {
+		t.Fatal("cached regexp produced wrong match result")
+	}
+	if re, err := Compile(`(`); err == nil || re != nil {
+		t.Fatalf("invalid expr returned (%v, %v), want error", re, err)
+	}
+}
+
+func TestCompileWithAFullCache(t *testing.T) {
+	const kept, extra = `^kept-[0-9]+$`, `^extra-[0-9]+$`
+	first, err := Compile(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := compileCacheSize.Swap(compileCacheMax)
+	t.Cleanup(func() { compileCacheSize.Store(size) })
+	re, err := Compile(extra)
+	if err != nil || !re.MatchString("extra-1") || re.MatchString("kept-1") {
+		t.Fatalf("a full cache gave (%v, %v) for a new expression", re, err)
+	}
+	if _, ok := compileCache.Load(extra); ok || compileCacheSize.Load() != compileCacheMax {
+		t.Errorf("a full cache grew: new expression kept %v, size %d of %d", ok, compileCacheSize.Load(), compileCacheMax)
+	}
+	if again, err := Compile(kept); err != nil || again != first {
+		t.Errorf("a full cache stopped reusing what it holds: (%v, %v)", again, err)
+	}
+}

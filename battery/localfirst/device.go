@@ -122,6 +122,17 @@ func isPart(r *http.Request) bool {
 
 func (d *device) loggingOut() bool { return d.now().LogOut && !d.left.Load() }
 
+func (d *device) retrySignOutTruncate(w http.ResponseWriter, r *http.Request, leaving bool) bool {
+	if !leaving || !d.now().TruncateDue {
+		return true
+	}
+	if err := d.finishTruncate(r.Context()); err != nil {
+		d.fail(w, r, err)
+		return false
+	}
+	return true
+}
+
 func (d *device) serve(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	path := routedPath(r)
 	switch {
@@ -144,7 +155,11 @@ func (d *device) serve(w http.ResponseWriter, r *http.Request, next http.Handler
 		return
 	}
 	d.learnToken(r)
-	s, leaving := d.now(), path == d.cfg.SignOutPath && unsafeMethod(r)
+	leaving := path == d.cfg.SignOutPath && unsafeMethod(r)
+	if !d.retrySignOutTruncate(w, r, leaving) {
+		return
+	}
+	s := d.now()
 	switch {
 	case !s.Ready, isPart(r) && (s.Unsure || s.Other != nil), !leaving && (d.isOnline(path) || otherSignIn(r) || formOfServer(r, s) || !d.fromOurPage(r)):
 		d.pass(w, r, next)

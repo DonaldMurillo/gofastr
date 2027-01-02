@@ -49,6 +49,8 @@ type UIHost struct {
 	versions              assetVersions
 	llmMDPublic           bool
 	headHTML              string
+	headCacheOnce         sync.Once
+	headCache             parsedHostHead
 	lang                  string
 	langFunc              func(path string) string
 	headTags              []string

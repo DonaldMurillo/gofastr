@@ -289,6 +289,11 @@ func TestLoggingRecordsStatusSent(t *testing.T) {
 			_, _ = io.WriteString(w, "ok")
 			w.WriteHeader(http.StatusInternalServerError)
 		},
+		"superfluous WriteHeader after a precompressed block": func(w http.ResponseWriter, _ *http.Request) {
+			flateBytes, rawCRC := deflateSyncOnce("ok")
+			_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(flateBytes, rawCRC, "ok")
+			w.WriteHeader(http.StatusInternalServerError)
+		},
 		"WriteHeader after a flush": func(w http.ResponseWriter, _ *http.Request) {
 			_ = http.NewResponseController(w).Flush()
 			w.WriteHeader(http.StatusInternalServerError)

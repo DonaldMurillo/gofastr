@@ -637,9 +637,7 @@ func checkGoCacheStep(t *testing.T, step ciStep, at, prefix, family string, afte
 		t.Errorf("%s restores after Set up Go; tar fails on the toolchain setup-go already downloaded", at)
 	}
 	if family == "mod" {
-		if strings.TrimSpace(step.With["path"]) != "~/go/pkg/mod" {
-			t.Errorf("%s caches %q under go-mod-; want ~/go/pkg/mod only", at, step.With["path"])
-		}
+		checkModCacheStep(t, step, at, prefix)
 		return
 	}
 	if strings.Contains(step.With["path"], "~/go/pkg/mod") {
@@ -650,24 +648,35 @@ func checkGoCacheStep(t *testing.T, step ciStep, at, prefix, family string, afte
 	}
 }
 
+func checkModCacheStep(t *testing.T, step ciStep, at, prefix string) {
+	t.Helper()
+	if !strings.HasPrefix(step.With["key"], prefix) {
+		t.Errorf("%s uses key %q; want %s<hash>, whose entries hold every module", at, step.With["key"], prefix)
+	}
+	if strings.TrimSpace(step.With["path"]) != "~/go/pkg/mod" {
+		t.Errorf("%s caches %q under go-mod-; want ~/go/pkg/mod only", at, step.With["path"])
+	}
+}
+
 // The Go cache's path list is part of its cache version, so a restore step
 // whose list drifts from the saving step's never hits, and nothing fails:
 // the job just runs cold. Modules live in one shared immutable go-mod-
 // cache keyed on go.sum; each go-build-<family>- entry (test, prep, lint,
 // race, upgrade) holds its own build cache without duplicating ~/go/pkg/mod,
 // and every step on a given family lists the exact same paths. Restores run
-// before Set up Go, and saves run only on main.
-var (
-	goBuildCacheKeyRE = regexp.MustCompile(`^go-build-([a-z]+)-\$\{\{ runner\.os \}\}-`)
-	goModCacheKeyRE   = regexp.MustCompile(`^go-mod-\$\{\{ runner\.os \}\}-`)
-)
+// before Set up Go, and saves run only on main. An entry is never overwritten,
+// so a change to what fills go-mod- needs a new goModCachePrefix: entries saved
+// under go-mod-<os>- came from `go mod download` alone and lack testify.
+const goModCachePrefix = "go-mod-tidy-${{ runner.os }}-"
+
+var goBuildCacheKeyRE = regexp.MustCompile(`^go-build-([a-z]+)-\$\{\{ runner\.os \}\}-`)
 
 func goCacheFamily(key string) (fam, prefix string, ok bool) {
 	if m := goBuildCacheKeyRE.FindStringSubmatch(key); m != nil {
 		return m[1], "go-build-" + m[1] + "-", true
 	}
-	if goModCacheKeyRE.MatchString(key) {
-		return "mod", "go-mod-", true
+	if strings.HasPrefix(key, "go-mod-") {
+		return "mod", goModCachePrefix, true
 	}
 	return "", "", false
 }
@@ -678,6 +687,7 @@ func TestGoCachePathsMatch(t *testing.T) {
 	saves, restores := map[string]int{}, map[string]int{}
 	for job, spec := range jobs {
 		checkJobGoCacheSteps(t, job, spec.Steps, pathsByFamily, saves, restores)
+		checkModCacheFilled(t, job, spec.Steps)
 	}
 	for fam, paths := range pathsByFamily {
 		if len(paths) != 1 {
@@ -708,6 +718,25 @@ func checkJobGoCacheSteps(t *testing.T, job string, steps []ciStep, pathsByFamil
 		if step.restoresCache() {
 			restores[fam]++
 		}
+	}
+}
+
+// The offline tests run `go mod tidy` with GOPROXY=off, which reads modules
+// that `go mod download` never fetches. The two jobs that run those tests, and
+// every job that saves the module cache, fetch them on a miss.
+func checkModCacheFilled(t *testing.T, job string, steps []ciStep) {
+	t.Helper()
+	filled := false
+	for _, step := range steps {
+		if strings.Contains(step.Run, "go mod tidy -diff") && strings.Contains(step.If, "steps.go-mod-cache.outputs.cache-hit != 'true'") {
+			filled = true
+		}
+		if step.savesCache() && strings.HasPrefix(step.With["key"], "go-mod-") && !filled {
+			t.Errorf("%s: %s saves a module cache that `go mod tidy -diff` did not fill", job, step.Name)
+		}
+	}
+	if (job == "test-shards" || job == "test-reads-audit") && !filled {
+		t.Errorf("%s does not run `go mod tidy -diff` on a module cache miss; its offline tests miss testify", job)
 	}
 }
 
