@@ -220,7 +220,10 @@ func submitWhenShown(ctx context.Context, element string) (sent bool) {
 // consentServers starts an app with the default middleware, whose headers are
 // what a person runs, and a client on another origin. It returns the authorize
 // URL for that client, the client's callback and the calls the callback got.
-// The app's /test-sign-in sets the session cookie of its one user.
+// The app's /test-sign-in sets the session cookie of its one user. It is a
+// route of the app, so it sets the CSRF cookie too, as a login page does:
+// without one the browser's favicon request asks for a cookie of its own, and
+// when that answer comes last the consent form's token no longer matches.
 func consentServers(t *testing.T) (authorize, cb string, calls func() []url.Values) {
 	t.Helper()
 	var mu sync.Mutex
@@ -268,15 +271,11 @@ func consentServers(t *testing.T) (authorize, cb string, calls func() []url.Valu
 	fw := framework.NewUIHostApp(host, append(p.Discovery(), framework.WithDB(db), framework.WithAPIPrefix("/api"), framework.WithMCP())...)
 	fw.Use(auth.SessionMiddleware(mgr), p.Protect("notes:read"), auth.CSRF(p.CSRFOption()), auth.RequireAPIScopes("/api"))
 	mgr.RegisterRoutes(fw.Router())
-	routes := fw.Router()
-	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/test-sign-in" {
-			http.SetCookie(w, &http.Cookie{Name: mgr.Config().SessionCookie, Value: sess.Token, Path: "/"})
-			_, _ = w.Write([]byte("in"))
-			return
-		}
-		routes.ServeHTTP(w, r)
-	})
+	fw.Router().Get("/test-sign-in", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: mgr.Config().SessionCookie, Value: sess.Token, Path: "/"})
+		_, _ = w.Write([]byte("in"))
+	}))
+	h = fw.Router()
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 
