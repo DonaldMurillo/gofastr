@@ -769,6 +769,107 @@ window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: {} })); 0`),
 	}
 }
 
+func TestActionMountRefiresPersistentNodesOnNavigate(t *testing.T) {
+	chromedptest.Parallel(t)
+	mux := http.NewServeMux()
+	handleRuntimeModules(t, mux)
+	mountCoreJS(t, mux)
+	mux.HandleFunc("/__gofastr/widget/hdr.js", func(w http.ResponseWriter, _ *http.Request) {
+		writeJS(w, `window.__hdrFires = 0; window.__gofastr.register("hdr", { go: () => { window.__hdrFires++; } });`)
+	})
+	mux.HandleFunc("/__gofastr/widget/page.js", func(w http.ResponseWriter, _ *http.Request) {
+		writeJS(w, `window.__pageFires = 0; window.__gofastr.register("page", { go: () => { window.__pageFires++; } });`)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		writeHTML(w, `<!doctype html><html><head><script>window.__gofastr_actions={"hdr":"1","page":"1"};</script></head><body>
+  <header data-component="hdr"><i data-action-mount="go"></i></header>
+  <main id="m"><div data-component="page"><i data-action-mount="go"></i></div></main>
+  <script src="/__gofastr/runtime.js"></script><script src="/__gofastr/widget/hdr.js?v=1"></script><script src="/__gofastr/widget/page.js?v=1"></script>
+</body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
+
+	var counts []int
+	chromedptest.MustDof(t, ctx, "boot",
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.Poll[chromedp.Void](`window.__hdrFires === 1 && window.__pageFires === 1 && !!window.__gofastr.loadedModules.actionloader`),
+		chromedptest.EvalInto(`[window.__hdrFires, window.__pageFires]`, &counts),
+	)
+	steps := []struct {
+		name, js string
+		want     []int
+	}{
+		{"scoped-1", `const m = document.getElementById('m'); m.innerHTML = '<div data-component="page"><i data-action-mount="go"></i></div>'; window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { root: m } })); 0`, []int{2, 2}},
+		{"scoped-2", `const m = document.getElementById('m'); m.innerHTML = '<div data-component="page"><i data-action-mount="go"></i></div>'; window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: { root: m } })); 0`, []int{3, 3}},
+		{"rootless", `window.dispatchEvent(new CustomEvent('gofastr:navigate', { detail: {} })); 0`, []int{4, 4}},
+	}
+	for _, st := range steps {
+		chromedptest.MustDof(t, ctx, st.name,
+			chromedp.Evaluate[chromedp.Void](`(() => { `+st.js+` })()`),
+			chromedp.Sleep(150*time.Millisecond),
+			chromedptest.EvalInto(`[window.__hdrFires, window.__pageFires]`, &counts),
+		)
+		if !slices.Equal(counts, st.want) {
+			t.Fatalf("%s: [hdrFires, pageFires] = %v, want %v", st.name, counts, st.want)
+		}
+	}
+}
+
+func TestHydrateMutationOrderDetachBeforeScan(t *testing.T) {
+	chromedptest.Parallel(t)
+	mux := http.NewServeMux()
+	mountCoreJS(t, mux)
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		writeHTML(w, `<!doctype html><html><head></head><body>
+  <div id="old">old</div><div id="slot" data-cui-signal="box" data-cui-signal-mode="html"></div><div id="host"></div>
+  <script src="/__gofastr/runtime.js"></script>
+</body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	ctx := chromedptest.Context(t, chromedptest.Timeout(45*time.Second), chromedptest.Reusable())
+
+	var order []string
+	chromedptest.MustDof(t, ctx, "detach-before-scan",
+		chromedp.Navigate(srv.URL+"/"),
+		chromedp.Poll[chromedp.Void](`!!window.__gofastr?._detach`),
+		chromedp.Evaluate[chromedp.Void](`(() => {
+  const G = window.__gofastr;
+  window.__order = [];
+  G._detach.add(() => window.__order.push('detach:' + (document.getElementById('old') ? 'present' : 'gone')));
+  G.loadedModules.orderprobe = true;
+  (G._moduleScanners ||= {}).orderprobe = (r) => { if (r && r.id) window.__order.push('scan:' + r.id); };
+  document.getElementById('old').remove();
+  G.setSignal('box', '<div id="inserted">hi</div>');
+})()`),
+		chromedp.Poll[chromedp.Void](`window.__order.length >= 2`, chromedp.WithPollingTimeout(3*time.Second)),
+		chromedp.Sleep(100*time.Millisecond),
+		chromedptest.EvalInto(`window.__order`, &order),
+	)
+	if want := []string{"detach:gone", "scan:inserted"}; !slices.Equal(order, want) {
+		t.Fatalf("mutation order = %v, want %v", order, want)
+	}
+	chromedptest.MustDof(t, ctx, "ancestor-dedup",
+		chromedp.Evaluate[chromedp.Void](`(() => {
+  window.__order = [];
+  const o = document.createElement('div'); o.id = 'outer';
+  const i = document.createElement('div'); i.id = 'inner';
+  o.appendChild(i);
+  document.getElementById('host').appendChild(o);
+  const i2 = document.createElement('div'); i2.id = 'inner2';
+  o.appendChild(i2);
+})()`),
+		chromedp.Poll[chromedp.Void](`window.__order.length >= 1`, chromedp.WithPollingTimeout(3*time.Second)),
+		chromedp.Sleep(100*time.Millisecond),
+		chromedptest.EvalInto(`window.__order`, &order),
+	)
+	if want := []string{"scan:outer"}; !slices.Equal(order, want) {
+		t.Fatalf("ancestor-dedup order = %v, want %v", order, want)
+	}
+}
+
 // A component inserted after load (an overlay, an island swap) whose compiled action script this page has not loaded.
 func TestActionLoaderLoadsInsertedComponentScript(t *testing.T) {
 	chromedptest.Parallel(t)

@@ -10,8 +10,8 @@
     _fed: new Set(),
 
     /** Read the current value of a named signal (undefined when unset). */
-    getSignal(name) {
-      return own(this._signals, name) ? this._signals[name].value : undefined;
+    getSignal(k) {
+      return own(this._signals, k) ? this._signals[k].value : undefined;
     },
     /** Push a value into a named signal and reflect into [data-cui-signal] nodes. */
     setSignal(name, value, opts) {
@@ -22,59 +22,60 @@
       const s = own(this._signals, name) ? this._signals[name] : (this._signals[name] = { value: undefined, listeners: [] });
       s.untrusted = !!opts?.untrusted;
       s.value = value;
-      for (const fn of s.listeners) {
-        try { fn(value); } catch (_) {}
-      }
-      _all('[data-cui-signal="' + CSS.escape(String(name)) + '"]').forEach((node) => {
-        if (!this._renderSignal(node, s, value)) return;
-        if (node.hasAttribute('data-cui-flash-on-update') && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-          const dur = parseInt(node.getAttribute('data-cui-flash-duration-ms') || '600', 10);
-          node.classList.remove('cui-flash');
-          node.offsetWidth;
-          node.classList.add('cui-flash');
-          setTimeout(() => node.classList.remove('cui-flash'), dur);
-        }
+      for (const fn of s.listeners) try { fn(value); } catch (_) {}
+      const fl = [];
+      let red;
+      for (const node of _all('[data-cui-signal="' + CSS.escape(String(name)) + '"]')) {
+        if (!this._renderSignal(node, s, value)) continue;
+        if (node.hasAttribute('data-cui-flash-on-update') && !(red ??= !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) fl.push(node);
         if (node.hasAttribute('data-cui-scroll-bottom-on-update')) {
           const sel = node.getAttribute('data-cui-scroll-bottom-on-update');
-          let target = node;
-          if (sel) { try { target = node.querySelector(sel) || _one(sel) || node; } catch (_) {} }
-          Promise.resolve().then(() => { try { target.scrollTop = target.scrollHeight; } catch (_) {} });
+          let t = node;
+          if (sel) { try { t = node.querySelector(sel) || _one(sel) || node; } catch (_) {} }
+          Promise.resolve().then(() => { try { t.scrollTop = t.scrollHeight; } catch (_) {} });
         }
+      }
+      if (fl.length) requestAnimationFrame(() => {
+        fl.forEach((e) => { clearTimeout(e._cuiFT); e.classList.remove('cui-flash'); });
+        fl[0].offsetWidth;
+        fl.forEach((e) => {
+          if (!e.isConnected) return;
+          e.classList.add('cui-flash');
+          e._cuiFT = setTimeout(() => e.classList.remove('cui-flash'), parseInt(e.getAttribute('data-cui-flash-duration-ms') || 600, 10));
+        });
       });
     },
 
     // Render value into one bound node by mode; returns false when html mode refuses non-string values.
-    _renderSignal(node, slot, value) {
-      const mode = node.getAttribute('data-cui-signal-mode') || 'text';
+    _renderSignal(n, s, value) {
+      const mode = n.getAttribute('data-cui-signal-mode') || 'text';
       if (mode === 'html') {
         if (typeof value !== 'string') return false;
         // Untrusted (URL-seeded) and live-feed slots render as text, never markup.
-        if (slot.untrusted || this._fed.has(node.getAttribute('data-cui-signal'))) { node.textContent = value; return true; }
-        node.innerHTML = _html(value);
-        this.scanAndLoadCSS(node);
-        if (node.querySelector?.('[data-hui-toast]')) {
-          this.loadModule('headless-feedback').then(() => this._initToasts(node)).catch(() => {});
-        }
+        if (s.untrusted || this._fed.has(n.getAttribute('data-cui-signal'))) { n.textContent = value; return true; }
+        n.innerHTML = _html(value);
+        this.scanAndLoadCSS(n);
+        if (n.querySelector?.('[data-hui-toast]')) this.loadModule('headless-feedback').then(() => this._initToasts(n)).catch(() => {});
       } else if (mode !== 'attr' && value && typeof value === 'object' && value.ok === false) {
         const t = value.text ? ('' + value.text).slice(0, 200) : '';
-        node.textContent = say('runtime.request_failed_status', 'Request failed ({{status}})', { status: value.status || '?' }) + (t ? ' \u2014 ' + t : '');
+        n.textContent = say('runtime.request_failed_status', 'Request failed ({{status}})', { status: value.status || '?' }) + (t ? ' \u2014 ' + t : '');
       } else {
         let v = value && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
         if (mode === 'attr') {
-          const attr = (node.getAttribute('data-cui-signal-attr') || 'value').toLowerCase();
-          if (this._isUnsafeSignalUrl(attr, v)) v = '';
-          if (/^(disabled|hidden|checked|open|selected)$/.test(attr)) {
+          const a = (n.getAttribute('data-cui-signal-attr') || 'value').toLowerCase();
+          if (this._isUnsafeSignalUrl(a, v)) v = '';
+          if (/^(disabled|hidden|checked|open|selected)$/.test(a)) {
             const on = !!value && value !== 'false';
-            node.toggleAttribute(attr, on);
-            if (attr === 'checked') node.checked = on;
-            if (attr === 'selected') node.selected = on;
+            n.toggleAttribute(a, on);
+            if (a === 'checked') n.checked = on;
+            if (a === 'selected') n.selected = on;
           } else {
-            node.setAttribute(attr, v);
-            if (attr === 'value' && 'value' in node) node.value = v;
+            n.setAttribute(a, v);
+            if (a === 'value' && 'value' in n) n.value = v;
           }
-          if (attr === 'data-active') node.querySelectorAll(':scope>[role=tablist]>[role=tab]').forEach((b, k) => b.setAttribute('aria-selected', (b.getAttribute('data-cui-tab-index') || k + '') === v));
+          if (a === 'data-active') n.querySelectorAll(':scope>[role=tablist]>[role=tab]').forEach((b, k) => b.setAttribute('aria-selected', (b.getAttribute('data-cui-tab-index') || k + '') === v));
         } else {
-          node.textContent = v;
+          n.textContent = v;
         }
       }
       return true;
@@ -93,42 +94,35 @@
 
   // Delegated signal mutations (tabs, counters, toggles work before any demand module loads).
   D.addEventListener('click', (e) => {
-    const node = _E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
-    if (!node || !D.contains(node)) return;
+    const n = _E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]');
+    if (!n || !D.contains(n)) return;
     e._cuiSig = !e.defaultPrevented;
     e.preventDefault();
-
-    const set = node.getAttribute('data-cui-signal-set');
+    const g = (a) => n.getAttribute('data-cui-signal-' + a), set = g('set'), inc = g('inc'), tog = g('toggle');
     if (set) {
-      const sep = set.indexOf(':');
-      if (sep) _G.setSignal(sep > 0 ? set.slice(0, sep) : set, sep > 0 ? set.slice(sep + 1) : '');
+      const i = set.indexOf(':');
+      if (i) _G.setSignal(i > 0 ? set.slice(0, i) : set, i > 0 ? set.slice(i + 1) : '');
     }
-
-    const inc = node.getAttribute('data-cui-signal-inc');
     if (inc) {
-      const sep = inc.indexOf(':');
-      const name = sep > 0 ? inc.slice(0, sep) : inc;
-      const delta = sep > 0 ? Number(inc.slice(sep + 1)) : 1;
-      _G.setSignal(name, (Number(_G.getSignal(name)) || 0) + delta);
+      const i = inc.indexOf(':'), k = i > 0 ? inc.slice(0, i) : inc;
+      _G.setSignal(k, (Number(_G.getSignal(k)) || 0) + (i > 0 ? Number(inc.slice(i + 1)) : 1));
     }
-
-    const toggle = node.getAttribute('data-cui-signal-toggle');
-    if (toggle) {
-      const current = _G.getSignal(toggle);
-      _G.setSignal(toggle, !current || current === 'false' || current === '0');
+    if (tog) {
+      const c = _G.getSignal(tog);
+      _G.setSignal(tog, !c || c === 'false' || c === '0');
     }
   });
 
   // Apply SSR signal seed before hydration (own-prop writes only; non-page keys marked global).
   if (window.__gofastr_signals_seed) {
-    const store = _G._signals;
+    const S = _G._signals;
     const seed = window.__gofastr_signals_seed;
-    const pageNames = _readInlineJSON('gofastr-signals-page');
+    const p = _readInlineJSON('gofastr-signals-page');
     for (const k in seed) {
       if (!own(seed, k) || isReservedSignalKey(k)) continue;
-      if (own(store, k)) store[k].value = seed[k];
-      else store[k] = { value: seed[k], listeners: [] };
-      if (!(Array.isArray(pageNames) && pageNames.includes(k))) store[k].global = true;
+      if (own(S, k)) S[k].value = seed[k];
+      else S[k] = { value: seed[k], listeners: [] };
+      if (!(Array.isArray(p) && p.includes(k))) S[k].global = true;
     }
   }
   _G._fedScan();

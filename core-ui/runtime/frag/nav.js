@@ -6,9 +6,9 @@
   // Router table (populated from window.__gofastr_routes)
   // -----------------------------------------------------------------------
   const routes = new Map();
-  const registerRoutes = (routeList) => {
-    if (!Array.isArray(routeList)) return;
-    for (const r of routeList) {
+  const registerRoutes = (rs) => {
+    if (!Array.isArray(rs)) return;
+    for (const r of rs) {
       routes.set(r.path ?? r.Path, {
         preload: r.preload ?? r.Preload ?? '',
         layouts: r.layouts ?? r.Layouts ?? [],
@@ -22,27 +22,25 @@
 
   // LRU screen cache (path -> { html, title, layer, vt }).
   const screenCache = new Map();
-  const sseMeta = (d) => (d || document).querySelector('meta[name="gofastr-sse"]');
+  const sseMeta = (d) => (d || D).querySelector('meta[name="gofastr-sse"]');
   const _who = /\b(session|tab)=[^&]*/g;
   const MAX_CACHE_SIZE = 20;
 
-  const cacheScreen = (path, html, title, layer) => {
-    if (routeEntry(path)?.noCache) return;
-    screenCache.delete(path);
+  const cacheScreen = (p, h, t, l) => {
+    if (routeEntry(p)?.noCache) return;
+    screenCache.delete(p);
     if (screenCache.size >= MAX_CACHE_SIZE) screenCache.delete(screenCache.keys().next().value);
-    screenCache.set(path, { html, title, layer: layer || '', vt: (_G._navHooks.transition?.pick() || '') });
+    screenCache.set(p, { html: h, title: t, layer: l || '', vt: _G._navHooks.transition?.pick() || '' });
   };
 
   // Layout chain walkers (attribute-compare because keys contain '/' and ':').
-  const domChainKeys = (d) => [...(d || document).querySelectorAll('[data-cui-layout-key]')].map((el) => el.getAttribute('data-cui-layout-key'));
-  const findSlot = (key, d) => {
-    if (!key) return null;
-    for (const el of (d || document).querySelectorAll('[data-cui-layout-slot]')) {
-      if (el.getAttribute('data-cui-layout-slot') === key) return el;
-    }
+  const domChainKeys = (d) => [...(d || D).querySelectorAll('[data-cui-layout-key]')].map((e) => e.getAttribute('data-cui-layout-key'));
+  const findSlot = (k, d) => {
+    if (!k) return null;
+    for (const e of (d || D).querySelectorAll('[data-cui-layout-slot]')) if (e.getAttribute('data-cui-layout-slot') === k) return e;
     return null;
   };
-  const mainEl = () => document.querySelector('[role="main"]') ?? document.querySelector('main');
+  const mainEl = () => D.querySelector('[role="main"]') ?? D.querySelector('main');
   const swapKeyOf = (r) => {
     const k = r.headers.get('X-Gofastr-Swap') || '';
     try { return decodeURIComponent(k); } catch (_) { return k; }
@@ -50,18 +48,18 @@
 
   // Typed segment constraints matching core-ui/app/constraints.go.
   const _segTest = { int: /^\d+$/, uuid: /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i, alpha: /^[a-z]+$/i, alnum: /^[a-z\d]+$/i };
-  const _routeSeg = (s) => { try { s = decodeURIComponent(s); } catch (_) {} return s.replace(/[%/]/g, (part) => encodeURIComponent(part)); };
-  const _routeMatch = (seg, part) => seg[0] === ':' ? (_segTest[seg.split(':')[2]] || /./).test(part) : seg === part;
-  const routeEntry = (path) => {
-    const clean = _unlocalize(path.split(/[?#]/)[0]).split('/').map(_routeSeg).join('/');
-    const r = routes.get(clean) || clean !== '/' && routes.get(clean.endsWith('/') ? clean.slice(0, -1) : clean + '/');
+  const _routeSeg = (s) => { try { s = decodeURIComponent(s); } catch (_) {} return s.replace(/[%/]/g, (x) => encodeURIComponent(x)); };
+  const _routeMatch = (s, p) => s[0] === ':' ? (_segTest[s.split(':')[2]] || /./).test(p) : s === p;
+  const routeEntry = (p) => {
+    const c = _unlocalize(p.split(/[?#]/)[0]).split('/').map(_routeSeg).join('/');
+    const r = routes.get(c) || c !== '/' && routes.get(c.endsWith('/') ? c.slice(0, -1) : c + '/');
     if (r) return r;
-    const parts = clean.split('/').filter(Boolean);
-    for (const [pattern, entry] of routes) {
-      if (!pattern.includes(':')) continue;
-      const pp = pattern.split('/').filter(Boolean);
-      if (pattern.includes('*') ? parts.length < pp.length : pp.length !== parts.length) continue;
-      if (pp.every((seg, i) => _routeMatch(seg, parts[i]))) return entry;
+    const ps = c.split('/').filter(Boolean);
+    for (const [k, e] of routes) {
+      if (!k.includes(':')) continue;
+      const pp = k.split('/').filter(Boolean);
+      if (k.includes('*') ? ps.length < pp.length : pp.length !== ps.length) continue;
+      if (pp.every((s, i) => _routeMatch(s, ps[i]))) return e;
     }
     return null;
   };
@@ -72,12 +70,12 @@
       const to = routeEntry(cur)?.redirect;
       if (!to || to.includes('/:') || to.includes('{') || !_G._originOK(to)) return d;
       try {
-        const s = new URL(cur, document.baseURI);
-        d = new URL(routeEntry(to) ? _lp(to) : to, document.baseURI);
+        const s = new URL(cur, D.baseURI);
+        d = new URL(routeEntry(to) ? _lp(to) : to, D.baseURI);
         if (!d.search) d.search = s.search;
         else if (s.search) {
-          const dp = d.searchParams, keys = new Set(dp.keys());
-          for (const [k, v] of s.searchParams) if (!keys.has(k)) dp.append(k, v);
+          const dp = d.searchParams, ks = new Set(dp.keys());
+          for (const [k, v] of s.searchParams) if (!ks.has(k)) dp.append(k, v);
         }
         d.hash ||= s.hash;
         cur = d.pathname + d.search + d.hash;
@@ -85,23 +83,23 @@
     }
     return null;
   };
-  const sharedDepth = (layouts) => {
+  const sharedDepth = (ls) => {
     const dom = domChainKeys();
     let d = 0;
-    while (d < dom.length && d < layouts.length && layouts[d] && dom[d] === layouts[d]) d++;
+    while (d < dom.length && d < ls.length && ls[d] && dom[d] === ls[d]) d++;
     return d;
   };
 
   // Document boundaries: locale switch or changed [data-cui-doc] script set requires a real document load.
-  const crossesDocBoundary = (destPath) => {
-    if (_localeOf(destPath) !== _localeOf(location.pathname)) return true;
-    const dest = routeEntry(destPath)?.docScripts || [];
-    const srcs = [...document.querySelectorAll('script[data-cui-doc]')].map((s) => s.getAttribute('src')).filter(Boolean);
+  const crossesDocBoundary = (p) => {
+    if (_localeOf(p) !== _localeOf(location.pathname)) return true;
+    const dest = routeEntry(p)?.docScripts || [];
+    const srcs = [...D.querySelectorAll('script[data-cui-doc]')].map((s) => s.getAttribute('src')).filter(Boolean);
     return srcs.sort().join('\n') !== dest.join('\n');
   };
   const _docRedirect = (to) => !_G._originOK(to) || (crossesDocBoundary(to) && (location.replace(to), true));
   _G._docRedirect = _docRedirect;
-  const _followed = (r, path) => {
+  const _followed = (r, p) => {
     const d = r.headers.get('X-Gofastr-Document');
     if (d) {
       if (!/^https?:\/\//i.test(d)) throw new Error('HTTP 303');
@@ -111,29 +109,29 @@
     if (!r.redirected || !r.url) return '';
     if (!_G._sameOrigin(r.url)) { location.replace(r.url); return null; }
     const to = resolvePath(r.url);
-    return to === path ? '' : _docRedirect(to) ? null : to;
+    return to === p ? '' : _docRedirect(to) ? null : to;
   };
   _G._followed = _followed;
 
   // Sync page-owned head metadata (<meta>/<link data-cui-page-meta> + csrf-token); never copies scripts or on* handlers.
-  const syncPageHead = (root, skipCSRF) => {
-    const c = root && (root.matches?.('template[data-cui-page-head]') ? root : root.querySelector('template[data-cui-page-head]'));
-    const s = c ? new DOMParser().parseFromString(_html(c.getAttribute('data-cui-page-head') || ''), 'text/html') : (root?.nodeType === 9 ? root : null);
+  const syncPageHead = (r, sk) => {
+    const c = r && (r.matches?.('template[data-cui-page-head]') ? r : r.querySelector('template[data-cui-page-head]'));
+    const s = c ? new DOMParser().parseFromString(_html(c.getAttribute('data-cui-page-head') || ''), 'text/html') : (r?.nodeType === 9 ? r : null);
     if (!s) return;
-    const nodes = s.querySelectorAll(':is(meta,link)[data-cui-page-meta],meta[name="csrf-token"]');
-    document.head.querySelectorAll(':is(meta,link)[data-cui-page-meta]').forEach(n => { if (n.name !== 'csrf-token') n.remove(); });
-    for (const n of nodes) {
+    const ns = s.querySelectorAll(':is(meta,link)[data-cui-page-meta],meta[name="csrf-token"]');
+    D.head.querySelectorAll(':is(meta,link)[data-cui-page-meta]').forEach(n => { if (n.name !== 'csrf-token') n.remove(); });
+    for (const n of ns) {
       if (n.matches('meta:not([name]):not([property]),meta[http-equiv]')) continue;
       if (n.tagName === 'LINK') {
         try { if (!/^https?:$/.test(new URL(n.getAttribute('href'), location.href).protocol)) continue; } catch (_) { continue; }
       }
-      const copy = n.cloneNode();
-      for (const a of copy.getAttributeNames()) if (/^on/i.test(a)) copy.removeAttribute(a);
-      if (copy.name === 'csrf-token') {
-        if (skipCSRF) continue;
-        document.head.querySelector('meta[name="csrf-token"]')?.remove();
+      const cp = n.cloneNode();
+      for (const a of cp.getAttributeNames()) if (/^on/i.test(a)) cp.removeAttribute(a);
+      if (cp.name === 'csrf-token') {
+        if (sk) continue;
+        D.head.querySelector('meta[name="csrf-token"]')?.remove();
       }
-      document.head.append(copy);
+      D.head.append(cp);
     }
   };
 
@@ -154,37 +152,37 @@
     }
     const skip = s.querySelector('[data-skip-link]');
     if (skip) c.setAttribute('data-cui-skip-label', skip.textContent);
-    c.setAttribute('data-cui-strings', JSON.stringify(s == document ? _says : _json(s.getElementById('gofastr-strings')?.textContent)));
+    c.setAttribute('data-cui-strings', JSON.stringify(s == D ? _says : _json(s.getElementById('gofastr-strings')?.textContent)));
     return c.outerHTML;
   };
   _G._docCarrier = docCarrier;
   const docSeed = (s) => {
-    const flat = _json(s.getElementById('gofastr-signals')?.textContent);
-    const names = _json(s.getElementById('gofastr-signals-page')?.textContent);
-    if (!flat || !Array.isArray(names)) return '';
+    const f = _json(s.getElementById('gofastr-signals')?.textContent);
+    const ns = _json(s.getElementById('gofastr-signals-page')?.textContent);
+    if (!f || !Array.isArray(ns)) return '';
     const p = {};
-    for (const k of names) p[k] = flat[k];
+    for (const k of ns) p[k] = f[k];
     return '<script type="application/json" id="gofastr-signals-partial">' + JSON.stringify({ p }).replace(/</g, '\\u003c') + '</script>';
   };
   _G._docSeed = docSeed;
 
   const initialMain = mainEl();
   if (initialMain) {
-    cacheScreen(location.pathname + location.search, docCarrier(document) + docSeed(document) + initialMain.innerHTML, document.title, initialMain.getAttribute('data-cui-layout-slot') || '');
+    cacheScreen(location.pathname + location.search, docCarrier(D) + docSeed(D) + initialMain.innerHTML, D.title, initialMain.getAttribute('data-cui-layout-slot') || '');
   }
 
-  const resolvePath = (href) => {
-    try { const u = new URL(href, location.href); return u.pathname + u.search; }
-    catch (_) { return href; }
+  const resolvePath = (h) => {
+    try { const u = new URL(h, location.href); return u.pathname + u.search; }
+    catch (_) { return h; }
   };
 
   const _pendingNav = new Map();
-  const _navLive = (epoch) => epoch === _G._navEpoch;
+  const _navLive = (ep) => ep === _G._navEpoch;
 
   // Strict-CSP-clean error toast (styled via frameworkBuiltinCSS .cui-nav-toast).
   const _showNavToast = (msg) => {
     const t = doc.singleton('cui-nav-toast', () => {
-      const d = document.createElement('div');
+      const d = D.createElement('div');
       d.className = 'cui-nav-toast';
       d.setAttribute('role', 'alert');
       return d;
@@ -192,23 +190,21 @@
     t.textContent = msg;
     t.classList.add('is-visible');
     clearTimeout(t._fuiTimer);
-    t._fuiTimer = setTimeout(() => t.classList.remove('is-visible'), 8000);
+    t._fuiTimer = setTimeout(() => t.classList.remove('is-visible'), 8e3);
   };
 
   // Wait for component sheets before hash/history scroll; cancel only on superseding nav or real user input.
   let _userScrolls = 0;
   const _userIntent = () => { _userScrolls++; };
-  for (const ev of ['wheel', 'touchmove', 'keydown', 'pointerdown']) {
-    addEventListener(ev, _userIntent, { capture: true, passive: true });
-  }
+  for (const ev of ['wheel', 'touchmove', 'keydown', 'pointerdown']) addEventListener(ev, _userIntent, { capture: true, passive: true });
   const _settleScroll = async (fn) => {
-    const epoch = _G._navEpoch, u0 = _userScrolls;
-    await _G._sheetsFor(document);
-    if (!_navLive(epoch) || _userScrolls !== u0) return;
+    const ep = _G._navEpoch, u0 = _userScrolls;
+    await _G._sheetsFor(D);
+    if (!_navLive(ep) || _userScrolls !== u0) return;
     fn();
     const x = scrollX, y = scrollY;
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (_navLive(epoch) && _userScrolls === u0 && scrollX === x && scrollY === y) fn();
+      if (_navLive(ep) && _userScrolls === u0 && scrollX === x && scrollY === y) fn();
     }));
   };
 
@@ -216,9 +212,9 @@
     const id = (location.hash || '').replace(/^#/, '');
     _settleScroll(() => {
       if (id) {
-        let el = document.getElementById(id);
-        if (!el) try { el = document.getElementById(decodeURIComponent(id)); } catch (_) {}
-        if (el) { el.scrollIntoView({ block: 'start' }); return; }
+        let e = D.getElementById(id);
+        if (!e) try { e = D.getElementById(decodeURIComponent(id)); } catch (_) {}
+        if (e) { e.scrollIntoView({ block: 'start' }); return; }
       }
       scrollTo(0, 0);
     });
@@ -227,13 +223,11 @@
   // Manual history entry tagging ({__fui, __fup}) and scroll/disclosure reload restoration.
   try { history.scrollRestoration = 'manual'; } catch (_) {}
   const SCROLL_KEY = 'gofastr:scroll';
-  const _scrollStore = (() => {
-    try { return JSON.parse(sessionStorage.getItem(SCROLL_KEY)) || {}; } catch (_) { return {}; }
-  })();
+  const _scrollStore = (() => { try { return JSON.parse(sessionStorage.getItem(SCROLL_KEY)) || {}; } catch (_) { return {}; } })();
   let _entrySeq = 0;
-  for (const k in _scrollStore) { const n = +k; if (n > _entrySeq) _entrySeq = n; }
-  let _entryId = 0, _held = 0;
-  addEventListener('gofastr:navigate', () => _held = 0);
+  for (const k in _scrollStore) if (+k > _entrySeq) _entrySeq = +k;
+  let _entryId = 0, _held = 0, _hasEnv = null;
+  addEventListener('gofastr:navigate', () => { _held = 0; _hasEnv = null; });
   const _entryTag = (step) => {
     const s = history.state, p = s && s.__fup;
     return { __fui: step || !(s && s.__fui) ? ++_entrySeq : s.__fui, __fup: p ? [p[0], p[1] + step] : [Math.random(), 0] };
@@ -251,12 +245,11 @@
   _adopt();
   const _bootEntry = _scrollStore[_entryId] || [];
   const _pos = (o = {}) => {
-    for (const el of document.querySelectorAll('[data-cui-scroll-persist]')) {
-      const k = el.getAttribute('data-cui-scroll-persist');
-      if (!k || isReservedSignalKey(k)) continue;
-      o[k] = el.scrollTop | 0;
+    for (const e of _all('[data-cui-scroll-persist]')) {
+      const k = e.getAttribute('data-cui-scroll-persist');
+      if (k && !isReservedSignalKey(k)) o[k] = e.scrollTop | 0;
     }
-    return [scrollX | 0, scrollY | 0, o, document.querySelector('[data-hui-toc] a.is-active, [data-hui-rail] a.is-active')?.getAttribute('href')];
+    return [scrollX | 0, scrollY | 0, o, _one('[data-hui-toc] a.is-active, [data-hui-rail] a.is-active')?.getAttribute('href')];
   };
   const _persistScroll = () => {
     _scrollStore[_held || _entryId] = _pos();
@@ -269,82 +262,71 @@
   };
   addEventListener('scroll', () => { _scrollStore[_held || _entryId] = [scrollX | 0, scrollY | 0]; }, { passive: true });
   addEventListener('scrollend', _persistScroll);
-  document.addEventListener('scrollend', (e) => { if (e.target?.hasAttribute?.('data-cui-scroll-persist')) _persistScroll(); }, { capture: true, passive: true });
-  addEventListener('visibilitychange', () => document.hidden && _persistScroll());
+  D.addEventListener('scrollend', (e) => { if (e.target?.hasAttribute?.('data-cui-scroll-persist')) _persistScroll(); }, { capture: true, passive: true });
+  addEventListener('visibilitychange', () => D.hidden && _persistScroll());
   addEventListener('pagehide', _persistScroll);
-  const _restoreKeyed = (keyed, restored = []) => {
-    for (const el of document.querySelectorAll('[data-cui-scroll-persist]')) {
-      const y = keyed?.[el.getAttribute('data-cui-scroll-persist')];
-      if (typeof y === 'number') {
-        el.scrollTop = y;
-        el._cuiScrollRestored = true;
-        restored.push([el, y]);
-      }
+  const _restoreKeyed = (ks, rs = []) => {
+    for (const e of _all('[data-cui-scroll-persist]')) {
+      const y = ks?.[e.getAttribute('data-cui-scroll-persist')];
+      if (typeof y === 'number') e.scrollTop = y, e._cuiScrollRestored = true, rs.push([e, y]);
     }
-    return restored;
+    return rs;
   };
   const _putScroll = (p) => { _restoreKeyed(p[2]); scrollTo(p[0], p[1]); };
   const _restoreReloadState = () => {
-    for (const d of document.querySelectorAll('details[data-hui-disclosure-persist]')) _restoreDisclosure(d);
-    const e = _bootEntry, restored = _restoreKeyed(e[2]);
-    const tocHref = location.hash || e[3];
-    if (typeof tocHref === 'string' && tocHref) {
-      for (const nav of document.querySelectorAll('[data-hui-toc], [data-hui-rail]')) {
+    for (const d of _all('details[data-hui-disclosure-persist]')) _restoreDisclosure(d);
+    const e = _bootEntry, rs = _restoreKeyed(e[2]), th = location.hash || e[3];
+    if (typeof th === 'string' && th) {
+      for (const nav of _all('[data-hui-toc], [data-hui-rail]')) {
         for (const a of nav.querySelectorAll('a[href^="#"]')) {
-          if (a.getAttribute('href') === tocHref) {
-            a.classList.add('is-active');
-            a.setAttribute('aria-current', 'true');
-            break;
-          }
+          if (a.getAttribute('href') === th) { a.classList.add('is-active'); a.setAttribute('aria-current', 'true'); break; }
         }
       }
     }
     const p0 = !location.hash && e.length && e;
     if (p0) scrollTo(p0[0], p0[1]);
-    if (p0 || restored.length) {
+    if (p0 || rs.length) {
       requestAnimationFrame(() => {
         if (_userScrolls) return;
-        for (const [el, y] of restored) if (el.scrollTop !== y) el.scrollTop = y;
+        for (const [el, y] of rs) if (el.scrollTop !== y) el.scrollTop = y;
         if (p0 && (scrollX !== p0[0] || scrollY !== p0[1])) scrollTo(p0[0], p0[1]);
       });
     }
   };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _restoreReloadState, { once: true });
+  if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', _restoreReloadState, { once: true });
   else _restoreReloadState();
 
-  const _pushPub = (url, o) => _G._pushURL(url, o);
-  const _pushURL = (url, { replace = false } = {}) => {
+  const _pushPub = (u, o) => _G._pushURL(u, o);
+  const _pushURL = (u, { replace = false } = {}) => {
     if (!replace) _scrollStore[_held || _entryId] = _pos();
     const t = _entryTag(+!replace);
-    try { history[replace ? 'replaceState' : 'pushState'](replace ? { ...history.state, ...t } : t, '', url); } catch (_) { return 1; }
+    try { history[replace ? 'replaceState' : 'pushState'](replace ? { ...history.state, ...t } : t, '', u); } catch (_) { return 1; }
     _entryId = t.__fui;
-    if (!replace || url === _G._navBase) _held = 0;
+    if (!replace || u === _G._navBase) _held = 0;
     currentPath = location.pathname + location.search;
   };
 
   let _navRing;
-  const _focusSwapTarget = (el) => {
+  const _focusSwapTarget = (e) => {
     if (_navRing === null) return _navRing = void 0;
-    el?.focus({ preventScroll: true, focusVisible: _navRing });
+    e?.focus({ preventScroll: true, focusVisible: _navRing });
   };
 
-  const swapAtSlot = (slot, html) => {
-    slot.innerHTML = _html(html);
-    mergeSeedFromDOM(slot);
-    _G.scanAndLoadCSS(slot);
-    _focusSwapTarget(slot);
-    return slot;
+  const swapAtSlot = (sl, h) => {
+    sl.innerHTML = _html(h);
+    mergeSeedFromDOM(sl);
+    _G.scanAndLoadCSS(sl);
+    _focusSwapTarget(sl);
+    return sl;
   };
 
   let _visitorLoad;
-  const adoptVisitor = (pdoc) => {
-    const vs = pdoc?.querySelector('script[data-cui-visitor]');
-    const src = vs?.getAttribute('src');
+  const adoptVisitor = (pd) => {
+    const vs = pd?.querySelector('script[data-cui-visitor]'), src = vs?.getAttribute('src');
     if (!vs || !src || !/^\/__gofastr\/visitor\.js(\?[^"'<>]*)?$/.test(src)) return;
-    if (_visitorLoad) return _visitorLoad;
-    if (document.querySelector('script[data-cui-visitor]')) return;
+    if (_visitorLoad || _one('script[data-cui-visitor]')) return _visitorLoad;
     return (_visitorLoad = new Promise((done) => {
-      const s = document.createElement('script');
+      const s = D.createElement('script');
       const fin = (ok) => {
         if (!tm) return;
         clearTimeout(tm); tm = 0;
@@ -352,12 +334,12 @@
         _visitorLoad = null;
         done();
       };
-      let tm = setTimeout(fin, 5000);
+      let tm = setTimeout(fin, 5e3);
       s.setAttribute('data-cui-visitor', vs.getAttribute('data-cui-visitor') || '');
       s.src = _scriptURL(src);
       s.onload = () => fin(1);
       s.onerror = () => fin();
-      document.head.appendChild(s);
+      D.head.appendChild(s);
     }));
   };
 
@@ -374,25 +356,22 @@
     return el;
   };
 
-  const applyDocShell = (root, skipCSRF) => {
-    syncPageHead(root, skipCSRF);
-    const fresh = root && root.querySelector('template[data-cui-page-head][data-cui-lang]');
-    if (fresh) _says = _json(fresh.getAttribute('data-cui-strings')) || {};
-    const c = fresh || root && (root.matches('[data-cui-lang],[data-cui-skip-label]')
-      ? root : root.querySelector('[data-cui-lang],[data-cui-skip-label]'));
+  const applyDocShell = (r, sk) => {
+    syncPageHead(r, sk);
+    const f = r && r.querySelector('template[data-cui-page-head][data-cui-lang]');
+    if (f) _says = _json(f.getAttribute('data-cui-strings')) || {};
+    const c = f || r && (r.matches('[data-cui-lang],[data-cui-skip-label]') ? r : r.querySelector('[data-cui-lang],[data-cui-skip-label]'));
     if (!c) return;
-    const lang = c.getAttribute('data-cui-lang');
+    const lang = c.getAttribute('data-cui-lang'), skip = c.getAttribute('data-cui-skip-label'), link = skip && _one('[data-skip-link]');
     if (lang) doc.setHtmlAttr('lang', lang);
-    const skip = c.getAttribute('data-cui-skip-label');
-    const link = skip && document.querySelector('[data-skip-link]');
     if (link) link.textContent = skip;
   };
   _G._applyDocShell = applyDocShell;
 
-  const finishNav = (path, prevPath, cached, root, ps, skipCSRF, restore) => {
+  const finishNav = (path, prevPath, cached, root, ps, sk, restore) => {
     ps &&= ps();
     _G._navShown++;
-    applyDocShell(root, cached || skipCSRF);
+    applyDocShell(root, cached || sk);
     if (!ps && (location.hash || (prevPath || '').split('?')[0] != path.split('?')[0])) scrollToHash();
     if (ps) _restoreKeyed(ps[2]);
     _G._navBase = null;
@@ -409,67 +388,66 @@
     _showNavToast(err && /^HTTP \d+$/.test(err.message)
       ? say('runtime.load_failed_status', 'Could not load this page ({{status}})', { path, status: err.message })
       : say('runtime.load_failed', 'Could not load this page: check your connection', { path }));
-    const base = _G._navBase;
-    _pushPub(base || location.pathname, { replace: true });
-    currentPath = base;
+    const b = _G._navBase;
+    _pushPub(b || location.pathname, { replace: true });
+    currentPath = b;
   };
 
   /* gofastr:html-response-check */
 
-  const _swapCommit = async (epoch, from, to, apply, pickSrc, css, title) => {
+  const _swapCommit = async (ep, from, to, apply, pickSrc, css, title) => {
     await _G._cssReady(css);
-    if (!_navLive(epoch)) return;
-    document.title = title;
+    if (!_navLive(ep)) return;
+    D.title = title;
     announceRoute(title);
     const T = _G._navHooks.transition;
-    if (T) return T.commit(epoch, from, to, apply, pickSrc, css);
+    if (T) return T.commit(ep, from, to, apply, pickSrc, css);
     apply();
   };
 
-  const loadPage = (path, opts) => {
-    if (!_G._originOK(path)) return;
-    path = resolvePath(path);
-    const d = _red(path + location.hash);
+  const loadPage = (p, o) => {
+    if (!_G._originOK(p)) return;
+    p = resolvePath(p);
+    const d = _red(p + location.hash);
     if (d) {
-      path = d.pathname + d.search;
-      if (crossesDocBoundary(path)) { location.replace(path + d.hash); return; }
-      opts = Object.assign({ from: currentPath }, opts);
-      _pushPub(path + d.hash, { replace: true });
+      p = d.pathname + d.search;
+      if (crossesDocBoundary(p)) { location.replace(p + d.hash); return; }
+      o = Object.assign({ from: currentPath }, o);
+      _pushPub(p + d.hash, { replace: true });
     }
-    if (crossesDocBoundary(path)) { location.assign(path); return; }
+    if (crossesDocBoundary(p)) { location.assign(p); return; }
     const N = _G._navHooks.envelope?.nav;
-    if (_G._navBase === null) _G._navBase = opts?.from || currentPath;
+    if (_G._navBase === null) _G._navBase = o?.from || currentPath;
     doc.setHtmlAttr('aria-busy', 'true');
-    if (N || document.querySelector('[data-cui-outlet],[data-cui-area],template[data-cui-loading]')) {
-      if (N) return N(path, opts);
-      opts = { from: currentPath, ...opts };
-      currentPath = path;
+    if (N || _one('[data-cui-outlet],[data-cui-area],template[data-cui-loading]')) {
+      if (N) return N(p, o);
+      o = { from: currentPath, ...o };
+      currentPath = p;
       const e = ++_G._navEpoch;
-      return _G.loadModule('envelope').then(() => _navLive(e) && _G._navHooks.envelope.nav(currentPath, opts),
-        () => _navLive(e) && _plainLoadPage(currentPath, { bypassCache: true, forceFull: true, ...opts }));
+      return _G.loadModule('envelope').then(() => _navLive(e) && _G._navHooks.envelope.nav(currentPath, o),
+        () => _navLive(e) && _plainLoadPage(currentPath, { bypassCache: true, forceFull: true, ...o }));
     }
-    return _plainLoadPage(path, opts);
+    return _plainLoadPage(p, o);
   };
 
-  const _plainLoadPage = async (path, { bypassCache = false, forceFull = false, from, restore } = {}) => {
-    if (_pendingNav.get(path) === _G._navEpoch) return;
-    const myEpoch = ++_G._navEpoch;
-    _pendingNav.set(path, myEpoch);
-    _G._navHooks.transition?.take(myEpoch);
-    const prevPath = from || currentPath;
-    currentPath = path;
-    const ps = restore;
+  const _plainLoadPage = async (p, { bypassCache = false, forceFull = false, from, restore } = {}) => {
+    if (_pendingNav.get(p) === _G._navEpoch) return;
+    const ep = ++_G._navEpoch;
+    _pendingNav.set(p, ep);
+    _G._navHooks.transition?.take(ep);
+    const prev = from || currentPath, ps = restore;
+    currentPath = p;
 
     try {
-      const layouts = routeEntry(path)?.layouts || [];
-      const cached = bypassCache || forceFull ? null : screenCache.get(path);
+      const ls = routeEntry(p)?.layouts || [], cached = bypassCache || forceFull ? null : screenCache.get(p);
+      const slotFor = (layer) => layer ? findSlot(layer) : ((!ls.length && !domChainKeys().length) ? mainEl() : null);
       if (cached) {
-        screenCache.delete(path);
-        screenCache.set(path, cached);
+        screenCache.delete(p);
+        screenCache.set(p, cached);
         let { html, layer } = cached;
-        const sd = sharedDepth(layouts), deep = sd && domChainKeys()[sd - 1];
+        const sd = sharedDepth(ls), deep = sd && domChainKeys()[sd - 1];
         if (deep && layer !== deep) {
-          const t = document.createElement('template');
+          const t = D.createElement('template');
           t.innerHTML = _html(html);
           const cell = t.content.querySelector(`[data-cui-layout-slot="${CSS.escape(deep)}"]`);
           if (cell) {
@@ -477,119 +455,108 @@
             layer = deep;
           }
         }
-        const slot = layer ? findSlot(layer) : ((!layouts.length && !domChainKeys().length) ? mainEl() : null);
-        if (slot) {
-          _pendingNav.delete(path);
-          await _swapCommit(myEpoch, prevPath, path, () => {
-            finishNav(path, prevPath, true, swapAtSlot(slot, html), ps);
-          }, cached, html, cached.title);
+        const sl = slotFor(layer);
+        if (sl) {
+          _pendingNav.delete(p);
+          await _swapCommit(ep, prev, p, () => finishNav(p, prev, true, swapAtSlot(sl, html), ps), cached, html, cached.title);
           return;
         }
       }
 
       if (!(cached || bypassCache || forceFull) && _G._takePrefetched) {
-        const pf = _G._takePrefetched(path);
-        const slot = pf && (pf.layer ? findSlot(pf.layer) : ((!layouts.length && !domChainKeys().length) ? mainEl() : null));
-        if (slot) {
-          _pendingNav.delete(path);
-          await _swapCommit(myEpoch, prevPath, path, () => {
-            cacheScreen(path, pf.html, pf.title, pf.layer);
-            finishNav(path, prevPath, false, swapAtSlot(slot, pf.html), ps, true);
+        const pf = _G._takePrefetched(p), sl = pf && slotFor(pf.layer);
+        if (sl) {
+          _pendingNav.delete(p);
+          await _swapCommit(ep, prev, p, () => {
+            cacheScreen(p, pf.html, pf.title, pf.layer);
+            finishNav(p, prev, false, swapAtSlot(sl, pf.html), ps, true);
           }, pf, pf.html, pf.title);
           return;
         }
       }
 
-      if (forceFull || ((layouts.length || domChainKeys().length) && sharedDepth(layouts) === 0)) {
-        const fr = await _fetch(path);
-        if (!_navLive(myEpoch)) return;
+      if (forceFull || ((ls.length || domChainKeys().length) && sharedDepth(ls) === 0)) {
+        const fr = await _fetch(p);
+        if (!_navLive(ep)) return;
         _G._inval(fr);
-        const pdoc = parseDoc(await fr.text());
-        if (!_navLive(myEpoch)) return;
-        const to = _followed(fr, path);
+        const pd = parseDoc(await fr.text());
+        if (!_navLive(ep)) return;
+        const to = _followed(fr, p);
         if (to === null) return;
         htmlOnly(fr);
-        const dest = to || path;
+        const dest = to || p;
         if (to) { _pushPub(dest, { replace: true }); currentPath = dest; }
-        const t = pdoc.querySelector('title')?.textContent || document.title;
-        _G._viewer(fr, pdoc);
-        await adoptVisitor(pdoc);
-        if (!_navLive(myEpoch)) return;
-        const nm = pdoc.querySelector('main');
-        await _swapCommit(myEpoch, prevPath, dest, () => {
-          const sourceRoot = shellEl(pdoc) || nm;
-          (nm || sourceRoot)?.insertAdjacentHTML("afterbegin", _html(docCarrier(pdoc) + docSeed(pdoc)));
-          const el = swapShell(sourceRoot);
-          if (!el) {
-            const m = mainEl();
-            if (m) swapAtSlot(m, nm ? nm.innerHTML : '');
-          }
+        const t = pd.querySelector('title')?.textContent || D.title;
+        _G._viewer(fr, pd);
+        await adoptVisitor(pd);
+        if (!_navLive(ep)) return;
+        const nm = pd.querySelector('main');
+        await _swapCommit(ep, prev, dest, () => {
+          const sr = shellEl(pd) || nm;
+          (nm || sr)?.insertAdjacentHTML("afterbegin", _html(docCarrier(pd) + docSeed(pd)));
+          const el = swapShell(sr);
+          if (!el) { const m = mainEl(); if (m) swapAtSlot(m, nm ? nm.innerHTML : ''); }
           if (fr.ok) cacheScreen(dest, nm ? nm.innerHTML : '', t, nm?.getAttribute('data-cui-layout-slot') || '');
-          finishNav(dest, prevPath, false, el || mainEl(), ps);
-        }, null, pdoc, t);
+          finishNav(dest, prev, false, el || mainEl(), ps);
+        }, null, pd, t);
         return;
       }
 
-      const hdrs = { 'X-Gofastr-Navigate': '1', 'X-Gofastr-Markup': '2', ..._G._styleHdr() };
-      const fromPath = (prevPath || '').split('?')[0];
-      if (fromPath && routeEntry(fromPath)) hdrs['X-Gofastr-From'] = fromPath;
-      const resp = await _fetch(path, { headers: hdrs });
-      if (!_navLive(myEpoch)) return;
+      const hdrs = { 'X-Gofastr-Navigate': '1', 'X-Gofastr-Markup': '2', ..._G._styleHdr() }, fp = (prev || '').split('?')[0];
+      if (fp && routeEntry(fp)) hdrs['X-Gofastr-From'] = fp;
+      const resp = await _fetch(p, { headers: hdrs });
+      if (!_navLive(ep)) return;
       _G._viewer(resp);
       const notOk = !resp.ok;
       _G._inval(resp);
 
-      const followed = _followed(resp, path);
+      const followed = _followed(resp, p);
       if (followed === null) return;
-      const redirectTo = resp.headers.get('X-Gofastr-Location') || followed;
-      if (redirectTo) {
-        _pendingNav.delete(path);
-        if (_docRedirect(redirectTo)) return;
-        _pushPub(redirectTo, { replace: true });
-        currentPath = redirectTo;
+      const to = resp.headers.get('X-Gofastr-Location') || followed;
+      if (to) {
+        _pendingNav.delete(p);
+        if (_docRedirect(to)) return;
+        _pushPub(to, { replace: true });
+        currentPath = to;
         doc.removeHtmlAttr('aria-busy');
-        return loadPage(redirectTo, { bypassCache, from: prevPath, restore: ps });
+        return loadPage(to, { bypassCache, from: prev, restore: ps });
       }
 
       htmlOnly(resp);
       const rawHtml = await resp.text();
-      if (!_navLive(myEpoch)) return;
+      if (!_navLive(ep)) return;
       const html = _G._adoptPartialCSS(resp, rawHtml, !!hdrs['X-Gofastr-Styles']);
 
       const partial = resp.headers.get('X-Gofastr-Partial') === 'true';
-      let title, body;
-      let swapKey = (partial && swapKeyOf(resp)) || '';
+      let title, body, swapKey = (partial && swapKeyOf(resp)) || '';
       if (partial) {
         title = _G._title(resp);
         body = html;
       } else {
-        const pdoc = parseDoc(html);
-        await adoptVisitor(pdoc);
-        if (!_navLive(myEpoch)) return;
-        const nm = pdoc.querySelector('main');
-        title = pdoc.querySelector('title')?.textContent || document.title;
-        body = docCarrier(pdoc) + docSeed(pdoc) + (nm?.innerHTML ?? '');
+        const pd = parseDoc(html);
+        await adoptVisitor(pd);
+        if (!_navLive(ep)) return;
+        const nm = pd.querySelector('main');
+        title = pd.querySelector('title')?.textContent || D.title;
+        body = docCarrier(pd) + docSeed(pd) + (nm?.innerHTML ?? '');
         swapKey = nm?.getAttribute('data-cui-layout-slot') || '';
       }
-      const slot = swapKey ? findSlot(swapKey) : ((!layouts.length) ? mainEl() : null);
-      if (!slot) {
-        _pendingNav.delete(path);
-        return loadPage(path, { bypassCache: true, forceFull: true, from: prevPath, restore: ps });
+      const sl = swapKey ? findSlot(swapKey) : ((!ls.length) ? mainEl() : null);
+      if (!sl) {
+        _pendingNav.delete(p);
+        return loadPage(p, { bypassCache: true, forceFull: true, from: prev, restore: ps });
       }
-      await _swapCommit(myEpoch, prevPath, path, () => {
-        const root = swapAtSlot(slot, body);
-        if (!notOk) cacheScreen(path, body, title, swapKey);
-        finishNav(path, prevPath, false, root, ps);
+      await _swapCommit(ep, prev, p, () => {
+        const root = swapAtSlot(sl, body);
+        if (!notOk) cacheScreen(p, body, title, swapKey);
+        finishNav(p, prev, false, root, ps);
       }, resp, body, title);
     } catch (err) {
-      if (!_navLive(myEpoch)) return;
-      _navFail(path, err);
+      if (!_navLive(ep)) return;
+      _navFail(p, err);
     } finally {
-      if (_pendingNav.get(path) === myEpoch) _pendingNav.delete(path);
-      if (_navLive(myEpoch)) {
-        _G._navBase = null;
-        doc.removeHtmlAttr('aria-busy');
-      }
+      if (_pendingNav.get(p) === ep) _pendingNav.delete(p);
+      if (_navLive(ep)) _G._navBase = null, doc.removeHtmlAttr('aria-busy');
     }
   };
 
@@ -842,14 +809,14 @@
       } catch (_) {}
       return t.slice(len);
     },
-    _loadBundleCSS(names) {
+    _loadBundleCSS(ns) {
       const cat = window.__gofastr_catalog, b = [];
       let q = '';
-      if (!cat || document.__fuiStaticDispatch || !document.getElementById('cui-app-css')) {
-        for (const n of names) this.loadComponentCSS(n);
+      if (!cat || D.__fuiStaticDispatch || !D.getElementById('cui-app-css')) {
+        for (const n of ns) this.loadComponentCSS(n);
         return;
       }
-      for (const n of names) {
+      for (const n of ns) {
         const p = own(cat, n) && cat[n].stylePath;
         if (p && p.startsWith('/__gofastr/comp/')) {
           if (!q) { const m = /[?&](t=[^&]+)/.exec(p); if (m) q = '&' + m[1]; }
@@ -858,10 +825,10 @@
       }
       if (b.length < 2) { for (const n of b) this.loadComponentCSS(n); return; }
       b.sort();
-      const l = document.createElement('link');
+      const l = D.createElement('link'), s = b.join(',');
       l.rel = 'stylesheet';
-      l.href = '/__gofastr/comp-bundle.css?names=' + b.join(',') + '&strict=1' + q;
-      l.setAttribute('data-cui-bundle', b.join(','));
+      l.href = '/__gofastr/comp-bundle.css?names=' + s + '&strict=1' + q;
+      l.setAttribute('data-cui-bundle', s);
       for (const n of b) this._pendingLinks.add(n), this._sheetLinks.set(n, l);
       l.onerror = () => {
         if (!l.parentNode) return;
@@ -887,9 +854,9 @@
   });
 
   const _warmEnv = (e) => {
-    if (!_G._navHooks.envelope && document.querySelector('[data-cui-outlet],[data-cui-area],template[data-cui-loading]') && _navLink(e.target)) {
+    if (!_G._navHooks.envelope && _navLink(e.target) && (_hasEnv ?? (_hasEnv = D.querySelector('[data-cui-outlet],[data-cui-area],template[data-cui-loading]') ? 1 : D.readyState === 'loading' ? null : 0))) {
       _G.loadModule('envelope').catch(() => {});
     }
   };
-  document.addEventListener('pointerover', _warmEnv, { capture: true, passive: true });
-  document.addEventListener('focusin', _warmEnv, { capture: true });
+  D.addEventListener('pointerover', _warmEnv, { capture: true, passive: true });
+  D.addEventListener('focusin', _warmEnv, { capture: true });

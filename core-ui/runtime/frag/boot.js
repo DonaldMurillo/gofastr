@@ -3,66 +3,51 @@
 
   // Event delegation: [data-action]
   document.addEventListener('click', (e) => {
-    const target = _E('closest', e.target, '[data-action]');
-    const at = _E('getAttribute', target, 'data-action-type');
-    if (!target || (at && at !== 'click')) return;
-
-    const action = _E('getAttribute', target, 'data-action');
-    const name = closestAttr(e.target, 'data-component') ?? closestAttr(e.target, 'data-widget');
-    if (name && action) {
-      e.preventDefault();
-      _G.trigger(name, action, collectParams(target));
-    }
+    const t = _E('closest', e.target, '[data-action]'), at = _E('getAttribute', t, 'data-action-type');
+    if (!t || (at && at !== 'click')) return;
+    const a = _E('getAttribute', t, 'data-action'), n = closestAttr(e.target, 'data-component') ?? closestAttr(e.target, 'data-widget');
+    if (n && a) e.preventDefault(), _G.trigger(n, a, collectParams(t));
   });
 
   // Event delegation: [data-action-type] / [data-action-<event>]
   for (const eventType of ['input', 'change', 'submit']) {
     document.addEventListener(eventType, (e) => {
       if (e.defaultPrevented) return;
-      const target = _E('closest', e.target, `[data-action-type="${eventType}"], [data-action-${eventType}]`);
+      const t = _E('closest', e.target, `[data-action-type="${eventType}"], [data-action-${eventType}]`);
       if (eventType === 'submit') {
-        const form = _isF(e.target) ? e.target : _E('closest', e.target, 'form');
-        if (form && !document.__fuiStaticDispatch && !_ok.has(form) &&
-            (e.submitter?.getAttribute('data-cui-confirm') || _E('getAttribute', form, 'data-cui-confirm'))) return;
+        const f = _isF(e.target) ? e.target : _E('closest', e.target, 'form');
+        if (f && !document.__fuiStaticDispatch && !_ok.has(f) && (e.submitter?.getAttribute('data-cui-confirm') || _E('getAttribute', f, 'data-cui-confirm'))) return;
       }
-
-      const action = _E('getAttribute', target, `data-action-${eventType}`) || _E('getAttribute', target, 'data-action');
-      const name = closestAttr(e.target, 'data-component') ?? closestAttr(e.target, 'data-widget');
-      if (name && action) {
-        e.preventDefault();
-        _G.trigger(name, action, { ...collectParams(target), value: e.target.value ?? '', eventType });
-      }
+      const a = _E('getAttribute', t, `data-action-${eventType}`) || _E('getAttribute', t, 'data-action');
+      const n = closestAttr(e.target, 'data-component') ?? closestAttr(e.target, 'data-widget');
+      if (n && a) e.preventDefault(), _G.trigger(n, a, { ...collectParams(t), value: e.target.value ?? '', eventType });
     });
   }
 
   // Two-way binding: [data-bind]
   document.addEventListener('input', (e) => {
-    const target = _E('closest', e.target, '[data-bind]');
-    const key = _E('getAttribute', target, 'data-bind');
-    if (key) _G.setState(key, target.value);
+    const t = _E('closest', e.target, '[data-bind]'), k = _E('getAttribute', t, 'data-bind');
+    if (k) _G.setState(k, t.value);
   });
 
   // Component/widget hydration on first interaction (only /__gofastr/widget/<id>.js allowed).
   const hydrated = new Set();
-  const hydrate = (name) => {
-    if (hydrated.has(name)) return;
-    const el = document.querySelector(`[data-widget="${CSS.escape(name)}"]`)
-      ?? document.querySelector(`[data-component="${CSS.escape(name)}"]`);
+  const hydrate = (n) => {
+    if (hydrated.has(n)) return;
+    const el = document.querySelector(`[data-widget="${CSS.escape(n)}"]`) ?? document.querySelector(`[data-component="${CSS.escape(n)}"]`);
     if (!el) return;
-    hydrated.add(name);
-    const scriptSrc = el.getAttribute('data-behavior');
-    if (scriptSrc && /^\/__gofastr\/widget\/[A-Za-z0-9_-]+\.js(\?[^"'<>]*)?$/.test(scriptSrc)) {
-      const script = document.createElement('script');
-      script.src = _scriptURL(scriptSrc);
-      document.head.appendChild(script);
-    } else if (scriptSrc) {
-      console.warn('[gofastr] refused data-behavior src:', scriptSrc);
-    }
+    hydrated.add(n);
+    const s = el.getAttribute('data-behavior');
+    if (s && /^\/__gofastr\/widget\/[A-Za-z0-9_-]+\.js(\?[^"'<>]*)?$/.test(s)) {
+      const sc = document.createElement('script');
+      sc.src = _scriptURL(s);
+      document.head.appendChild(sc);
+    } else if (s) console.warn('[gofastr] refused data-behavior src:', s);
   };
 
   // Shared demand-module element scanner.
-  const _each = (root, sel, fn) => {
-    const s = root?.querySelectorAll ? root : document;
+  const _each = (r, sel, fn) => {
+    const s = r?.querySelectorAll ? r : document;
     if (s.matches?.(sel)) fn(s);
     s.querySelectorAll(sel).forEach(fn);
   };
@@ -78,8 +63,7 @@
   const _edit = (f) => [..._els(f)]
     .filter((c) => c.matches('input,select,textarea') && !/^(button|submit|reset|image)$/.test(c.type))
     .flatMap((c) => [c, c.checked, c.value, ...(c.files || []), ...(c.selectedOptions || [])]);
-  const _formAttr = (form, submitter, name) => submitter?.hasAttribute('form' + name)
-    ? submitter.getAttribute('form' + name) : _E('getAttribute', form, name);
+  const _formAttr = (f, s, n) => s?.hasAttribute('form' + n) ? s.getAttribute('form' + n) : _E('getAttribute', f, n);
   const _formAttrs = (f, s) => [
     _formAttr(f, s, 'action') || location.href,
     _formAttr(f, s, 'method'),
@@ -93,26 +77,24 @@
   const _ok = new WeakSet();
   Object.assign(_G, { _E, _isF, _conn, _els, _eq, _res, _edit, _formAttr, _ok, _each, _detach });
 
-  const _rpcFormFallback = window.__gofastr._rpcFormFallback = (form, submitter, o) => {
+  const _rpcFormFallback = window.__gofastr._rpcFormFallback = (f, s, o) => {
     _warnModuleUnavailable('RPC');
-    if (!_conn(form)) return;
-    const sub = submitter?.form === form ? submitter : null;
-    const a = _formAttrs(form, sub);
-    const method = (a[1] || '').toLowerCase();
+    if (!_conn(f)) return;
+    const sub = s?.form === f ? s : null, a = _formAttrs(f, sub), m = (a[1] || '').toLowerCase();
     let curFd;
-    try { curFd = o?.fd && _fdSig(new FormData(form, sub)); } catch (_) {}
-    if (a[3] !== null || _E('matches', form, '[data-kiln-tool]') ||
-        (method !== 'get' && (method !== 'post' || a[2].toLowerCase() === 'application/json')) ||
-        (o && ((o.submitter && (!sub || sub.disabled)) || !_eq(o.ed, _edit(form)) || !_eq(o.a, a) ||
+    try { curFd = o?.fd && _fdSig(new FormData(f, sub)); } catch (_) {}
+    if (a[3] !== null || _E('matches', f, '[data-kiln-tool]') ||
+        (m !== 'get' && (m !== 'post' || a[2].toLowerCase() === 'application/json')) ||
+        (o && ((o.submitter && (!sub || sub.disabled)) || !_eq(o.ed, _edit(f)) || !_eq(o.a, a) ||
                (o.fd && (!curFd || !_eq(_fdSig(o.fd), curFd)))))) {
-      _res(form, false);
+      _res(f, false);
       _G._toastOrFallback?.({ variant: 'error', title: say('runtime.submit_failed', 'Could not complete that submission.'), ttl: 6000 });
       return;
     }
-    form._cuiNativeSubmit = true;
-    try { HTMLFormElement.prototype.requestSubmit.call(form, submitter || undefined); }
+    f._cuiNativeSubmit = true;
+    try { HTMLFormElement.prototype.requestSubmit.call(f, s || undefined); }
     catch (_) {}
-    finally { delete form._cuiNativeSubmit; }
+    finally { delete f._cuiNativeSubmit; }
   };
 
   const _rpc = window.__gofastr._rpc = (n, s, o, G = _G, e = G._navShown) => {
@@ -126,7 +108,7 @@
   };
 
   const _rpcClick = window.__gofastr._rpcClick = (e, n) => {
-    if (!/^(checkbox|radio)$/.test(n.type)) { e.preventDefault(); }
+    if (!/^(checkbox|radio)$/.test(n.type)) e.preventDefault();
     _rpc(n, 0, { on: n.checked }).catch(async () => {
       await _warnModuleUnavailable('RPC');
       if (n.type === 'checkbox') n.checked = !n.checked;
@@ -139,60 +121,50 @@
   if (!document.__fuiStaticDispatch && !document.__fuiGlobalDispatch) {
     document.__fuiGlobalDispatch = true;
     document.addEventListener('click', (e) => {
-      if (_E('closest', e.target, '[data-cui-widget]')?.__fuiW) return;
-      if (_E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
-      const node = _E('closest', e.target, '[data-cui-rpc],[data-kiln-tool]');
-      if (!node || _isF(node) || _E('matches', node, '[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
-      _rpcClick(e, node);
+      if (_E('closest', e.target, '[data-cui-widget]')?.__fuiW || _E('closest', e.target, '[data-cui-signal-set],[data-cui-signal-inc],[data-cui-signal-toggle]')) return;
+      const n = _E('closest', e.target, '[data-cui-rpc],[data-kiln-tool]');
+      if (!n || _isF(n) || _E('matches', n, '[data-cui-rpc][data-cui-rpc-trigger="input"]')) return;
+      _rpcClick(e, n);
     });
 
     document.addEventListener('submit', (e) => {
-      const form = _isF(e.target) ? e.target : _E('closest', e.target, 'form');
-      if (!form || e.defaultPrevented || form._cuiNativeSubmit === true) return;
-      const sub = e.submitter;
-      const msg = sub?.getAttribute('data-cui-confirm') || _E('getAttribute', form, 'data-cui-confirm');
-      if (msg && !_ok.has(form)) {
+      const f = _isF(e.target) ? e.target : _E('closest', e.target, 'form');
+      if (!f || e.defaultPrevented || f._cuiNativeSubmit === true) return;
+      const sub = e.submitter, msg = sub?.getAttribute('data-cui-confirm') || _E('getAttribute', f, 'data-cui-confirm');
+      if (msg && !_ok.has(f)) {
         e.preventDefault();
         const g = _G._navShown;
-        loadModule('confirm').then(() => _G.confirm(form, sub, g));
+        loadModule('confirm').then(() => _G.confirm(f, sub, g));
         return;
       }
-      if (!_E('matches', form, '[data-cui-rpc],[data-kiln-tool]')) {
-        const a = _formAttrs(form, sub), target = a[6];
-        const method = (a[1] || '').toLowerCase();
-        const enctype = a[2].toLowerCase();
-        if ((target && target.toLowerCase() !== '_self') || method === 'dialog' ||
-            sub?.type === 'image' || (method === 'get' ? _G._nativeGET : enctype === 'text/plain')) return;
+      if (!_E('matches', f, '[data-cui-rpc],[data-kiln-tool]')) {
+        const a = _formAttrs(f, sub), t = a[6], m = (a[1] || '').toLowerCase(), enc = a[2].toLowerCase();
+        if ((t && t.toLowerCase() !== '_self') || m === 'dialog' || sub?.type === 'image' || (m === 'get' ? _G._nativeGET : enc === 'text/plain')) return;
         if (!_G._sameOrigin(new URL(a[0], document.baseURI))) return;
-        if (enctype !== 'application/json' && !_E('hasAttribute', form, 'data-cui-spa')) return;
+        if (enc !== 'application/json' && !_E('hasAttribute', f, 'data-cui-spa')) return;
       }
       e.preventDefault();
       const o = { confirmed: true, submitter: sub };
-      _rpc(form, null, o).catch(() => _rpcFormFallback(form, sub, o));
+      _rpc(f, null, o).catch(() => _rpcFormFallback(f, sub, o));
     });
 
     document.addEventListener('input', (e) => {
-      const combo = e.target?.closest?.('[role="combobox"]');
-      if (combo) {
-        const lb = document.getElementById(combo.getAttribute('aria-controls') || '');
-        if (lb) {
-          combo.setAttribute('aria-expanded', 'true');
-          lb.removeAttribute('hidden');
-        }
+      const c = e.target?.closest?.('[role="combobox"]');
+      if (c) {
+        const lb = document.getElementById(c.getAttribute('aria-controls') || '');
+        if (lb) c.setAttribute('aria-expanded', 'true'), lb.removeAttribute('hidden');
       }
-      const form = _E('closest', e.target, '[data-cui-rpc][data-cui-rpc-trigger="input"]');
-      if (form) _rpc(form, 'input').catch(() => {});
+      const f = _E('closest', e.target, '[data-cui-rpc][data-cui-rpc-trigger="input"]');
+      if (f) _rpc(f, 'input').catch(() => {});
     });
   }
 
   // Hover/focus prefetch for [data-cui-prefetch]; marks attempted only on success.
   const _prefetchAttempted = new WeakSet();
   function _prefetch(e) {
-    const node = e.target?.closest?.('[data-cui-prefetch]');
-    if (!node || _prefetchAttempted.has(node)) return;
-    for (const n of node.getAttribute('data-cui-prefetch').split(/\s+/).filter(Boolean)) {
-      loadModule(n).then(() => _prefetchAttempted.add(node), () => {});
-    }
+    const n = e.target?.closest?.('[data-cui-prefetch]');
+    if (!n || _prefetchAttempted.has(n)) return;
+    for (const k of n.getAttribute('data-cui-prefetch').split(/\s+/).filter(Boolean)) loadModule(k).then(() => _prefetchAttempted.add(n), () => {});
   }
   document.addEventListener('pointerover', _prefetch, { capture: true, passive: true });
   document.addEventListener('focusin', _prefetch, { capture: true });
@@ -214,50 +186,45 @@
     { name: 'poll', selector: '[data-cui-poll]' },
     { name: 'transition', selector: '[data-cui-vt-kinds],[data-cui-vt]' },
   ];
-  _markers = _moduleMarkers.concat(_registered)
-    .filter((m) => m.name !== 'rpc' || !document.__fuiStaticDispatch);
+  _markers = _moduleMarkers.concat(_registered).filter((m) => m.name !== 'rpc' || !document.__fuiStaticDispatch);
 
   // Metadata-driven interaction retention/replay across cold demand-module loads.
   const _interactionReplay = new WeakSet();
-  const _warnModuleUnavailable = (name) => console.warn('[gofastr] ' + name + ' module unavailable');
-  const _interactionNode = (e, spec) => {
+  const _warnModuleUnavailable = (n) => console.warn('[gofastr] ' + n + ' module unavailable');
+  const _interactionNode = (e, s) => {
     try {
-      if (spec.event === 'keydown') {
-        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
-            !spec.keys?.includes(e.key) ||
-            !document.querySelector(spec.scope || '')) return null;
+      if (s.event === 'keydown') {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !s.keys?.includes(e.key) || !document.querySelector(s.scope || '')) return null;
         return e.target?.dispatchEvent ? e.target : document.body;
       }
-      return e.target?.closest?.(spec.selector);
+      return e.target?.closest?.(s.selector);
     } catch (_) { return null; }
   };
-  const _replayInteraction = (evt, node) => {
-    const init = { bubbles: true, cancelable: true, composed: true };
-    if (evt.type === 'click') {
-      init.view = window;
-      for (const k of 'detail button buttons clientX clientY'.split(' ')) init[k] = evt[k];
-    } else if (evt.type === 'keydown') {
-      for (const k of 'key code location repeat ctrlKey altKey shiftKey metaKey'.split(' ')) init[k] = evt[k];
+  const _replayInteraction = (ev, n) => {
+    const i = { bubbles: true, cancelable: true, composed: true };
+    if (ev.type === 'click') {
+      i.view = window;
+      for (const k of 'detail button buttons clientX clientY'.split(' ')) i[k] = ev[k];
+    } else if (ev.type === 'keydown') {
+      for (const k of 'key code location repeat ctrlKey altKey shiftKey metaKey'.split(' ')) i[k] = ev[k];
     }
-    let replay;
-    try { replay = new evt.constructor(evt.type, init); }
-    catch (_) { replay = new Event(evt.type, init); }
-    node.dispatchEvent(replay);
+    let r;
+    try { r = new ev.constructor(ev.type, i); }
+    catch (_) { r = new Event(ev.type, i); }
+    n.dispatchEvent(r);
   };
   for (const marker of _moduleMarkers.concat(_registered)) {
     for (const spec of marker.interactions || []) {
       document.addEventListener(spec.event, async (e) => {
-        const node = _interactionNode(e, spec);
-        if (!node || _interactionReplay.has(node) || _isModuleLoaded(marker.name)) return;
+        const n = _interactionNode(e, spec);
+        if (!n || _interactionReplay.has(n) || _isModuleLoaded(marker.name)) return;
         e.preventDefault();
         try {
           await loadModule(marker.name);
-          _interactionReplay.add(node);
-          try { _replayInteraction(e, node); }
-          finally { _interactionReplay.delete(node); }
-        } catch (_) {
-          _warnModuleUnavailable(marker.name);
-        }
+          _interactionReplay.add(n);
+          try { _replayInteraction(e, n); }
+          finally { _interactionReplay.delete(n); }
+        } catch (_) { _warnModuleUnavailable(marker.name); }
       });
     }
   }
@@ -273,13 +240,14 @@
   };
 
   // Auto-inject live semantics onto text-mode [data-cui-signal] nodes only.
-  const _injectSignalAria = () => {
-    document.querySelectorAll('[data-cui-signal]').forEach((node) => {
-      if ((node.getAttribute('data-cui-signal-mode') || 'text') !== 'text') return;
-      const role = node.getAttribute('role');
-      if (!role) node.setAttribute('role', 'status');
-      else if (!/(^|\s)(alert|status)(\s|$)/i.test(role) && !node.getAttribute('aria-live')) node.setAttribute('aria-live', 'polite');
-      if (!node.getAttribute('aria-atomic')) node.setAttribute('aria-atomic', 'true');
+  const _injectSignalAria = (r) => {
+    const s = r?.querySelectorAll ? r : document, q = '[data-cui-signal]', ns = s.querySelectorAll(q);
+    (s.matches?.(q) ? [s, ...ns] : ns).forEach((n) => {
+      if ((n.getAttribute('data-cui-signal-mode') || 'text') !== 'text') return;
+      const rl = n.getAttribute('role');
+      if (!rl) n.setAttribute('role', 'status');
+      else if (!/(^|\s)(alert|status)(\s|$)/i.test(rl) && !n.getAttribute('aria-live')) n.setAttribute('aria-live', 'polite');
+      if (!n.getAttribute('aria-atomic')) n.setAttribute('aria-atomic', 'true');
     });
   };
 
@@ -287,36 +255,35 @@
   const _runMountActions = () => {
     if (document.__fuiStaticDispatch) return;
     for (const el of document.querySelectorAll('[data-action-mount]')) {
-      const action = el.getAttribute('data-action-mount');
+      const a = el.getAttribute('data-action-mount'), n = closestAttr(el, 'data-component') ?? closestAttr(el, 'data-widget');
       el._cuiM = 1;
-      const name = closestAttr(el, 'data-component') ?? closestAttr(el, 'data-widget');
-      if (name && action) _G.trigger(name, action, collectParams(el));
+      if (n && a) _G.trigger(n, a, collectParams(el));
     }
   };
   addEventListener('gofastr:navigate', (e) => {
     _G._navigated = true;
-    _G._navRoot = e.detail?.root;
+    const s = (_G._navRoot = e.detail?.root) || document;
     for (const fn of _detach) fn();
-    _scanForModules(document);
-    _injectSignalAria();
-    _runScanners(document);
+    _scanForModules(s);
+    _injectSignalAria(s);
     _runMountActions();
+    _runScanners(s);
   });
 
   const _initialPass = () => {
     _bootstrapComponentCSS();
-    const setupHydration = (el) => {
+    const h = (el) => {
       const id = el.getAttribute('data-component') ?? el.getAttribute('data-widget');
       if (!id) return;
       el.addEventListener('focus', () => hydrate(id), { once: true });
       el.addEventListener('mouseenter', () => hydrate(id), { once: true });
     };
-    _startHydration((node) => {
-      setupHydration(node);
-      for (const child of node.querySelectorAll('[data-component], [data-widget]')) setupHydration(child);
-      _G.scanAndLoadCSS(node);
-      _G.loadComponentCSS(node.dataset.cuiComp);
-      _G.loadComponentCSS(node.dataset.cuiScope);
+    _startHydration((n) => {
+      h(n);
+      for (const c of n.querySelectorAll('[data-component], [data-widget]')) h(c);
+      _G.scanAndLoadCSS(n);
+      _G.loadComponentCSS(n.dataset.cuiComp);
+      _G.loadComponentCSS(n.dataset.cuiScope);
     }, (t) => (_G._moduleScanners?.sse || _scanForModules)(t), ['data-cui-push', 'data-hui-system-offline']);
 
     _G._routeModules?.();
@@ -324,8 +291,5 @@
     _injectSignalAria();
     _runMountActions();
   };
-  if (document.readyState === 'loading' || document.currentScript?.defer) {
-    document.addEventListener('DOMContentLoaded', _initialPass);
-  } else {
-    _initialPass();
-  }
+  if (document.readyState === 'loading' || document.currentScript?.defer) document.addEventListener('DOMContentLoaded', _initialPass);
+  else _initialPass();
