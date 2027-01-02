@@ -481,7 +481,7 @@ jobs:
           scripts/go-pkg-shard.sh --list "${{ matrix.shard }}/${{ env.TEST_SHARDS }}" < "$out/untagged.txt" > "$vet"
           scripts/go-pkg-shard.sh --list "${{ matrix.shard }}/${{ env.TEST_SHARDS }}" < "$out/test-all.txt" > "$tst"
           if [ "${{ matrix.shard }}" = "0" ]; then
-            go list -f '{{if and (eq .Name "main") (not .TestGoFiles) (not .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./... > "$out/untested-mains.txt"
+            go list -f '{{if and (eq .Name "main") (not .TestGoFiles) (not .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./... | sed '/^$/d' > "$out/untested-mains.txt"
           fi
           needs_tsc=$(grep -Eq 'gofastr/cmd/gofastr/internal/appgen$' "$tst" && echo true || echo false)
           needs_bwrap=$(grep -Eq 'gofastr/(framework|internal/testapps/processmodule-demo/host)$' "$tst" && echo true || echo false)
@@ -559,7 +559,7 @@ jobs:
           out="$RUNNER_TEMP/scope"
           [ -s "$out/untested-mains.txt" ] || exit 0
           if [ "${{ needs.scope.outputs.all }}" = "true" ]; then
-            mapfile -t mains < "$out/untested-mains.txt"
+            mapfile -t mains < <(grep -v '^$' "$out/untested-mains.txt" || true)
           else
             mapfile -t mains < <(grep -Fxf "$out/untagged.txt" "$out/untested-mains.txt" || true)
           fi
