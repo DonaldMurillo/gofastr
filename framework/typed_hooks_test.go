@@ -11,10 +11,8 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/rsa"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
@@ -51,7 +49,6 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/hook"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
-	"github.com/DonaldMurillo/gofastr/internal/jwskey"
 	"github.com/DonaldMurillo/gofastr/internal/sqltest"
 	_ "github.com/DonaldMurillo/gofastr/sqlite/stdlib"
 )
@@ -2947,127 +2944,6 @@ func TestAgentPluginRSLAndNLWeb(t *testing.T) {
 	mustPanic(t, func() { WithNLWeb(NLWebConfig{}) })
 }
 
-func TestJWSKey_PublicKeyToJWK(t *testing.T) {
-	for _, tc := range []struct {
-		curve elliptic.Curve
-		crv   string
-		alg   string
-		size  int
-	}{
-		{elliptic.P256(), "P-256", "ES256", 32},
-		{elliptic.P384(), "P-384", "ES384", 48},
-		{elliptic.P521(), "P-521", "ES512", 66},
-	} {
-		priv, err := ecdsa.GenerateKey(tc.curve, rand.Reader)
-		wantNoErr(t, err)
-		jwk, alg, size, err := jwskey.PublicKeyToJWK(&priv.PublicKey)
-		wantNoErr(t, err)
-		checkEq(t, alg, tc.alg)
-		checkEq(t, size, tc.size)
-		checkAnyEq(t, jwk["kty"], "EC")
-		checkAnyEq(t, jwk["crv"], tc.crv)
-		_, hasPriv := jwk["d"]
-		wantFalse(t, hasPriv, "JWK must not leak private member d")
-		xb, err := base64.RawURLEncoding.DecodeString(jwk["x"].(string))
-		wantNoErr(t, err)
-		yb, err := base64.RawURLEncoding.DecodeString(jwk["y"].(string))
-		wantNoErr(t, err)
-		checkEq(t, len(xb), tc.size)
-		checkEq(t, len(yb), tc.size)
-	}
-	edPub, _, err := ed25519.GenerateKey(rand.Reader)
-	wantNoErr(t, err)
-	jwk, alg, size, err := jwskey.PublicKeyToJWK(edPub)
-	wantNoErr(t, err)
-	checkEq(t, alg, "EdDSA")
-	checkEq(t, size, ed25519.PublicKeySize)
-	checkAnyEq(t, jwk["kty"], "OKP")
-	checkAnyEq(t, jwk["crv"], "Ed25519")
-
-	rsaPriv, err := rsa.GenerateKey(rand.Reader, 2048)
-	wantNoErr(t, err)
-	p224Priv, err := ecdsa.GenerateKey(elliptic.P224(), rand.Reader)
-	wantNoErr(t, err)
-	for _, tc := range []struct {
-		name string
-		pub  any
-		want string
-	}{
-		{"nil", nil, "unsupported key type"},
-		{"rsa", &rsaPriv.PublicKey, "unsupported key type"},
-		{"nil ecdsa", (*ecdsa.PublicKey)(nil), "no curve"},
-		{"nil curve", &ecdsa.PublicKey{X: big.NewInt(1), Y: big.NewInt(2)}, "no curve"},
-		{"p224", &p224Priv.PublicKey, "unsupported EC curve"},
-		{"nil coords", &ecdsa.PublicKey{Curve: elliptic.P256()}, "nil coordinates"},
-		{"off-curve", &ecdsa.PublicKey{Curve: elliptic.P256(), X: big.NewInt(1), Y: big.NewInt(2)}, "not a valid point"},
-		{"short ed25519", ed25519.PublicKey([]byte{1, 2, 3}), "invalid Ed25519"},
-	} {
-		_, _, _, err := jwskey.PublicKeyToJWK(tc.pub)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("PublicKeyToJWK(%s) = %v, want %q", tc.name, err, tc.want)
-		}
-	}
-}
-
-func TestJWSKey_Thumbprint(t *testing.T) {
-	ec := map[string]any{
-		"kty": "EC", "crv": "P-256",
-		"x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
-		"y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
-	}
-	tp1 := jwskey.Thumbprint(ec)
-	ecWithExtras := maps.Clone(ec)
-	ecWithExtras["kid"], ecWithExtras["use"], ecWithExtras["alg"] = "ignored", "sig", "ES256"
-	checkEq(t, jwskey.Thumbprint(ecWithExtras), tp1)
-	sum := sha256.Sum256([]byte(`{"crv":"P-256","kty":"EC","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}`))
-	checkEq(t, tp1, base64.RawURLEncoding.EncodeToString(sum[:]))
-
-	okp := map[string]any{"kty": "OKP", "crv": "Ed25519", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", "kid": "x"}
-	okpSum := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}`))
-	checkEq(t, jwskey.Thumbprint(okp), base64.RawURLEncoding.EncodeToString(okpSum[:]))
-}
-
-func TestJWSKey_ECDSADERToJOSE(t *testing.T) {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	wantNoErr(t, err)
-	digest := sha256.Sum256([]byte("jwskey"))
-	der, err := ecdsa.SignASN1(rand.Reader, priv, digest[:])
-	wantNoErr(t, err)
-	jose, err := jwskey.ECDSADERToJOSE(der, elliptic.P256())
-	wantNoErr(t, err)
-	wantEq(t, len(jose), 64)
-	wantTrue(t, ecdsa.Verify(&priv.PublicKey, digest[:], new(big.Int).SetBytes(jose[:32]), new(big.Int).SetBytes(jose[32:])), "verify r||s")
-
-	smallDER, err := asn1.Marshal(struct{ R, S *big.Int }{big.NewInt(1), big.NewInt(2)})
-	wantNoErr(t, err)
-	smallJOSE, err := jwskey.ECDSADERToJOSE(smallDER, elliptic.P256())
-	wantNoErr(t, err)
-	wantTrue(t, len(smallJOSE) == 64 && smallJOSE[0] == 0 && smallJOSE[31] == 1 && smallJOSE[32] == 0 && smallJOSE[63] == 2, "leading-zero r||s padding")
-
-	n := elliptic.P256().Params().N
-	zeroR, _ := asn1.Marshal(struct{ R, S *big.Int }{big.NewInt(0), big.NewInt(1)})
-	geNR, _ := asn1.Marshal(struct{ R, S *big.Int }{new(big.Int).Set(n), big.NewInt(1)})
-	negS, _ := asn1.Marshal(struct{ R, S *big.Int }{big.NewInt(1), big.NewInt(-1)})
-	for _, tc := range []struct {
-		name  string
-		der   []byte
-		curve elliptic.Curve
-		want  string
-	}{
-		{"nil curve", der, nil, "curve is nil"},
-		{"malformed", []byte{0x30, 0x01}, elliptic.P256(), "decoding ECDSA"},
-		{"trailing", append(append([]byte(nil), der...), 0x00), elliptic.P256(), "trailing"},
-		{"zero R", zeroR, elliptic.P256(), "out of curve order"},
-		{"R == N", geNR, elliptic.P256(), "out of curve order"},
-		{"negative S", negS, elliptic.P256(), "out of curve order"},
-	} {
-		_, err := jwskey.ECDSADERToJOSE(tc.der, tc.curve)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("ECDSADERToJOSE(%s) = %v, want %q", tc.name, err, tc.want)
-		}
-	}
-}
-
 func TestARD_SwarmRegressions(t *testing.T) {
 	// 1. ARD §5.3.2 filter-before-dedup, scalar filters, null rejection, cross-namespace ext: non-match,
 	// SemVer 10.0.0 vs 2.0.0 and 1.0.0--1 vs 1.0.0-0, UpdatedAt fallback, federation:none, 413/415/OPTIONS, negative facet limit.
@@ -3400,7 +3276,7 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	checkAnyEq(t, caps[0], "public_tool")
 
 	// 5a. Standard App.ExportStatic at apex writes framework discovery files (including WithMCPTools & WithMCPIntrospection capabilities),
-	// omits expiresAt from static-exported signed ARD catalogs, and does NOT run InitPlugins (a.initialized stays false).
+	// omits expiresAt from static-exported signed ARD catalogs, and refuses before InitPlugins instead of running it or writing a partial tool list.
 	expKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	wantNoErr(t, err)
 	expApp := NewApp(
@@ -3429,8 +3305,10 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	site.Register("/", &staticTestScreen{}, nil)
 	expApp.Mount(uihost.New(site))
 	dir := t.TempDir()
+	wantErrContains(t, expApp.ExportStatic(t.Context(), dir, ""), "call App.InitPlugins before App.ExportStatic")
+	wantFalse(t, expApp.initialized.Load(), "ExportStatic must not run InitPlugins")
+	mustInit(t, expApp)
 	wantNoErr(t, expApp.ExportStatic(t.Context(), dir, ""))
-	wantFalse(t, expApp.initialized.Load(), "ExportStatic must not mark InitPlugins initialized")
 	for _, rel := range []string{
 		".well-known/ai-catalog.json",
 		".well-known/ard.json",
@@ -3487,6 +3365,7 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	unsignedSite := app.NewApp("unsigned-subpath-export")
 	unsignedSite.Register("/", &staticTestScreen{}, nil)
 	unsignedExp.Mount(uihost.New(unsignedSite))
+	mustInit(t, unsignedExp)
 	subDir := t.TempDir()
 	wantNoErr(t, unsignedExp.ExportStatic(t.Context(), subDir, "/project"))
 	subCat, err := os.ReadFile(filepath.Join(subDir, ".well-known/ai-catalog.json"))
@@ -3802,28 +3681,7 @@ func testARDExportAgentCardHeadersAndGate(t *testing.T) {
 	checkContains(t, string(headersBytes), "Content-Type: application/ai-catalog+json")
 	checkContains(t, string(headersBytes), "Access-Control-Allow-Origin: *")
 
-	// Pre-boot ExportStatic must NOT consume WithMCPTools registrars before InitPlugins runs.
-	pluginReady := false
-	lateApp := NewApp(
-		WithConfig(AppConfig{BaseURL: "https://hdr.example"}),
-		WithMCP(),
-		WithMCPTools(func(s *mcp.Server) error {
-			if !pluginReady {
-				return nil
-			}
-			return s.RegisterTool("ready_after_plugin", "needs plugin init", nil, func(context.Context, map[string]any) (any, error) { return "ok", nil })
-		}),
-		WithARD(ARDConfig{}),
-	)
-	lateApp.Plugins.Register(&initFlagPlugin{onInit: func() { pluginReady = true }})
-	lateSite := app.NewApp("late-reg-test")
-	lateSite.Register("/", &staticTestScreen{}, nil)
-	lateApp.Mount(uihost.New(lateSite))
-	wantNoErr(t, lateApp.ExportStatic(t.Context(), t.TempDir(), ""))
-	wantFalse(t, lateApp.mcpRegistrarsRan, "pre-boot ExportStatic must not mark mcpRegistrarsRan")
-	wantEq(t, len(lateApp.MCP.ListTools()), 0)
-	wantNoErr(t, lateApp.InitPlugins())
-	wantTrue(t, lateApp.MCP.HasTool("ready_after_plugin"), "InitPlugins after ExportStatic must run WithMCPTools after plugin Init")
+	testARDExportNeedsInitPlugins(t)
 
 	// Signed UIHost AgentCard static export to non-empty basePath must fail because /.well-known/jwks.json resolves at origin root.
 	signedCardApp := NewApp(WithConfig(AppConfig{BaseURL: "https://hdr.example"}), WithARD(ARDConfig{}))
@@ -3844,6 +3702,52 @@ func testARDExportAgentCardHeadersAndGate(t *testing.T) {
 	for _, signed := range []bool{true, false} {
 		err := buildExportApp(signed, true).ExportStatic(t.Context(), t.TempDir(), "")
 		wantTrue(t, err != nil && strings.Contains(err.Error(), "401"), "expected 401 export failure for signed=", signed, "got:", err)
+	}
+}
+
+// A registrar may work once only (sync.Once) or need a plugin's Init, so
+// export must leave it to InitPlugins and refuse until that has run.
+func testARDExportNeedsInitPlugins(t *testing.T) {
+	t.Helper()
+	pluginReady, calls := false, 0
+	var once sync.Once
+	fw := NewApp(
+		WithConfig(AppConfig{BaseURL: "https://hdr.example"}),
+		WithMCP(),
+		WithMCPTools(func(s *mcp.Server) (err error) {
+			calls++
+			once.Do(func() { err = registerNamed("once_tool")(s) })
+			return err
+		}),
+		WithMCPTools(func(s *mcp.Server) error {
+			if !pluginReady {
+				return nil
+			}
+			return registerNamed("ready_after_plugin")(s)
+		}),
+		WithARD(ARDConfig{}),
+	)
+	fw.RegisterPlugin(&initFlagPlugin{onInit: func() { pluginReady = true }})
+	site := app.NewApp("late-reg-test")
+	site.Register("/", &staticTestScreen{}, nil)
+	fw.Mount(uihost.New(site))
+	for range 2 {
+		wantErrContains(t, fw.ExportStatic(t.Context(), t.TempDir(), ""), "call App.InitPlugins before App.ExportStatic")
+	}
+	wantEq(t, calls, 0, "registrar calls before InitPlugins")
+	mustInit(t, fw)
+	dir := t.TempDir()
+	for range 2 {
+		wantNoErr(t, fw.ExportStatic(t.Context(), dir, ""))
+	}
+	wantEq(t, calls, 1, "registrar calls after InitPlugins and two exports")
+	for _, name := range []string{ARDCatalogPath, ARDManifestPath} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		wantNoErr(t, err)
+		for _, tool := range []string{"once_tool", "ready_after_plugin"} {
+			checkContains(t, string(raw), `"`+tool+`"`)
+			wantTrue(t, fw.MCP.HasTool(tool), tool+" is missing from the live server")
+		}
 	}
 }
 

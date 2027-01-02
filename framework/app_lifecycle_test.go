@@ -811,6 +811,50 @@ func TestFailedMCPInitCanRetry(t *testing.T) {
 	wantEq(t, attempts, 3)
 }
 
+// A failure at any MCP step leaves the steps before it done: the next
+// InitPlugins runs neither them nor a tool they registered a second time.
+func TestFailedMCPInitRetryKeepsFinishedSteps(t *testing.T) {
+	setDevEnv(t)
+	widget := mcp.AppConfig{Name: "widget", ResourceURI: "ui://widget/app", HTML: "<p>hi</p>", Handler: noopTool}
+	for _, tc := range []struct {
+		name, conflict string // conflict is a tool that is in the way on the first attempt
+	}{
+		{"later registrar", ""},
+		{"later introspection tool", "app_config"},
+		{"contract tool", "contracts_capabilities"},
+		{"later control tool", "app_module_disable"},
+		{"live admin tool", LiveAdminIntrospectionToolName},
+		{"second app", "panel"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			panel := widget
+			panel.Name, panel.ResourceURI = "panel", "ui://panel/app"
+			first, second := 0, 0
+			app := NewApp(WithMCPIntrospection(), WithMCPControl(), WithLiveAdminIntrospection(LiveAdminIntrospectionConfig{}), WithMCPApp(widget), WithMCPApp(panel),
+				WithMCPTools(func(s *mcp.Server) error { first++; return registerNamed("first_tool")(s) }),
+				WithMCPTools(func(s *mcp.Server) error {
+					second++
+					if tc.conflict == "" && second == 1 {
+						return errors.New("registrar unavailable")
+					}
+					return registerNamed("second_tool")(s)
+				}))
+			if tc.conflict != "" {
+				must(t, registerNamed(tc.conflict)(app.MCP))
+			}
+			wantErr(t, app.InitPlugins(), "first InitPlugins")
+			if tc.conflict != "" {
+				app.MCP.UnregisterTool(tc.conflict)
+			}
+			mustInit(t, app)
+			wantEq(t, first, 1, "first registrar calls")
+			for _, tool := range []string{"first_tool", "second_tool", "app_routes", "app_config", "contracts_list", "contracts_capabilities", "app_module_enable", "app_module_disable", LiveAdminIntrospectionToolName, "widget", "panel"} {
+				checkTruef(t, app.MCP.HasTool(tool), "%s missing after the retry", tool)
+			}
+		})
+	}
+}
+
 // Layout shells for this package's fixtures.
 var (
 	bareLayout    = layouttest.Bare

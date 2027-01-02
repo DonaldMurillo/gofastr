@@ -6,15 +6,15 @@ invariants:
   - id: public-jwk-only-supported-curves
     rule: PublicKeyToJWK accepts only valid on-curve ECDSA P-256, P-384, P-521 keys and 32-byte Ed25519 public keys, returning only public JWK members (kty, crv, x, and y for EC) with zero-padded fixed-width coordinates.
     enforced_by:
-      - test: framework.TestJWSKey_PublicKeyToJWK
+      - test: internal/jwskey.TestPublicKeyToJWK
   - id: rfc7638-thumbprint-deterministic
     rule: Thumbprint computes the RFC 7638 SHA-256 base64url thumbprint over only the required public members (crv, kty, x, and y for EC) regardless of extra JWK fields like kid, alg, or use.
     enforced_by:
-      - test: framework.TestJWSKey_Thumbprint
+      - test: internal/jwskey.TestThumbprint
   - id: ecdsa-der-to-jose-strict
     rule: ECDSADERToJOSE rejects nil curves, malformed ASN.1, trailing bytes, and R or S values outside [1, N-1], and encodes valid signatures into fixed-width 2*coordSize r||s bytes.
     enforced_by:
-      - test: framework.TestJWSKey_ECDSADERToJOSE
+      - test: internal/jwskey.TestECDSADERToJOSE
 decisions:
   - id: shared-internal-jws-leaf
     date: 2027-01-01

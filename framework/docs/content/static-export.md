@@ -57,6 +57,7 @@ The optional player in `examples/site` keeps playing as you navigate. On a fresh
 ## Common mistakes
 
 - **Using a file path for an exact redirect:** static export fails and names both paths if a copied or generated file would occupy the redirect stub's directory or any of its parent directories, or if a generated PWA file, such as the offline page at `/__gofastr/pwa/offline`, would replace the stub itself. Changing only the case or Unicode spelling of a path does not avoid the conflict. Move the file or change the redirect source. The live UI host can still serve a static file at the redirect's source.
+- **Calling `App.ExportStatic` before `App.InitPlugins` with `WithARD` and `WithMCP`:** the export fails when `AppConfig.BaseURL` is set, because the ARD catalog lists MCP tools that `InitPlugins` registers. Call `InitPlugins` first (see [Agent-ready](agent-ready.md)).
 - **Forgetting `StaticPathsProvider` on dynamic routes:** `/docs/:slug` produces zero files unless the screen tells the exporter which slugs exist.
 - To publish `/llms.txt` on a static site, add an `llms.txt` file to the static source configured with `WithStaticDir`. `WithLLMsTxt` configures the live server's discovery document.
 - **Exporting an interactive server-RPC island and expecting it to work on GitHub Pages:** static hosts have no Go backend. Use `core-ui/localdb` / `localentity` for browser-local persistence, or deploy the Go binary when you need server mutations.

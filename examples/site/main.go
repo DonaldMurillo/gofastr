@@ -46,6 +46,10 @@ import (
 func main() {
 	fwApp := setupServer()
 	if dir := exportDir(os.Args[1:]); dir != "" {
+		if err := fwApp.InitPlugins(); err != nil {
+			fmt.Fprintf(os.Stderr, "export: %v\n", err)
+			os.Exit(1)
+		}
 		if err := fwApp.ExportStatic(context.Background(), dir, exportBase(os.Args[1:])); err != nil {
 			fmt.Fprintf(os.Stderr, "export: %v\n", err)
 			os.Exit(1)

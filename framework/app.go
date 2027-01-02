@@ -335,7 +335,7 @@ type App struct {
 	liveAdminHTTPMounted       atomic.Bool
 	localRunInfo               LocalRunInfo
 	mcpRegistrars              []func(*mcp.Server) error
-	mcpRegistrarsRan           bool
+	mcpInitDone                map[string]bool
 	mcpApps                    []mcp.AppConfig
 	mcpMountDevImplied         bool
 	mcpIntrospectionDevImplied bool
@@ -602,7 +602,7 @@ func (a *App) Router() *router.Router { return a.router }
 // WithMCPServer sets a custom MCP server.
 func WithMCPServer(s *mcp.Server) AppOption { return func(a *App) { a.MCP = s } }
 
-// WithMCPTools runs register on the MCP server during InitPlugins, before the introspection tools; an error fails the boot, nil panics.
+// WithMCPTools runs register on the MCP server during InitPlugins, before the introspection tools; an error fails the boot, and only then does a later InitPlugins run it again. Nil panics.
 func WithMCPTools(register func(*mcp.Server) error) AppOption {
 	if register == nil {
 		panic("framework.WithMCPTools: nil registrar")
@@ -2154,8 +2154,9 @@ func (a *App) RegisterBattery(b Battery, deps ...string) *App {
 }
 
 // InitPlugins runs Init on every plugin, in registration order, then on
-// every battery, in dependency order. After a successful call, later
-// calls return nil and run nothing.
+// every battery, in dependency order, then registers the MCP tools. After a
+// successful call, later calls return nil and run nothing. After a failed
+// call, a later one runs only the steps that have not succeeded.
 func (a *App) InitPlugins() (err error) {
 	if !a.initialized.CompareAndSwap(false, true) {
 		return nil

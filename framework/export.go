@@ -3,6 +3,7 @@ package framework
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -45,7 +46,9 @@ func writeExportReceipt(dir, run string, pages int) error {
 // assets the runtime needs, to dir as static files. basePath is the URL
 // subpath the site is served under, "" or "/" for an apex deploy. A
 // trailing slash is removed. It returns an error when no UIHost is
-// mounted or when basePath is not a clean absolute URL path.
+// mounted or when basePath is not a clean absolute URL path. It also returns
+// one when WithARD would publish the WithMCP tool list, AppConfig.BaseURL is
+// set and InitPlugins, which registers those tools, has not succeeded yet.
 func (a *App) ExportStatic(ctx context.Context, dir, basePath string) error {
 	_, err := a.exportStatic(ctx, dir, basePath)
 	return err
@@ -57,6 +60,9 @@ func (a *App) exportStaticPages(ctx context.Context, dir, basePath string) (int,
 }
 
 func (a *App) exportStatic(ctx context.Context, dir, basePath string) (static.Result, error) {
+	if a.ardListsMCPTools() && a.Config.BaseURL != "" && !a.initialized.Load() {
+		return static.Result{}, errors.New("framework: ExportStatic writes the app's MCP tools into the ARD catalog, and InitPlugins registers them: call App.InitPlugins before App.ExportStatic, or set ARDConfig.DisableAutoEntries")
+	}
 	a.mountStaticExportDiscovery()
 	for _, m := range a.Mountables() {
 		if host, ok := m.(*uihost.UIHost); ok {

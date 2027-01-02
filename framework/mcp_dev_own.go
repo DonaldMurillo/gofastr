@@ -71,7 +71,9 @@ func (a *App) registerAddedDevTools() error {
 		if t.ReadOnly {
 			hints = readOnlyToolHints()
 		}
-		err := a.MCP.RegisterTool(t.Name, t.Description, schema.JSONSchema(t.Input), d.handler(t), hints, mcp.WithDevImplied(), mcp.WithToolGate(d.admits))
+		err := a.mcpInitOnce("added dev tool "+t.Name, func() error {
+			return a.MCP.RegisterTool(t.Name, t.Description, schema.JSONSchema(t.Input), d.handler(t), hints, mcp.WithDevImplied(), mcp.WithToolGate(d.admits))
+		})
 		if err != nil {
 			return fmt.Errorf("framework: AddDevTool: %w", err)
 		}

@@ -136,6 +136,11 @@ invariants:
       - test: framework.TestARD_ManifestServedIdenticallyAndJCSValid
       - test: framework.TestARD_RejectsInvalidConfigs
       - test: framework.TestARD_AutoEntriesRespectGatesAndExplicitOverride
+  - id: ard-export-needs-registered-tools
+    rule: ExportStatic with a pinned BaseURL returns an error before it writes anything when the ARD catalog would list the WithMCP tools and InitPlugins has not succeeded, and it never calls a WithMCPTools registrar itself.
+    enforced_by:
+      - test: framework.TestARD_CodeRabbitRegressions
+      - test: framework.TestARD_SwarmRegressions
   - id: ard-registry-api-conforms
     rule: When ARDConfig.RegistryPath is set, POST /search, POST /explore and GET /agents enforce query.text, filter expressions (term keys, derived publisher, ARD Filter Path Profile JSONPath), SemVer/updatedAt latest-version selection unless version is filtered, referrals mode, and Appendix B error responses.
     enforced_by:
@@ -243,6 +248,20 @@ decisions:
       - option: Serve only /.well-known/ard.json.
         why: ARD v1.0 §5.1 recommends serving /.well-known/ai-catalog.json while tools such as Lighthouse probe /.well-known/ard.json; serving byte-identical documents at both satisfies both ecosystems without divergence warnings.
     upholds: [ard-served-identically-at-both-paths]
+  - id: ard-export-after-init-plugins
+    date: 2027-01-02
+    status: accepted
+    decision: A static export that publishes the MCP tool list requires App.InitPlugins to have run; the host calls it, and App.Start already has.
+    rejected:
+      - option: Run the WithMCPTools registrars on a temporary server before boot.
+        why: A registrar may work only once (sync.Once) or need a plugin's Init, so the temporary server can take a tool from the live one and still list too few.
+      - option: Register on the live server during the export.
+        why: A registrar that needs a plugin's Init would run too early and never run again.
+      - option: Call InitPlugins from ExportStatic.
+        why: Plugins and batteries would initialise before migrations and seeds, and a later Start would skip them.
+      - option: Export the tools known so far.
+        why: The catalog would silently miss tools the live server has.
+    upholds: [ard-export-needs-registered-tools]
   - id: ard-appendix-b-error-envelope
     date: 2027-01-01
     status: accepted

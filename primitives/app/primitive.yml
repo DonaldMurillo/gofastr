@@ -397,6 +397,11 @@ invariants:
     rule: An InitPlugins call that fails leaves the App uninitialized, so a later call retries it.
     enforced_by:
       - test: framework.TestInitPluginsRetrySkipsSucceeded
+  - id: mcp-init-retry-runs-only-unfinished-steps
+    rule: Each WithMCPTools registrar, AddDevTool tool, explicit built-in tool set, live admin tool and WithMCPApp app is registered once per App, so an InitPlugins call after a failed one runs only the steps that did not succeed, and an explicit built-in set that fails partway withdraws the tools it had added.
+    enforced_by:
+      - test: framework.TestFailedMCPInitRetryKeepsFinishedSteps
+      - test: framework.TestFailedMCPInitCanRetry
   - id: host-mcp-tools-before-introspection
     rule: WithMCPTools registrars run before the introspection tools, and a dev-implied introspection tool that collides with a host tool is skipped with a warning, while an explicit WithMCPIntrospection collision fails InitPlugins.
     enforced_by:
