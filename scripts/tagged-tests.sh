@@ -63,13 +63,19 @@ if [ -z "$changed_pkgs" ]; then
   echo "$0: -tags $tag adds no test to $*" >&2
   exit 1
 fi
-mapfile -t target_pkgs <<<"$changed_pkgs"
+target_pkgs=()
+while IFS= read -r pkg; do
+  [ -n "$pkg" ] && target_pkgs+=("$pkg")
+done <<<"$changed_pkgs"
 
 # Untagged go test -list must skip packages whose Go files are all build-excluded
 # without -tags TAG (those packages have zero untagged tests).
 untagged_pkgs=$(LC_ALL=C comm -12 <(awk '{ print $1 }' "$tmp/files-untagged" | LC_ALL=C sort -u) <(printf '%s\n' "$changed_pkgs"))
 if [ -n "$untagged_pkgs" ]; then
-  mapfile -t untagged_targets <<<"$untagged_pkgs"
+  untagged_targets=()
+  while IFS= read -r pkg; do
+    [ -n "$pkg" ] && untagged_targets+=("$pkg")
+  done <<<"$untagged_pkgs"
   list "${untagged_targets[@]}" >"$tmp/list-untagged" &
   p_lu=$!
 else
