@@ -1197,6 +1197,7 @@ func parseUintASCII(s string) (int, bool) {
 
 type streamMD struct {
 	w         mdWriter
+	skipTag   string
 	skipDepth int
 	linkHref  []string
 	linkStart []int
@@ -1227,11 +1228,17 @@ func (st *streamMD) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
 	case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
 		st.handleStart(tt, z.Token())
 	case nethtml.EndTagToken:
+		tag := strings.ToLower(z.Token().Data)
 		if st.skipDepth > 0 {
-			st.skipDepth--
+			if tag == st.skipTag {
+				st.skipDepth--
+				if st.skipDepth == 0 {
+					st.skipTag = ""
+				}
+			}
 			return
 		}
-		st.handleEnd(strings.ToLower(z.Token().Data))
+		st.handleEnd(tag)
 	}
 }
 
@@ -1246,9 +1253,16 @@ func isVoidHTMLTag(tag string) bool {
 
 func (st *streamMD) handleStart(tt nethtml.TokenType, tok nethtml.Token) {
 	tag := strings.ToLower(tok.Data)
-	if st.skipDepth > 0 || tag == "script" || tag == "style" || isHiddenChrome(tok.Attr) {
-		if tt == nethtml.StartTagToken && !isVoidHTMLTag(tag) {
+	if st.skipDepth > 0 {
+		if tag == st.skipTag && tt == nethtml.StartTagToken && !isVoidHTMLTag(tag) {
 			st.skipDepth++
+		}
+		return
+	}
+	if tag == "script" || tag == "style" || isHiddenChrome(tok.Attr) {
+		if tt == nethtml.StartTagToken && !isVoidHTMLTag(tag) {
+			st.skipTag = tag
+			st.skipDepth = 1
 		}
 		return
 	}

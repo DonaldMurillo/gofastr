@@ -2917,6 +2917,19 @@ func TestHTMLToMarkdownSubtreeFencesAndStreamingVoid(t *testing.T) {
 	if !strings.Contains(gotDeep, "visible after void") || strings.Contains(gotDeep, "secret") {
 		t.Fatalf("streaming fallback with hidden void = %q, want visible text without hidden text", gotDeep)
 	}
+
+	// Unmatched closers inside skipped chrome must not end the skip.
+	unmatched := strings.Repeat("<div>", 520) +
+		`<div hidden></span>secret unmatched</div>` +
+		`<script></div>alert('xss')</script>` +
+		`<p>visible after unmatched</p>` +
+		strings.Repeat("</div>", 520)
+	gotUnmatched := htmlToMarkdown(unmatched)
+	if !strings.Contains(gotUnmatched, "visible after unmatched") ||
+		strings.Contains(gotUnmatched, "secret") ||
+		strings.Contains(gotUnmatched, "alert") {
+		t.Fatalf("streaming fallback with unmatched closer = %q, want visible text without hidden or script text", gotUnmatched)
+	}
 }
 
 func BenchmarkScreenLLMMD(b *testing.B) {
