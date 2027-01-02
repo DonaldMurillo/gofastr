@@ -43,10 +43,29 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Built apart from the run, so go's own messages (a module download on a
 # cold cache) are not read as dupl failing to read a file.
-if ! GOBIN="$tmp" go install github.com/mibk/dupl@"$DUPL_VERSION" >"$tmp/build.log" 2>&1; then
-  echo "dupl: could not build dupl@$DUPL_VERSION:" >&2
-  cat "$tmp/build.log" >&2
-  exit 1
+if [ -n "${GOFASTR_TOOLS_DIR:-}" ]; then
+  mkdir -p "$GOFASTR_TOOLS_DIR"
+  tools_dir=$(cd "$GOFASTR_TOOLS_DIR" && pwd)
+  go_ver=$(go env GOVERSION)
+  tool_dir="$tools_dir/dupl-${DUPL_VERSION}-${go_ver}"
+  if [ ! -x "$tool_dir/dupl" ]; then
+    stage="$tmp/stage"
+    mkdir -p "$stage"
+    if ! GOBIN="$stage" go install github.com/mibk/dupl@"$DUPL_VERSION" >"$tmp/build.log" 2>&1; then
+      echo "dupl: could not build dupl@$DUPL_VERSION:" >&2
+      cat "$tmp/build.log" >&2
+      exit 1
+    fi
+    mv "$stage" "$tool_dir.$$"
+    mv -n "$tool_dir.$$" "$tool_dir" 2>/dev/null || rm -rf "$tool_dir.$$"
+  fi
+  ln -s "$tool_dir"/dupl "$tmp/"
+else
+  if ! GOBIN="$tmp" go install github.com/mibk/dupl@"$DUPL_VERSION" >"$tmp/build.log" 2>&1; then
+    echo "dupl: could not build dupl@$DUPL_VERSION:" >&2
+    cat "$tmp/build.log" >&2
+    exit 1
+  fi
 fi
 errf="$tmp/dupl.err"
 out=$(printf '%s\n' "$files" | "$tmp/dupl" -t "$THRESHOLD" -files 2>"$errf")

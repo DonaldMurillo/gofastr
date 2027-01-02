@@ -2,7 +2,6 @@ package chromedptest
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
@@ -124,44 +122,17 @@ func (b *browser) createSlot(cfg config) (*windowSlot, error) {
 		defer cancel()
 		_, _ = cdp.Call(ctx, b.session(), target.DisposeBrowserContext, target.DisposeBrowserContextParams{BrowserContextID: bc.BrowserContextID})
 	}
-	created, err := cdp.Call(opCtx, b.session(), target.CreateTarget, target.CreateTargetParams{
-		URL:              "about:blank",
-		BrowserContextID: bc.BrowserContextID,
-		NewWindow:        new(true),
-		Focus:            new(false),
-		Width:            int64(cfg.windowW),
-		Height:           int64(cfg.windowH),
-	})
+	targetID, tab, tabCancel, err := openWindowTarget(b.ctx, opCtx, bc.BrowserContextID, int64(cfg.windowW), int64(cfg.windowH), b.lost(), cfg.startTimeout, 0)
 	if err != nil {
 		disposeBC()
-		return nil, fmt.Errorf("create window: %w", err)
-	}
-	tab, tabCancel := chromedp.NewContext(b.ctx, chromedp.WithTargetID(created.TargetID))
-	chromedp.FromContext(tab).BrowserContextID = bc.BrowserContextID
-	if err := b.attachTab(tab, cfg.startTimeout); err != nil {
-		tabCancel()
-		disposeBC()
-		return nil, fmt.Errorf("attach window: %w", err)
+		return nil, err
 	}
 	if err := fitViewport(tab, cfg); err != nil {
 		tabCancel()
 		disposeBC()
 		return nil, fmt.Errorf("attach window: %w", err)
 	}
-	return &windowSlot{bcID: bc.BrowserContextID, targetID: created.TargetID, tab: tab, tabCancel: tabCancel}, nil
-}
-
-func (b *browser) attachTab(tab context.Context, budget time.Duration) error {
-	attached := make(chan error, 1)
-	go func() { attached <- chromedp.Do(tab) }()
-	select {
-	case err := <-attached:
-		return err
-	case <-b.lost():
-		return errors.New("chrome lost its DevTools connection")
-	case <-time.After(budget):
-		return fmt.Errorf("window did not attach within %v", budget)
-	}
+	return &windowSlot{bcID: bc.BrowserContextID, targetID: targetID, tab: tab, tabCancel: tabCancel}, nil
 }
 
 func (b *browser) disposeSlot(slot *windowSlot) error {

@@ -46,12 +46,16 @@ func TestRegistryShapesMatchTheirRelease(t *testing.T) {
 	}
 	repo := repoRoot(t)
 	src := openSymbolSource(t, repo)
-	trees := newTypedTrees(t, repo)
+	fastTags := os.Getenv("GOFASTR_UPGRADE_FAST_TAGS") == "1"
+	if fastTags {
+		reg = filterUntaggedReleases(reg, src)
+	}
+	trees := sharedTypedTrees(t, repo)
 	failures, checked := checkRegistryShapes(reg, src, trees)
 	for _, f := range failures {
 		t.Errorf("registry shapes gate: %s", f)
 	}
-	if checked == 0 {
+	if checked == 0 && !fastTags {
 		t.Fatal("the shapes gate checked no entry: the registry lost every shapes matcher, or the walk broke")
 	}
 	t.Logf("checked %d shapes entries", checked)
@@ -103,7 +107,7 @@ releases:
 		t.Fatal(err)
 	}
 	repo := repoRoot(t)
-	failures, checked := checkRegistryShapes(reg, openSymbolSource(t, repo), newTypedTrees(t, repo))
+	failures, checked := checkRegistryShapes(reg, openSymbolSource(t, repo), sharedTypedTrees(t, repo))
 	if checked != 3 {
 		t.Errorf("checked %d entries, want 3", checked)
 	}
@@ -200,18 +204,44 @@ func checkRegistryShapes(reg *upgrade.Registry, src *symbolSource, trees *typedT
 
 // typedTrees type-checks packages of the gofastr module at a git ref:
 // a tag is extracted with git archive into a temporary directory once,
-// "" is the working tree.
+// "" is the working tree. Safe for concurrent use across tests.
 type typedTrees struct {
-	t    *testing.T
-	repo string
-	mu   sync.Mutex
-	dirs map[string]string         // ref → extracted tree
-	pkgs map[refDir]*types.Package // nil: the package did not load
-	errs map[refDir]error
+	repo    string
+	mu      sync.Mutex
+	tmpDirs []string
+	dirs    map[string]string         // ref → extracted tree
+	pkgs    map[refDir]*types.Package // nil: the package did not load
+	errs    map[refDir]error
 }
 
-func newTypedTrees(t *testing.T, repo string) *typedTrees {
-	return &typedTrees{t: t, repo: repo, dirs: map[string]string{}, pkgs: map[refDir]*types.Package{}, errs: map[refDir]error{}}
+var (
+	sharedTreesMu  sync.Mutex
+	sharedTreesMap = map[string]*typedTrees{}
+)
+
+func sharedTypedTrees(t *testing.T, repo string) *typedTrees {
+	t.Helper()
+	sharedTreesMu.Lock()
+	defer sharedTreesMu.Unlock()
+	if tt, ok := sharedTreesMap[repo]; ok {
+		return tt
+	}
+	tt := &typedTrees{repo: repo, dirs: map[string]string{}, pkgs: map[refDir]*types.Package{}, errs: map[refDir]error{}}
+	sharedTreesMap[repo] = tt
+	return tt
+}
+
+func cleanupSharedTypedTrees() {
+	sharedTreesMu.Lock()
+	defer sharedTreesMu.Unlock()
+	for _, tt := range sharedTreesMap {
+		tt.mu.Lock()
+		for _, d := range tt.tmpDirs {
+			_ = os.RemoveAll(d)
+		}
+		tt.tmpDirs = nil
+		tt.mu.Unlock()
+	}
 }
 
 // preload extracts and batch-loads every requested package per git ref in
@@ -225,13 +255,28 @@ func (tt *typedTrees) preload(byRef map[string]map[string]struct{}) {
 		dirs []string
 	}
 	jobs := make([]job, 0, len(byRef))
+	tt.mu.Lock()
 	for ref, set := range byRef {
 		dirs := make([]string, 0, len(set))
 		for d := range set {
+			key := refDir{ref, d}
+			if _, ok := tt.pkgs[key]; ok {
+				continue
+			}
+			if _, ok := tt.errs[key]; ok {
+				continue
+			}
 			dirs = append(dirs, d)
+		}
+		if len(dirs) == 0 {
+			continue
 		}
 		slices.Sort(dirs)
 		jobs = append(jobs, job{ref: ref, dirs: dirs})
+	}
+	tt.mu.Unlock()
+	if len(jobs) == 0 {
+		return
 	}
 	workers := min(len(jobs), max(2, runtime.GOMAXPROCS(0)))
 	ch := make(chan job, len(jobs))
@@ -360,22 +405,35 @@ func (tt *typedTrees) tree(ref string) (string, error) {
 		return d, nil
 	}
 	tt.mu.Unlock()
-	dir := tt.t.TempDir()
-	tarball := filepath.Join(tt.t.TempDir(), "src.tar")
+	dir, err := os.MkdirTemp("", "upgrade-tree-*")
+	if err != nil {
+		return "", err
+	}
+	tarDir, err := os.MkdirTemp("", "upgrade-tar-*")
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	defer os.RemoveAll(tarDir)
+	tarball := filepath.Join(tarDir, "src.tar")
 	if _, err := gitOut(tt.repo, "archive", "--format=tar", "-o", tarball, ref); err != nil {
+		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("git archive %s: %w", ref, err)
 	}
 	cmd := exec.Command("tar", "-xf", tarball, "-C", dir)
 	cmd.WaitDelay = 10 * time.Second
 	if out, err := cmd.CombinedOutput(); err != nil {
+		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("extract %s: %v: %s", ref, err, out)
 	}
 	tt.mu.Lock()
 	if existing, ok := tt.dirs[ref]; ok {
 		tt.mu.Unlock()
+		_ = os.RemoveAll(dir)
 		return existing, nil
 	}
 	tt.dirs[ref] = dir
+	tt.tmpDirs = append(tt.tmpDirs, dir)
 	tt.mu.Unlock()
 	return dir, nil
 }

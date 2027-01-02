@@ -32,7 +32,15 @@ const lockName = ".gofastr/axe-coverage.lock"
 
 // Record merges one scanned page, a URL or a path, into dir's manifest.
 func Record(dir, path, scheme string) error {
-	p := NormalizePath(path)
+	return RecordBatch(dir, map[string][]string{path: {scheme}})
+}
+
+// RecordBatch merges every (path, schemes) pair into dir's manifest under one
+// lock and write, preserving existing entries.
+func RecordBatch(dir string, entries map[string][]string) error {
+	if len(entries) == 0 {
+		return nil
+	}
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -53,8 +61,13 @@ func Record(dir, path, scheme string) error {
 	if m.Version != Version {
 		return fmt.Errorf("unsupported axe coverage version %d", m.Version)
 	}
-	if !slices.Contains(m.Pages[p], scheme) {
-		m.Pages[p] = append(m.Pages[p], scheme)
+	for rawPath, schemes := range entries {
+		p := NormalizePath(rawPath)
+		for _, scheme := range schemes {
+			if !slices.Contains(m.Pages[p], scheme) {
+				m.Pages[p] = append(m.Pages[p], scheme)
+			}
+		}
 		slices.Sort(m.Pages[p])
 	}
 

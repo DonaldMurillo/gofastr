@@ -24,9 +24,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 
@@ -188,25 +190,52 @@ func meridianAdminPages(t *testing.T, browser context.Context, base string) []st
 	return pages
 }
 
-// axeScanPage opens a fresh tab, loads the page once, waits for it to
-// settle, then scans it under every scheme by flipping the scheme in place.
-// Returns the allowlist-filtered violations.
-func axeScanPage(t *testing.T, browser context.Context, base, path string) []axetest.Violation {
+// meridianAxeWorkers caps concurrent isolated BrowserContext workers for Meridian axe scans.
+func meridianAxeWorkers(n int) int {
+	w := min(4, max(1, runtime.GOMAXPROCS(0)))
+	if w > n {
+		w = n
+	}
+	return w
+}
+
+type meridianAxeResult struct {
+	path string
+	vs   []axetest.Violation
+	err  string
+}
+
+func scanMeridianPagesParallel(t *testing.T, browser context.Context, base string, pages []string, auth bool, covBatch *axetest.CoverageBatch) []meridianAxeResult {
 	t.Helper()
-	ctx, cancel := axetest.NewTab(t, browser)
-	defer cancel()
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(base+path),
-		axetest.WaitReady(),
-	); err != nil {
-		t.Errorf("axe setup %s: %v", path, err)
-		return nil
-	}
-	vs, err := axetest.ScanSchemes(ctx, axetest.Schemes, axeAllowlist, axetest.WithEnabledRules("target-size"))
-	if err != nil {
-		t.Errorf("axe scan %s: %v", path, err)
-	}
-	return vs
+	results := make([]meridianAxeResult, len(pages))
+	chromedptest.RunPool(len(pages), meridianAxeWorkers(len(pages)), func(jobs <-chan int) {
+		tabCtx, cleanup, err := openMeridianWorkerTab(browser, base, auth, 1280, 800, axetest.PreloadScript())
+		if err != nil {
+			for idx := range jobs {
+				results[idx] = meridianAxeResult{path: pages[idx], err: err.Error()}
+			}
+			return
+		}
+		defer cleanup()
+		for idx := range jobs {
+			p := pages[idx]
+			ctx, cancel := context.WithTimeout(tabCtx, 30*time.Second)
+			err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 800), chromedp.Navigate(base+p), axetest.WaitReady())
+			if err != nil {
+				cancel()
+				results[idx] = meridianAxeResult{path: p, err: fmt.Sprintf("axe setup %s: %v", p, err)}
+				continue
+			}
+			vs, scanErr := axetest.ScanSchemes(ctx, axetest.Schemes, axeAllowlist, axetest.WithEnabledRules("target-size"), axetest.WithCoverageBatch(covBatch))
+			cancel()
+			res := meridianAxeResult{path: p, vs: vs}
+			if scanErr != nil {
+				res.err = fmt.Sprintf("axe scan %s: %v", p, scanErr)
+			}
+			results[idx] = res
+		}
+	})
+	return results
 }
 
 // TestAxeMeridianClean is the gate. It scans marketing, auth, app, and admin
@@ -218,68 +247,38 @@ func TestAxeMeridianClean(t *testing.T) {
 	browser := axetest.NewBrowser(t)
 	chromedptest.MustDof(t, browser, "chrome warm-up failed", chromedp.Navigate("about:blank"))
 
+	covBatch := axetest.NewCoverageBatch("")
 	var failed bool
 
-	// Anonymous pages, scanned BEFORE login so guest-only routes (/login,
-	// /signup) aren't redirected to /app by guestPolicy. Marketing pages are
-	// public; auth pages are guest-only (an authenticated visitor is bounced
-	// to /app, so scanning them post-login would audit the dashboard instead).
-	for _, p := range meridianAnonPages {
-		if axeReport(t, "page", p, axeScanPage(t, browser, base, p)) {
-			failed = true
+	reportBatch := func(results []meridianAxeResult) {
+		for _, r := range results {
+			if r.err != "" {
+				t.Error(r.err)
+				failed = true
+			}
+			if axeReport(t, "page", r.path, r.vs) {
+				failed = true
+			}
 		}
 	}
+	reportBatch(scanMeridianPagesParallel(t, browser, base, meridianAnonPages, false, covBatch))
 
-	// Log in once on a tab from THIS browser so the session cookie is set for
-	// every fresh tab the authenticated scans open. chromedp.Submit doesn't
-	// fire submit, e2eLogin clicks the button.
 	loginCtx, loginCancel := axetest.NewTab(t, browser)
 	e2eLogin(t, loginCtx, base)
 	loginCancel()
 
-	// Pick real seeded records for the detail-page scans.
 	customerID := axeFirstDetailID(t, browser, base, "/app/customers", "/app/customers")
 	invoiceID := axeFirstDetailID(t, browser, base, "/app/invoices", "/app/invoices")
+	reportBatch(scanMeridianPagesParallel(t, browser, base, append(meridianAppPages(customerID, invoiceID), meridianAdminPages(t, browser, base)...), true, covBatch))
 
-	// App (authenticated) screens.
-	for _, p := range meridianAppPages(customerID, invoiceID) {
-		if axeReport(t, "page", p, axeScanPage(t, browser, base, p)) {
-			failed = true
-		}
-	}
-
-	// Admin back-office. main.go wires the admin battery with AllEntities, so
-	// it serves a list and a create screen per registered entity. The tables
-	// come from the running app's own sidebar (axeAdminEntityTables) so a newly
-	// added entity is covered with no test edit, plus a seeded customer's
-	// record. target-size is enabled in axeScanPage so dense admin table links
-	// and sidebar nav are audited against the WCAG 2.2 24px floor.
-	for _, p := range meridianAdminPages(t, browser, base) {
-		if axeReport(t, "page", p, axeScanPage(t, browser, base, p)) {
-			failed = true
-		}
-	}
-
-	// OPEN-WIDGET case, the first open-state axe scan in the repo. Opens the
-	// Quick-add customer modal (preset.Modal) and scans the open DOM in both
-	// schemes, so the modal's focus trap, backdrop, labels, and contrast are
-	// audited, not just the closed-page shell. The first Prepare freezes
-	// transitions before the click, so the modal opens straight into its
-	// final state; ScanSchemes then flips the scheme with the modal open.
 	ctx, cancel := axetest.NewTab(t, browser)
 	defer cancel()
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(base+"/app/customers"),
-		axetest.WaitReady(),
-		axetest.Prepare(axetest.Schemes[0]),
-		chromedp.Click(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)),
-		chromedp.WaitVisible(chromedp.CSS(`#qa-name`)),
-		axetest.WaitReady(),
-	); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/app/customers"), axetest.WaitReady(), axetest.Prepare(axetest.Schemes[0]),
+		chromedp.Click(chromedp.CSS(`button[data-cui-open="customer-quick-add"]`)), chromedp.WaitVisible(chromedp.CSS(`#qa-name`)), axetest.WaitReady()); err != nil {
 		t.Errorf("open-widget setup: %v", err)
 		failed = true
 	} else {
-		vs, err := axetest.ScanSchemes(ctx, axetest.Schemes, axeAllowlist, axetest.WithEnabledRules("target-size"))
+		vs, err := axetest.ScanSchemes(ctx, axetest.Schemes, axeAllowlist, axetest.WithEnabledRules("target-size"), axetest.WithCoverageBatch(covBatch))
 		if err != nil {
 			t.Errorf("open-widget scan: %v", err)
 			failed = true
@@ -287,6 +286,9 @@ func TestAxeMeridianClean(t *testing.T) {
 		if axeReport(t, "open-widget:quick-add", "/app/customers (modal open)", vs) {
 			failed = true
 		}
+	}
+	if err := covBatch.Flush(); err != nil {
+		t.Logf("axe: flush coverage batch: %v", err)
 	}
 
 	if failed {
