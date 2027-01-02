@@ -26,10 +26,9 @@ func Compile(expr string) (*regexp.Regexp, error) {
 		return nil, err
 	}
 	if compileCacheSize.Load() < compileCacheMax {
-		if actual, loaded := compileCache.LoadOrStore(expr, re); loaded {
-			return actual.(*regexp.Regexp), nil
+		if _, loaded := compileCache.LoadOrStore(expr, re); !loaded {
+			compileCacheSize.Add(1)
 		}
-		compileCacheSize.Add(1)
 	}
 	return re, nil
 }

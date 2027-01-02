@@ -229,9 +229,6 @@ func (w *compressWriter) writeData(n int, toRW, toBuf, toFlate func() (int, erro
 }
 
 func (w *compressWriter) materializeHeldFlate() {
-	if len(w.heldFlate) == 0 {
-		return
-	}
 	_, _ = w.buf.WriteString(w.heldRaw)
 	w.heldFlate, w.heldCRC, w.heldRaw = nil, 0, ""
 }
@@ -343,10 +340,6 @@ func (w *compressWriter) decidePrecompressed(flateBytes []byte, rawCRC uint32, r
 	}
 	if !w.holdsWhole() {
 		return 0, false, nil
-	}
-	if w.passthrough {
-		n, err := io.WriteString(w.rw, raw)
-		return n, true, err
 	}
 	w.heldFlate, w.heldCRC, w.heldRaw = flateBytes, rawCRC, raw
 	return len(raw), true, nil

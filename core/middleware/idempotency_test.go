@@ -326,6 +326,47 @@ func TestIdempotency_OversizedResponseBypassesCache(t *testing.T) {
 	}
 }
 
+func TestIdempotency_RecordsStringsAndPrecompressedBlocks(t *testing.T) {
+	const part = "<p>order placed</p>"
+	flateBytes, rawCRC := deflateSyncOnce(part)
+	str := func(w http.ResponseWriter) { _, _ = io.WriteString(w, part) }
+	block := func(w http.ResponseWriter) {
+		_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(flateBytes, rawCRC, part)
+	}
+	const fits = 2 * int64(len(part))
+	for _, tc := range []struct {
+		name   string
+		write  func(http.ResponseWriter)
+		max    int64
+		calls  int32
+		replay string
+	}{
+		{"string", str, fits, 1, "true"},
+		{"string over the limit", str, fits - 1, 2, ""},
+		{"precompressed block", block, fits, 1, "true"},
+		{"precompressed block over the limit", block, fits - 1, 2, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			h := Idempotency(IdempotencyConfig{MaxResponseBytes: tc.max, Principal: testPrincipal})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				tc.write(w)
+				tc.write(w)
+				w.WriteHeader(http.StatusInternalServerError) // too late: the client has a 200
+			}))
+			for i, replay := range []string{"", tc.replay} {
+				rec := serveReq(h, idemPostReq("/orders", "key", "{}"))
+				if got := rec.Header().Get("Idempotent-Replay"); rec.Code != http.StatusOK || rec.Body.String() != part+part || got != replay {
+					t.Fatalf("request %d: %d %q replay=%q, want 200, both parts and replay=%q", i+1, rec.Code, rec.Body.String(), got, replay)
+				}
+			}
+			if calls.Load() != tc.calls {
+				t.Fatalf("the handler ran %d times, want %d", calls.Load(), tc.calls)
+			}
+		})
+	}
+}
+
 func callAsCaller(h http.Handler, caller, key string) *httptest.ResponseRecorder {
 	r := idemPostReq("/orders", key, `{"n":1}`)
 	r.Header.Set("X-Caller", caller)
