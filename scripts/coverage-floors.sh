@@ -44,7 +44,13 @@ if [ -n "${COVERPROFILE:-}" ]; then
   elif [ ! -r "$COVERPROFILE" ]; then
     echo "FAIL  COVERPROFILE=$COVERPROFILE is not readable"; exit 2
   fi
-  module_path=$(go list -m)
+  module_path=""
+  if [ -r go.mod ]; then
+    module_path=$(awk '/^module[[:space:]]+/ { gsub(/\r$/, "", $2); gsub(/^"|"$/, "", $2); print $2; exit }' go.mod)
+  fi
+  if [ -z "$module_path" ]; then
+    module_path=$(go list -m)
+  fi
   # One pass: "./dir/ <coverage>" for every package directory in the profile.
   awk -v mod="$module_path/" '
     NR==1 || index($0, mod)!=1 { next }
