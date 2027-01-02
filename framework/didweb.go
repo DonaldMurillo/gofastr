@@ -192,6 +192,9 @@ func isValidDIDServiceID(id string) bool {
 	if strings.HasPrefix(id, "#") {
 		return isValidDIDKeyID(strings.TrimPrefix(id, "#"))
 	}
+	if base, frag, hasFrag := strings.Cut(id, "#"); hasFrag {
+		return isValidAbsoluteURI(base) && isValidDIDKeyID(frag)
+	}
 	return isValidAbsoluteURI(id)
 }
 

@@ -3340,6 +3340,16 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	mustPanic(t, func() { WithAgentSkills([]AgentSkillEntry{{Name: "s", URL: "javascript:alert(1)"}}) })
 	mustPanic(t, func() { WithDIDWeb(DIDWebConfig{AlsoKnownAs: []string{"javascript:alert(1)"}}) })
 	mustPanic(t, func() { WithDIDWeb(DIDWebConfig{AlsoKnownAs: []string{"https://acme.example/id#frag"}}) })
+	_ = WithDIDWeb(DIDWebConfig{Services: []DIDWebService{
+		{ID: "did:web:acme.example#mcp", Type: "ModelContextProtocol", ServiceEndpoint: "/mcp"},
+		{ID: "https://acme.example/svc#v1", Type: "Custom", ServiceEndpoint: "/svc"},
+	}})
+	mustPanic(t, func() {
+		WithDIDWeb(DIDWebConfig{Services: []DIDWebService{{ID: "did:web:acme.example#", Type: "T", ServiceEndpoint: "/x"}}})
+	})
+	mustPanic(t, func() {
+		WithDIDWeb(DIDWebConfig{Services: []DIDWebService{{ID: "javascript:alert(1)#x", Type: "T", ServiceEndpoint: "/x"}}})
+	})
 
 	// 3. did:web %3A<port> preservation, plain-HTTP/subpath/mismatch rejections.
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
