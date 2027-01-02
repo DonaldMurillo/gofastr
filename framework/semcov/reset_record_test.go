@@ -54,3 +54,31 @@ func TestResetDuringRecording(t *testing.T) {
 		})
 	}
 }
+
+// A recorder can pass its first enabled check and then wait for the lock
+// while Reset clears the manifest. TestResetDuringRecording reaches that
+// state only when the scheduler allows it; this test sets it directly, so
+// the recheck under the lock is covered on every run.
+func TestRecordAfterManifestIsCleared(t *testing.T) {
+	for name, record := range map[string]func(){
+		"route":      func() { RecordRoute("GET", "/items") },
+		"permission": func() { RecordPermission("items:read") },
+		"entity":     func() { RecordEntityOp("items", "list") },
+		"role":       func() { RecordRole("reader") },
+		"event":      func() { RecordEvent("items.created") },
+		"hook":       func() { RecordHook("items", "after_list") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fresh(t)
+			mu.Lock()
+			current = nil
+			mu.Unlock()
+			record()
+			mu.Lock()
+			defer mu.Unlock()
+			if current != nil || dirty {
+				t.Error("a record without a manifest was kept")
+			}
+		})
+	}
+}
