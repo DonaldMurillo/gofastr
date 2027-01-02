@@ -3,12 +3,14 @@ package semantic
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1160,5 +1162,72 @@ func TestIndexNamesWhatItCannotDo(t *testing.T) {
 	mustNoErr(t, w.close())
 	for name, err := range map[string]error{"append": w.append(walEntry{DocID: "d"}), "truncate": w.truncate(), "replay": w.replay(func(walEntry) error { return nil })} {
 		mustLogIf(t, err == nil || err.Error() != "semantic: WAL is closed", "%s on a closed WAL = %v", name, err)
+	}
+}
+
+func TestFlatStoreFastPathsAndKeywordCompaction(t *testing.T) {
+	s := NewFlatStore(3, "test")
+	chunks := make([]Chunk, 70)
+	for i := range chunks {
+		chunks[i] = Chunk{
+			ID:    fmt.Sprintf("c%02d", i),
+			DocID: fmt.Sprintf("d%02d", i),
+			Text:  "body",
+			Vec:   vec3(1, 0, 0),
+			Metadata: map[string]any{
+				"flag":   i%2 == 0,
+				"i":      i,
+				"i64":    int64(i),
+				"u":      uint(i),
+				"f32":    float32(i),
+				"f64":    float64(i),
+				"jnum":   json.Number(strconv.Itoa(i)),
+				"nested": []int{i},
+			},
+		}
+	}
+	mustNoErr(t, s.Add(bg, chunks))
+	hits := must(s.Candidates(bg, vec3(1, 0, 0), Filter{}, 68))(t)
+	mustIf(t, len(hits) != 68, "top>64 len=%d want 68", len(hits))
+	top5 := must(s.Candidates(bg, vec3(1, 0, 0), Filter{}, 5))(t)
+	mustIf(t, len(top5) != 5 || top5[0].Chunk.ID != "c00", "top5 tie-break got %v", hitIDs(top5))
+	for _, f := range []Filter{
+		{MetaMatch: map[string]any{"flag": true, "i": int64(4), "u": float64(4), "f32": uint64(4), "jnum": 4}},
+		{MetaMatch: map[string]any{"i64": json.Number("4"), "f64": float32(4), "nested": []int{4}}},
+		{MetaMatch: map[string]any{"i": int8(4), "i64": int16(4), "u": int32(4), "f32": uint8(4), "f64": uint16(4), "jnum": uint32(4)}},
+	} {
+		got := hitIDs(must(s.Candidates(bg, vec3(1, 0, 0), f, 5))(t))
+		mustIf(t, !slices.Equal(got, []string{"c04"}), "filter %+v got %v", f, got)
+	}
+	mustIf(t, len(must(s.Candidates(bg, vec3(1, 0, 0), Filter{MetaMatch: map[string]any{"flag": nil}}, 5))(t)) != 0, "nil mismatch")
+	mustNoErr(t, s.RemoveDoc(bg, "d00"))
+	_, foundRemoved := s.ChunkByID("c00")
+	gotMoved, foundMoved := s.ChunkByID("c69")
+	mustIf(t, foundRemoved || !foundMoved || gotMoved.ID != "c69", "swap-remove byID mismatch")
+
+	bigDim := make([]float32, 300)
+	bigDim[0] = 1
+	bigStore := NewFlatStore(300, "big")
+	mustNoErr(t, bigStore.Add(bg, []Chunk{{ID: "b1", DocID: "bd", Text: "x", Vec: bigDim}}))
+	mustIf(t, len(must(bigStore.Candidates(bg, bigDim, Filter{}, 2))(t)) != 1, "big dim query failed")
+
+	kw := NewMemoryKeyword()
+	mustIf(t, len(must(kw.Search(bg, "alpha", 5))(t)) != 0, "empty kw search")
+	mustIf(t, len(must(kw.Search(bg, "   ", 5))(t)) != 0, "blank kw search")
+	for i := range 80 {
+		mustNoErr(t, kw.Index(bg, fmt.Sprintf("k%02d", i), "alpha beta"))
+	}
+	for i := range 68 {
+		mustNoErr(t, kw.Delete(bg, fmt.Sprintf("k%02d", i)))
+	}
+	kh := must(kw.Search(bg, "alpha", 20))(t)
+	mustIf(t, len(kh) != 12, "keyword hits after compaction = %d, want 12", len(kh))
+	gone, cancel := context.WithCancel(bg)
+	cancel()
+	if _, err := kw.Search(gone, "alpha", 5); !errors.Is(err, context.Canceled) {
+		t.Fatalf("kw.Search cancelled = %v", err)
+	}
+	if _, err := s.Candidates(gone, vec3(1, 0, 0), Filter{}, 5); !errors.Is(err, context.Canceled) {
+		t.Fatalf("s.Candidates cancelled = %v", err)
 	}
 }

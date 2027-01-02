@@ -3,6 +3,7 @@
 package pluginhost
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -1454,13 +1455,60 @@ func TestValidAttributeName(t *testing.T) {
 
 func TestAssetServerPreGzipAndETag(t *testing.T) {
 	body := []byte(strings.Repeat("console.log('gofastr plugin asset');\n", 40))
+	pngBody := bytes.Repeat([]byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03}, 90)
 	rt := router.New()
-	srv := NewAssetServer(fstest.MapFS{"app.js": {Data: body}}, "/__p", []AssetSpec{{Name: "app.js"}})
+	srv := NewAssetServer(fstest.MapFS{
+		"app.js":    {Data: body},
+		"data.json": {Data: bytes.Repeat([]byte(`{"k":"value"}`), 50)},
+		"icon.svg":  {Data: bytes.Repeat([]byte(`<svg><path d="M0 0"/></svg>`), 30)},
+		"img.png":   {Data: pngBody},
+	}, "/__p", []AssetSpec{
+		{Name: "app.js"},
+		{Name: "data.json", ContentType: "application/json"},
+		{Name: "icon.svg", ContentType: "image/svg+xml"},
+		{Name: "img.png", ContentType: "image/png"},
+	})
 	srv.AddBytes("/__p/extra.js", "text/javascript; charset=utf-8", false, body)
 	srv.Register(rt)
 
 	for _, path := range []string{"/__p/app.js", "/__p/extra.js"} {
 		assertPreGzipAndETag(t, rt, path, body)
+	}
+	assertExtraGzipCases(t, rt, pngBody)
+}
+
+func assertExtraGzipCases(t *testing.T, rt *router.Router, pngBody []byte) {
+	t.Helper()
+	for _, path := range []string{"/__p/data.json", "/__p/icon.svg"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Add("Accept-Encoding", "deflate")
+		req.Header.Add("Accept-Encoding", "gzip;q=0.5")
+		rec := httptest.NewRecorder()
+		rt.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "gzip" {
+			t.Fatalf("%s multi-line gzip: code=%d ce=%q", path, rec.Code, rec.Header().Get("Content-Encoding"))
+		}
+	}
+	reqBadQ := httptest.NewRequest(http.MethodGet, "/__p/app.js", nil)
+	reqBadQ.Header.Set("Accept-Encoding", "gzip;q=bogus")
+	recBadQ := httptest.NewRecorder()
+	rt.ServeHTTP(recBadQ, reqBadQ)
+	if recBadQ.Code != http.StatusOK || recBadQ.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("invalid q fallback: code=%d ce=%q", recBadQ.Code, recBadQ.Header().Get("Content-Encoding"))
+	}
+	reqStar := httptest.NewRequest(http.MethodGet, "/__p/app.js", nil)
+	reqStar.Header.Set("If-None-Match", "*")
+	recStar := httptest.NewRecorder()
+	rt.ServeHTTP(recStar, reqStar)
+	if recStar.Code != http.StatusNotModified {
+		t.Fatalf("wildcard ETag: code=%d", recStar.Code)
+	}
+	reqPNG := httptest.NewRequest(http.MethodGet, "/__p/img.png", nil)
+	reqPNG.Header.Set("Accept-Encoding", "gzip")
+	recPNG := httptest.NewRecorder()
+	rt.ServeHTTP(recPNG, reqPNG)
+	if recPNG.Code != http.StatusOK || recPNG.Header().Get("Content-Encoding") != "" || !bytes.Equal(recPNG.Body.Bytes(), pngBody) {
+		t.Fatalf("png should not be gzipped: code=%d ce=%q", recPNG.Code, recPNG.Header().Get("Content-Encoding"))
 	}
 }
 
@@ -1487,7 +1535,7 @@ func assertPreGzipAndETag(t *testing.T, rt *router.Router, path string, body []b
 		t.Fatalf("%s missing ETag", path)
 	}
 	req304 := httptest.NewRequest(http.MethodGet, path, nil)
-	req304.Header.Set("If-None-Match", etag)
+	req304.Header.Set("If-None-Match", "W/"+etag)
 	rec304 := httptest.NewRecorder()
 	rt.ServeHTTP(rec304, req304)
 	if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {

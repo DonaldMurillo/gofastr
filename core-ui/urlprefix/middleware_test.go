@@ -700,3 +700,42 @@ func BenchmarkPath(b *testing.B) {
 		Path("/orders/42?tab=items", benchRule)
 	}
 }
+
+func TestHTMLScannerEdgeCases(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{`<!-- <a href="/a"> -->`, `<!-- <a href="/a"> -->`},
+		{`<!--><a href="/a">`, `<!--><a href="/es/a">`},
+		{`<!---><a href="/a">`, `<!---><a href="/es/a">`},
+		{`<!-- unterminated <a href="/a">`, `<!-- unterminated <a href="/a">`},
+		{`<!DOCTYPE html><a href="/a">`, `<!DOCTYPE html><a href="/es/a">`},
+		{`<!DOCTYPE unterminated`, `<!DOCTYPE unterminated`},
+		{`<![CDATA[<a href="/a">]]><a href="/b">`, `<![CDATA[<a href="/a">]]><a href="/es/b">`},
+		{`<![CDATA[unterminated`, `<![CDATA[unterminated`},
+		{`<?xml href="/a"?><a href="/b">`, `<?xml href="/a"?><a href="/es/b">`},
+		{`<!bogus href="/a"><a href="/b">`, `<!bogus href="/a"><a href="/es/b">`},
+		{`<area href="/a" /><a href=/b><a href='/c"d'><a href="/"><a href="/__gofastr/app.css"><input disabled>`, `<area href="/es/a" /><a href="/es/b"><a href="/es/c&#34;d"><a href="/es"><a href="/__gofastr/app.css"><input disabled>`},
+		{`<a href="/%65s/orders"><a href="/%61bc/x"><a href="/es?q=1"><a href="/en/x"><a href="//evil.example/x">`, `<a href="/%65s/orders"><a href="/es/%61bc/x"><a href="/es?q=1"><a href="/en/x"><a href="//evil.example/x">`},
+		{`<a href="/a?x=1&amp;y=&lt;2&gt;&quot;3&quot;&#39;4&#39;">`, `<a href="/es/a?x=1&amp;y=&lt;2&gt;&#34;3&#34;&#39;4&#39;">`},
+		{`<a / href="/a"><a =x href="/b"><meta http-equiv="refresh" content>`, `<a / href="/es/a"><a =x href="/es/b"><meta http-equiv="refresh" content>`},
+		{`<script>var s="</scriptx></scrip><a href='/a'>";</script ><a href="/b">`, `<script>var s="</scriptx></scrip><a href='/a'>";</script ><a href="/es/b">`},
+		{`<script></script `, `<script></script `},
+		{`<textarea><a href="/a">`, `<textarea><a href="/a">`},
+		{`<a href="/a"`, `<a href="/a"`},
+		{`<div data-cui-rpc="/a" data-cui-foo="/b" href="/c"></div>`, `<div data-cui-rpc="/es/a" data-cui-foo="/b" href="/c"></div>`},
+		{`a < b && 1 <2`, `a < b && 1 <2`},
+		{`text <`, `text <`},
+		{`</a`, `</a`},
+		{``, ``},
+	}
+	for _, c := range cases {
+		if got := string(HTML([]byte(c.in), es)); got != c.want {
+			t.Errorf("HTML(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	rec := httptest.NewRecorder()
+	rw := &writer{ResponseWriter: rec, rule: es}
+	rw.Flush()
+	if rw.Unwrap() != rec {
+		t.Fatalf("Unwrap=%v want %v", rw.Unwrap(), rec)
+	}
+}

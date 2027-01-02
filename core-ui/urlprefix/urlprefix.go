@@ -265,7 +265,7 @@ func appendAttrEdits(out, page []byte, last int, edits []attrEdit, prefix string
 			out = appendHTMLEscaped(out, ed.newVal)
 		} else {
 			out = appendHTMLEscaped(out, prefix)
-			out = appendHTMLEscapedBytes(out, page[ed.valStart:ed.valEnd])
+			out = appendHTMLEscaped(out, page[ed.valStart:ed.valEnd])
 		}
 		out = append(out, '"')
 		last = ed.end
@@ -478,35 +478,30 @@ func slashBytesNeedPrefix(raw []byte, rule Rule) bool {
 	if bytes.IndexByte(seg, '%') >= 0 {
 		if dec, err := url.PathUnescape(string(seg)); err == nil {
 			s, _, _ := strings.Cut(dec, "/")
-			return !segmentExcludedString(s, rule)
+			return !segmentExcluded(s, rule)
 		}
 	}
-	return !segmentExcludedBytes(seg, rule)
+	return !segmentExcluded(seg, rule)
 }
 
-func segmentExcludedString(s string, rule Rule) bool {
-	return s == "__gofastr" || slices.Contains(rule.Locales, s) ||
-		(len(s)+1 == len(rule.Prefix) && rule.Prefix[0] == '/' && rule.Prefix[1:] == s)
-}
-
-func segmentExcludedBytes(seg []byte, rule Rule) bool {
-	if bytesEqualStr(seg, "__gofastr") {
+func segmentExcluded[S ~string | ~[]byte](seg S, rule Rule) bool {
+	if equalStr(seg, "__gofastr") {
 		return true
 	}
 	for _, loc := range rule.Locales {
-		if bytesEqualStr(seg, loc) {
+		if equalStr(seg, loc) {
 			return true
 		}
 	}
-	return len(seg)+1 == len(rule.Prefix) && rule.Prefix[0] == '/' && bytesEqualStr(seg, rule.Prefix[1:])
+	return len(seg)+1 == len(rule.Prefix) && rule.Prefix[0] == '/' && equalStr(seg, rule.Prefix[1:])
 }
 
-func bytesEqualStr(b []byte, s string) bool {
-	if len(b) != len(s) {
+func equalStr[S ~string | ~[]byte](a S, b string) bool {
+	if len(a) != len(b) {
 		return false
 	}
-	for i := range len(b) {
-		if b[i] != s[i] {
+	for i := range len(a) {
+		if a[i] != b[i] {
 			return false
 		}
 	}
@@ -550,21 +545,7 @@ func attrValString(page []byte, a scannedAttr) string {
 	return s
 }
 
-func appendHTMLEscaped(dst []byte, s string) []byte {
-	last := 0
-	for i := 0; i < len(s); i++ {
-		esc := htmlEscapeByte(s[i])
-		if esc == "" {
-			continue
-		}
-		dst = append(dst, s[last:i]...)
-		dst = append(dst, esc...)
-		last = i + 1
-	}
-	return append(dst, s[last:]...)
-}
-
-func appendHTMLEscapedBytes(dst, s []byte) []byte {
+func appendHTMLEscaped[S ~string | ~[]byte](dst []byte, s S) []byte {
 	last := 0
 	for i := 0; i < len(s); i++ {
 		esc := htmlEscapeByte(s[i])

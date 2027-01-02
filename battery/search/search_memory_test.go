@@ -1863,3 +1863,67 @@ func TestSQLBackendsWrapACancelledStatement(t *testing.T) {
 		})
 	}
 }
+
+func TestMemoryIndexCompactionAndTopK(t *testing.T) {
+	m := NewMemory()
+	for i := range 90 {
+		id := fmt.Sprintf("d%03d", i)
+		term := fmt.Sprintf("pref%02d", i%15)
+		mustIndex(t, m, Document{ID: id, Type: "doc", Text: term + " common " + strings.Repeat("common ", i%4)})
+	}
+	// Multi-prefix single-term query hitting accumulatePostingScoresLocked + top-K heap siftDown/tie-break.
+	got := mustSearch(t, m, Query{Text: "pref", Type: "doc", Limit: 5, Offset: 2})
+	if len(got) != 5 {
+		t.Fatalf("multi-prefix top-K got %d, want 5", len(got))
+	}
+	if empty := mustSearch(t, m, Query{Text: "pref", Type: "missing", Limit: 5}); len(empty) != 0 {
+		t.Fatalf("filtered multi-prefix got %d, want 0", len(empty))
+	}
+	// Delete > 64 docs to trigger tombstone compaction, then query remaining docs.
+	for i := range 70 {
+		if err := m.Delete(context.Background(), fmt.Sprintf("d%03d", i)); err != nil {
+			t.Fatalf("delete %d: %v", i, err)
+		}
+	}
+	rem := mustSearch(t, m, Query{Text: "common", Limit: 50})
+	if len(rem) != 20 {
+		t.Fatalf("after compaction got %d docs, want 20", len(rem))
+	}
+	// Multi-term query where second term is rarer + missing term + equal-score tie-break.
+	if rare := mustSearch(t, m, Query{Text: "common pref10", Limit: 2}); len(rare) == 0 {
+		t.Fatalf("expected hits for common pref10")
+	}
+	if three := mustSearch(t, m, Query{Text: "common pref10 pref", Limit: 2}); len(three) == 0 {
+		t.Fatalf("expected hits for 3-term query")
+	}
+	assertZeroHits(t, m, Query{Text: "common nonexistent"})
+	assertZeroHits(t, m, Query{Text: "nonexistent common"})
+	assertZeroHits(t, m, Query{Text: "common missing1 pref"})
+	assertZeroHits(t, m, Query{Text: "zzz"})
+	assertZeroHits(t, m, Query{Text: "common", Limit: 5, Offset: 100})
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, q := range []Query{{}, {Text: "common"}, {Text: "pref"}, {Text: "common pref10"}} {
+		if _, err := m.Search(gone, q); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Search(%+v) with cancelled ctx = %v, want Canceled", q, err)
+		}
+	}
+}
+
+func TestSQLiteFTSIDsBackfill(t *testing.T) {
+	db := openSQLiteFTSDB(t)
+	first := openSQLiteFTSTable(t, db, "backfill_docs")
+	mustIndex(t, first, Document{ID: "a", Text: "alpha"}, Document{ID: "b", Text: "beta"})
+	if _, err := db.Exec(`DROP TABLE backfill_docs_ids`); err != nil {
+		t.Fatalf("drop _ids: %v", err)
+	}
+	reopened := openSQLiteFTSTable(t, db, "backfill_docs")
+	if err := reopened.Delete(context.Background(), "missing"); err != nil {
+		t.Fatalf("delete missing id: %v", err)
+	}
+	if err := reopened.Delete(context.Background(), "a"); err != nil {
+		t.Fatalf("delete after backfill: %v", err)
+	}
+	assertSingleID(t, reopened, Query{Text: "beta"}, "b")
+	assertZeroHits(t, reopened, Query{Text: "alpha"})
+}

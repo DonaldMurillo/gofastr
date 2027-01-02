@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"path"
 	"sort"
 	"strconv"
@@ -16,6 +17,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/DonaldMurillo/gofastr/core/deploy"
 )
 
 func TestMemoryCacheSetGetRoundTrip(t *testing.T) {
@@ -1441,30 +1444,94 @@ func TestRedisCacheClearFlushesOnlyWithoutAPrefix(t *testing.T) {
 	}
 }
 
+type customTextCodec string
+
+func (c customTextCodec) MarshalText() ([]byte, error) { return []byte("t:" + string(c)), nil }
+
 func TestMemoryCacheFastPathIsolation(t *testing.T) {
+	type inner struct{ X int }
 	type pureUser struct {
 		ID   int
 		Name string
+		Sub  inner
 	}
-	c, ctx := newMemCache(t, WithMaxEntries(16)), context.Background()
+	type skipCases struct {
+		A int `json:"-"`
+	}
+	type strTag struct {
+		A int `json:"a,string"`
+	}
+	type unexp struct{ secret int }
+	type embedded struct{ inner }
+	type withSlice struct{ Items []int }
+	type withCodec struct{ C customTextCodec }
+
+	c, ctx := newMemCache(t, WithMaxEntries(32)), context.Background()
 	raw := []byte("hello")
 	mustNoErr(t, c.Set(ctx, "b", raw, time.Minute))
 	raw[0] = 'X'
-	var gotBytes []byte
+	var gotBytes, gotBytes2 []byte
 	mustNoErr(t, c.Get(ctx, "b", &gotBytes))
-	mustIf(t, string(gotBytes) != "hello", "Set did not copy []byte: %q", gotBytes)
 	gotBytes[0] = 'Y'
-	var gotBytes2 []byte
 	mustNoErr(t, c.Get(ctx, "b", &gotBytes2))
-	mustIf(t, string(gotBytes2) != "hello", "Get did not copy []byte: %q", gotBytes2)
+	mustIf(t, string(gotBytes2) != "hello", "[]byte isolation failed: %q", gotBytes2)
 
-	mustNoErr(t, c.Set(ctx, "u", pureUser{ID: 7, Name: "ada"}, time.Minute))
+	mustNoErr(t, c.Set(ctx, "u", pureUser{ID: 7, Name: "ada", Sub: inner{X: 3}}, time.Minute))
 	var u pureUser
 	mustNoErr(t, c.Get(ctx, "u", &u))
-	mustIf(t, u != (pureUser{ID: 7, Name: "ada"}), "pureUser = %+v", u)
+	mustIf(t, u != (pureUser{ID: 7, Name: "ada", Sub: inner{X: 3}}), "pureUser = %+v", u)
 	var m map[string]any
 	mustNoErr(t, c.Get(ctx, "u", &m))
 	mustIf(t, m["Name"] != "ada", "fallback JSON decode = %+v", m)
+
+	assertFastPathScalars(t, c, ctx)
+	for name, v := range map[string]any{
+		"skip": skipCases{A: 1}, "str": strTag{A: 2}, "unexp": unexp{secret: 3},
+		"embed": embedded{inner{X: 4}}, "slice": withSlice{Items: []int{1}}, "codec": withCodec{C: "ok"},
+		"ptr": &pureUser{ID: 9, Name: "grace"}, "nil": nil,
+	} {
+		mustNoErr(t, c.Set(ctx, name, v, time.Minute))
+	}
+	var gotAny any
+	mustNoErr(t, c.Get(ctx, "embed", &gotAny))
+	mustIf(t, c.Set(ctx, "nan", math.NaN(), time.Minute) == nil, "NaN should fail JSON marshal")
+	mustIf(t, c.Set(ctx, "f32inf", float32(math.Inf(1)), time.Minute) == nil, "float32 Inf should fail JSON marshal")
+	_ = c.CheckDeployShape(deploy.Shape{Replicas: 1})
+}
+
+func assertFastPathScalars(t *testing.T, c *MemoryCache, ctx context.Context) {
+	t.Helper()
+	var (
+		b   bool
+		s   string
+		i   int
+		i64 int64
+		u   uint
+		u64 uint64
+		f32 float32
+		f64 float64
+	)
+	mustNoErr(t, c.Set(ctx, "bool", true, time.Minute))
+	mustNoErr(t, c.Get(ctx, "bool", &b))
+	mustNoErr(t, c.Set(ctx, "str", "hi", time.Minute))
+	mustNoErr(t, c.Get(ctx, "str", &s))
+	mustNoErr(t, c.Set(ctx, "i", 42, time.Minute))
+	mustNoErr(t, c.Get(ctx, "i", &i))
+	mustNoErr(t, c.Set(ctx, "i64", int64(64), time.Minute))
+	mustNoErr(t, c.Get(ctx, "i64", &i64))
+	mustNoErr(t, c.Set(ctx, "u", uint(7), time.Minute))
+	mustNoErr(t, c.Get(ctx, "u", &u))
+	mustNoErr(t, c.Set(ctx, "u64", uint64(8), time.Minute))
+	mustNoErr(t, c.Get(ctx, "u64", &u64))
+	mustNoErr(t, c.Set(ctx, "f32", float32(1.5), time.Minute))
+	mustNoErr(t, c.Get(ctx, "f32", &f32))
+	mustNoErr(t, c.Set(ctx, "f64", 2.5, time.Minute))
+	mustNoErr(t, c.Get(ctx, "f64", &f64))
+	mustIf(t, !b || s != "hi" || i != 42 || i64 != 64 || u != 7 || u64 != 8 || f32 != 1.5 || f64 != 2.5,
+		"scalars mismatch")
+	var cross float64
+	mustNoErr(t, c.Get(ctx, "i", &cross))
+	mustIf(t, cross != 42, "cross-type int->float64 = %v", cross)
 }
 
 func BenchmarkMemoryCache_GetParallel(b *testing.B) {
