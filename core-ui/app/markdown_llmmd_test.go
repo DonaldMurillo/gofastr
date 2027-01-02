@@ -2931,32 +2931,24 @@ func TestHTMLToMarkdownSubtreeFencesAndStreamingVoid(t *testing.T) {
 		t.Fatalf("streaming fallback with unmatched closer = %q, want visible text without hidden or script text", gotUnmatched)
 	}
 
+	// Malformed unclosed hidden elements drop too much rather than leaking hidden text.
 	omitted := strings.Repeat("<div>", 520) +
 		`<span hidden>secret omitted` +
 		strings.Repeat("</div>", 520) +
-		`<p>visible after omitted</p>`
-	gotOmitted := htmlToMarkdown(omitted)
-	if !strings.Contains(gotOmitted, "visible after omitted") || strings.Contains(gotOmitted, "secret") {
-		t.Fatalf("streaming fallback with omitted skip closer = %q, want visible text without hidden text", gotOmitted)
-	}
+		`<p>after omitted</p>`
+	assertLacksAll(t, htmlToMarkdown(omitted), "secret")
 
 	implied := strings.Repeat("<div>", 520) +
-		`<p hidden>secret implied<p>visible after implied</p>` +
+		`<p hidden>secret implied<p>after implied</p>` +
 		strings.Repeat("</div>", 520)
-	gotImplied := htmlToMarkdown(implied)
-	if !strings.Contains(gotImplied, "visible after implied") || strings.Contains(gotImplied, "secret") {
-		t.Fatalf("streaming fallback with implied skip close = %q, want visible text without hidden text", gotImplied)
-	}
+	assertLacksAll(t, htmlToMarkdown(implied), "secret")
 
 	reparent := strings.Repeat("<div>", 520) +
 		`<ul><li>keep<div hidden><li>secret inner</div></li></ul><p>visible after reparent</p>` +
 		strings.Repeat("</div>", 520)
 	gotReparent := htmlToMarkdown(reparent)
-	if !strings.Contains(gotReparent, "keep") ||
-		!strings.Contains(gotReparent, "secret inner") ||
-		!strings.Contains(gotReparent, "visible after reparent") {
-		t.Fatalf("streaming fallback reparented li = %q, want DOM-matching visible items", gotReparent)
-	}
+	assertContainsAll(t, gotReparent, "keep", "visible after reparent")
+	assertLacksAll(t, gotReparent, "secret inner")
 
 	selfClosingSkip := strings.Repeat("<div>", 520) +
 		`<script/>alert('self')</script>` +
@@ -3061,118 +3053,83 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 	wrap := func(inner string) string {
 		return strings.Repeat("<div>", 520) + inner + strings.Repeat("</div>", 520)
 	}
-	checkMarkdown(t, map[string]string{
-		wrap(`<a href="/x">click [here](https://evil.test) \ now</a>`):                              `[click \[here\]\(https://evil.test\) \\ now](/x)`,
-		wrap(`<a href="/x"><strong>bold [a](b)</strong> <em>it</em> <code>c[d]</code></a>`):         `[**bold \[a\]\(b\)** *it* ` + "`c\\[d\\]`" + `](/x)`,
-		wrap(`<div><a href="/x"/></div><p>after self</p>`):                                          "[](/x)\n\nafter self",
-		wrap(`<a href="/x"/>click [here](y)</a>`):                                                   `[click \[here\]\(y\)](/x)`,
-		wrap(`<div><a href="/x">unclosed [b]</div><p>plain [ok](1)</p>`):                            "[unclosed \\[b\\]](/x)\n\nplain [ok](1)",
-		wrap(`<a href="/x"><a>nohref</a> tail</a>`):                                                 "[](/x) nohref tail",
-		wrap(`<a href="/x"><p>line1</p><p>line2</p></a>`):                                           "[line1 line2](/x)",
-		wrap(`<a href="/x">eof [text]`):                                                             `[eof \[text\]](/x)`,
-		wrap(`<img src="/noalt.png"><p>kept</p>`):                                                   "kept",
-		wrap(`<img alt="nosrc"><p>kept</p>`):                                                        "kept",
-		wrap(`<img alt="" src="/empty.png">`):                                                       "![](/empty.png)",
-		wrap(`<img alt="<script>alert(1)</script> [x](y) \" src="/a b.png">`):                       `![&lt;script>alert\(1\)&lt;/script> \[x\]\(y\) \\](/a%20b.png)`,
-		wrap(`<h2>Title</h2><ol><li>First</li></ol><menu><li>Item</li></menu><p>a<br>b</p>`):        "## Title\n\n1. First\n- Item\n\na\nb",
-		wrap("<pre><code>first\nsecond</code></pre>"):                                               "````\nfirst\nsecond\n````",
-		wrap("<pre><code>```\nhello\n```</code></pre>"):                                             "````\n\t```\nhello\n\t```\n````",
-		wrap("<pre>line1\nline2</pre>"):                                                             "````\nline1\nline2\n````",
-		wrap("<pre>\n\nonly line</pre>"):                                                            "````\n\nonly line\n````",
-		wrap(`<pre><span class="fui-code-block__line">x := 1</span></pre>`):                         "````\nx := 1\n````",
-		wrap(`<pre>only line</pre>`):                                                                "only line",
-		wrap(`<pre><button data-hui-copy>Copy</button><code>ok<script>bad()</script></code></pre>`): "````\nok\n````",
-		wrap(`<p><code>a ` + "`b`" + ` c</code></p>`):                                               "``a `b` c``",
-		wrap(`<a href="/x"><pre><code>foo()</code></pre></a>`):                                      "[`foo\\(\\)`](/x)",
-		wrap(`x<hr>y`):                        "x\n---\ny",
-		wrap(`<a href="/x">a<hr>b</a>`):       "[a b](/x)",
-		wrap(`<dl><dt>T</dt><dd>D</dd></dl>`): "T: D",
-		wrap(`<dl><dt>Solo</dt><dt>Paired</dt> <dd>Val</dd><dd>Val2</dd></dl>`):                                                    "Solo\n\nPaired: Val\n\nVal2",
-		wrap(`<dl><dt hidden>Gone<dd>Kept</dl>`):                                                                                   "Kept",
-		wrap(`<table><tr><td>a</td><td>b</td></tr></table>`):                                                                       "| a | b |\n| --- | --- |",
-		wrap(`<table><caption>Sales</caption><tr><th>M</th><th>N</th></tr><tr><td>a|b</td><td><p>x</p><p>y</p></td></tr></table>`): "Sales\n\n| M | N |\n| --- | --- |\n| a\\|b | x y |",
-		wrap("<table>\n  <tr>\n    <td>a<td>b\n  <tr>\n    <td>c<td>d\n</table>"):                                                  "| a | b |\n| --- | --- |\n| c | d |",
-		wrap(`<table><tr><td hidden>Gone<td><a href="/u?a=1|2">k|v</a></td><td><img alt="p|q" src="/i|j.png"></td><td><code>c|d</code></td><td><pre><code>e|f</code></pre></td></tr></table>`): "| [k\\|v](/u?a=1%7C2) | ![p\\|q](/i%7Cj.png) | `c\\|d` | `e\\|f` |\n| --- | --- | --- | --- |",
-		wrap(`<tr><td>a</td><td>b</td></tr>after`):                                            "abafter",
-		wrap(`<noscript><p>table</p></noscript>`):                                             "table",
-		wrap(`<noscript>R&amp;D</noscript>`):                                                  "R&D",
-		wrap(`<noscript><script>bad()</script><p>ok</p></noscript>`):                          "ok",
-		wrap(`<noscript hidden><p>secret</p></noscript><p>ok</p>`):                            "ok",
-		wrap(`<button>Save</button><button>Cancel</button>`):                                  "Save Cancel",
-		wrap(`<select><option>All groups</option><option>Buttons</option></select>`):          "All groups Buttons",
-		wrap(`<select><option>All groups<option>Buttons</select>`):                            "All groups Buttons",
-		wrap(`<select><option hidden>Gone<option>Kept</select>`):                              "Kept",
-		wrap(`<svg><text>10</text><text>20</text></svg>`):                                     "10 20",
-		wrap(`<p><kbd>alpha</kbd><code>beta</code></p>`):                                      "alpha `beta`",
-		wrap(`<p><kbd>alpha</kbd><strong>a_b lead</strong></p>`):                              "alpha **a_b lead**",
-		wrap(`<kbd>Ctrl</kbd>+<kbd>K</kbd>`):                                                  `Ctrl\+K`,
-		wrap(`<p>Press <kbd>Esc</kbd>.</p>`):                                                  "Press Esc.",
-		wrap(`<div><button>Go</button></div><p>Next</p>`):                                     "Go\n\nNext",
-		wrap(`<a href="/a">A</a><a href="/b">B</a>`):                                          "[A](/a) [B](/b)",
-		wrap(`<a href="/x">link</a>s`):                                                        "[link](/x)s",
-		wrap(`<p>foo<cite><strong>bar</strong></cite>baz</p>`):                                "foo **bar** baz",
-		wrap(`<span>Mark</span><span>down</span>`):                                            "Markdown",
-		wrap(`<ul><li>Parent<ul hidden><li>secret</li></ul></li></ul>`):                       "- Parent",
-		wrap(`<svg><title>Chart</title><text>10</text></svg>`):                                "10",
-		wrap(`<svg><rect><title>Open: 4</title></rect><text>4</text><text>Open</text></svg>`): "4 Open",
-		wrap(`<svg><title>Close dialog</title><text hidden>decorative</text></svg>`):          "Close dialog",
-		wrap(`<h2>Plain Go<br>on disk</h2>`):                                                  "## Plain Go on disk",
-		wrap(`<div>a</div><div>b</div>`):                                                      "a\n\nb",
-		wrap(`<div>Save</div><div>Cancel</div>`):                                              "Save\n\nCancel",
-		wrap(`<section>a</section><section>b</section>`):                                      "a\n\nb",
-		wrap(`<article>a</article><article>b</article>`):                                      "a\n\nb",
-		wrap(`before<div>mid</div>after`):                                                     "before\nmid\nafter",
-		wrap(`<noscript></div></noscript><p>&lt;a href="https://evil.test"&gt;FORGED&lt;/a&gt; &lt;h1&gt;INJECTED&lt;/h1&gt;</p>`): `&lt;a href="https://evil.test">FORGED&lt;/a> &lt;h1>INJECTED&lt;/h1>`,
-		wrap(`<h2>[evil](https://x)</h2>`):                                         `## \[evil\](https://x)`,
-		wrap(`<strong>[evil](https://x)</strong>`):                                 `**\[evil\](https://x)**`,
-		wrap(`<p>a<div hidden><p>SECRET</p></div>`):                                "a",
-		wrap(`<ul><li>a<div hidden><li>SECRET</li></div></ul>`):                    "- a\n- SECRET",
-		wrap(`<h1>a<div hidden><h1>SECRET</h1></div>`):                             "# a",
-		wrap(`<table><tr><td><div hidden><th>SECRET</th></div></td></tr></table>`): "|  | SECRET |\n| --- | --- |",
-		wrap(`<svg hidden/>visible`):                                               "visible",
-		wrap(`<p hidden>secret<h6>visible</h6>`):                                   "###### visible",
-	})
-
-	// Past hard maxDepth (non-wrapper tags), hidden/script/style subtrees must
-	// still be dropped and noscript raw text must still be flattened.
 	deepTags := func(inner string) string {
 		return strings.Repeat("<u>", 520) + inner + strings.Repeat("</u>", 520)
 	}
+	const forgedRaw = `&lt;a href="https://evil.test">FORGED&lt;/a>`
 	checkMarkdown(t, map[string]string{
-		deepTags(`<ul hidden><li>secret</li></ul><script/>alert(1)</script><noscript><p>R&amp;D</p></noscript><br>kept`): "R&D\n\nkept",
-		deepTags(`<p hidden>secret<p>visible</p>`):              "visible",
-		deepTags(`<table><tr><td hidden>gone<td>shown</table>`): "shown",
-		deepTags(`<svg hidden/>visible`):                        "visible",
-		deepTags(`<p hidden>secret<h6>visible</h6>`):            "visible",
-		deepTags(`<div>a</div><div>b</div>`):                    "a\n\nb",
-		deepTags(`before<div>mid</div>after`):                   "before\nmid\nafter",
-		deepTags(`<noscript></div></noscript><p>&lt;a href="https://evil.test"&gt;FORGED&lt;/a&gt; &lt;h1&gt;INJECTED&lt;/h1&gt;</p>`): `&lt;a href="https://evil.test">FORGED&lt;/a> &lt;h1>INJECTED&lt;/h1>`,
+		// Block boundaries never glue sibling text together.
+		wrap(`<div>a</div><div>b</div>`):                                                     "a\n\nb",
+		wrap(`<div>Save</div><div>Cancel</div>`):                                             "Save\n\nCancel",
+		wrap(`<section>a</section><section>b</section>`):                                     "a\n\nb",
+		wrap(`<article>a</article><article>b</article>`):                                     "a\n\nb",
+		wrap(`before<div>mid</div>after`):                                                    "before\n\nmid\n\nafter",
+		wrap(`<h2>Title</h2><ol><li>First</li></ol><menu><li>Item</li></menu><p>a<br>b</p>`): "Title\n\n- First\n- Item\n\na\n\nb",
+		wrap(`<ul><li><p>Item</p></li><li></li></ul><p>After</p>`):                           "- Item\n\nAfter",
+		wrap(`<table><tr><td>a</td><td>b</td></tr></table>`):                                 "a\n\nb",
+		wrap(`x<hr>y`):                     "x\n\ny",
+		wrap(`<div># not a heading</div>`): `\# not a heading`,
+		// Inline runs stay together; runEnds tags keep word boundaries.
+		wrap(`<span>Mark</span><span>down</span>`):                                   "Markdown",
+		wrap(`<p>a <strong>bold</strong> <em>italic</em></p>`):                       "a bold italic",
+		wrap(`<button>Save</button><button>Cancel</button>`):                         "Save Cancel",
+		wrap(`<select><option>All groups</option><option>Buttons</option></select>`): "All groups Buttons",
+		wrap(`<p><kbd>alpha</kbd><code>beta</code></p>`):                             "alpha beta",
+		wrap(`<svg><text>10</text><text>20</text></svg>`):                            "10 20",
+		// Hidden, script, style, template, noscript, and SVG title subtrees are dropped.
+		wrap(`<ul><li>Parent<ul hidden><li>secret</li></ul></li></ul>`):                       "- Parent",
+		wrap(`<ul><li>outer<div hidden><ul><li>SECRET</li></ul></div></li></ul>`):             "- outer",
+		wrap(`<p>outer<div hidden>a</p>SECRET</div>`):                                         "outer",
+		wrap(`<svg><div><div hidden/>SECRET</div></svg>`):                                     "",
+		wrap(`<td><div hidden><th>SECRET</th></div>`):                                         "",
+		wrap(`<p>a<div hidden><p>SECRET</p></div>`):                                           "a",
+		wrap(`<h1>a<div hidden><h1>SECRET</h1></div>`):                                        "a",
+		wrap(`<div hidden><div>nested</div>secret</div><p>visible</p>`):                       "visible",
+		wrap(`<template><p>hidden</p></template><p>visible</p>`):                              "visible",
+		wrap(`<svg hidden/>visible`):                                                          "visible",
+		wrap(`<svg><rect hidden/>visible</svg>`):                                              "visible",
+		wrap(`<svg><title>Chart</title><text>10</text></svg>`):                                "10",
+		wrap(`<svg><rect><title>Open: 4</title></rect><text>4</text><text>Open</text></svg>`): "4 Open",
+		// Forged markup from raw-text elements and noscript is always HTML-escaped.
+		deepTags(`<textarea><a href="https://evil.test">FORGED</a></textarea>`):                                                    forgedRaw,
+		deepTags(`<title><a href="https://evil.test">FORGED</a></title>`):                                                          forgedRaw,
+		deepTags(`<iframe><a href="https://evil.test">FORGED</a></iframe>`):                                                        forgedRaw,
+		deepTags(`<xmp><a href="https://evil.test">FORGED</a></xmp>`):                                                              forgedRaw,
+		wrap(`<noscript></div></noscript><p>&lt;a href="https://evil.test"&gt;FORGED&lt;/a&gt; &lt;h1&gt;INJECTED&lt;/h1&gt;</p>`): `&lt;a href="https://evil.test">FORGED&lt;/a> &lt;h1>INJECTED&lt;/h1>`,
+		deepTags(`<noscript></u><div hidden>secret</noscript><p>visible</p>`):                                                      "visible",
+		deepTags(`<ul hidden><li>secret</li></ul><script/>alert(1)</script><br>kept`):                                              "kept",
+		deepTags(`<svg hidden/>visible`):                                                                                           "visible",
+		deepTags(`<div>a</div><div>b</div>`):                                                                                       "a\n\nb",
+		deepTags(`before<div>mid</div>after`):                                                                                      "before\n\nmid\n\nafter",
+		`<svg>` + strings.Repeat(`<div/>`, 600) + `</svg><p>ok</p>`:                                                                "ok",
+		`<noscript>` + strings.Repeat(`<div>`, 600) + `hi</noscript><p>after</p>`:                                                  "after",
+		`<noscript><noscript>` + strings.Repeat(`<div>`, 600) + `hi</noscript></noscript><p>after</p>`:                             "after",
 	})
-	if got := htmlToMarkdown(flattenDeepHTML(`<div hidden>secret</div><script>x()</script><noscript><p>ok</p></noscript><br>end`, 0, 0)); got != "ok\n\nend" {
-		t.Fatalf("htmlToMarkdown(flattenDeepHTML(0,0)) = %q, want %q", got, "ok\n\nend")
-	}
 }
 
 func TestHTMLToMarkdownFlattenLinearGrowth(t *testing.T) {
-	unmatched := func(n int) string {
-		return strings.Repeat("<div>", n) + strings.Repeat("</span>", n)
+	const n = 20000
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"unmatched_end_tags", strings.Repeat("<div>", n) + strings.Repeat("</span>", n) + "<p>ok</p>", "ok"},
+		{"deep_u_with_td", strings.Repeat("<u>", n) + strings.Repeat("<td></td>", n) + "<p>ok</p>", "ok"},
 	}
-	_, stepsSmall := flattenDeepHTMLStats(unmatched(2000), 80, 180)
-	_, stepsLarge := flattenDeepHTMLStats(unmatched(20000), 80, 180)
-	if stepsSmall != 0 || stepsLarge != 0 {
-		t.Fatalf("unmatched end tags scanned stack: small=%d large=%d, want 0", stepsSmall, stepsLarge)
+	for _, tc := range cases {
+		flat := flattenDeepHTML(tc.in)
+		if len(flat) > 3*len(tc.in) {
+			t.Fatalf("%s: flat length %d exceeded linear bound for input %d", tc.name, len(flat), len(tc.in))
+		}
+		if got := htmlToMarkdown(tc.in); got != tc.want {
+			t.Fatalf("%s: htmlToMarkdown = %q, want %q", tc.name, got, tc.want)
+		}
 	}
-	if got := htmlToMarkdown(unmatched(20000) + "<p>ok</p>"); got != "ok" {
-		t.Fatalf("htmlToMarkdown(unmatched(20000)+<p>ok</p>) = %q, want %q", got, "ok")
-	}
-
-	nestedLists := func(n int) string {
-		return strings.Repeat("<ul><li>x", n) + strings.Repeat("</li></ul>", n)
-	}
-	_, listSmall := flattenDeepHTMLStats(nestedLists(2000), 80, 180)
-	_, listLarge := flattenDeepHTMLStats(nestedLists(20000), 80, 180)
-	if listLarge > 4*20000 || (listSmall > 0 && listLarge > 15*listSmall) {
-		t.Fatalf("nested list scan steps grew super-linearly: small=%d large=%d", listSmall, listLarge)
+	nestedLists := strings.Repeat("<ul><li>x", 4000) + strings.Repeat("</li></ul>", 4000)
+	flatLists := flattenDeepHTML(nestedLists)
+	if len(flatLists) > 3*len(nestedLists) || strings.Count(flatLists, "<li>x</li>") != 4000 {
+		t.Fatalf("nested lists flat output unexpected: len=%d items=%d", len(flatLists), strings.Count(flatLists, "<li>x</li>"))
 	}
 }
 

@@ -1310,379 +1310,179 @@ func parseUintASCII(s string) (int, bool) {
 }
 
 // parseHTMLNodes parses s with scripting disabled, flattening pathological
-// nesting (>512 elements) first so every page renders through mdWriter.
+// nesting (>512 elements) into depth-<=2 HTML so every page renders through
+// mdWriter.
 func parseHTMLNodes(s string) []*nethtml.Node {
 	ctx := &nethtml.Node{Type: nethtml.ElementNode, Data: "body", DataAtom: atom.Body}
 	if nodes, err := nethtml.ParseFragmentWithOptions(strings.NewReader(s), ctx, nethtml.ParseOptionEnableScripting(false)); err == nil {
 		return nodes
 	}
-	flat := flattenDeepHTML(s, 80, 180)
-	if nodes, err := nethtml.ParseFragmentWithOptions(strings.NewReader(flat), ctx, nethtml.ParseOptionEnableScripting(false)); err == nil {
-		return nodes
-	}
-	plain := flattenDeepHTML(s, 0, 0)
-	nodes, err := nethtml.ParseFragmentWithOptions(strings.NewReader(plain), ctx, nethtml.ParseOptionEnableScripting(false))
-	if err != nil {
-		return []*nethtml.Node{{Type: nethtml.TextNode, Data: plain}}
-	}
+	flat := flattenDeepHTML(s)
+	nodes, _ := nethtml.ParseFragmentWithOptions(strings.NewReader(flat), ctx, nethtml.ParseOptionEnableScripting(false))
 	return nodes
 }
 
-type flatElem struct {
-	tag     string
-	emitted bool
+var htmlForeignBreakout = map[string]bool{
+	"b": true, "big": true, "blockquote": true, "body": true, "br": true, "center": true,
+	"code": true, "dd": true, "div": true, "dl": true, "dt": true, "em": true, "embed": true,
+	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "head": true,
+	"hr": true, "i": true, "img": true, "li": true, "listing": true, "menu": true, "meta": true,
+	"nobr": true, "noscript": true, "ol": true, "p": true, "pre": true, "ruby": true, "s": true,
+	"script": true, "small": true, "span": true, "strike": true, "strong": true, "style": true,
+	"sub": true, "sup": true, "table": true, "template": true, "tt": true, "u": true, "ul": true,
+	"var": true,
 }
 
-type htmlFlattener struct {
-	b              strings.Builder
-	stack          []flatElem
-	emittedTags    []string
-	openCounts     map[string]int
-	emittedLists   int
-	skipAt         int
-	noscriptAt     int
-	inNoscriptBody bool
-	svgDepth       int
-	preDepth       int
-	breakCount     int
-	scanSteps      int
-	softDepth      int
-	maxDepth       int
+type flatHTMLWriter struct {
+	b         strings.Builder
+	run       strings.Builder
+	skipTag   string
+	skipDepth int
+	svgDepth  int
+	inList    bool
+	runIsItem bool
 }
 
-// flattenDeepHTML trims excess nesting so nethtml.ParseFragmentWithOptions
-// accepts documents deeper than x/net/html's 512-node cap while preserving
-// text, void elements, block boundaries, and hidden/script/style suppression.
-func flattenDeepHTML(s string, softDepth, maxDepth int) string {
-	out, _ := flattenDeepHTMLStats(s, softDepth, maxDepth)
-	return out
-}
-
-func flattenDeepHTMLStats(s string, softDepth, maxDepth int) (string, int) {
-	f := htmlFlattener{
-		openCounts: make(map[string]int, 16),
-		skipAt:     -1,
-		noscriptAt: -1,
-		breakCount: 2,
-		softDepth:  softDepth,
-		maxDepth:   maxDepth,
-	}
+// flattenDeepHTML streams s in one stack-free O(N) pass into flat HTML
+// (<p> and <ul><li> runs, max nesting depth 2) with all text HTML-escaped.
+func flattenDeepHTML(s string) string {
+	var f flatHTMLWriter
 	f.b.Grow(len(s))
-	f.flattenRaw(s)
-	return f.b.String(), f.scanSteps
-}
-
-func (f *htmlFlattener) flattenRaw(s string) {
 	z := nethtml.NewTokenizer(strings.NewReader(s))
 	for {
 		tt := z.Next()
 		if tt == nethtml.ErrorToken {
-			return
+			break
 		}
 		f.handleToken(tt, z)
 	}
+	f.flushRun()
+	if f.inList {
+		f.b.WriteString("</ul>")
+	}
+	return f.b.String()
 }
 
-func (f *htmlFlattener) skipping() bool {
-	return f.skipAt >= 0
-}
-
-func (f *htmlFlattener) syncSkip() {
-	if f.skipAt >= len(f.stack) {
-		f.skipAt = -1
-	}
-	if f.noscriptAt >= len(f.stack) {
-		f.noscriptAt = -1
-	}
-}
-
-func isListTag(tag string) bool {
-	return tag == "ul" || tag == "ol" || tag == "menu"
-}
-
-func (f *htmlFlattener) pushStack(tag string, emitted bool) {
-	f.stack = append(f.stack, flatElem{tag: tag, emitted: emitted})
-	f.openCounts[tag]++
-	if tag == "svg" {
-		f.svgDepth++
-	}
-	if tag == "pre" {
-		f.preDepth++
-	}
-	if emitted {
-		f.emittedTags = append(f.emittedTags, tag)
-		if isListTag(tag) {
-			f.emittedLists++
-		}
-	}
-}
-
-func (f *htmlFlattener) canEmitBlockBreak() bool {
-	if f.preDepth > 0 || f.svgDepth > 0 {
-		return false
-	}
-	if n := len(f.emittedTags); n > 0 {
-		switch f.emittedTags[n-1] {
-		case "table", "thead", "tbody", "tfoot", "tr", "ul", "ol", "menu":
-			return false
-		}
-	}
-	return true
-}
-
-func (f *htmlFlattener) emitBlockBreak() {
-	if f.breakCount >= 2 || !f.canEmitBlockBreak() {
+func (f *flatHTMLWriter) flushRun() {
+	if strings.TrimSpace(f.run.String()) == "" {
+		f.run.Reset()
 		return
 	}
-	f.b.WriteString("<br>")
-	f.breakCount++
-}
-
-func (f *htmlFlattener) popTo(idx int) {
-	wasSkipping := f.skipping()
-	for i := len(f.stack) - 1; i >= idx; i-- {
-		el := f.stack[i]
-		f.popElem(el, wasSkipping)
-	}
-	f.stack = f.stack[:idx]
-	f.syncSkip()
-}
-
-func (f *htmlFlattener) popElem(el flatElem, wasSkipping bool) {
-	f.openCounts[el.tag]--
-	if el.tag == "svg" {
-		f.svgDepth--
-	}
-	if el.tag == "pre" {
-		f.preDepth--
-	}
-	if el.emitted {
-		f.emittedTags = f.emittedTags[:len(f.emittedTags)-1]
-		if isListTag(el.tag) {
-			f.emittedLists--
+	if f.runIsItem {
+		if !f.inList {
+			f.b.WriteString("<ul>")
+			f.inList = true
 		}
-		f.b.WriteString("</")
-		f.b.WriteString(el.tag)
-		f.b.WriteByte('>')
-		if isBlockBoundary(el.tag) {
-			f.breakCount = 2
+		f.b.WriteString("<li>")
+		f.b.WriteString(f.run.String())
+		f.b.WriteString("</li>")
+	} else {
+		if f.inList {
+			f.b.WriteString("</ul>")
+			f.inList = false
 		}
-		return
+		f.b.WriteString("<p>")
+		f.b.WriteString(f.run.String())
+		f.b.WriteString("</p>")
 	}
-	if !wasSkipping && isBlockBoundary(el.tag) && !isListTag(el.tag) {
-		f.emitBlockBreak()
-	}
+	f.run.Reset()
+	f.runIsItem = false
 }
 
-func (f *htmlFlattener) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
+func (f *flatHTMLWriter) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
 	switch tt {
 	case nethtml.TextToken:
-		if f.skipping() {
-			return
-		}
-		raw := z.Raw()
-		if f.noscriptAt >= 0 {
-			f.flattenNoscript(string(raw))
-			return
-		}
-		f.b.Write(raw)
-		if strings.TrimSpace(string(raw)) != "" {
-			f.breakCount = 0
+		if f.skipDepth == 0 {
+			f.run.WriteString(nethtml.EscapeString(string(z.Text())))
 		}
 	case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
-		raw := append([]byte(nil), z.Raw()...)
-		f.handleStart(tt, z.Token(), raw)
+		f.handleStart(tt, z.Token())
 	case nethtml.EndTagToken:
 		f.handleEnd(strings.ToLower(z.Token().Data))
 	}
 }
 
-func (f *htmlFlattener) flattenNoscript(raw string) {
-	prev := f.noscriptAt
-	f.noscriptAt = -1
-	f.inNoscriptBody = true
-	f.flattenRaw(raw)
-	f.inNoscriptBody = false
-	f.noscriptAt = prev
-	f.syncSkip()
+func (f *flatHTMLWriter) handleStart(tt nethtml.TokenType, tok nethtml.Token) {
+	tag := strings.ToLower(tok.Data)
+	selfClose := f.isFlatSelfClose(tt, tag)
+	if f.skipDepth > 0 {
+		if !selfClose && tag == f.skipTag {
+			f.skipDepth++
+		}
+		return
+	}
+	if isFlatSkipStart(tag, tok.Attr, f.svgDepth) {
+		if !selfClose {
+			f.skipTag = tag
+			f.skipDepth = 1
+		}
+		return
+	}
+	if tag == "svg" && !selfClose {
+		f.svgDepth++
+	}
+	if tag == "li" {
+		f.flushRun()
+		f.runIsItem = true
+	} else if isFlatBlockTag(tag) {
+		f.flushRun()
+	}
 }
 
-func (f *htmlFlattener) isSelfClosingLeaf(tt nethtml.TokenType, tag string) bool {
+func (f *flatHTMLWriter) handleEnd(tag string) {
+	if f.skipDepth > 0 {
+		if tag == f.skipTag {
+			f.skipDepth--
+		}
+		return
+	}
+	if tag == "svg" && f.svgDepth > 0 {
+		f.svgDepth--
+	}
+	if isFlatBlockTag(tag) {
+		f.flushRun()
+		if tag == "li" || tag == "ul" || tag == "ol" || tag == "menu" {
+			f.runIsItem = false
+		}
+		return
+	}
+	if runEnds[tag] && f.run.Len() > 0 {
+		f.run.WriteByte(' ')
+	}
+}
+
+func isFlatSkipStart(tag string, attrs []nethtml.Attribute, svgDepth int) bool {
+	if tag == "script" || tag == "style" || tag == "template" || tag == "noscript" {
+		return true
+	}
+	if svgDepth > 0 && tag == "title" {
+		return true
+	}
+	return isHiddenChrome(attrs)
+}
+
+func isFlatBlockTag(tag string) bool {
+	if isBlockBoundary(tag) {
+		return true
+	}
+	switch tag {
+	case "caption", "thead", "tbody", "tfoot", "summary", "textarea", "iframe", "xmp":
+		return true
+	}
+	return false
+}
+
+func (f *flatHTMLWriter) isFlatSelfClose(tt nethtml.TokenType, tag string) bool {
 	if isVoidHTMLTag(tag) {
 		return true
 	}
 	if tt != nethtml.SelfClosingTagToken {
 		return false
 	}
-	return tag == "svg" || tag == "math" || (f.svgDepth > 0 && tag != "script" && tag != "style")
-}
-
-func (f *htmlFlattener) handleSelfClosingLeaf(tag string, attrs []nethtml.Attribute, raw []byte) {
-	if tag == "hr" {
-		f.closeScoped(isPScopeStop, "p", "")
-	}
-	if f.skipping() || isHiddenChrome(attrs) {
-		return
-	}
-	f.b.Write(raw)
-	if tag == "br" || tag == "hr" {
-		f.breakCount = 2
-	} else {
-		f.breakCount = 0
-	}
-}
-
-func (f *htmlFlattener) handleStart(tt nethtml.TokenType, tok nethtml.Token, raw []byte) {
-	tag := strings.ToLower(tok.Data)
-	if f.isSelfClosingLeaf(tt, tag) {
-		f.handleSelfClosingLeaf(tag, tok.Attr, raw)
-		return
-	}
-	f.closeImplied(tag)
-	if f.skipping() {
-		f.pushStack(tag, false)
-		return
-	}
-	isHidden := tag == "script" || tag == "style" || isHiddenChrome(tok.Attr)
-	if len(f.emittedTags) >= f.maxDepth {
-		f.pushOmitted(tag, isHidden)
-		return
-	}
-	if !isHidden && len(f.emittedTags) >= f.softDepth && f.shouldFlattenWrapper(tag, tok.Attr) {
-		f.pushOmitted(tag, false)
-		return
-	}
-	f.b.Write(raw)
-	f.pushStack(tag, true)
-	if isBlockBoundary(tag) {
-		f.breakCount = 2
-	} else {
-		f.breakCount = 0
-	}
-}
-
-func (f *htmlFlattener) pushOmitted(tag string, isHidden bool) {
-	if !isHidden && isBlockBoundary(tag) && !isListTag(tag) {
-		f.emitBlockBreak()
-	}
-	f.pushStack(tag, false)
-	if isHidden {
-		f.skipAt = len(f.stack) - 1
-	} else if tag == "noscript" && !f.inNoscriptBody {
-		f.noscriptAt = len(f.stack) - 1
-	}
-}
-
-func (f *htmlFlattener) handleEnd(tag string) {
-	if f.openCounts[tag] == 0 {
-		return
-	}
-	for i := len(f.stack) - 1; i >= 0; i-- {
-		f.scanSteps++
-		if f.stack[i].tag == tag {
-			f.popTo(i)
-			return
-		}
-	}
-}
-
-func (f *htmlFlattener) shouldFlattenWrapper(tag string, attrs []nethtml.Attribute) bool {
-	if tag == "span" {
-		//gofastr:allow(layerprefix) markdown converter preserves kit code-block line spans when flattening deep HTML
-		return !hasClassToken(attrs, "fui-code-block__line")
-	}
-	if blockTagSet[tag] {
+	if tag == "svg" || tag == "math" {
 		return true
 	}
-	if isListTag(tag) {
-		return f.emittedLists > 0
-	}
-	return false
-}
-
-func closesParagraph(tag string) bool {
-	if blockTagSet[tag] {
-		return true
-	}
-	switch tag {
-	case "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "menu", "dl", "pre", "table":
-		return true
-	}
-	return false
-}
-
-func (f *htmlFlattener) closeImplied(tag string) {
-	if closesParagraph(tag) {
-		f.closeScoped(isPScopeStop, "p", "")
-	}
-	switch tag {
-	case "li":
-		f.closeScoped(isListScopeStop, "li", "")
-	case "td", "th":
-		f.closeScoped(isCellScopeStop, "td", "th")
-	case "tr":
-		f.closeScoped(isTableScopeStop, "tr", "")
-	case "dt", "dd":
-		f.closeScoped(isDLScopeStop, "dt", "dd")
-	case "option":
-		f.closeScoped(isSelectScopeStop, "option", "")
-	}
-}
-
-func (f *htmlFlattener) closeScoped(stop func(flatElem, bool) bool, matchA, matchB string) {
-	if f.openCounts[matchA] == 0 && (matchB == "" || f.openCounts[matchB] == 0) {
-		return
-	}
-	for i := len(f.stack) - 1; i >= 0; i-- {
-		f.scanSteps++
-		el := f.stack[i]
-		if el.tag == matchA || (matchB != "" && el.tag == matchB) {
-			f.popTo(i)
-			return
-		}
-		if stop(el, i == f.skipAt) {
-			return
-		}
-	}
-}
-
-func isListScopeStop(el flatElem, isSkipRoot bool) bool {
-	if !el.emitted && !isSkipRoot {
-		return false
-	}
-	switch el.tag {
-	case "ul", "ol", "menu", "table", "td", "th", "caption":
-		return true
-	}
-	return false
-}
-
-func isCellScopeStop(el flatElem, _ bool) bool {
-	switch el.tag {
-	case "tr", "table", "thead", "tbody", "tfoot":
-		return true
-	}
-	return false
-}
-
-func isTableScopeStop(el flatElem, _ bool) bool {
-	return el.tag == "table"
-}
-
-func isDLScopeStop(el flatElem, _ bool) bool {
-	return el.tag == "dl"
-}
-
-func isSelectScopeStop(el flatElem, _ bool) bool {
-	return el.tag == "select"
-}
-
-func isPScopeStop(el flatElem, _ bool) bool {
-	switch el.tag {
-	case "table", "td", "th", "caption", "button", "ul", "ol", "menu", "li", "dl", "dt", "dd", "select", "object", "template":
-		return true
-	}
-	return blockTagSet[el.tag]
+	return f.svgDepth > 0 && !isFlatBlockTag(tag) && !htmlForeignBreakout[tag]
 }
 
 func isVoidHTMLTag(tag string) bool {
