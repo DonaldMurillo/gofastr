@@ -3055,6 +3055,9 @@ func TestHTMLToMarkdownInlinePendingSpaceParity(t *testing.T) {
 		`<h2>hi<pre><code></code></pre>there</h2>`:                                                "## hi there",
 		`<ul><li><h2>Title</h2><p>Body</p></li></ul>`:                                             "- ## Title\n\nBody",
 		`<ul><li><p>First</p><h2>Title</h2></li></ul>`:                                            "- First\n\n## Title",
+		`<p>Intro</p><pre>single line</pre><p></p>`:                                               "Intro\nsingle line",
+		`<p>a <</p><pre>single line</pre><p></p>`:                                                 "a <\nsingle line",
+		`<p>Intro</p><pre hidden><code>x</code></pre><p></p>`:                                     "Intro",
 	})
 }
 
@@ -3078,7 +3081,7 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		wrap(`<table><tr><td>a</td><td>b</td></tr></table>`):                                 "a\n\nb",
 		wrap(`x<hr>y`):                     "x\n\ny",
 		wrap(`<div># not a heading</div>`): `\# not a heading`,
-		// Inline runs stay together; runEnds, links, and options keep word boundaries.
+		// Inline runs stay together; runEnds, links, options, and visible img alt keep word boundaries.
 		wrap(`<span>Mark</span><span>down</span>`):                                   "Markdown",
 		wrap(`<p>a <strong>bold</strong> <em>italic</em></p>`):                       "a bold italic",
 		wrap(`<button>Save</button><button>Cancel</button>`):                         "Save Cancel",
@@ -3088,20 +3091,27 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		wrap(`<a href="/x">link</a>s`):                                               "links",
 		wrap(`<p><kbd>alpha</kbd><code>beta</code></p>`):                             "alpha beta",
 		wrap(`<svg><text>10</text><text>20</text></svg>`):                            "10 20",
-		// Hidden, script, style, template, noscript, and SVG title subtrees are dropped.
-		wrap(`<ul><li>Parent<ul hidden><li>secret</li></ul></li></ul>`):                       "- Parent",
-		wrap(`<ul><li>outer<div hidden><ul><li>SECRET</li></ul></div></li></ul>`):             "- outer",
-		wrap(`<p>outer<div hidden>a</p>SECRET</div>`):                                         "outer",
-		wrap(`<svg><div><div hidden/>SECRET</div></svg>`):                                     "",
-		wrap(`<td><div hidden><th>SECRET</th></div>`):                                         "",
-		wrap(`<p>a<div hidden><p>SECRET</p></div>`):                                           "a",
-		wrap(`<h1>a<div hidden><h1>SECRET</h1></div>`):                                        "a",
-		wrap(`<div hidden><div>nested</div>secret</div><p>visible</p>`):                       "visible",
-		wrap(`<template><p>hidden</p></template><p>visible</p>`):                              "visible",
-		wrap(`<svg hidden/>visible`):                                                          "visible",
-		wrap(`<svg><rect hidden/>visible</svg>`):                                              "visible",
-		wrap(`<svg><title>Chart</title><text>10</text></svg>`):                                "10",
-		wrap(`<svg><rect><title>Open: 4</title></rect><text>4</text><text>Open</text></svg>`): "4 Open",
+		wrap(`<img alt="diagram" src="/i">`):                                         "diagram",
+		wrap(`<p>See <img alt="diagram" src="/i"> here</p>`):                         "See diagram here",
+		wrap(`<img alt="secret" hidden src="/i">`):                                   "",
+		// Hidden, script, style, template, noscript, and SVG chart title subtrees are dropped.
+		wrap(`<ul><li>Parent<ul hidden><li>secret</li></ul></li></ul>`):                                                              "- Parent",
+		wrap(`<ul><li>outer<div hidden><ul><li>SECRET</li></ul></div></li></ul>`):                                                    "- outer",
+		wrap(`<p>outer<div hidden>a</p>SECRET</div>`):                                                                                "outer",
+		wrap(`<svg><div><div hidden/>SECRET</div></svg>`):                                                                            "",
+		wrap(`<td><div hidden><th>SECRET</th></div>`):                                                                                "",
+		wrap(`<p>a<div hidden><p>SECRET</p></div>`):                                                                                  "a",
+		wrap(`<h1>a<div hidden><h1>SECRET</h1></div>`):                                                                               "a",
+		wrap(`<div hidden><div>nested</div>secret</div><p>visible</p>`):                                                              "visible",
+		wrap(`<template><p>hidden</p></template><p>visible</p>`):                                                                     "visible",
+		wrap(`<div hidden><template><template></div></template></div></template>SECRET</div><p>visible</p>`):                         "visible",
+		"<noscript>" + strings.Repeat("<div>", 513) + "</noscript><div hidden><template></div></template>SECRET</div><p>visible</p>": "visible",
+		wrap(`<svg hidden/>visible`):                                                                                                 "visible",
+		wrap(`<svg><rect hidden/>visible</svg>`):                                                                                     "visible",
+		wrap(`<svg><title>Chart</title><text>10</text></svg>`):                                                                       "10",
+		wrap(`<svg><rect><title>Open: 4</title></rect><text>4</text><text>Open</text></svg>`):                                        "4 Open",
+		wrap(`<svg><title>Open settings</title><path/></svg>`):                                                                       "Open settings",
+		wrap(`<svg><title>Close</title><text hidden>decorative</text></svg>`):                                                        "Close",
 		// Implied closes of hidden elements honor nested containers and container end tags.
 		wrap(`<li hidden>x<ul><li>SECRET</li></ul></li>`):                                                                     "",
 		wrap(`<ul><li hidden>x<table><tr><td><li>SECRET</li></td></tr></table></li></ul>`):                                    "",
@@ -3134,21 +3144,25 @@ func TestHTMLToMarkdownStreamingLinksAndImages(t *testing.T) {
 		wrap(`<select><option hidden>x<option>y</select>`):                                                                    "y",
 		wrap(`<select><option hidden>x</select><p>after</p>`):                                                                 "after",
 		wrap(`<select><optgroup hidden><option>x</option><optgroup><option>visible</option></select>`):                        "visible",
-		// SVG and MathML foreign content disables raw-text mode on self-closing tags and tracks depths separately.
-		wrap(`<svg><title/></svg><div hidden>SECRET1</div><script>SECRET2()</script><p>visible</p>`):           "visible",
-		wrap(`<svg><script/></svg><p>visible</p>`):                                                             "visible",
-		wrap(`<svg><style/></svg><p>visible</p>`):                                                              "visible",
-		wrap(`<math><mi hidden/><mi>visible</mi></math>`):                                                      "visible",
-		wrap(`<a hidden><svg><a/></svg></a><p>visible</p>`):                                                    "visible",
-		wrap(`<div hidden><svg></div><div hidden><script>var s="</div>";</script>SECRET</div>`):                "",
-		wrap(`<div hidden><svg></div><title>VISIBLE</title>`):                                                  "VISIBLE",
-		wrap(`<svg></math><title>CHART</title><text>10</text></svg>`):                                          "10",
-		wrap(`<math><title>T</title><mi>x</mi></math>`):                                                        "T x",
-		wrap(`<svg><foreignObject><div>a</div></foreignObject><title>CHART</title><text>b</text></svg>`):       "a\n\nb",
-		wrap(`<svg><foreignObject><div>a</div></foreignObject><title/></svg><div hidden>SECRET</div><p>c</p>`): "a\n\nc",
-		wrap(`<svg><foreignObject><div>a</div></foreignObject><g hidden/><text>b</text></svg>`):                "a\n\nb",
-		wrap(`<math><annotation-xml><div>a</div></annotation-xml><mi hidden/><mi>b</mi></math>`):               "a\n\nb",
-		wrap(`<svg><desc><div>a</div></desc><title>CHART</title><text>b</text></svg>`):                         "a\n\nb",
+		// SVG and MathML foreign content disables raw-text mode on self-closing tags and tracks nested foreignStack.
+		wrap(`<svg><title/></svg><div hidden>SECRET1</div><script>SECRET2()</script><p>visible</p>`):                                  "visible",
+		wrap(`<svg><script/></svg><p>visible</p>`):                                                                                    "visible",
+		wrap(`<svg><style/></svg><p>visible</p>`):                                                                                     "visible",
+		wrap(`<math><mi hidden/><mi>visible</mi></math>`):                                                                             "visible",
+		wrap(`<a hidden><svg><a/></svg></a><p>visible</p>`):                                                                           "visible",
+		wrap(`<div hidden><svg></div><div hidden><script>var s="</div>";</script>SECRET</div>`):                                       "",
+		wrap(`<div hidden><svg></div><title>VISIBLE</title>`):                                                                         "VISIBLE",
+		wrap(`<svg></math><title>CHART</title><text>10</text></svg>`):                                                                 "10",
+		wrap(`<math><title>T</title><mi>x</mi></math>`):                                                                               "T x",
+		wrap(`<svg><foreignObject><div>a</div></foreignObject><title>CHART</title><text>b</text></svg>`):                              "a\n\nb",
+		wrap(`<svg><foreignObject><div>a</div></foreignObject><title/></svg><div hidden>SECRET</div><p>c</p>`):                        "a\n\nc",
+		wrap(`<svg><foreignObject><div>a</div></foreignObject><g hidden/><text>b</text></svg>`):                                       "a\n\nb",
+		wrap(`<math><annotation-xml><div>a</div></annotation-xml><mi hidden/><mi>b</mi></math>`):                                      "a\n\nb",
+		wrap(`<svg><desc><div>a</div></desc><title>CHART</title><text>b</text></svg>`):                                                "a\n\nb",
+		wrap(`<svg><foreignObject><svg><title>W1</title><text>W2</text></svg></foreignObject><title>W3</title><text>W4</text></svg>`): "W2 W4",
+		wrap(`<svg><foreignObject><svg><g hidden/><text>visible</text></svg></foreignObject></svg>`):                                  "visible",
+		wrap(`<svg><foreignObject><math><mi hidden/><mi>visible</mi></math></foreignObject></svg>`):                                   "visible",
+		wrap(`<svg><foreignObject><svg><title/></svg></foreignObject><p>visible</p></svg>`):                                           "visible",
 		// Forged markup from raw-text elements and noscript is always HTML-escaped.
 		deepTags(`<textarea><a href="https://evil.test">FORGED</a></textarea>`):                                                    forgedRaw,
 		deepTags(`<title><a href="https://evil.test">FORGED</a></title>`):                                                          forgedRaw,
@@ -3189,6 +3203,23 @@ func TestHTMLToMarkdownFlattenLinearGrowth(t *testing.T) {
 	flatLists := flattenDeepHTML(nestedLists)
 	if len(flatLists) > 3*len(nestedLists) || strings.Count(flatLists, "<li>x</li>") != 4000 {
 		t.Fatalf("nested lists flat output unexpected: len=%d items=%d", len(flatLists), strings.Count(flatLists, "<li>x</li>"))
+	}
+
+	// nextIsImpliedPreFence must stay O(1) per <p>/<pre> pair instead of scanning
+	// all later siblings on pages with many <p>/<pre> blocks.
+	countPreScanSteps := func(pairs int) int {
+		nodes := parseHTMLNodes(strings.Repeat("<p>a</p><pre><code>x</code></pre>", pairs))
+		total := 0
+		for _, node := range nodes {
+			_, steps := nextIsImpliedPreFenceSteps(node)
+			total += steps
+		}
+		return total
+	}
+	smallSteps := countPreScanSteps(500)
+	largeSteps := countPreScanSteps(5000)
+	if largeSteps > 2*5000 || largeSteps > 12*smallSteps {
+		t.Fatalf("nextIsImpliedPreFenceSteps grew super-linearly: small=%d large=%d", smallSteps, largeSteps)
 	}
 }
 

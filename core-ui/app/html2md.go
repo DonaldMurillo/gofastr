@@ -850,22 +850,44 @@ func isASCIIHex(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
-func nextIsImpliedPreFence(p *nethtml.Node) bool {
-	if p == nil || p.Type != nethtml.ElementNode || !strings.EqualFold(p.Data, "p") {
+func preWillFence(pre *nethtml.Node) bool {
+	if isHiddenChrome(pre.Attr) {
 		return false
+	}
+	if _, hasCode := soleCodeChild(pre); hasCode {
+		return true
+	}
+	text := scrubControls(extractPlainText(pre))
+	return strings.Contains(strings.TrimRight(text, "\r\n"), "\n") || hasCodeBlockLineSpan(pre)
+}
+
+func nextIsImpliedPreFence(p *nethtml.Node) bool {
+	ok, _ := nextIsImpliedPreFenceSteps(p)
+	return ok
+}
+
+func nextIsImpliedPreFenceSteps(p *nethtml.Node) (bool, int) {
+	if p == nil || p.Type != nethtml.ElementNode || !strings.EqualFold(p.Data, "p") {
+		return false, 0
 	}
 	next := p.NextSibling
 	if next == nil || next.Type != nethtml.ElementNode || !strings.EqualFold(next.Data, "pre") {
-		return false
+		return false, 0
 	}
 	// HTML5 turns a stray </p> after an auto-closed <p><pre>...</pre>...</p>
-	// into an empty trailing <p></p> sibling.
+	// into an empty trailing <p></p> sibling. Stop at the first element sibling
+	// after <pre> so repeated <p>/<pre> pairs stay O(1) per paragraph.
+	steps := 0
 	for s := next.NextSibling; s != nil; s = s.NextSibling {
-		if s.Type == nethtml.ElementNode && strings.EqualFold(s.Data, "p") && s.FirstChild == nil {
-			return true
+		steps++
+		if s.Type == nethtml.ElementNode {
+			if !strings.EqualFold(s.Data, "p") || s.FirstChild != nil {
+				return false, steps
+			}
+			return preWillFence(next), steps
 		}
 	}
-	return false
+	return false, steps
 }
 
 func svgNodeHasText(n *nethtml.Node) bool {
@@ -1331,24 +1353,39 @@ func parseHTMLNodes(s string) []*nethtml.Node {
 	return nodes
 }
 
-type flatHTMLWriter struct {
-	b                     strings.Builder
-	run                   strings.Builder
-	skipTag               string
-	skipDepth             int
-	skipContainerDepth    int
-	svgDepth              int
-	mathDepth             int
-	integrationDepth      int
-	savedSVGDepth         int
-	savedMathDepth        int
-	savedIntegrationDepth int
-	inList                bool
-	runIsItem             bool
-	afterAnchor           bool
+type foreignKind uint8
+
+const (
+	foreignSVG foreignKind = iota
+	foreignMath
+	foreignIntegration
+)
+
+type foreignEntry struct {
+	kind    foreignKind
+	hasText bool
+	title   string
 }
 
-// flattenDeepHTML streams s in one stack-free O(N) pass into flat HTML
+type flatHTMLWriter struct {
+	b                  strings.Builder
+	run                strings.Builder
+	skipTag            string
+	skipDepth          int
+	skipContainerDepth int
+	skipTemplateDepth  int
+	foreignStack       []foreignEntry
+	foreignCounts      [3]int
+	savedForeignLen    int
+	savedForeignCounts [3]int
+	capturingSVGTitle  bool
+	svgTitleBuf        strings.Builder
+	inList             bool
+	runIsItem          bool
+	afterAnchor        bool
+}
+
+// flattenDeepHTML streams s in one O(N) pass into flat HTML
 // (<p> and <ul><li> runs, max nesting depth 2) with all text HTML-escaped.
 func flattenDeepHTML(s string) string {
 	var f flatHTMLWriter
@@ -1397,13 +1434,7 @@ func (f *flatHTMLWriter) flushRun() {
 func (f *flatHTMLWriter) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer) {
 	switch tt {
 	case nethtml.TextToken:
-		if f.skipDepth == 0 {
-			text := string(z.Text())
-			if strings.TrimSpace(text) != "" {
-				f.afterAnchor = false
-			}
-			f.run.WriteString(nethtml.EscapeString(text))
-		}
+		f.handleText(z.Text())
 	case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
 		tok := z.Token()
 		tag := strings.ToLower(tok.Data)
@@ -1416,70 +1447,141 @@ func (f *flatHTMLWriter) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer)
 	}
 }
 
+func (f *flatHTMLWriter) handleText(raw []byte) {
+	if f.skipDepth > 0 {
+		return
+	}
+	if f.capturingSVGTitle {
+		f.svgTitleBuf.Write(raw)
+		return
+	}
+	text := string(raw)
+	if strings.TrimSpace(text) != "" {
+		f.afterAnchor = false
+	}
+	if s := f.run.String(); len(s) > 0 && s[len(s)-1] == ' ' {
+		text = strings.TrimLeft(text, " \t")
+	}
+	f.run.WriteString(nethtml.EscapeString(text))
+}
+
 func (f *flatHTMLWriter) startSkip(tag string) {
 	f.skipTag = tag
 	f.skipDepth = 1
 	f.skipContainerDepth = 0
-	f.savedSVGDepth = f.svgDepth
-	f.savedMathDepth = f.mathDepth
-	f.savedIntegrationDepth = f.integrationDepth
+	f.skipTemplateDepth = 0
+	f.savedForeignLen = len(f.foreignStack)
+	f.savedForeignCounts = f.foreignCounts
 }
 
 func (f *flatHTMLWriter) endSkip() {
 	f.skipTag = ""
 	f.skipDepth = 0
 	f.skipContainerDepth = 0
-	f.svgDepth = f.savedSVGDepth
-	f.mathDepth = f.savedMathDepth
-	f.integrationDepth = f.savedIntegrationDepth
+	f.skipTemplateDepth = 0
+	f.popForeignTo(f.savedForeignLen)
 }
 
-func isIntegrationTag(tag string) bool {
-	return tag == "foreignobject" || tag == "desc" || tag == "annotation-xml"
+func foreignTagKind(tag string) (foreignKind, bool) {
+	switch tag {
+	case "svg":
+		return foreignSVG, true
+	case "math":
+		return foreignMath, true
+	case "foreignobject", "desc", "annotation-xml":
+		return foreignIntegration, true
+	}
+	return 0, false
 }
 
 func (f *flatHTMLWriter) inForeign() bool {
-	return f.integrationDepth == 0 && (f.svgDepth > 0 || f.mathDepth > 0)
+	n := len(f.foreignStack)
+	return n > 0 && f.foreignStack[n-1].kind != foreignIntegration
 }
 
-func (f *flatHTMLWriter) updateForeignStart(tag string, selfClose bool) {
+func (f *flatHTMLWriter) inSVG() bool {
+	n := len(f.foreignStack)
+	return n > 0 && f.foreignStack[n-1].kind == foreignSVG
+}
+
+func (f *flatHTMLWriter) pushForeign(k foreignKind) {
+	f.foreignStack = append(f.foreignStack, foreignEntry{kind: k})
+	f.foreignCounts[k]++
+}
+
+func (f *flatHTMLWriter) popForeignTop() foreignEntry {
+	top := f.foreignStack[len(f.foreignStack)-1]
+	f.foreignStack = f.foreignStack[:len(f.foreignStack)-1]
+	f.foreignCounts[top.kind]--
+	return top
+}
+
+func (f *flatHTMLWriter) popForeignTo(targetLen int) {
+	for len(f.foreignStack) > targetLen {
+		f.popForeignTop()
+	}
+}
+
+func (f *flatHTMLWriter) popForeignBreakout(minLen int) {
+	for len(f.foreignStack) > minLen && f.foreignStack[len(f.foreignStack)-1].kind != foreignIntegration {
+		f.popForeignTop()
+	}
+}
+
+func (f *flatHTMLWriter) updateForeignStart(tag string, selfClose bool, minLen int) {
 	if !selfClose {
-		if (f.svgDepth > 0 || f.mathDepth > 0) && isIntegrationTag(tag) {
-			f.integrationDepth++
-			return
-		}
 		switch tag {
 		case "svg":
-			f.svgDepth++
+			f.pushForeign(foreignSVG)
 			return
 		case "math":
-			f.mathDepth++
+			f.pushForeign(foreignMath)
 			return
+		case "foreignobject", "desc", "annotation-xml":
+			if f.inForeign() {
+				f.pushForeign(foreignIntegration)
+				return
+			}
 		}
 	}
 	if f.inForeign() && isHTMLForeignBreakout(tag) {
-		f.svgDepth = 0
-		f.mathDepth = 0
+		f.popForeignBreakout(minLen)
 	}
 }
 
-func (f *flatHTMLWriter) updateForeignEnd(tag string) {
-	if isIntegrationTag(tag) {
-		if f.integrationDepth > 0 {
-			f.integrationDepth--
-		}
+func (f *flatHTMLWriter) updateForeignEnd(tag string, skipping bool) {
+	kind, ok := foreignTagKind(tag)
+	if !ok {
 		return
 	}
-	switch tag {
-	case "svg":
-		if f.svgDepth > 0 {
-			f.svgDepth--
+	minLen, minCount := 0, 0
+	if skipping {
+		minLen = f.savedForeignLen
+		minCount = f.savedForeignCounts[kind]
+	}
+	if f.foreignCounts[kind] <= minCount {
+		return
+	}
+	for len(f.foreignStack) > minLen {
+		top := f.popForeignTop()
+		if !skipping && top.kind == foreignSVG && !top.hasText && top.title != "" {
+			f.emitInlineText(top.title)
 		}
-	case "math":
-		if f.mathDepth > 0 {
-			f.mathDepth--
+		if top.kind == kind {
+			return
 		}
 	}
+}
+
+func (f *flatHTMLWriter) emitInlineText(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	f.writeFlatSpace()
+	f.run.WriteString(nethtml.EscapeString(text))
+	f.writeFlatSpace()
+	f.afterAnchor = false
 }
 
 func (f *flatHTMLWriter) writeFlatSpace() {
@@ -1549,17 +1651,19 @@ func (f *flatHTMLWriter) handleStart(tt nethtml.TokenType, tag string, attrs []n
 		selfClose = f.isFlatSelfClose(tt, tag)
 	}
 	if f.inForeign() && isHTMLForeignBreakout(tag) {
-		f.svgDepth = 0
-		f.mathDepth = 0
+		f.popForeignBreakout(0)
 	}
-	if isFlatSkipStart(tag, attrs, f.integrationDepth == 0 && f.svgDepth > 0) {
+	if isFlatSkipStart(tag, attrs) {
 		if !selfClose {
 			f.startSkip(tag)
-			f.updateForeignStart(tag, false)
+			f.updateForeignStart(tag, false, f.savedForeignLen)
 		}
 		return
 	}
-	f.updateForeignStart(tag, selfClose)
+	if f.handleVisibleForeignTag(tag, attrs, selfClose) {
+		return
+	}
+	f.updateForeignStart(tag, selfClose, 0)
 	if tag == "option" || (tag == "a" && f.afterAnchor) {
 		f.writeFlatSpace()
 	}
@@ -1572,7 +1676,40 @@ func (f *flatHTMLWriter) handleStart(tt nethtml.TokenType, tag string, attrs []n
 	}
 }
 
+func (f *flatHTMLWriter) handleVisibleForeignTag(tag string, attrs []nethtml.Attribute, selfClose bool) bool {
+	if tag == "img" {
+		if alt, ok := attrVal(attrs, "alt"); ok {
+			f.emitInlineText(alt)
+		}
+		return true
+	}
+	if !f.inSVG() {
+		return false
+	}
+	if tag == "title" {
+		if !selfClose {
+			f.capturingSVGTitle = true
+			f.svgTitleBuf.Reset()
+		}
+		return true
+	}
+	if tag == "text" {
+		f.foreignStack[len(f.foreignStack)-1].hasText = true
+	}
+	return false
+}
+
 func (f *flatHTMLWriter) handleSkipStart(tag string, selfClose bool) bool {
+	if f.skipTemplateDepth > 0 {
+		if !selfClose && tag == "template" {
+			f.skipTemplateDepth++
+		}
+		return false
+	}
+	if !selfClose && tag == "template" && f.skipTag != "template" {
+		f.skipTemplateDepth = 1
+		return false
+	}
 	if isImpliedSkipTag(f.skipTag) {
 		if f.skipContainerDepth == 0 && closesImpliedSkipStart(f.skipTag, tag) {
 			f.endSkip()
@@ -1584,8 +1721,22 @@ func (f *flatHTMLWriter) handleSkipStart(tag string, selfClose bool) bool {
 	} else if !selfClose && tag == f.skipTag {
 		f.skipDepth++
 	}
-	f.updateForeignStart(tag, selfClose)
+	f.updateForeignStart(tag, selfClose, f.savedForeignLen)
 	return false
+}
+
+func (f *flatHTMLWriter) finishSVGTitle() {
+	f.capturingSVGTitle = false
+	title := strings.TrimSpace(f.svgTitleBuf.String())
+	f.svgTitleBuf.Reset()
+	if title == "" || !f.inSVG() {
+		return
+	}
+	top := &f.foreignStack[len(f.foreignStack)-1]
+	if top.title != "" {
+		top.title += " "
+	}
+	top.title += title
 }
 
 func (f *flatHTMLWriter) handleEnd(tag string) {
@@ -1594,7 +1745,11 @@ func (f *flatHTMLWriter) handleEnd(tag string) {
 			return
 		}
 	} else {
-		f.updateForeignEnd(tag)
+		if f.capturingSVGTitle && tag == "title" {
+			f.finishSVGTitle()
+			return
+		}
+		f.updateForeignEnd(tag, false)
 	}
 	if isFlatBlockTag(tag) {
 		f.flushRun()
@@ -1614,7 +1769,13 @@ func (f *flatHTMLWriter) handleEnd(tag string) {
 }
 
 func (f *flatHTMLWriter) handleSkipEnd(tag string) bool {
-	f.updateForeignEnd(tag)
+	if f.skipTemplateDepth > 0 {
+		if tag == "template" {
+			f.skipTemplateDepth--
+		}
+		return false
+	}
+	f.updateForeignEnd(tag, true)
 	if !isImpliedSkipTag(f.skipTag) {
 		if tag == f.skipTag {
 			f.skipDepth--
@@ -1686,11 +1847,8 @@ func closesImpliedSkipStart(skipTag, tag string) bool {
 	return false
 }
 
-func isFlatSkipStart(tag string, attrs []nethtml.Attribute, inSVG bool) bool {
+func isFlatSkipStart(tag string, attrs []nethtml.Attribute) bool {
 	if tag == "script" || tag == "style" || tag == "template" || tag == "noscript" {
-		return true
-	}
-	if inSVG && tag == "title" {
 		return true
 	}
 	return isHiddenChrome(attrs)
