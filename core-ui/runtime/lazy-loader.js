@@ -63,10 +63,10 @@
   const CSEL = ACT + ',' + at('data-cui-', 'signal-set signal-inc signal-toggle open toast confirm dropdown popover-trigger fill-input intercept-close action') + ',[data-fui-lightbox]';
   const CTL = ROLES + ',button,summary,' + rl('button switch checkbox radio') + ',[data-hui-table-row-click]';
   const HKEY = '[data-cui-clear-on-esc],form[data-cui-submit-on-enter]';
-  const KSEL = ROLES + ',' + rl('combobox separator radio') + ',' + at('data-hui-', 'multiselect carousel-track datepicker-grid sortable-handle sortable-item') + ',' + HKEY;
+  const KSEL = ROLES + ',' + rl('combobox separator radio') + ',' + at('data-hui-', 'multiselect carousel-track datepicker-grid sortable-handle sortable-item tag-input-field') + ',' + HKEY;
   const KEYS = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter Escape'.split(' ').concat(' ');
   const SSEL = ACT + ',' + at('data-cui-', 'spa confirm') + ',' + at('data-action-', 'submit type="submit"') + ',[data-fui-local-form]';
-  const ISEL = '[data-bind],' + at('data-action-', 'input change type="input" type="change"') + ',[data-cui-rpc][data-cui-rpc-trigger="input"],' + at('data-hui-', 'when combobox-input field choice otp slider range-slider');
+  const ISEL = '[data-bind],' + at('data-action-', 'input change type="input" type="change"') + ',[data-cui-rpc][data-cui-rpc-trigger="input"]';
   const PSEL = '[role="separator"],' + at('data-hui-', 'resizable-handle sortable-handle sortable-item carousel-track');
   const SHORT = at('data-hui-shortcut-', 'focus click');
   const CBOX = rl('tree tablist menu menubar listbox');
@@ -238,6 +238,8 @@
       if (sn) { cap(e, { k: 'keydown', t: asEl(e.target) || D.body || D.documentElement, m: sn, i: mkInit(e, KINIT) }); return; }
       const m = cl(e.target, KSEL), tgt = asEl(e.target) || m;
       if (!inSc(sc, m)) return;
+      const tagIn = mt(tgt, '[data-hui-tag-input-field]');
+      if (tagIn && e.key === 'Backspace' && !tgt.value) { cap(e, { k: 'keydown', t: tgt, i: mkInit(e, KINIT) }); return; }
       const ta = e.key.length === 1 && e.key !== ' ' && !(e.ctrlKey || e.metaKey || e.altKey) && mt(tgt, rl('treeitem menuitem'));
       if (!ta && !KEYS.includes(e.key)) return;
       if ((e.key === 'Enter' && mt(tgt, 'a[href],button')) || (e.key === ' ' && mt(tgt, 'button'))) return;
@@ -245,10 +247,13 @@
         if (isBeh(m)) load();
         return;
       }
-      const want = mt(m, HKEY)
+      const want = tagIn ? e.key === 'Enter' : mt(m, HKEY)
         ? (e.key === 'Escape' && mt(tgt, '[data-cui-clear-on-esc]')) || (e.key === 'Enter' && !e.shiftKey && mt(tgt, 'textarea') && inSc(sc, cl(tgt, 'form[data-cui-submit-on-enter]')))
         : isBeh(m);
       if (want) cap(e, { k: 'keydown', t: tgt, i: mkInit(e, KINIT) });
+    }, true);
+    on('keypress', (e) => {
+      if (e.key === 'Enter' && !e.isComposing && inSc(sc, cl(e.target, '[data-hui-tag-input-field]'))) e.preventDefault();
     }, true);
     on('submit', (e) => {
       if (e.defaultPrevented) return;
@@ -260,9 +265,9 @@
     }, true);
     for (const k of ['input', 'change']) {
       on(k, (e) => {
-        if (!inSc(sc, cl(e.target, ISEL))) return;
-        e.stopImmediatePropagation();
         const t = asEl(e.target) || e.target;
+        if (!inSc(sc, cl(t, ISEL)) && !hasHUI(t, sc)) return;
+        e.stopImmediatePropagation();
         q.push({ k, t, s: snap(t) });
         load();
       }, true);

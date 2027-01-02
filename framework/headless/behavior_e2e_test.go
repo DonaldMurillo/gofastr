@@ -2839,7 +2839,18 @@ func checkLazyTreeSliderAndKeys(t *testing.T) {
 	mustEval(t, scCtx, `document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'/', bubbles:true, cancelable:true}));`)
 	mustPoll(t, scCtx, `document.activeElement?.id === 'gsearch'`, "global shortcut '/' on cold page did not hydrate and focus target")
 
-	// 5. IME composition, ArrowLeft caret movement, Space in cold combobox, and Enter in textarea[data-cui-clear-on-esc].
+	// 5. Cold headless.TagInput Enter commits chip without submitting enclosing form.
+	tagHTML := string(TagInput(TagInputProps{ID: "tags", Name: "tags", Label: "Tags"}, nil))
+	var tagHits sync.Map
+	tagSrv := lazyHydrationServer(t, `<main><form id="tform" action="/never-submit">`+tagHTML+`</form></main>`+widget.HydrationTagLazy("interaction"), &tagHits)
+	tagCtx := behaviorBrowserCtx(t)
+	chromedptest.MustDo(t, tagCtx, chromedp.Navigate(tagSrv.URL))
+	mustPoll(t, tagCtx, `document.readyState === 'complete'`, "taginput page never loaded")
+	mustFocus(t, tagCtx, `[data-hui-tag-input-field]`)
+	chromedptest.MustDo(t, tagCtx, chromedp.SendKeys(`[data-hui-tag-input-field]`, "alpha\r"))
+	mustPoll(t, tagCtx, `document.querySelector('input[type="hidden"][name="tags"][value="alpha"]') !== null && location.pathname === '/'`, "cold TagInput Enter did not commit chip or submitted form")
+
+	// 6. IME composition, ArrowLeft caret movement, Space in cold combobox, and Enter in textarea[data-cui-clear-on-esc].
 	var cHits sync.Map
 	cSrv := lazyHydrationServer(t, `<main><div data-hui-combobox><input id="cb" role="combobox" data-hui-combobox-input value="abc"></div><textarea id="cl-ta" data-cui-clear-on-esc>hi</textarea></main>`+widget.HydrationTagLazy("interaction"), &cHits)
 	cctx := behaviorBrowserCtx(t)
