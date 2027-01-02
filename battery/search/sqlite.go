@@ -301,7 +301,8 @@ func (s *SQLiteFTS) deleteTx(ctx context.Context, tx *sql.Tx, id string) error {
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedPrefix), rowid); err != nil {
 			return err
 		}
-	} else if err := s.deleteByExactIDTx(ctx, tx, id); err != nil {
+	}
+	if err := s.deleteByExactIDTx(ctx, tx, id); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = ?`, s.quotedIDs), id)

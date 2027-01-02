@@ -277,9 +277,6 @@ func (ds *UIHost) fullInlineHeadFits(comp inlineBlock) bool {
 	if scheme.gz+comp.gz+app.gz <= firstPaintBudget {
 		return true
 	}
-	if comp.gz > firstPaintBudget+128 {
-		return false
-	}
 	return gzipLen(scheme.body, comp.body, app.body) <= firstPaintBudget
 }
 

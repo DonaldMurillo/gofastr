@@ -720,6 +720,7 @@ func TestHTMLScannerEdgeCases(t *testing.T) {
 		{`<script>var s="</scriptx></scrip><a href='/a'>";</script ><a href="/b">`, `<script>var s="</scriptx></scrip><a href='/a'>";</script ><a href="/es/b">`},
 		{`<script></script `, `<script></script `},
 		{`<textarea><a href="/a">`, `<textarea><a href="/a">`},
+		{`<plaintext><a href="/a"></plaintext><a href="/b">`, `<plaintext><a href="/a"></plaintext><a href="/b">`},
 		{`<a href="/a"`, `<a href="/a"`},
 		{`<div data-cui-rpc="/a" data-cui-foo="/b" href="/c"></div>`, `<div data-cui-rpc="/es/a" data-cui-foo="/b" href="/c"></div>`},
 		{`a < b && 1 <2`, `a < b && 1 <2`},

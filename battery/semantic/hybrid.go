@@ -2,6 +2,7 @@ package semantic
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -140,6 +141,9 @@ func (m *MemoryKeyword) compactPostingsLocked(remap []uint32) {
 func (m *MemoryKeyword) Index(ctx context.Context, id, text string) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if id == "" {
+		return errors.New("semantic: keyword document id must be non-empty")
 	}
 	tokens := keywordTokens(text)
 	tf := make(map[string]int, len(tokens))

@@ -322,6 +322,9 @@ func TestMemoryHonorsCanceledContext(t *testing.T) {
 	if _, err := m.Search(ctx, Query{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("Search: %v", err)
 	}
+	if _, err := m.scorePrefixCandidatesLocked(ctx, []memScoredSlot{{slot: 0}}, []string{"aa", "ab"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("scorePrefixCandidatesLocked: %v", err)
+	}
 }
 
 func TestMemoryMatchesWholeWords(t *testing.T) {
@@ -1990,4 +1993,15 @@ func TestSQLiteFTSIDsBackfill(t *testing.T) {
 	mustIndex(t, mixed, Document{ID: "d2", Text: "beta two"})
 	assertSingleID(t, mixed, Query{Text: "beta"}, "d2")
 	assertZeroHits(t, mixed, Query{Text: "one"})
+
+	dup := openSQLiteFTSTable(t, db, "dup_id_docs")
+	mustIndex(t, dup, Document{ID: "same", Text: "keep"})
+	if _, err := db.Exec(`INSERT INTO dup_id_docs (id, type, fields, owner, text) VALUES ('same', '', '{}', '', 'ghost duplicate')`); err != nil {
+		t.Fatalf("duplicate fts row: %v", err)
+	}
+	if err := dup.Delete(context.Background(), "same"); err != nil {
+		t.Fatalf("delete duplicate fts rows: %v", err)
+	}
+	assertZeroHits(t, dup, Query{Text: "keep"})
+	assertZeroHits(t, dup, Query{Text: "ghost"})
 }

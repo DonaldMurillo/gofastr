@@ -240,13 +240,15 @@ func (m *Memory) Search(ctx context.Context, query Query) ([]Result, error) {
 		return nil, nil
 	}
 
-	m.mu.RLock()
-	if len(terms) > 0 && m.vocabDirty {
+	for {
+		m.mu.RLock()
+		if len(terms) == 0 || !m.vocabDirty {
+			break
+		}
 		m.mu.RUnlock()
 		m.mu.Lock()
 		m.rebuildVocabLocked()
 		m.mu.Unlock()
-		m.mu.RLock()
 	}
 	defer m.mu.RUnlock()
 
@@ -439,7 +441,7 @@ func (m *Memory) searchMultiTermLocked(ctx context.Context, query Query, exactTe
 	if err != nil || len(cands) == 0 {
 		return nil, err
 	}
-	return m.scorePrefixCandidatesLocked(cands, prefixVocab), nil
+	return m.scorePrefixCandidatesLocked(ctx, cands, prefixVocab)
 }
 
 func (m *Memory) seedExactCandidatesLocked(ctx context.Context, query Query, exactTerms []string, seedIdx, seedLen int) ([]memScoredSlot, error) {
@@ -461,16 +463,22 @@ func (m *Memory) seedExactCandidatesLocked(ctx context.Context, query Query, exa
 	return cands, nil
 }
 
-func (m *Memory) scorePrefixCandidatesLocked(cands []memScoredSlot, prefixVocab []string) []memScoredSlot {
+func (m *Memory) scorePrefixCandidatesLocked(ctx context.Context, cands []memScoredSlot, prefixVocab []string) ([]memScoredSlot, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(prefixVocab) == 1 {
-		return m.scoreSinglePrefixVocabLocked(cands, prefixVocab[0])
+		return m.scoreSinglePrefixVocabLocked(cands, prefixVocab[0]), nil
 	}
 	candIdx := make(map[uint32]int, len(cands))
 	for i, c := range cands {
 		candIdx[c.slot] = i
 	}
 	prefixCounts := make([]int, len(cands))
-	for _, vt := range prefixVocab {
+	for i, vt := range prefixVocab {
+		if i&1023 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		for _, p := range m.postings[vt] {
 			if ci, ok := candIdx[p.slot]; ok {
 				prefixCounts[ci] += p.count
@@ -484,7 +492,7 @@ func (m *Memory) scorePrefixCandidatesLocked(cands []memScoredSlot, prefixVocab 
 			kept = append(kept, c)
 		}
 	}
-	return kept
+	return kept, nil
 }
 
 func (m *Memory) scoreSinglePrefixVocabLocked(cands []memScoredSlot, vt string) []memScoredSlot {

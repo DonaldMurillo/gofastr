@@ -217,7 +217,11 @@ func skipRawtextIfNeeded(page []byte, pos int, tag []byte, _ bool) int {
 	if len(tag) == 0 {
 		return pos
 	}
-	if rawTag := rawtextTagName(tag); rawTag != "" {
+	rawTag := rawtextTagName(tag)
+	if rawTag == "plaintext" {
+		return len(page)
+	}
+	if rawTag != "" {
 		return skipRawtext(page, pos, rawTag)
 	}
 	return pos
@@ -609,10 +613,10 @@ func htmlEscapeByte(c byte) string {
 	return ""
 }
 
-var rawtextTags = []string{"script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes"}
+var rawtextTags = []string{"script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes", "plaintext"}
 
 func rawtextTagName(tag []byte) string {
-	if len(tag) < 3 || len(tag) > 8 {
+	if len(tag) < 3 || len(tag) > 9 {
 		return ""
 	}
 	for _, rt := range rawtextTags {

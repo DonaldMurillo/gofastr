@@ -385,6 +385,10 @@ func TestMemoryKeywordTotalLenTracks(t *testing.T) {
 	_ = kw.Delete(bg, "b")
 	_ = kw.Delete(bg, "missing")
 	mustIf(t, kw.totalLen != 1, "totalLen = %d", kw.totalLen)
+	if err := kw.Index(bg, "", "ignored empty id"); err == nil {
+		t.Fatal("empty keyword id accepted")
+	}
+	mustIf(t, kw.totalLen != 1, "empty id mutated totalLen = %d", kw.totalLen)
 }
 
 func openSQLiteKeyword(t *testing.T) KeywordBackend {
