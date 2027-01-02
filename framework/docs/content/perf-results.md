@@ -4,7 +4,69 @@ Each section names the benchmark that produced the numbers, so a later
 change can re-run the same witness. Methodology and the full catalog of
 what each benchmark defends: see [`benchmarks.md`](benchmarks.md).
 
-## Current snapshot: 2026-10-18 (v0.90.0)
+## Current snapshot: 2027-01-02 (`03431edc5`, post-10x performance pass)
+
+Environment: `linux/amd64`, Intel Xeon Platinum 8581C @ 2.10 GHz (`GOMAXPROCS=4`), Go 1.27.5, SQLite in memory (and file-backed where noted). Postgres was not measured in this round. Medians of three runs (`-benchtime=500ms -count=3`, cold start `-benchtime=1x -count=5`):
+
+```bash
+BENCH_SKIP_PG=1 go test ./framework/ -run='^$' -bench=<pattern> \
+    -benchmem -benchtime=500ms -count=3
+```
+
+Because this snapshot was captured on a different CPU architecture (`linux/amd64` Xeon vs. `darwin/arm64` Apple M4 Pro below), compare allocation counts directly across snapshots and re-run on the same host for absolute latency comparisons.
+
+### Framework against hand-rolled net/http
+
+| Benchmark | net/http | GoFastr | Allocs (net/http / GoFastr) |
+|---|---:|---:|---:|
+| `T7_Plaintext` | 1.04 µs | 1.21 µs | 10 / 10 |
+| `T7_JSON` | 1.28 µs | 1.42 µs | 10 / 10 |
+| `T7_SingleQuery` | 14.7 µs | 15.2 µs | 50 / 85 |
+| `T7_FilteredList` (50 rows) | 324 µs | 450 µs | 2,746 / 2,365 |
+
+### Request path
+
+| Benchmark | Result |
+|---|---|
+| `Middleware_DefaultChain` | with default chain 19.6 µs / 51 allocs; without 388 ns / 4 allocs; raw router 349 ns / 4 allocs |
+| `T9_IslandRPC/pages=1` | 16.7 µs / 75 allocs (down from 107 allocs) |
+| `T9_IslandRPC_Concurrency/workers=64` | p50 12.9 µs, p90 24.4 µs, p99 1.57 ms, p999 64.7 ms (65 allocs) |
+| `T9_UIHostPageRender` | `/` 85.9 µs / 245 allocs (down from 1,133 allocs); `/about` 99.4 µs / 377 allocs (down from 1,245 allocs) |
+| `JSONCasing` | snake→camel 916 ns / 4 allocs; camel→snake 929 ns / 4 allocs; single word 18–19 ns / 0 allocs |
+| `DSLParse` (cache hit) | 168–375 ns, 0–3 allocs |
+
+### Data paths
+
+| Benchmark | Result |
+|---|---|
+| `Tier1_IncludesVsN1`, limit=100 | eager include 4.87 ms / 28.3k allocs; naive N+1 20.7 ms / 51.3k allocs (**4.3×**) |
+| `Tier1_PaginationDepth` | offset page 1 → 180: 1.63 → 12.2 ms; cursor page 1 → 180: 298 → 333 µs (**36.7×** at depth) |
+| `Tier1_BatchVsN`, 50 items | batch 2.52 ms / 13.0k allocs; 50 single POSTs 4.17 ms / 17.0k allocs |
+| `T9_StreamingVsBuffered_RealVolume`, 5000 rows | buffered-paginated 242 ms; streaming-single 33.3 ms (**7.3×**) |
+
+### Hot-path witnesses (Waves 1–3)
+
+| Benchmark | Package | Result |
+|---|---|---|
+| `BenchmarkRenderNode` | `./core-ui/noderender` | 108.8 µs / 7.3 KB / **5 allocs** (single-buffer streaming) |
+| `BenchmarkSharedPageHitThroughMiddleware` | `./framework/uihost` | 24.0 µs / 11.4 KB / 91 allocs (precompressed deflate pass-through) |
+| `BenchmarkFirstPaintWarm/pages=32/default` | `./framework/uihost` | 13.3 µs / 2.0 KB / 5 allocs |
+| `BenchmarkRateLimitNewKeys` | `./core/middleware` | 371.7 ns/key (sharded buckets + expiry heap) |
+| `BenchmarkMemory_Search/corpus=10000` | `./battery/search` | 688 µs / 133.6 KB / **8 allocs** (inverted index) |
+| `BenchmarkMemory_Index/corpus=1000` | `./battery/search` | 5.93 µs / 3.2 KB / 29 allocs |
+
+### Boot and background
+
+| Benchmark | Result |
+|---|---|
+| `AutoMigrate_Idempotent`, N=50 | 2.71 ms / 21.4k allocs |
+| `SchemaDiff`, N=50 | 2.79 ms / 15.5k allocs |
+| `CronTick` | N=1 30 ns / 0 allocs; N=1000 699 µs / 5.3k allocs |
+| `T8_ColdStart` | minimal app 0.81 ms / 978 allocs; ten entities 2.17 ms / 6.9k allocs (`-benchtime=1x`) |
+
+---
+
+## Previous snapshot: 2026-10-18 (v0.90.0)
 
 Environment: darwin/arm64, Apple M4 Pro, Go 1.27.2, SQLite in memory.
 Postgres was not measured in this round. Medians of five runs:

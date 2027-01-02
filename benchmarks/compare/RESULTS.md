@@ -45,6 +45,9 @@ All benchmark tables in Sections 3, 4, and 5 come verbatim from the committed re
 | **Suite 1: Barebones** | 3-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`results/2026-12-28-docker-1vcpu-1gib/`](results/2026-12-28-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
 | **Suite 2: Full-UI** | 4-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`full-ui/results/2026-12-28-docker-1vcpu-1gib/`](full-ui/results/2026-12-28-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
 | **Suite 3: DB + Markdown SSR** | 4-stack run on current `main` (Docker `linux/arm64`) | 2026-12-28 | `e751a9165` | [Section 3.6](#36-current-main-2026-12-28-docker-linuxarm64) | [`db-ssr/results/2026-12-28-docker-1vcpu-1gib/`](db-ssr/results/2026-12-28-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
+| **Suite 1: Barebones** | 3-stack post-10x performance pass (`gofastr`, `htmx`, `nextjs`, Docker `linux/amd64`) | 2027-01-02 | `03431edc5` | [`REPORT.md`](results/2027-01-02-docker-1vcpu-1gib/REPORT.md) / [Section 3.7](#37-post-10x-performance-pass-2027-01-02-docker-linuxamd64) | [`results/2027-01-02-docker-1vcpu-1gib/`](results/2027-01-02-docker-1vcpu-1gib/) | [`run.sh`](run.sh) |
+| **Suite 2: Full-UI** | 4-stack post-10x performance pass (`gofastr`, `htmx`, `nextjs`, `astro`, Docker `linux/amd64`) | 2027-01-02 | `03431edc5` | [`REPORT.md`](full-ui/results/2027-01-02-docker-1vcpu-1gib/REPORT.md) / [Section 3.7](#37-post-10x-performance-pass-2027-01-02-docker-linuxamd64) | [`full-ui/results/2027-01-02-docker-1vcpu-1gib/`](full-ui/results/2027-01-02-docker-1vcpu-1gib/) | [`full-ui/run.sh`](full-ui/run.sh) |
+| **Suite 3: DB + Markdown SSR** | 4-stack post-10x performance pass (`gofastr`, `htmx`, `nextjs`, `astro`, Docker `linux/amd64`) | 2027-01-02 | `03431edc5` | [`REPORT.md`](db-ssr/results/2027-01-02-docker-1vcpu-1gib/REPORT.md) / [Section 3.7](#37-post-10x-performance-pass-2027-01-02-docker-linuxamd64) | [`db-ssr/results/2027-01-02-docker-1vcpu-1gib/`](db-ssr/results/2027-01-02-docker-1vcpu-1gib/) | Docker (`db-ssr`) |
 
 *\*Transparency note on recorded `HEAD` provenance:* Each capture's `env.json` / `REPORT.md` stamps `git rev-parse --short HEAD` at the moment the benchmark ran, while the corresponding benchmark suite or optimization work was still uncommitted in the working tree before being committed later on this branch:
 - `6e6dc10b8` was `HEAD` when Suites 1 and 2 were authored and captured (committed together in `55125a5f5`).
@@ -52,6 +55,7 @@ All benchmark tables in Sections 3, 4, and 5 come verbatim from the committed re
 - `58b58b3a2` was `HEAD` when Suite 3 (`db-ssr/`) was authored and captured (committed in `d3ce2aef9`).
 - `0feb2922a` was the committed code `HEAD` for the `2026-12-27` production memory optimization captures across all three suites.
 - `e751a9165` was `main` for the `2026-12-28` captures across all three suites; the working tree held only documentation edits.
+- `03431edc5` was merged `main` (after Waves 1–3 performance PRs `#1407`, `#1408`, and `#1410`) for the `2027-01-02` captures across all three suites on `linux/amd64`.
 To reproduce any suite, check out this PR branch (or `main` once merged) rather than the bare pre-commit `HEAD` SHA recorded in `env.json`. Commit `58b58b3a2` unified `Hero`, `StatStrip`, `Markdown`, `CardNode`, `StatCardNode`, and `CollapsibleNode` onto `render.Node` (captured in Suite 3; no separate Full-UI JSON was re-recorded for `58b58b3a2`).
 
 ---
@@ -201,6 +205,53 @@ What this run shows:
 2. **The memory work cost some throughput.** Against the `2026-12-19` Full-UI run on this machine, GoFastr's peak RSS fell from 62.74 to 36.90 MiB, idle RSS from 34.04 to 18.91 MiB and the binary from 31.38 to 15.81 MiB. Its req/s fell 6% to 8% on every workload, while HTMX's rose 3% to 7%. Production now defaults to `GOGC=50`, and GoFastr ran 3.2× to 4.2× as many GC cycles per request in this run as on `2026-12-19`. Set `GOGC=100` to trade the memory back for throughput.
 3. **Astro 7 leads GoFastr on all three DB-SSR read routes on arm64.** On the `2026-12-27` amd64 run GoFastr led on `ssr_home` and `ssr_article_md`. GoFastr leads Astro on `db_comment_write` (2.3×) and on every Full-UI workload (2.7× to 3.9×).
 4. **DB-SSR GoFastr idle RSS is 30.71 MiB,** against 24.75 MiB on `2026-12-27`. The two runs used different CPU architectures, and the cause was not investigated.
+
+### 3.7 Post-10x Performance Pass (2027-01-02, Docker `linux/amd64`)
+
+All three suites re-run on merged `main` (`03431edc5`, after Waves 1–3 performance PRs `#1407`, `#1408`, and `#1410`) under Docker 29.10.0 (`linux/amd64`, `--cpus=1 --memory=1g --memory-swap=1g`), 0 errors across every workload and all Full-UI accessibility/focus assertions passing (`escFocus=✓`, `errFocus=✓`).
+
+**Full-UI sustained load (req/s, 16 workers, 0 errors)**
+
+| Workload | GoFastr | HTMX + Alpine + TW4 | Astro SSR | Next.js 15 | GoFastr vs Next.js / Astro |
+|---|---:|---:|---:|---:|---:|
+| `ssr_overview` (`/`) | **1,334.8** (`4.73 ms` p50) | 3,787.0 | 369.2 | 85.9 | **15.5×** / **3.6×** |
+| `ssr_catalog_filter` | **526.3** (`14.49 ms` p50) | 1,055.3 | 134.9 | 48.1 | **10.9×** / **3.9×** |
+| `ssr_item_detail` | **921.7** (`7.14 ms` p50) | 3,034.9 | 301.7 | 85.2 | **10.8×** / **3.1×** |
+| `interactive_favorite` | **14,485.2** (`0.39 ms` p50) | 24,823.7 | 1,987.8 | 455.9 | **31.8×** / **7.3×** |
+| `interactive_settings` | **11,841.8** (`0.49 ms` p50) | 23,437.8 | 1,618.0 | 493.9 | **24.0×** / **7.3×** |
+| **Peak RSS (`VmHWM`)** | **38.68 MiB** | 36.09 MiB | 138.83 MiB | 141.62 MiB | **3.7×** / **3.6×** lower |
+
+**Barebones sustained load (req/s, 16 workers, 0 errors)**
+
+| Workload | GoFastr | HTMX + Go | Next.js 15 | GoFastr vs Next.js |
+|---|---:|---:|---:|---:|
+| `ssr_overview` | **1,113.3** (`6.13 ms` p50) | 9,285.5 | 105.8 | **10.5×** |
+| `ssr_catalog_filter` | **387.9** (`22.56 ms` p50) | 1,636.8 | 71.9 | **5.4×** |
+| `ssr_item_detail` | **979.1** (`7.26 ms` p50) | 7,335.9 | 104.5 | **9.4×** |
+| `interactive_favorite` | **15,114.4** (`0.38 ms` p50) | 28,571.8 | 496.0 | **30.5×** |
+| `interactive_settings` | **12,009.2** (`0.50 ms` p50) | 28,941.9 | 506.7 | **23.7×** |
+| **Peak RSS (`VmHWM`)** | **38.26 MiB** | 31.02 MiB | 136.14 MiB | **3.6×** lower |
+
+**DB-SSR sustained load (req/s, 16 workers, 0 errors)**
+
+| Workload | GoFastr | HTMX + Go | Astro SSR | Next.js 15 | GoFastr vs Next.js / Astro |
+|---|---:|---:|---:|---:|---:|
+| `ssr_home` | **746.5** (`10.21 ms` p50) | 1,838.1 | 615.5 | 87.4 | **8.5×** / **1.2×** |
+| `ssr_catalog_db` | **579.9** (`13.22 ms` p50) | 1,129.5 | 682.8 | 84.8 | **6.8×** / 0.85× |
+| `ssr_article_md` | **706.2** (`10.35 ms` p50) | 1,856.6 | 692.6 | 97.4 | **7.3×** / **1.02×** |
+| `db_comment_write` | **3,970.0** (`1.79 ms` p50) | 5,678.6 | 1,120.7 | 366.7 | **10.8×** / **3.5×** |
+| **Peak RSS (`VmHWM`)** | **68.02 MiB** | 58.33 MiB | 116.83 MiB | 139.68 MiB | **2.1×** / **1.7×** lower |
+
+**Full-UI browser, throttled 4G (Chromium CDP)**
+
+| Stack | First-load JS | First-load total | FCP (4G) | Script CPU (4G) | Client JS heap | 4G nav total (3 navs) | Journey total |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **GoFastr** | **41.8 KiB** | 67.6 KiB | **256 ms** | **22.4 ms** | **1.23 MiB** | 1,941 ms | 161.2 KiB (`47r`) |
+| **HTMX + Alpine + TW4** | 41.8 KiB | 49.9 KiB | 404 ms | 27.5 ms | 2.08 MiB | 1,037 ms | 64.0 KiB (`17r`) |
+| **Astro + React Islands** | 91.6 KiB | 101.7 KiB | 400 ms | 33.9 ms | 2.26 MiB | 1,702 ms | 146.7 KiB (`28r`) |
+| **Next.js 15 + Radix + TW4** | 135.5 KiB | 148.6 KiB | 412 ms | 66.0 ms | 3.05 MiB | 2,548 ms | 230.7 KiB (`78r`) |
+
+Committed reports and raw JSON captures: [`results/2027-01-02-docker-1vcpu-1gib/REPORT.md`](results/2027-01-02-docker-1vcpu-1gib/REPORT.md), [`full-ui/results/2027-01-02-docker-1vcpu-1gib/REPORT.md`](full-ui/results/2027-01-02-docker-1vcpu-1gib/REPORT.md), and [`db-ssr/results/2027-01-02-docker-1vcpu-1gib/REPORT.md`](db-ssr/results/2027-01-02-docker-1vcpu-1gib/REPORT.md).
 
 ---
 
