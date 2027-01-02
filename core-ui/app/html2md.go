@@ -308,10 +308,10 @@ func (w *mdWriter) emitFenced(code string) {
 	if w.oneLine || isCellMode(w.escMode) {
 		w.afterLink = false
 		flat := textWS.Replace(strings.TrimRight(code, "\r\n"))
+		w.writeOneLineSep()
 		if flat == "" {
 			return
 		}
-		w.writeOneLineSep()
 		w.b.WriteString(mdCodeSpan(escapeCodeContent(flat, w.escMode)))
 		w.writeOneLineSep()
 		return
@@ -1337,7 +1337,10 @@ type flatHTMLWriter struct {
 	skipTag            string
 	skipDepth          int
 	skipContainerDepth int
-	foreignDepth       int
+	svgDepth           int
+	mathDepth          int
+	savedSVGDepth      int
+	savedMathDepth     int
 	inList             bool
 	runIsItem          bool
 	afterAnchor        bool
@@ -1402,7 +1405,7 @@ func (f *flatHTMLWriter) handleToken(tt nethtml.TokenType, z *nethtml.Tokenizer)
 	case nethtml.StartTagToken, nethtml.SelfClosingTagToken:
 		tok := z.Token()
 		tag := strings.ToLower(tok.Data)
-		if f.foreignDepth > 0 {
+		if tt == nethtml.SelfClosingTagToken && f.inForeign() {
 			z.NextIsNotRawText()
 		}
 		f.handleStart(tt, tag, tok.Attr)
@@ -1415,12 +1418,50 @@ func (f *flatHTMLWriter) startSkip(tag string) {
 	f.skipTag = tag
 	f.skipDepth = 1
 	f.skipContainerDepth = 0
+	f.savedSVGDepth = f.svgDepth
+	f.savedMathDepth = f.mathDepth
 }
 
 func (f *flatHTMLWriter) endSkip() {
 	f.skipTag = ""
 	f.skipDepth = 0
 	f.skipContainerDepth = 0
+	f.svgDepth = f.savedSVGDepth
+	f.mathDepth = f.savedMathDepth
+}
+
+func (f *flatHTMLWriter) inForeign() bool {
+	return f.svgDepth > 0 || f.mathDepth > 0
+}
+
+func (f *flatHTMLWriter) updateForeignStart(tag string, selfClose bool) {
+	if !selfClose {
+		switch tag {
+		case "svg":
+			f.svgDepth++
+			return
+		case "math":
+			f.mathDepth++
+			return
+		}
+	}
+	if f.inForeign() && isHTMLForeignBreakout(tag) {
+		f.svgDepth = 0
+		f.mathDepth = 0
+	}
+}
+
+func (f *flatHTMLWriter) updateForeignEnd(tag string) {
+	switch tag {
+	case "svg":
+		if f.svgDepth > 0 {
+			f.svgDepth--
+		}
+	case "math":
+		if f.mathDepth > 0 {
+			f.mathDepth--
+		}
+	}
 }
 
 func (f *flatHTMLWriter) writeFlatSpace() {
@@ -1430,12 +1471,36 @@ func (f *flatHTMLWriter) writeFlatSpace() {
 	}
 }
 
-func isForeignTag(tag string) bool {
-	return tag == "svg" || tag == "math"
+func isTableSectionTag(tag string) bool {
+	return tag == "thead" || tag == "tbody" || tag == "tfoot"
+}
+
+func closesParagraphTag(tag string) bool {
+	if blockTagSet[tag] {
+		return true
+	}
+	switch tag {
+	case "p", "h1", "h2", "h3", "h4", "h5", "h6",
+		"ul", "ol", "menu", "li", "dl", "dt", "dd",
+		"pre", "table", "hr":
+		return true
+	}
+	return false
 }
 
 func closesImpliedSkipEnd(skipTag, tag string) bool {
-	return tag == skipTag || ((skipTag == "td" || skipTag == "th") && tag == "tr")
+	if tag == skipTag {
+		return true
+	}
+	switch skipTag {
+	case "option":
+		return tag == "optgroup"
+	case "tr":
+		return isTableSectionTag(tag)
+	case "td", "th":
+		return tag == "tr" || isTableSectionTag(tag)
+	}
+	return false
 }
 
 func (f *flatHTMLWriter) handleStart(tt nethtml.TokenType, tag string, attrs []nethtml.Attribute) {
@@ -1444,16 +1509,20 @@ func (f *flatHTMLWriter) handleStart(tt nethtml.TokenType, tag string, attrs []n
 		if !f.handleSkipStart(tag, selfClose) {
 			return
 		}
+		selfClose = f.isFlatSelfClose(tt, tag)
 	}
-	if !selfClose && isForeignTag(tag) {
-		f.foreignDepth++
+	if f.inForeign() && isHTMLForeignBreakout(tag) {
+		f.svgDepth = 0
+		f.mathDepth = 0
 	}
-	if isFlatSkipStart(tag, attrs, f.foreignDepth) {
+	if isFlatSkipStart(tag, attrs, f.svgDepth) {
 		if !selfClose {
 			f.startSkip(tag)
+			f.updateForeignStart(tag, false)
 		}
 		return
 	}
+	f.updateForeignStart(tag, selfClose)
 	if tag == "option" || (tag == "a" && f.afterAnchor) {
 		f.writeFlatSpace()
 	}
@@ -1478,9 +1547,7 @@ func (f *flatHTMLWriter) handleSkipStart(tag string, selfClose bool) bool {
 	} else if !selfClose && tag == f.skipTag {
 		f.skipDepth++
 	}
-	if !selfClose && isForeignTag(tag) {
-		f.foreignDepth++
-	}
+	f.updateForeignStart(tag, selfClose)
 	return false
 }
 
@@ -1489,8 +1556,8 @@ func (f *flatHTMLWriter) handleEnd(tag string) {
 		if !f.handleSkipEnd(tag) {
 			return
 		}
-	} else if isForeignTag(tag) && f.foreignDepth > 0 {
-		f.foreignDepth--
+	} else {
+		f.updateForeignEnd(tag)
 	}
 	if isFlatBlockTag(tag) {
 		f.flushRun()
@@ -1510,15 +1577,20 @@ func (f *flatHTMLWriter) handleEnd(tag string) {
 }
 
 func (f *flatHTMLWriter) handleSkipEnd(tag string) bool {
-	if isForeignTag(tag) && f.foreignDepth > 0 {
-		f.foreignDepth--
-	}
+	f.updateForeignEnd(tag)
 	if !isImpliedSkipTag(f.skipTag) {
 		if tag == f.skipTag {
 			f.skipDepth--
 			if f.skipDepth == 0 {
 				f.endSkip()
 			}
+		}
+		return false
+	}
+	if f.skipTag == "p" {
+		if isFlatBlockTag(tag) {
+			f.endSkip()
+			return true
 		}
 		return false
 	}
@@ -1538,7 +1610,7 @@ func (f *flatHTMLWriter) handleSkipEnd(tag string) bool {
 
 func isImpliedSkipTag(tag string) bool {
 	switch tag {
-	case "li", "p", "dt", "dd", "option", "tr", "td", "th":
+	case "li", "p", "dt", "dd", "option", "optgroup", "tr", "td", "th", "thead", "tbody", "tfoot":
 		return true
 	}
 	return false
@@ -1547,12 +1619,12 @@ func isImpliedSkipTag(tag string) bool {
 func isSkipContainer(skipTag, tag string) bool {
 	switch skipTag {
 	case "li":
-		return tag == "ul" || tag == "ol" || tag == "menu"
+		return tag == "ul" || tag == "ol" || tag == "menu" || tag == "table"
 	case "dt", "dd":
-		return tag == "dl"
-	case "tr", "td", "th":
+		return tag == "dl" || tag == "table"
+	case "tr", "td", "th", "thead", "tbody", "tfoot":
 		return tag == "table"
-	case "option":
+	case "option", "optgroup":
 		return tag == "select"
 	}
 	return false
@@ -1560,21 +1632,29 @@ func isSkipContainer(skipTag, tag string) bool {
 
 func closesImpliedSkipStart(skipTag, tag string) bool {
 	switch skipTag {
-	case "li", "p", "option", "tr":
+	case "p":
+		return closesParagraphTag(tag)
+	case "li", "optgroup":
 		return tag == skipTag
+	case "option":
+		return tag == "option" || tag == "optgroup"
 	case "dt", "dd":
 		return tag == "dt" || tag == "dd"
+	case "thead", "tbody", "tfoot":
+		return isTableSectionTag(tag)
+	case "tr":
+		return tag == "tr" || isTableSectionTag(tag)
 	case "td", "th":
-		return tag == "td" || tag == "th" || tag == "tr"
+		return tag == "td" || tag == "th" || tag == "tr" || isTableSectionTag(tag)
 	}
 	return false
 }
 
-func isFlatSkipStart(tag string, attrs []nethtml.Attribute, foreignDepth int) bool {
+func isFlatSkipStart(tag string, attrs []nethtml.Attribute, svgDepth int) bool {
 	if tag == "script" || tag == "style" || tag == "template" || tag == "noscript" {
 		return true
 	}
-	if foreignDepth > 0 && tag == "title" {
+	if svgDepth > 0 && tag == "title" {
 		return true
 	}
 	return isHiddenChrome(attrs)
@@ -1601,7 +1681,7 @@ func (f *flatHTMLWriter) isFlatSelfClose(tt nethtml.TokenType, tag string) bool 
 	if tag == "svg" || tag == "math" {
 		return true
 	}
-	return f.foreignDepth > 0 && !isFlatBlockTag(tag) && !isHTMLForeignBreakout(tag)
+	return f.inForeign() && !isFlatBlockTag(tag) && !isHTMLForeignBreakout(tag)
 }
 
 func isHTMLForeignBreakout(tag string) bool {
