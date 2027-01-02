@@ -13,4 +13,6 @@ import (
 // defaults this package installs on the "sqlite3" name.
 type SQLiteDriver = wasmdriver.Driver
 
+const includeCacheSizeDefault = false
+
 func openDriver() driver.Driver { return guard.Driver(&wasmdriver.Driver{}) }

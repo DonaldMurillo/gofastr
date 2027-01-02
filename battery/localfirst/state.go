@@ -416,6 +416,11 @@ func (d *device) forget(ctx context.Context, discard string, edit func(*session)
 		})
 	})
 	if err == nil {
+		// In WAL mode, frames written before secure_delete remain in the -wal
+		// file until a truncating checkpoint flushes and zeroes it.
+		if _, cpErr := d.app.DB.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); cpErr != nil {
+			return fmt.Errorf("localfirst: truncate wal: %w", cpErr)
+		}
 		d.pages.Clear()
 	}
 	return err

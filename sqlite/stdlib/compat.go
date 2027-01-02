@@ -164,13 +164,14 @@ type filePragmaDefault struct {
 	hasChoice func(url.Values) bool
 	fallback  string
 	param     string
+	enabled   bool
 }
 
 var fileBackedPragmaDefaults = []filePragmaDefault{
-	{hasJournalModeChoice, "journal", journalModeParam},
-	{hasSynchronousChoice, "sync", synchronousParam},
-	{hasTempStoreChoice, "temp_store", tempStoreParam},
-	{hasCacheSizeChoice, "cache_size", cacheSizeParam},
+	{hasJournalModeChoice, "journal", journalModeParam, true},
+	{hasSynchronousChoice, "sync", synchronousParam, true},
+	{hasTempStoreChoice, "temp_store", tempStoreParam, true},
+	{hasCacheSizeChoice, "cache_size", cacheSizeParam, includeCacheSizeDefault},
 }
 
 func appendFileBackedDefaults(path string, values url.Values, queryErr error, lowerQuery string, add func(string)) {
@@ -178,7 +179,7 @@ func appendFileBackedDefaults(path string, values url.Values, queryErr error, lo
 		return
 	}
 	for _, d := range fileBackedPragmaDefaults {
-		if !d.hasChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, d.fallback)) {
+		if d.enabled && !d.hasChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, d.fallback)) {
 			add(d.param)
 		}
 	}

@@ -36,7 +36,7 @@ For writable, file-backed databases (skipping `:memory:`, `mode=memory`, `mode=r
 - **`_pragma=journal_mode(WAL)`** — enables Write-Ahead Logging for concurrent readers and faster commits
 - **`_pragma=synchronous(NORMAL)`** — syncs at WAL checkpoints instead of every transaction commit
 - **`_pragma=temp_store(MEMORY)`** — keeps temporary tables and indices in RAM
-- **`_pragma=cache_size(-32000)`** — allocates a 32 MiB page cache per connection
+- **`_pragma=cache_size(-32000)`** — allocates a 32 MiB page cache per connection on native builds (the browser WebAssembly driver keeps its 2 MiB per-connection cap)
 
 ## Single-writer concurrency tips
 

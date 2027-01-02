@@ -74,8 +74,12 @@ func TestWithCompatDefaultsRespectsExplicitSettings(t *testing.T) {
 	const fk = "&_pragma=foreign_keys(1)"
 	const tx = "&_txlock=immediate"
 	const wal = "&_pragma=journal_mode(WAL)"
-	const fileRest = "&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)"
-	const fileAll = wal + fileRest
+	cacheOpt := ""
+	if includeCacheSizeDefault {
+		cacheOpt = "&_pragma=cache_size(-32000)"
+	}
+	fileRest := "&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)" + cacheOpt
+	fileAll := wal + fileRest
 	cases := []struct{ in, want string }{
 		{":memory:", ":memory:?_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
 		{"./blog.db", "./blog.db?_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx + fileAll},
@@ -93,9 +97,9 @@ func TestWithCompatDefaultsRespectsExplicitSettings(t *testing.T) {
 		{"x.db?_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=temp_store(FILE)&_pragma=cache_size(-2000)",
 			"x.db?_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=temp_store(FILE)&_pragma=cache_size(-2000)&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
 		{"x.db?_pragma=main.synchronous(FULL)",
-			"x.db?_pragma=main.synchronous(FULL)&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx + wal + "&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)"},
+			"x.db?_pragma=main.synchronous(FULL)&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx + wal + "&_pragma=temp_store(MEMORY)" + cacheOpt},
 		{`x.db?_pragma="main"."journal_mode"(DELETE)&_pragma=[main].synchronous=FULL`,
-			`x.db?_pragma="main"."journal_mode"(DELETE)&_pragma=[main].synchronous=FULL&_time_format=sqlite&_pragma=busy_timeout(5000)` + fk + tx + "&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)"},
+			`x.db?_pragma="main"."journal_mode"(DELETE)&_pragma=[main].synchronous=FULL&_time_format=sqlite&_pragma=busy_timeout(5000)` + fk + tx + "&_pragma=temp_store(MEMORY)" + cacheOpt},
 		// An explicit foreign_keys choice is left alone in BOTH directions —
 		// the opt-out is the upgrade path for an app holding dangling rows,
 		// and re-adding the default beside it would silently override it.
@@ -522,64 +526,51 @@ func TestCompatDriverGivesEveryDSNTheDefaults(t *testing.T) {
 	}
 }
 
-func TestFileBackedDefaultsApplyAndRespectOverrides(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "defaults.db")
-	db, err := sql.Open("sqlite3", path)
+func readFileSQLitePragmas(t *testing.T, dsn string) (journal string, syncMode, tempStore, cacheSize int) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var journal string
-	var syncMode, tempStore, cacheSize int
-	if err := db.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil {
-		t.Fatal(err)
+	defer db.Close()
+	for _, scan := range []struct {
+		q   string
+		dst any
+	}{
+		{"PRAGMA journal_mode", &journal},
+		{"PRAGMA synchronous", &syncMode},
+		{"PRAGMA temp_store", &tempStore},
+		{"PRAGMA cache_size", &cacheSize},
+	} {
+		if err := db.QueryRow(scan.q).Scan(scan.dst); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := db.QueryRow("PRAGMA synchronous").Scan(&syncMode); err != nil {
-		t.Fatal(err)
+	return journal, syncMode, tempStore, cacheSize
+}
+
+func TestFileBackedDefaultsApplyAndRespectOverrides(t *testing.T) {
+	wantCacheSize := -2000
+	if includeCacheSizeDefault {
+		wantCacheSize = -32000
 	}
-	if err := db.QueryRow("PRAGMA temp_store").Scan(&tempStore); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRow("PRAGMA cache_size").Scan(&cacheSize); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-	if !strings.EqualFold(journal, "wal") || syncMode != 1 || tempStore != 2 || cacheSize != -32000 {
-		t.Fatalf("file defaults = journal=%q sync=%d temp_store=%d cache_size=%d, want wal/1/2/-32000",
-			journal, syncMode, tempStore, cacheSize)
+	path := filepath.Join(t.TempDir(), "defaults.db")
+	journal, syncMode, tempStore, cacheSize := readFileSQLitePragmas(t, path)
+	if !strings.EqualFold(journal, "wal") || syncMode != 1 || tempStore != 2 || cacheSize != wantCacheSize {
+		t.Fatalf("file defaults = journal=%q sync=%d temp_store=%d cache_size=%d, want wal/1/2/%d",
+			journal, syncMode, tempStore, cacheSize, wantCacheSize)
 	}
 
 	overridePath := filepath.Join(t.TempDir(), "override.db")
-	db2, err := sql.Open("sqlite3", overridePath+"?_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=temp_store(FILE)&_pragma=cache_size(-2000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db2.Close()
-	if err := db2.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil {
-		t.Fatal(err)
-	}
-	if err := db2.QueryRow("PRAGMA synchronous").Scan(&syncMode); err != nil {
-		t.Fatal(err)
-	}
-	if err := db2.QueryRow("PRAGMA temp_store").Scan(&tempStore); err != nil {
-		t.Fatal(err)
-	}
-	if err := db2.QueryRow("PRAGMA cache_size").Scan(&cacheSize); err != nil {
-		t.Fatal(err)
-	}
+	overrideDSN := overridePath + "?_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=temp_store(FILE)&_pragma=cache_size(-2000)"
+	journal, syncMode, tempStore, cacheSize = readFileSQLitePragmas(t, overrideDSN)
 	if !strings.EqualFold(journal, "delete") || syncMode != 2 || tempStore != 1 || cacheSize != -2000 {
 		t.Fatalf("overrides = journal=%q sync=%d temp_store=%d cache_size=%d, want delete/2/1/-2000",
 			journal, syncMode, tempStore, cacheSize)
 	}
 
 	qualifiedPath := filepath.Join(t.TempDir(), "qualified.db")
-	db3, err := sql.Open("sqlite3", qualifiedPath+"?_pragma=main.synchronous(FULL)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db3.Close()
-	if err := db3.QueryRow("PRAGMA synchronous").Scan(&syncMode); err != nil {
-		t.Fatal(err)
-	}
+	_, syncMode, _, _ = readFileSQLitePragmas(t, qualifiedPath+"?_pragma=main.synchronous(FULL)")
 	if syncMode != 2 {
 		t.Fatalf("schema-qualified main.synchronous(FULL) resulted in synchronous=%d, want 2 (FULL)", syncMode)
 	}

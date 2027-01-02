@@ -518,6 +518,31 @@ type resolvedOwnHead struct {
 // screenHeadHTML is the head a client navigation swaps: the page's own
 // tags plus the site description and site social tags it does not set.
 // The site's social tags are the typed options', then WithHeadHTML's.
+func mergeShareTag(head, tag, key string, own bool, defaults *[2]string, nDefaults *int) (newHead, extraKey string) {
+	if tag == "" {
+		return head, ""
+	}
+	if !own {
+		defaults[*nDefaults] = tag
+		*nDefaults++
+		return head, ""
+	}
+	if head == "" {
+		return tag, key
+	}
+	return head + "\n" + tag, key
+}
+
+func appendHeadLine(b *strings.Builder, s string) {
+	if s == "" {
+		return
+	}
+	if b.Len() > 0 {
+		b.WriteByte('\n')
+	}
+	b.WriteString(s)
+}
+
 func (ds *UIHost) screenHeadHTML(ctx context.Context, pagePath string, comp component.Component) string {
 	own := ds.screenOwnHeadParts(ctx, pagePath, comp)
 	host := ds.parsedHost()
@@ -532,57 +557,22 @@ func (ds *UIHost) screenHeadHTML(ctx context.Context, pagePath string, comp comp
 	}
 	descTag, descKey := shareTagWithKey("description", descText, own.hasOwnDesc, own.socialKeys, host.siteSocialKeys, host.hasOG, host.hasTwitter)
 
-	var extraKey1, extraKey2 string
-	head := own.head
 	var defaults [2]string
 	nDefaults := 0
-	if titled {
-		if titleTag != "" {
-			if head != "" {
-				head += "\n" + titleTag
-			} else {
-				head = titleTag
-			}
-			extraKey1 = titleKey
-		}
-	} else if titleTag != "" {
-		defaults[nDefaults] = titleTag
-		nDefaults++
-	}
-	if own.hasOwnDesc {
-		if descTag != "" {
-			if head != "" {
-				head += "\n" + descTag
-			} else {
-				head = descTag
-			}
-			extraKey2 = descKey
-		}
-	} else if descTag != "" {
-		defaults[nDefaults] = descTag
-		nDefaults++
-	}
+	head, extraKey1 := mergeShareTag(own.head, titleTag, titleKey, titled, &defaults, &nDefaults)
+	head, extraKey2 := mergeShareTag(head, descTag, descKey, own.hasOwnDesc, &defaults, &nDefaults)
 
 	b := borrowBuilder()
 	defer returnBuilder(b)
-	appendLine := func(s string) {
-		if s == "" {
-			return
-		}
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(s)
-	}
-	appendLine(siteDesc)
-	appendLine(strings.TrimSpace(head))
+	appendHeadLine(b, siteDesc)
+	appendHeadLine(b, strings.TrimSpace(head))
 	for _, st := range host.siteSocial {
 		if !siteTagOverridden(st.keys, own.socialKeys, extraKey1, extraKey2) {
-			appendLine(st.html)
+			appendHeadLine(b, st.html)
 		}
 	}
 	for i := range nDefaults {
-		appendLine(defaults[i])
+		appendHeadLine(b, defaults[i])
 	}
 	return b.String()
 }
@@ -607,24 +597,30 @@ func (ds *UIHost) screenOwnHeadParts(ctx context.Context, pagePath string, comp 
 		out.descText = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(resolved.Description, "\r\n", "\n"), "\r", "\n"))
 	}
 	if s, ok := screenSource(screen, comp).(SEOScreen); ok {
-		raw, rawDescTag, rawKeys := ownHeadHTMLParts(s.HeadHTML(), keys, out.hasOwnDesc)
-		if raw != "" {
-			parts = append(parts, raw)
-		}
-		if !out.hasOwnDesc && rawDescTag != "" {
-			out.hasOwnDesc = true
-			out.descText = metaContent(rawDescTag)
-		}
-		if len(rawKeys) > 0 {
-			if out.socialKeys == nil {
-				out.socialKeys = rawKeys
-			} else {
-				maps.Copy(out.socialKeys, rawKeys)
-			}
-		}
+		parts = mergeRawHeadParts(&out, parts, s.HeadHTML(), keys)
 	}
 	out.head = strings.Join(parts, "\n")
 	return out
+}
+
+func mergeRawHeadParts(out *resolvedOwnHead, parts []string, rawHTML string, typedKeys map[string]bool) []string {
+	raw, rawDescTag, rawKeys := ownHeadHTMLParts(rawHTML, typedKeys, out.hasOwnDesc)
+	if raw != "" {
+		parts = append(parts, raw)
+	}
+	if !out.hasOwnDesc && rawDescTag != "" {
+		out.hasOwnDesc = true
+		out.descText = metaContent(rawDescTag)
+	}
+	if len(rawKeys) == 0 {
+		return parts
+	}
+	if out.socialKeys == nil {
+		out.socialKeys = rawKeys
+	} else {
+		maps.Copy(out.socialKeys, rawKeys)
+	}
+	return parts
 }
 
 // ownHeadHTMLParts scrubs a screen's raw HeadHTML, removing any social tags

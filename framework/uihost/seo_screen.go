@@ -170,63 +170,74 @@ type parsedHostHead struct {
 
 func (ds *UIHost) parsedHost() *parsedHostHead {
 	ds.headCacheOnce.Do(func() {
-		scrubbed := stripInlineScripts(ds.headHTML)
-		rest, hostDescTag := scanDescriptions(scrubbed, 0)
-		rest, hostSocialRaw := splitSocialTags(rest)
-
-		siteDescTag := hostDescTag
-		if siteDescTag == "" && ds.siteDescription != "" {
-			siteDescTag = fmt.Sprintf(`<meta name="description" content="%s">`, stdhtml.EscapeString(ds.siteDescription))
-		}
-		siteDescText := ""
-		if siteDescTag != "" {
-			siteDescText = metaContent(siteDescTag)
-		}
-
-		hostSocialKeys := map[string]bool{}
-		hostSocial := make([]socialTag, 0, len(hostSocialRaw))
-		for _, raw := range hostSocialRaw {
-			ks := socialKeys(raw)
-			keyList := make([]string, 0, len(ks))
-			for k := range ks {
-				hostSocialKeys[k] = true
-				keyList = append(keyList, k)
-			}
-			hostSocial = append(hostSocial, socialTag{html: raw, keys: keyList})
-		}
-
-		siteSocial := make([]socialTag, 0, len(ds.socialTags)+len(hostSocial))
-		siteSocialKeys := map[string]bool{}
-		for _, raw := range ds.socialTags {
-			ks := socialKeys(raw)
-			if len(hostSocialKeys) > 0 && setsAny(hostSocialKeys, ks) {
-				continue
-			}
-			keyList := make([]string, 0, len(ks))
-			for k := range ks {
-				siteSocialKeys[k] = true
-				keyList = append(keyList, k)
-			}
-			siteSocial = append(siteSocial, socialTag{html: raw, keys: keyList})
-		}
-		for _, st := range hostSocial {
-			for _, k := range st.keys {
-				siteSocialKeys[k] = true
-			}
-			siteSocial = append(siteSocial, st)
-		}
-
-		ds.headCache = parsedHostHead{
-			rest:           rest,
-			siteDescTag:    siteDescTag,
-			siteDescText:   siteDescText,
-			siteSocial:     siteSocial,
-			siteSocialKeys: siteSocialKeys,
-			hasOG:          hasKind(siteSocialKeys, "og:"),
-			hasTwitter:     hasKind(siteSocialKeys, "twitter:"),
-		}
+		ds.headCache = buildParsedHostHead(ds.headHTML, ds.siteDescription, ds.socialTags)
 	})
 	return &ds.headCache
+}
+
+func buildParsedHostHead(headHTML, siteDescription string, configuredSocial []string) parsedHostHead {
+	scrubbed := stripInlineScripts(headHTML)
+	rest, hostDescTag := scanDescriptions(scrubbed, 0)
+	rest, hostSocialRaw := splitSocialTags(rest)
+
+	siteDescTag := hostDescTag
+	if siteDescTag == "" && siteDescription != "" {
+		siteDescTag = fmt.Sprintf(`<meta name="description" content="%s">`, stdhtml.EscapeString(siteDescription))
+	}
+	siteDescText := ""
+	if siteDescTag != "" {
+		siteDescText = metaContent(siteDescTag)
+	}
+	hostSocial, hostSocialKeys := parseSocialTags(hostSocialRaw)
+	siteSocial, siteSocialKeys := mergeSiteSocialTags(configuredSocial, hostSocial, hostSocialKeys)
+	return parsedHostHead{
+		rest:           rest,
+		siteDescTag:    siteDescTag,
+		siteDescText:   siteDescText,
+		siteSocial:     siteSocial,
+		siteSocialKeys: siteSocialKeys,
+		hasOG:          hasKind(siteSocialKeys, "og:"),
+		hasTwitter:     hasKind(siteSocialKeys, "twitter:"),
+	}
+}
+
+func parseSocialTags(raws []string) ([]socialTag, map[string]bool) {
+	allKeys := map[string]bool{}
+	tags := make([]socialTag, 0, len(raws))
+	for _, raw := range raws {
+		ks := socialKeys(raw)
+		keyList := make([]string, 0, len(ks))
+		for k := range ks {
+			allKeys[k] = true
+			keyList = append(keyList, k)
+		}
+		tags = append(tags, socialTag{html: raw, keys: keyList})
+	}
+	return tags, allKeys
+}
+
+func mergeSiteSocialTags(configured []string, hostSocial []socialTag, hostKeys map[string]bool) ([]socialTag, map[string]bool) {
+	siteSocial := make([]socialTag, 0, len(configured)+len(hostSocial))
+	siteKeys := map[string]bool{}
+	for _, raw := range configured {
+		ks := socialKeys(raw)
+		if len(hostKeys) > 0 && setsAny(hostKeys, ks) {
+			continue
+		}
+		keyList := make([]string, 0, len(ks))
+		for k := range ks {
+			siteKeys[k] = true
+			keyList = append(keyList, k)
+		}
+		siteSocial = append(siteSocial, socialTag{html: raw, keys: keyList})
+	}
+	for _, st := range hostSocial {
+		for _, k := range st.keys {
+			siteKeys[k] = true
+		}
+		siteSocial = append(siteSocial, st)
+	}
+	return siteSocial, siteKeys
 }
 
 func (ds *UIHost) siteDescriptionTag() string {
