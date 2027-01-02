@@ -1723,6 +1723,28 @@ func TestSavedViewOpensAndNarrows(t *testing.T) {
 	}
 }
 
+func TestSavedViewHiddenOnInvalidFilter(t *testing.T) {
+	x, _ := savedUI(t)
+	badHTML := listHTML(t, x.ui.List("orders").SavedViews().Bulk(), x.userCtx("/orders", "?filter=not+a+valid+filter", "u1"))
+	if strings.Contains(badHTML, `action="/api/orders/_views"`) {
+		t.Errorf("invalid filter must not offer a save-view form that POST /_views rejects:\n%s", badHTML)
+	}
+	if strings.Contains(badHTML, `href="/api/orders/_export.csv`) {
+		t.Errorf("invalid filter must not offer Export CSV:\n%s", badHTML)
+	}
+	undecodableHTML := listHTML(t, x.ui.List("orders").SavedViews().Bulk(), x.userCtx("/orders", "?filter=%ZZ", "u1"))
+	if strings.Contains(undecodableHTML, `href="/api/orders/_export.csv`) {
+		t.Errorf("undecodable filter must not offer unfiltered Export CSV:\n%s", undecodableHTML)
+	}
+	okHTML := listHTML(t, x.ui.List("orders").SavedViews().Bulk(), x.userCtx("/orders", "?filter=status+%3D+%22open%22", "u1"))
+	if !strings.Contains(okHTML, `action="/api/orders/_views"`) {
+		t.Errorf("valid filter did not offer save-view form:\n%s", okHTML)
+	}
+	if !strings.Contains(okHTML, `href="/api/orders/_export.csv?filter=status+%3D+%22open%22"`) {
+		t.Errorf("valid filter did not offer Export CSV:\n%s", okHTML)
+	}
+}
+
 func TestSavedViewColumnsApply(t *testing.T) {
 	x, store := savedUI(t)
 	saved := mustCreateView(t, x, store, "u1", SavedView{Entity: "orders", Name: "Two cols", Columns: []string{"status", "name"}})

@@ -26,6 +26,15 @@ few lines, and link the PR or the docs page for the rest.
 
 ## [Unreleased]
 
+### Changed
+
+- **Shared progressive hydration engine across all runtime bundles** ([#1360](https://github.com/DonaldMurillo/gofastr/issues/1360), [#1400](https://github.com/DonaldMurillo/gofastr/issues/1400)). Extracted marker discovery, scanner activation, `_detach` callbacks, and the single `MutationObserver` into `core-ui/runtime/frag/hydrate.js`, shared verbatim by `runtime.js`, `static`, `embed-runtime.js`, `hydration.js`, and `hydration-root.js`, and moved the scoped module allowlist check to the top of `loadModule` in `frag/loader.js` before the cache lookup. Scoped containers now rescan emptied signal elements, document bundles skip nodes removed in the same mutation batch, and explicit out-of-scope loads reject before consulting the cache.
+
+### Fixed
+
+- **Nav-less runtime bundles no longer load router modules** ([#1360](https://github.com/DonaldMurillo/gofastr/issues/1360), [#1400](https://github.com/DonaldMurillo/gofastr/issues/1400)). Moved `intercept`, `preload`, `parts`, and `activelink` module loading into `nav.js` (`__gofastr._routeModules()`) and removed the `typeof loadPage` probe from `boot.js` (and the `loadPage` parameter from `composeHydration`), so `hydration.js` and `embed-runtime.js` never request router modules even when a host page defines `window.loadPage` and `window.__gofastr_routes`.
+- **Scoped hydration containers no longer receive `data-cui-os`** ([#1360](https://github.com/DonaldMurillo/gofastr/issues/1360), [#1400](https://github.com/DonaldMurillo/gofastr/issues/1400)). `frag/kernel.js` now writes `data-cui-os` only when the scope is `document`, leaving the host's container attributes untouched under `HydrationTagFor`.
+
 ## [0.112.0] - 2027-01-01
 
 ### Added

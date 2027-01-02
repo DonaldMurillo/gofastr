@@ -44,7 +44,7 @@
   };
 
   // OS hint on <html data-cui-os="mac|other"> for shortcut glyphs.
-  try {
+  if (D === document) try {
     const ua = navigator.userAgentData?.platform || navigator.platform || '';
     doc.setHtmlAttr('data-cui-os', /Mac|iPhone|iPad|iPod/.test(ua) ? 'mac' : 'other');
   } catch (_) {}

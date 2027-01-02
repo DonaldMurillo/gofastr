@@ -38,6 +38,14 @@ A scoped behavior must use `window.__gofastr.root || document` for initial scans
 
 For navigation and widget discovery, use `widget.RuntimeHandler()` with `widget.RuntimeTag()`. This pair serves `/__gofastr/runtime.js`, the same module paths and the process-wide `/__gofastr/widgets` catalog. Both tags include the module and behavior manifests. Both runtimes scan the whole document and observe inserted HTML.
 
+All five compositions (`runtime.js`, static `runtime.js`, `embed-runtime.js`, `hydration.js` and `hydration-root.js`) share one internal progressive hydration engine (`frag/hydrate.js`) placed directly before `boot.js` or `boot-root.js`:
+
+- **DOM scope & manifests** (`frag/document.js` or `frag/root.js`): selects `document` or one `#<id>` container (`window.__gofastr.root` in scoped mode) and supplies the module and behavior manifests. Missing or duplicate root IDs return before the kernel starts.
+- **Module cache & allowlist** (`frag/loader.js`): holds `_modulePromises`, `window.__gofastr.loadedModules`, and the registered behavior list `_registered`. `loadModule(name)` enforces scoped manifest membership before checking the cache so discovery, explicit calls, and internal runtime callers share one gate.
+- **Signal store & click delegation** (`frag/signals.js`): owns `window.__gofastr._signals` and delegates `[data-cui-signal-*]` clicks inside the active scope.
+- **Discovery, activation & `MutationObserver`** (`frag/hydrate.js`): owns the single `MutationObserver` (attached to `document.body` or the scoped container), `_detach` callbacks, marker discovery, and scanner activation for inserted subtrees and emptied signal nodes.
+- **Host capabilities** (`frag/nav.js`, `frag/toast.js`, `frag/widgets-*.js`, `frag/boot.js`, `frag/boot-hydration.js`, `frag/boot-root.js`): navigation, widget discovery, document actions, RPC forms, prefetch and component CSS are chosen by composition. One runtime and one hydration scope per document remains the contract.
+
 ---
 
 ## First-paint CSS caching
