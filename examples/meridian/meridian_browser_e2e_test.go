@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +26,8 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework"
 	"github.com/DonaldMurillo/gofastr/framework/i18nui"
 	"github.com/DonaldMurillo/gofastr/framework/testkit/axetest"
+	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal"
+	"github.com/DonaldMurillo/gofastr/framework/testkit/temporal/browser"
 	"github.com/DonaldMurillo/gofastr/internal/chromedptest"
 )
 
@@ -156,26 +160,31 @@ func TestE2E_QuickAddModal(t *testing.T) {
 	}
 }
 
-func TestE2E_CustomersSortQueryNav(t *testing.T) {
+func runCustomersQueryNav(t *testing.T, label string, actions ...chromedp.Action[chromedp.Void]) (int, string) {
+	t.Helper()
 	skipShort(t)
 	base := e2eBootApp(t)
 	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
 	e2eLogin(t, ctx, base)
-
-	const sortAnchor = `.fui-data-table th:first-child a.fui-data-table__sort`
 	var mark int
-	var first, loc string
-	chromedptest.MustDof(t, ctx, "sort flow",
-		chromedp.Navigate(base+"/app/customers"),
+	var loc string
+	all := append([]chromedp.Action[chromedp.Void]{
+		chromedp.Navigate(base + "/app/customers"),
 		chromedp.WaitVisible(chromedp.CSS(`.fui-data-table`)),
 		chromedp.Evaluate[chromedp.Void](`window.__e2eMark = 1`),
-		chromedp.Click(chromedp.CSS(sortAnchor)),
-		chromedp.Sleep(700*time.Millisecond),
-		chromedp.Click(chromedp.CSS(sortAnchor)),
-		chromedp.Sleep(700*time.Millisecond),
+	}, actions...)
+	all = append(all, chromedptest.EvalInto(`window.__e2eMark || 0`, &mark), chromedptest.EvalInto(`location.search`, &loc))
+	chromedptest.MustDof(t, ctx, label, all...)
+	return mark, loc
+}
+
+func TestE2E_CustomersSortQueryNav(t *testing.T) {
+	const sortAnchor = `.fui-data-table th:first-child a.fui-data-table__sort`
+	var first string
+	mark, loc := runCustomersQueryNav(t, "sort flow",
+		chromedp.Click(chromedp.CSS(sortAnchor)), chromedp.Sleep(700*time.Millisecond),
+		chromedp.Click(chromedp.CSS(sortAnchor)), chromedp.Sleep(700*time.Millisecond),
 		chromedptest.EvalInto(`document.querySelector('.fui-data-table tbody tr td').innerText`, &first),
-		chromedptest.EvalInto(`window.__e2eMark || 0`, &mark),
-		chromedptest.EvalInto(`location.search`, &loc),
 	)
 	if first != "Tim Berners-Lee" || mark != 1 || loc != "?dir=desc&sort=name" {
 		t.Errorf("first=%q mark=%d loc=%q", first, mark, loc)
@@ -183,22 +192,10 @@ func TestE2E_CustomersSortQueryNav(t *testing.T) {
 }
 
 func TestE2E_CustomersPageQueryNav(t *testing.T) {
-	skipShort(t)
-	base := e2eBootApp(t)
-	ctx := chromedptest.Context(t, chromedptest.WindowSize(1280, 800))
-	e2eLogin(t, ctx, base)
-
-	var mark, rows int
-	var loc string
-	chromedptest.MustDof(t, ctx, "page flow",
-		chromedp.Navigate(base+"/app/customers"),
-		chromedp.WaitVisible(chromedp.CSS(`.fui-data-table`)),
-		chromedp.Evaluate[chromedp.Void](`window.__e2eMark = 1`),
-		chromedp.Click(chromedp.CSS(`.fui-data-table__footer a[href$="page=2"]`)),
-		chromedp.Sleep(700*time.Millisecond),
+	var rows int
+	mark, loc := runCustomersQueryNav(t, "page flow",
+		chromedp.Click(chromedp.CSS(`.fui-data-table__footer a[href$="page=2"]`)), chromedp.Sleep(700*time.Millisecond),
 		chromedptest.EvalInto(`document.querySelectorAll('.fui-data-table tbody tr').length`, &rows),
-		chromedptest.EvalInto(`window.__e2eMark || 0`, &mark),
-		chromedptest.EvalInto(`location.search`, &loc),
 	)
 	if rows != 2 || mark != 1 || loc != "?page=2" {
 		t.Errorf("rows=%d mark=%d loc=%q", rows, mark, loc)
@@ -825,4 +822,106 @@ func screenshotHasVariation(data []byte) error {
 		}
 	}
 	return fmt.Errorf("single-color screenshot")
+}
+
+const meridianDBCountsSQL = `SELECT
+	(SELECT COUNT(*) FROM customers WHERE user_id = (SELECT id FROM auth_users WHERE email = 'admin@meridian.dev')),
+	(SELECT COUNT(*) FROM customers) + (SELECT COUNT(*) FROM invoices) + (SELECT COUNT(*) FROM subscriptions) + (SELECT COUNT(*) FROM payments),
+	(SELECT COUNT(*) FROM customers WHERE user_id IS NULL OR user_id = '') + (SELECT COUNT(*) FROM invoices WHERE user_id IS NULL OR user_id = '') + (SELECT COUNT(*) FROM subscriptions WHERE user_id IS NULL OR user_id = '') + (SELECT COUNT(*) FROM payments WHERE user_id IS NULL OR user_id = '')`
+
+func queryMeridianDBCounts(db *sql.DB) (adminCust, totalOwned, unscoped int, err error) {
+	err = db.QueryRow(meridianDBCountsSQL).Scan(&adminCust, &totalOwned, &unscoped)
+	return
+}
+
+func meridianSemanticDBProperties(db *sql.DB) []temporal.Property[browser.State] {
+	return []temporal.Property[browser.State]{
+		{Name: "all-owned-entities-owner-scoped", Formula: temporal.Always(temporal.Observe(func(st browser.State) temporal.Formula[browser.State] {
+			if _, _, unscoped, err := queryMeridianDBCounts(db); err != nil || unscoped != 0 {
+				return temporal.False[browser.State](fmt.Sprintf("unscoped=%d err=%v on %s", unscoped, err, st.Path))
+			}
+			return temporal.True[browser.State]()
+		}))},
+		{Name: "customers-ui-count-matches-db", Formula: temporal.Always(temporal.Observe(func(st browser.State) temporal.Formula[browser.State] {
+			if st.Path != "/app/customers" || strings.Contains(st.URL, "?") {
+				return temporal.True[browser.State]()
+			}
+			got, ok := st.Custom["customersCount"].(float64)
+			want, _, _, err := queryMeridianDBCounts(db)
+			if !ok || got < 0 || err != nil || int(got) != want {
+				return temporal.False[browser.State](fmt.Sprintf("/app/customers count=%v db=%d err=%v", st.Custom["customersCount"], want, err))
+			}
+			return temporal.True[browser.State]()
+		}))},
+		{Name: "no-unescaped-bold-injection", Formula: temporal.Always(temporal.Observe(func(st browser.State) temporal.Formula[browser.State] {
+			if injected, _ := st.Custom["injectedBoldCount"].(float64); injected > 0 {
+				return temporal.False[browser.State](fmt.Sprintf("detected %d unescaped <b> elements on %s", int(injected), st.Path))
+			}
+			return temporal.True[browser.State]()
+		}))},
+	}
+}
+
+func meridianAuthFilter(a browser.Action) bool {
+	lbl, href := strings.ToLower(a.Label), strings.ToLower(a.Href)
+	if a.Kind == browser.ActionSubmitForm {
+		return !strings.Contains(href, "/auth/password") && !strings.Contains(lbl, "password") && !strings.Contains(href, "/app/webhooks/new")
+	}
+	return a.Kind != browser.ActionClick || (!strings.Contains(lbl, "sign out") && !strings.Contains(lbl, "cerrar sesión") && !strings.Contains(href, "/auth/logout") && !strings.Contains(href, "/es/"))
+}
+
+func TestPropertyMeridianTemporal(t *testing.T) {
+	skipShort(t)
+	steps := 60
+	if v, err := strconv.Atoi(os.Getenv("GOFASTR_TEMPORAL_STEPS")); err == nil && v > 0 {
+		steps = v
+	}
+	var dbDir string
+	base := e2eBootAppIn(t, func(dir string) { dbDir = dir; mustOK(t, os.CopyFS(filepath.Join(dir, "static"), os.DirFS("static"))) })
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dbDir, "e2e.db")+"?mode=ro&_pragma=busy_timeout(5000)")
+	mustOK(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	t.Run("public", func(t *testing.T) {
+		res := temporal.Check(t, context.Background(), temporal.Config[browser.State, browser.Action]{
+			Driver:          browser.NewTestDriver(t, browser.Config{Origin: base + "/", SettleDelay: 35 * time.Millisecond}),
+			Properties:      append(browser.GoFastrDefaults(), browser.NoHardNavigation("/", "/pricing", "/about", "/privacy", "/terms")),
+			Actions:         browser.DefaultActions(),
+			Seed:            17,
+			MaxSteps:        steps,
+			ExitOnViolation: true,
+		})
+		sum := browser.SummarizeTrace(res.Trace)
+		if sum.Paths < 2 {
+			t.Fatalf("expected >=2 public paths, got %d", sum.Paths)
+		}
+		t.Logf("public temporal run: steps=%d paths=%d maxListeners=%d maxLiveDOM=%d stop=%s", res.Steps, sum.Paths, sum.MaxListeners, sum.MaxLiveDOM, res.StopReason)
+	})
+
+	t.Run("authenticated", func(t *testing.T) {
+		ctx := chromedptest.Context(t, chromedptest.WindowSize(1024, 768), chromedptest.Timeout(180*time.Second))
+		e2eLogin(t, ctx, base)
+		startCust, startRows, _, err := queryMeridianDBCounts(db)
+		mustOK(t, err)
+		props := append(browser.GoFastrDefaults(), browser.NoHardNavigationPrefix("/app"), browser.NoHardNavigationPrefix("/admin"))
+		res := temporal.Check(t, context.Background(), temporal.Config[browser.State, browser.Action]{
+			Driver: browser.NewTestDriver(t, browser.Config{
+				Origin: base + "/app/customers", Context: ctx, SettleDelay: 75 * time.Millisecond,
+				Extractors: map[string]string{
+					"customersCount":    `(() => { const scope = document.querySelector('main header, main [data-cui-page-header]') || document.querySelector('main') || document.body; const m = (scope.innerText || '').match(/\b(\d+)\s+customers?\b/i); return m ? parseInt(m[1], 10) : -1; })()`,
+					"injectedBoldCount": `Array.from(document.querySelectorAll('b')).filter(b => /^\d+$/.test((b.textContent || '').trim())).length`,
+				},
+			}),
+			Properties: append(props, meridianSemanticDBProperties(db)...),
+			Actions:    temporal.FilterGenerator(browser.DefaultActionsWithForms(), meridianAuthFilter),
+			Seed:       23, MaxSteps: steps, ExitOnViolation: true,
+		})
+		endCust, endRows, _, err := queryMeridianDBCounts(db)
+		sum := browser.SummarizeTrace(res.Trace)
+		if err != nil || sum.Paths < 2 || sum.Forms == 0 || endRows <= startRows {
+			t.Fatalf("authenticated coverage: err=%v paths=%d forms=%d rows=%d->%d", err, sum.Paths, sum.Forms, startRows, endRows)
+		}
+		t.Logf("authenticated temporal run: steps=%d paths=%d formsSubmitted=%d customers=%d->%d ownedRows=%d->%d maxListeners=%d maxLiveDOM=%d stop=%s",
+			res.Steps, sum.Paths, sum.Forms, startCust, endCust, startRows, endRows, sum.MaxListeners, sum.MaxLiveDOM, res.StopReason)
+	})
 }
