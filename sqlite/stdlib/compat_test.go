@@ -92,6 +92,10 @@ func TestWithCompatDefaultsRespectsExplicitSettings(t *testing.T) {
 		{"x.db?_pragma=busy_timeout(1)", "x.db?_pragma=busy_timeout(1)&_time_format=sqlite" + fk + tx + fileAll},
 		{"x.db?_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=temp_store(FILE)&_pragma=cache_size(-2000)",
 			"x.db?_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=temp_store(FILE)&_pragma=cache_size(-2000)&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
+		{"x.db?_pragma=main.synchronous(FULL)",
+			"x.db?_pragma=main.synchronous(FULL)&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx + wal + "&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)"},
+		{`x.db?_pragma="main"."journal_mode"(DELETE)&_pragma=[main].synchronous=FULL`,
+			`x.db?_pragma="main"."journal_mode"(DELETE)&_pragma=[main].synchronous=FULL&_time_format=sqlite&_pragma=busy_timeout(5000)` + fk + tx + "&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)"},
 		// An explicit foreign_keys choice is left alone in BOTH directions —
 		// the opt-out is the upgrade path for an app holding dangling rows,
 		// and re-adding the default beside it would silently override it.
@@ -565,6 +569,19 @@ func TestFileBackedDefaultsApplyAndRespectOverrides(t *testing.T) {
 	if !strings.EqualFold(journal, "delete") || syncMode != 2 || tempStore != 1 || cacheSize != -2000 {
 		t.Fatalf("overrides = journal=%q sync=%d temp_store=%d cache_size=%d, want delete/2/1/-2000",
 			journal, syncMode, tempStore, cacheSize)
+	}
+
+	qualifiedPath := filepath.Join(t.TempDir(), "qualified.db")
+	db3, err := sql.Open("sqlite3", qualifiedPath+"?_pragma=main.synchronous(FULL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db3.Close()
+	if err := db3.QueryRow("PRAGMA synchronous").Scan(&syncMode); err != nil {
+		t.Fatal(err)
+	}
+	if syncMode != 2 {
+		t.Fatalf("schema-qualified main.synchronous(FULL) resulted in synchronous=%d, want 2 (FULL)", syncMode)
 	}
 }
 

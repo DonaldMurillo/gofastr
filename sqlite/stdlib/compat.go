@@ -73,10 +73,27 @@ const (
 	cacheSizeParam   = "_pragma=cache_size(-32000)"
 )
 
-// hasPragmaAssignment recognizes the assignment forms accepted by SQLite.
+// stripPragmaMainSchema removes an optional leading `main.` schema qualifier
+// (in any of SQLite's identifier quoting forms) from a lowercased pragma value.
+func stripPragmaMainSchema(value string) string {
+	for _, schema := range []string{"main", `"main"`, "'main'", "`main`", "[main]"} {
+		rest, ok := strings.CutPrefix(value, schema)
+		if !ok {
+			continue
+		}
+		rest = strings.TrimSpace(rest)
+		if afterDot, hasDot := strings.CutPrefix(rest, "."); hasDot {
+			return strings.TrimSpace(afterDot)
+		}
+	}
+	return value
+}
+
+// hasPragmaAssignment recognizes the assignment forms accepted by SQLite,
+// including main-schema-qualified pragmas such as main.synchronous(FULL).
 func hasPragmaAssignment(values url.Values, name string) bool {
 	for _, value := range values["_pragma"] {
-		value = strings.ToLower(strings.TrimSpace(value))
+		value = stripPragmaMainSchema(strings.ToLower(strings.TrimSpace(value)))
 		for _, spelling := range []string{name, `"` + name + `"`, "'" + name + "'", "`" + name + "`", "[" + name + "]"} {
 			rest, ok := strings.CutPrefix(value, spelling)
 			if ok {
@@ -143,6 +160,30 @@ func hasCacheSizeChoice(values url.Values) bool {
 		values.Get("_cache_size") != ""
 }
 
+type filePragmaDefault struct {
+	hasChoice func(url.Values) bool
+	fallback  string
+	param     string
+}
+
+var fileBackedPragmaDefaults = []filePragmaDefault{
+	{hasJournalModeChoice, "journal", journalModeParam},
+	{hasSynchronousChoice, "sync", synchronousParam},
+	{hasTempStoreChoice, "temp_store", tempStoreParam},
+	{hasCacheSizeChoice, "cache_size", cacheSizeParam},
+}
+
+func appendFileBackedDefaults(path string, values url.Values, queryErr error, lowerQuery string, add func(string)) {
+	if !isFileBackedWritableDSN(path, values) {
+		return
+	}
+	for _, d := range fileBackedPragmaDefaults {
+		if !d.hasChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, d.fallback)) {
+			add(d.param)
+		}
+	}
+}
+
 // withCompatDefaults adds the defaults above to a DSN, skipping either one the
 // caller already chose. _time_integer_format counts as choosing a time format:
 // modernc ignores _time_format entirely when it is set.
@@ -184,20 +225,7 @@ func withCompatDefaults(dsn string) string {
 	if values.Get("_txlock") == "" {
 		addFirstValue("_txlock", txLockParam)
 	}
-	if isFileBackedWritableDSN(path, values) {
-		if !hasJournalModeChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, "journal")) {
-			add(journalModeParam)
-		}
-		if !hasSynchronousChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, "sync")) {
-			add(synchronousParam)
-		}
-		if !hasTempStoreChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, "temp_store")) {
-			add(tempStoreParam)
-		}
-		if !hasCacheSizeChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, "cache_size")) {
-			add(cacheSizeParam)
-		}
-	}
+	appendFileBackedDefaults(path, values, queryErr, lowerQuery, add)
 	return out
 }
 
