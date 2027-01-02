@@ -49,6 +49,20 @@ func (w *statusRecorder) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
+func (w *statusRecorder) WriteString(s string) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return io.WriteString(w.ResponseWriter, s)
+}
+
+func (w *statusRecorder) WritePrecompressedDeflate(flateBytes []byte, rawCRC uint32, raw string) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return writePreFlateOrRaw(w.ResponseWriter, flateBytes, rawCRC, raw)
+}
+
 func (w *statusRecorder) latchImplicit() {
 	if !w.wroteHeader {
 		w.status, w.wroteHeader = http.StatusOK, true

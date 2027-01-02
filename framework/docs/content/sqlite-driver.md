@@ -32,7 +32,11 @@ Four parameters are injected onto every opened DSN unless you explicitly set you
 - **`_pragma=foreign_keys(1)`** — enforces `FOREIGN KEY` constraints on every connection (SQLite leaves them off by default; pass `_pragma=foreign_keys(0)` if you explicitly need to opt out)
 - **`_txlock=immediate`** — begins write transactions with `BEGIN IMMEDIATE` so `busy_timeout` applies up front instead of failing with `SQLITE_BUSY_SNAPSHOT` on read-then-write upgrades (read-only transactions stay deferred)
 
-The driver does **not** inject `journal_mode(WAL)` or `synchronous(NORMAL)` automatically. For file-backed production databases with concurrent readers, add them to your DSN explicitly (e.g., `file:app.db?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)`).
+For writable, file-backed databases (skipping `:memory:`, `mode=memory`, `mode=ro`, `immutable=1`, query-only, and unnamed DSNs), four additional performance defaults are injected unless set explicitly in the DSN:
+- **`_pragma=journal_mode(WAL)`** — enables Write-Ahead Logging for concurrent readers and faster commits
+- **`_pragma=synchronous(NORMAL)`** — syncs at WAL checkpoints instead of every transaction commit
+- **`_pragma=temp_store(MEMORY)`** — keeps temporary tables and indices in RAM
+- **`_pragma=cache_size(-32000)`** — allocates a 32 MiB page cache per connection
 
 ## Single-writer concurrency tips
 

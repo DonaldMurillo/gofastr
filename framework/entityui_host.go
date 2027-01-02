@@ -263,12 +263,19 @@ func (t auditTrail) Trail(ctx context.Context, ent, recordID string, limit int) 
 	if t.softDeletes(ent) {
 		ends = "'purge'"
 	}
-	q := fmt.Sprintf("SELECT a.op, a.actor_id, a.created_at, a.diff, a.reason FROM %[1]s a"+
-		" WHERE a.entity = $1 AND a.record_id = $2%[2]s"+
-		" AND NOT EXISTS (SELECT 1 FROM %[1]s e WHERE e.entity = $1 AND e.record_id = $2%[3]s"+
-		" AND e.op IN (%[4]s) AND e.created_at >= a.created_at"+
-		" AND EXISTS (SELECT 1 FROM %[1]s n WHERE n.entity = $1 AND n.record_id = $2%[5]s AND n.created_at > e.created_at))"+
-		" ORDER BY a.created_at DESC LIMIT %[6]d", table, inTenant, endTenant, ends, nextTenant, limit)
+	q := fmt.Sprintf(
+		"WITH cutoff AS ("+
+			"SELECT MAX(e.created_at) AS ts FROM %[1]s e"+
+			" WHERE e.entity = $1 AND e.record_id = $2%[3]s"+
+			" AND e.op IN (%[4]s)"+
+			" AND e.created_at < (SELECT MAX(n.created_at) FROM %[1]s n WHERE n.entity = $1 AND n.record_id = $2%[5]s)"+
+			") "+
+			"SELECT a.op, a.actor_id, a.created_at, a.diff, a.reason FROM %[1]s a"+
+			" CROSS JOIN cutoff c"+
+			" WHERE a.entity = $1 AND a.record_id = $2%[2]s"+
+			" AND (c.ts IS NULL OR a.created_at > c.ts)"+
+			" ORDER BY a.created_at DESC LIMIT %[6]d",
+		table, inTenant, endTenant, ends, nextTenant, limit)
 	rows, err := t.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err

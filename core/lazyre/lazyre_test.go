@@ -49,3 +49,24 @@ func TestInvalidExprPanicsOnFirstUse(t *testing.T) {
 	}()
 	p.MatchString("x")
 }
+
+func TestCompileCache(t *testing.T) {
+	const expr = `^[a-z]+-[0-9]+$`
+	re1, err := Compile(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	re2, err := Compile(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if re1 != re2 {
+		t.Fatal("Compile returned a different *regexp.Regexp for the same expression")
+	}
+	if !re1.MatchString("abc-123") || re1.MatchString("ABC") {
+		t.Fatal("cached regexp produced wrong match result")
+	}
+	if re, err := Compile(`(`); err == nil || re != nil {
+		t.Fatalf("invalid expr returned (%v, %v), want error", re, err)
+	}
+}

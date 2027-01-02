@@ -168,8 +168,8 @@ Most apps touch only `handler`, `router`, `render`, and `config` directly; `fram
 - **Use:** Direct for post-handler outcome writes (used by `framework/entityui`, `battery/queue`, and `battery/webhook`; paired with the `settlectx` analyzer). Start at `core/settle/settle.go` (`go doc github.com/DonaldMurillo/gofastr/core/settle`).
 
 ### `core/lazyre`
-- **What:** A package-level regular expression (`Pattern`) that compiles on its first use instead of at startup, so a pattern the app never matches costs no memory. An invalid `Expr` panics on that first use, not at startup, so match each pattern in a test.
-- **Use:** Direct in place of a package-level `regexp.MustCompile` (shared by `battery/auth`, `battery/consent`, `framework`, and `core-ui`). Start at `core/lazyre/lazyre.go` (`go doc github.com/DonaldMurillo/gofastr/core/lazyre`).
+- **What:** A package-level regular expression (`Pattern`) that compiles on its first use instead of at startup, plus `Compile` for reusing dynamic patterns (such as schema `Field.Pattern` checks) via a bounded cache. An invalid `Pattern.Expr` panics on first use, so match each pattern in a test.
+- **Use:** Direct in place of a package-level `regexp.MustCompile` or repeated `regexp.Compile` (shared by `battery/auth`, `battery/consent`, `core/schema`, `framework`, and `core-ui`). Start at `core/lazyre/lazyre.go` (`go doc github.com/DonaldMurillo/gofastr/core/lazyre`).
 
 ### `core/hostenv`
 - **What:** Reads the `GOFASTR_` variables that the framework and a battery both act on: `Secret` (`GOFASTR_SECRET`), `Setup` (`GOFASTR_SETUP`, as `SetupAuto`, `SetupOff` or `SetupForce`) and `InBrowser` (`GOFASTR_WASM_HOST`).

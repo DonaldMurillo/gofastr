@@ -1194,3 +1194,14 @@ func TestSweepSchemaRequiredEmptyUnsupportedType(t *testing.T) {
 		t.Errorf("got %q %v", v.Code(), v.Params)
 	}
 }
+
+func BenchmarkValidateStringPattern(b *testing.B) {
+	f := Field{Name: "slug", Type: String, Required: true, Pattern: `^[a-z0-9]+(?:-[a-z0-9]+)*$`}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if err := Validate(f, "wave-1-performance-optimization"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

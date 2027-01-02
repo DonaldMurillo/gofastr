@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/i18n"
+	"github.com/DonaldMurillo/gofastr/core/lazyre"
 	"github.com/DonaldMurillo/gofastr/core/textsafe"
 	"github.com/DonaldMurillo/gofastr/internal/jsonstorable"
 )
@@ -87,7 +88,7 @@ func validateString(f Field, value any) error {
 		return violate(ReasonMaxLength, map[string]any{"max": *f.Max})
 	}
 	if f.Pattern != "" {
-		re, err := regexp.Compile(f.Pattern)
+		re, err := lazyre.Compile(f.Pattern)
 		if err != nil {
 			return violate(ReasonPatternInvalid, map[string]any{"detail": err.Error()})
 		}

@@ -2437,3 +2437,84 @@ func TestParseFormFieldReadsOnlyFormBodies(t *testing.T) {
 		}
 	}
 }
+
+func TestCompressWritePrecompressedDeflateStrongETagAndMiddlewareChain(t *testing.T) {
+	body := bigHTML
+	flateBytes, rawCRC := deflateSyncOnce(body)
+	h := Chain(
+		Compress(),
+		MetricsMiddleware(NewMetrics()),
+		LoggingWithWriter(io.Discard),
+		Timeout(2*time.Second),
+	)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"shared-v1"`)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		pw, ok := w.(precompressedFlateWriter)
+		if !ok {
+			t.Error("middleware chain stripped precompressedFlateWriter")
+			return
+		}
+		if _, err := pw.WritePrecompressedDeflate(flateBytes, rawCRC, body); err != nil {
+			t.Errorf("WritePrecompressedDeflate: %v", err)
+		}
+	}))
+	rec := serveReq(h, gzipReq("/"))
+	if rec.Header().Get("ETag") != `"shared-v1-gzip"` {
+		t.Fatalf("ETag = %q, want %q", rec.Header().Get("ETag"), `"shared-v1-gzip"`)
+	}
+	if rec.Header().Get("Content-Length") != strconv.Itoa(rec.Body.Len()) {
+		t.Fatalf("Content-Length = %q, body len = %d", rec.Header().Get("Content-Length"), rec.Body.Len())
+	}
+	assertSingleMemberGzip(t, rec, flateBytes, body)
+
+	// Flush after precompressed write under strong ETag weakens the tag and decodes cleanly.
+	flushRec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"flush-v1"`)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(flateBytes, rawCRC, body)
+		w.(http.Flusher).Flush()
+		_, _ = io.WriteString(w, "<!--tail-->")
+	}), gzipReq("/"))
+	if flushRec.Header().Get("ETag") != `W/"flush-v1-gzip"` {
+		t.Fatalf("flushed ETag = %q, want weak gzip ETag", flushRec.Header().Get("ETag"))
+	}
+	assertSingleMemberGzip(t, flushRec, flateBytes, body+"<!--tail-->")
+
+	// Trailing write without flush under strong ETag materializes held body cleanly.
+	tailRec := serveCompress(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"tail-v1"`)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.(precompressedFlateWriter).WritePrecompressedDeflate(flateBytes, rawCRC, body)
+		_, _ = io.WriteString(w, "<!--more-->")
+	}), gzipReq("/"))
+	if tailRec.Header().Get("ETag") != `"tail-v1-gzip"` || gunzip(t, tailRec.Body.Bytes()) != body+"<!--more-->" {
+		t.Fatalf("trailing write under strong ETag mismatch: etag=%q", tailRec.Header().Get("ETag"))
+	}
+}
+
+func BenchmarkCompressSharedPagePipeline(b *testing.B) {
+	body := "<!DOCTYPE html><html><head><title>Shared</title></head><body>" + strings.Repeat("<section><h2>Article</h2><p>Fast shared page content rendered once and served from memory.</p></section>", 350) + "</body></html>"
+	flateBytes, rawCRC := deflateSyncOnce(body)
+	h := Chain(
+		Compress(),
+		MetricsMiddleware(NewMetrics()),
+		LoggingWithWriter(io.Discard),
+		Timeout(5*time.Second),
+	)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"shared-v1"`)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if pw, ok := w.(precompressedFlateWriter); ok {
+			_, _ = pw.WritePrecompressedDeflate(flateBytes, rawCRC, body)
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+	}
+}

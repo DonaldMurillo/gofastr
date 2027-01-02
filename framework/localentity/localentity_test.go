@@ -428,3 +428,17 @@ func TestBehavioursAndCarrierStyle(t *testing.T) {
 		t.Errorf("carrier style %q does not lay the carriers out as absent", css)
 	}
 }
+
+func BenchmarkLocalEntityCheckPattern(b *testing.B) {
+	f := schema.Field{Name: "code", Type: schema.String, Pattern: `^[A-Z]{2,4}-[0-9]{4,8}$`, Default: "INV-202601"}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if err := checkPattern(f.Pattern); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := validDefault(f); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

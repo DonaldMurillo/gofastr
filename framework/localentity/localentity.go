@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -360,7 +359,7 @@ func (e *Entity) Count() render.HTML {
 func indexName(field string) string { return "by_" + field }
 
 func checkPattern(p string) error {
-	if _, err := regexp.Compile(p); err != nil {
+	if _, err := lazyre.Compile(p); err != nil {
 		return fmt.Errorf("Pattern does not compile: %v", err)
 	}
 	r := patternReader{p: p}
@@ -559,7 +558,8 @@ func validDefault(f schema.Field) (any, error) {
 			return nil, fmt.Errorf("default %q is outside Min and Max lengths", s)
 		}
 		if f.Pattern != "" {
-			if ok, err := regexp.MatchString(f.Pattern, s); err != nil || !ok {
+			re, err := lazyre.Compile(f.Pattern)
+			if err != nil || !re.MatchString(s) {
 				return nil, fmt.Errorf("default %q does not match the field's Pattern", s)
 			}
 		}

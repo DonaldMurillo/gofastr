@@ -62,6 +62,17 @@ const txLockParam = "_txlock=immediate"
 // cleans up.
 const foreignKeysParam = "_pragma=foreign_keys(1)"
 
+// File-backed writable SQLite databases default to WAL with synchronous=NORMAL,
+// in-memory temp storage, and a 32 MiB page cache. WAL eliminates full rollback
+// journal fsyncs per write and allows concurrent readers alongside a writer;
+// callers who set any of these pragmas or query parameters explicitly win.
+const (
+	journalModeParam = "_pragma=journal_mode(WAL)"
+	synchronousParam = "_pragma=synchronous(NORMAL)"
+	tempStoreParam   = "_pragma=temp_store(MEMORY)"
+	cacheSizeParam   = "_pragma=cache_size(-32000)"
+)
+
 // hasPragmaAssignment recognizes the assignment forms accepted by SQLite.
 func hasPragmaAssignment(values url.Values, name string) bool {
 	for _, value := range values["_pragma"] {
@@ -79,9 +90,57 @@ func hasPragmaAssignment(values url.Values, name string) bool {
 	return false
 }
 
+func isTruthySwitch(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+func isFileBackedWritableDSN(path string, values url.Values) bool {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" || strings.EqualFold(trimmed, ":memory:") {
+		return false
+	}
+	if bare, isURI := strings.CutPrefix(trimmed, "file:"); isURI {
+		if strings.TrimLeft(bare, "/") == "" || strings.EqualFold(bare, ":memory:") {
+			return false
+		}
+	}
+	mode := strings.ToLower(strings.TrimSpace(values.Get("mode")))
+	if mode == "memory" || mode == "ro" {
+		return false
+	}
+	if isTruthySwitch(values.Get("immutable")) || isTruthySwitch(values.Get("_query_only")) || hasPragmaAssignment(values, "query_only") {
+		return false
+	}
+	return true
+}
+
 func hasForeignKeysChoice(values url.Values) bool {
 	return hasPragmaAssignment(values, "foreign_keys") ||
 		values.Get("_foreign_keys") != "" || values.Get("_fk") != ""
+}
+
+func hasJournalModeChoice(values url.Values) bool {
+	return hasPragmaAssignment(values, "journal_mode") ||
+		values.Get("_journal_mode") != "" || values.Get("_journal") != ""
+}
+
+func hasSynchronousChoice(values url.Values) bool {
+	return hasPragmaAssignment(values, "synchronous") ||
+		values.Get("_synchronous") != "" || values.Get("_sync") != ""
+}
+
+func hasTempStoreChoice(values url.Values) bool {
+	return hasPragmaAssignment(values, "temp_store") ||
+		values.Get("_temp_store") != ""
+}
+
+func hasCacheSizeChoice(values url.Values) bool {
+	return hasPragmaAssignment(values, "cache_size") ||
+		values.Get("_cache_size") != ""
 }
 
 // withCompatDefaults adds the defaults above to a DSN, skipping either one the
@@ -90,6 +149,10 @@ func hasForeignKeysChoice(values url.Values) bool {
 func withCompatDefaults(dsn string) string {
 	path, query, _ := strings.Cut(dsn, "?")
 	values, queryErr := url.ParseQuery(query)
+	lowerQuery := ""
+	if queryErr != nil {
+		lowerQuery = strings.ToLower(query)
+	}
 	out := dsn
 	add := func(param string) {
 		sep := "?"
@@ -115,11 +178,25 @@ func withCompatDefaults(dsn string) string {
 		add(busyTimeoutParam)
 	}
 	// Keep the conservative foreign-key fallback for malformed queries.
-	if !hasForeignKeysChoice(values) && (queryErr == nil || !strings.Contains(strings.ToLower(query), "foreign_keys")) {
+	if !hasForeignKeysChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, "foreign_keys")) {
 		add(foreignKeysParam)
 	}
 	if values.Get("_txlock") == "" {
 		addFirstValue("_txlock", txLockParam)
+	}
+	if isFileBackedWritableDSN(path, values) {
+		if !hasJournalModeChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, "journal")) {
+			add(journalModeParam)
+		}
+		if !hasSynchronousChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, "sync")) {
+			add(synchronousParam)
+		}
+		if !hasTempStoreChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, "temp_store")) {
+			add(tempStoreParam)
+		}
+		if !hasCacheSizeChoice(values) && (queryErr == nil || !strings.Contains(lowerQuery, "cache_size")) {
+			add(cacheSizeParam)
+		}
 	}
 	return out
 }

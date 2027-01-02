@@ -73,28 +73,38 @@ func TestTimeRoundTripsThroughTextColumn(t *testing.T) {
 func TestWithCompatDefaultsRespectsExplicitSettings(t *testing.T) {
 	const fk = "&_pragma=foreign_keys(1)"
 	const tx = "&_txlock=immediate"
+	const wal = "&_pragma=journal_mode(WAL)"
+	const fileRest = "&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)"
+	const fileAll = wal + fileRest
 	cases := []struct{ in, want string }{
 		{":memory:", ":memory:?_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
-		{"./blog.db", "./blog.db?_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
+		{"./blog.db", "./blog.db?_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx + fileAll},
 		{":memory:?cache=shared", ":memory:?cache=shared&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
-		{"file:/tmp/x.db?_journal=WAL", "file:/tmp/x.db?_journal=WAL&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
+		{"file::memory:?cache=shared", "file::memory:?cache=shared&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
+		{"file:memdb1?mode=memory&cache=shared", "file:memdb1?mode=memory&cache=shared&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
+		{"file:/tmp/ro.db?mode=ro", "file:/tmp/ro.db?mode=ro&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
+		{"file:/tmp/imm.db?immutable=1", "file:/tmp/imm.db?immutable=1&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
+		{"", "?_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
+		{"file:/tmp/x.db?_journal=WAL", "file:/tmp/x.db?_journal=WAL&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx + fileRest},
 		// Explicit caller settings win.
-		{"x.db?_time_format=datetime", "x.db?_time_format=datetime&_pragma=busy_timeout(5000)" + fk + tx},
-		{"x.db?_time_integer_format=unix", "x.db?_time_integer_format=unix&_pragma=busy_timeout(5000)" + fk + tx},
-		{"x.db?_pragma=busy_timeout(1)", "x.db?_pragma=busy_timeout(1)&_time_format=sqlite" + fk + tx},
+		{"x.db?_time_format=datetime", "x.db?_time_format=datetime&_pragma=busy_timeout(5000)" + fk + tx + fileAll},
+		{"x.db?_time_integer_format=unix", "x.db?_time_integer_format=unix&_pragma=busy_timeout(5000)" + fk + tx + fileAll},
+		{"x.db?_pragma=busy_timeout(1)", "x.db?_pragma=busy_timeout(1)&_time_format=sqlite" + fk + tx + fileAll},
+		{"x.db?_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=temp_store(FILE)&_pragma=cache_size(-2000)",
+			"x.db?_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=temp_store(FILE)&_pragma=cache_size(-2000)&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + tx},
 		// An explicit foreign_keys choice is left alone in BOTH directions —
 		// the opt-out is the upgrade path for an app holding dangling rows,
 		// and re-adding the default beside it would silently override it.
-		{"x.db?_pragma=foreign_keys(0)", "x.db?_pragma=foreign_keys(0)&_time_format=sqlite&_pragma=busy_timeout(5000)" + tx},
-		{"x.db?_pragma=foreign_keys(1)", "x.db?_pragma=foreign_keys(1)&_time_format=sqlite&_pragma=busy_timeout(5000)" + tx},
+		{"x.db?_pragma=foreign_keys(0)", "x.db?_pragma=foreign_keys(0)&_time_format=sqlite&_pragma=busy_timeout(5000)" + tx + fileAll},
+		{"x.db?_pragma=foreign_keys(1)", "x.db?_pragma=foreign_keys(1)&_time_format=sqlite&_pragma=busy_timeout(5000)" + tx + fileAll},
 		// An explicit begin mode wins, deferred included.
-		{"x.db?_txlock=deferred", "x.db?_txlock=deferred&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk},
+		{"x.db?_txlock=deferred", "x.db?_txlock=deferred&_time_format=sqlite&_pragma=busy_timeout(5000)" + fk + fileAll},
 		// A query url.ParseQuery cannot decode. The driver will reject such a
 		// DSN outright, so this is unobservable through a live connection —
 		// but the fallback still must not append a default beside the opt-out
 		// sitting right next to the malformed pair, or a later driver that
 		// tolerated it would silently invert the caller's choice.
-		{"x.db?_pragma=foreign_keys%280%29&%zz=1", "x.db?_pragma=foreign_keys%280%29&%zz=1&_time_format=sqlite&_pragma=busy_timeout(5000)" + tx},
+		{"x.db?_pragma=foreign_keys%280%29&%zz=1", "x.db?_pragma=foreign_keys%280%29&%zz=1&_time_format=sqlite&_pragma=busy_timeout(5000)" + tx + fileAll},
 	}
 	for _, c := range cases {
 		if got := withCompatDefaults(c.in); got != c.want {
@@ -505,5 +515,77 @@ func TestCompatDriverGivesEveryDSNTheDefaults(t *testing.T) {
 	}
 	if c, err := (compatDriver{inner: refusingDriver{inner}}).OpenConnector(dsn); c != nil || err != driver.ErrSkip {
 		t.Errorf("OpenConnector = %v, %v; want the inner driver's refusal", c, err)
+	}
+}
+
+func TestFileBackedDefaultsApplyAndRespectOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "defaults.db")
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var journal string
+	var syncMode, tempStore, cacheSize int
+	if err := db.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("PRAGMA synchronous").Scan(&syncMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("PRAGMA temp_store").Scan(&tempStore); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("PRAGMA cache_size").Scan(&cacheSize); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if !strings.EqualFold(journal, "wal") || syncMode != 1 || tempStore != 2 || cacheSize != -32000 {
+		t.Fatalf("file defaults = journal=%q sync=%d temp_store=%d cache_size=%d, want wal/1/2/-32000",
+			journal, syncMode, tempStore, cacheSize)
+	}
+
+	overridePath := filepath.Join(t.TempDir(), "override.db")
+	db2, err := sql.Open("sqlite3", overridePath+"?_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=temp_store(FILE)&_pragma=cache_size(-2000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	if err := db2.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil {
+		t.Fatal(err)
+	}
+	if err := db2.QueryRow("PRAGMA synchronous").Scan(&syncMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := db2.QueryRow("PRAGMA temp_store").Scan(&tempStore); err != nil {
+		t.Fatal(err)
+	}
+	if err := db2.QueryRow("PRAGMA cache_size").Scan(&cacheSize); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(journal, "delete") || syncMode != 2 || tempStore != 1 || cacheSize != -2000 {
+		t.Fatalf("overrides = journal=%q sync=%d temp_store=%d cache_size=%d, want delete/2/1/-2000",
+			journal, syncMode, tempStore, cacheSize)
+	}
+}
+
+func BenchmarkSQLiteFileWriteRead(b *testing.B) {
+	path := filepath.Join(b.TempDir(), "bench.db")
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)`); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := range b.N {
+		if _, err := db.Exec(`INSERT INTO items (body) VALUES (?)`, "payload"); err != nil {
+			b.Fatal(err)
+		}
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM items WHERE id = ?`, i+1).Scan(&n); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

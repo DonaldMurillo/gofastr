@@ -10,8 +10,10 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/DonaldMurillo/gofastr/core/handler"
@@ -1076,4 +1078,85 @@ func TestUpsertAuditsItsWriteArm(t *testing.T) {
 	checkAnyEq(t, rows[1]["op"], "update")
 	diff := unmarshalJSON[map[string]map[string]any](t, []byte(rows[1]["diff"].(string)))
 	checkFalsef(t, diff["old"]["title"] != "before" || diff["new"]["title"] != "after", "update images=%v, want before and after", diff)
+}
+
+func TestEnsureAuditTableSecondaryIndexes(t *testing.T) {
+	db := openTestDB(t, DialectSQLite)
+	must(t, EnsureAuditTable(db, "audit_log"))
+	must(t, EnsureAuditTable(db, "audit_log")) // idempotent
+	for _, idx := range []string{
+		"idx_audit_log_entity_record_at",
+		"idx_audit_log_tenant_at",
+		"idx_audit_log_created_at",
+		"idx_audit_log_actor_id",
+	} {
+		var n int
+		must(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='audit_log' AND name=?`, idx).Scan(&n))
+		wantEq(t, n, 1)
+	}
+}
+
+func TestAuditTrailCutoffEdgeCases(t *testing.T) {
+	db := openTestDB(t, DialectSQLite)
+	must(t, EnsureAuditTable(db, "audit_log"))
+	tr := auditTrail{db: db, table: "audit_log"}
+	t0 := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	insert := func(id, op string, at time.Time) {
+		must(t, err2(db.Exec(`INSERT INTO audit_log (id, entity, op, record_id, created_at) VALUES ($1, 'notes', $2, 'r1', $3)`, id, op, at)))
+	}
+	// Empty trail.
+	got, err := tr.Trail(context.Background(), "notes", "r1", 10)
+	must(t, err)
+	wantEq(t, len(got), 0)
+	// Same-timestamp update + delete followed by recreate excludes both at t0+1m.
+	insert("a1", "create", t0)
+	insert("a2", "update", t0.Add(time.Minute))
+	insert("a3", "delete", t0.Add(time.Minute))
+	insert("a4", "create", t0.Add(2*time.Minute))
+	insert("a5", "delete", t0.Add(3*time.Minute))
+	got, err = tr.Trail(context.Background(), "notes", "r1", 10)
+	must(t, err)
+	wantTruef(t, len(got) == 2 && got[0].Operation == "delete" && got[1].Operation == "create", "trail = %+v", got)
+}
+
+func BenchmarkAuditTrailQuery(b *testing.B) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	if err := EnsureAuditTable(db, "audit_log"); err != nil {
+		b.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		b.Fatal(err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO audit_log (id, entity, op, record_id, actor_id, tenant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 10000 {
+		recID := "rec-" + strconv.Itoa(i%500)
+		op := "update"
+		if i%250 == 0 {
+			op = "delete"
+		}
+		if _, err := stmt.Exec("aud_"+strconv.Itoa(i), "notes", op, recID, "u"+strconv.Itoa(i%50), "t"+strconv.Itoa(i%10), t0.Add(time.Duration(i)*time.Second)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	tr := auditTrail{db: db, table: "audit_log"}
+	ctx := SetTenantID(context.Background(), "t0")
+	b.ResetTimer()
+	for range b.N {
+		if _, err := tr.Trail(ctx, "notes", "rec-0", 50); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

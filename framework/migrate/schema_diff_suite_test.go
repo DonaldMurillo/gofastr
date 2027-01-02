@@ -2632,3 +2632,89 @@ func TestSQLiteQualifiedKeywordSchemaQuoted(t *testing.T) {
 		t.Errorf("sqliteMaster unqualified = %q, want %q", got, want)
 	}
 }
+
+func TestAutoMigrateScopeIndexes(t *testing.T) {
+	db := openMigrateSQLite(t)
+	reg := testReg{
+		"tenant_only": entity.Define("tenant_only", entity.EntityConfig{
+			Table: "tenant_only",
+			Scope: &entity.ScopeConfig{MultiTenant: true},
+		}),
+		"owner_only": entity.Define("owner_only", entity.EntityConfig{
+			Table: "owner_only",
+			Scope: &entity.ScopeConfig{OwnerField: "user_id"},
+		}),
+		"both": entity.Define("both", entity.EntityConfig{
+			Table: "both",
+			Scope: &entity.ScopeConfig{MultiTenant: true, OwnerField: "user_id"},
+		}),
+		"custom_tenant": entity.Define("custom_tenant", entity.EntityConfig{
+			Table: "custom_tenant",
+			Scope: &entity.ScopeConfig{MultiTenant: true, TenantField: "org_id"},
+		}),
+		"covered": entity.Define("covered", entity.EntityConfig{
+			Table:   "covered",
+			Scope:   &entity.ScopeConfig{MultiTenant: true, OwnerField: "user_id"},
+			Indices: []entity.Index{{Name: "idx_covered_custom", Columns: []string{"tenant_id", "user_id", "created_at"}}},
+		}),
+	}
+	if err := AutoMigrateContext(context.Background(), db, reg); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct{ table, index string }{
+		{"tenant_only", "idx_tenant_only_tenant_id"},
+		{"owner_only", "idx_owner_only_user_id"},
+		{"both", "idx_both_tenant_id_user_id"},
+		{"custom_tenant", "idx_custom_tenant_org_id"},
+		{"covered", "idx_covered_custom"},
+	} {
+		if countRow(t, db, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='`+want.table+`' AND name='`+want.index+`'`) != 1 {
+			t.Errorf("missing expected index %s on %s", want.index, want.table)
+		}
+	}
+	if countRow(t, db, `SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND tbl_name='covered' AND name='idx_covered_tenant_id_user_id'`) != 0 {
+		t.Error("redundant scope index created despite existing leading prefix index")
+	}
+}
+
+func BenchmarkScopedTableQuery(b *testing.B) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	ent := entity.Define("notes", entity.EntityConfig{
+		Table: "notes",
+		Scope: &entity.ScopeConfig{MultiTenant: true, OwnerField: "user_id"},
+		Fields: []schema.Field{
+			{Name: "title", Type: schema.String, Required: true},
+		},
+	})
+	if err := AutoMigrate(db, testReg{"notes": ent}); err != nil {
+		b.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		b.Fatal(err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO notes (id, tenant_id, user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, '2026-01-01 00:00:00', '2026-01-01 00:00:00')`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := range 10000 {
+		if _, err := stmt.Exec("n"+strconv.Itoa(i), "t"+strconv.Itoa(i%50), "u"+strconv.Itoa(i%200), "note"); err != nil {
+			b.Fatal(err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for range b.N {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM notes WHERE tenant_id = ? AND user_id = ?`, "t7", "u7").Scan(&n); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
