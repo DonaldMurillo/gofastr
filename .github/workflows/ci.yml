@@ -387,6 +387,7 @@ jobs:
           fi
           needs_tsc=$(grep -Eq 'gofastr/cmd/gofastr/internal/appgen$' "$tst" && echo true || echo false)
           needs_bwrap=$(grep -Eq 'gofastr/(framework|internal/testapps/processmodule-demo/host)$' "$tst" && echo true || echo false)
+          needs_desktop=$(grep -Eq 'gofastr/battery/desktop/(linux|internal/gtk)(/|$)' "$tst" && echo true || echo false)
           {
             echo "run_shard=$run_shard"
             echo "has_tests=$has_tests"
@@ -394,8 +395,9 @@ jobs:
             echo "needs_chrome=$needs_chrome"
             echo "needs_tsc=$needs_tsc"
             echo "needs_bwrap=$needs_bwrap"
+            echo "needs_desktop=$needs_desktop"
           } >> "$GITHUB_OUTPUT"
-          echo "shard ${{ matrix.shard }}: run=$run_shard tests=$has_tests appspecs=$has_cmd_gofastr chrome=$needs_chrome tsc=$needs_tsc bwrap=$needs_bwrap"
+          echo "shard ${{ matrix.shard }}: run=$run_shard tests=$has_tests appspecs=$has_cmd_gofastr chrome=$needs_chrome tsc=$needs_tsc bwrap=$needs_bwrap desktop=$needs_desktop"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true'
@@ -463,6 +465,7 @@ jobs:
               echo "needs_chrome=${{ steps.pr_scope.outputs.needs_chrome }}"
               echo "needs_tsc=${{ steps.pr_scope.outputs.needs_tsc }}"
               echo "needs_bwrap=${{ steps.pr_scope.outputs.needs_bwrap }}"
+              echo "needs_desktop=${{ steps.pr_scope.outputs.needs_desktop }}"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -482,6 +485,7 @@ jobs:
           fi
           needs_tsc=$(grep -Eq 'gofastr/cmd/gofastr/internal/appgen$' "$tst" && echo true || echo false)
           needs_bwrap=$(grep -Eq 'gofastr/(framework|internal/testapps/processmodule-demo/host)$' "$tst" && echo true || echo false)
+          needs_desktop=$(grep -Eq 'gofastr/battery/desktop/(linux|internal/gtk)(/|$)' "$tst" && echo true || echo false)
           {
             echo "run_shard=true"
             echo "has_tests=$([ -s "$tst" ] && echo true || echo false)"
@@ -489,6 +493,7 @@ jobs:
             echo "needs_chrome=$([ -s "$tst" ] && echo true || echo false)"
             echo "needs_tsc=$needs_tsc"
             echo "needs_bwrap=$needs_bwrap"
+            echo "needs_desktop=$needs_desktop"
           } >> "$GITHUB_OUTPUT"
 
       - name: Check Chrome dependencies
@@ -526,9 +531,18 @@ jobs:
           fi
           node --version
 
-      - name: Install bubblewrap (sandbox probe packages only)
-        if: steps.scope.outputs.needs_bwrap == 'true'
-        run: scripts/apt-install.sh bubblewrap
+      - name: Install bubblewrap and Linux desktop runtime (affected shards only)
+        if: steps.scope.outputs.needs_bwrap == 'true' || steps.scope.outputs.needs_desktop == 'true'
+        shell: bash
+        run: |
+          pkgs=()
+          if [ "${{ steps.scope.outputs.needs_bwrap }}" = "true" ]; then
+            pkgs+=(bubblewrap)
+          fi
+          if [ "${{ steps.scope.outputs.needs_desktop }}" = "true" ]; then
+            pkgs+=(libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr)
+          fi
+          scripts/apt-install.sh "${pkgs[@]}"
 
       - name: Install the gofastr binary
         if: steps.scope.outputs.has_tests == 'true' || steps.scope.outputs.has_cmd_gofastr == 'true'

@@ -182,6 +182,8 @@
 27 battery/webhook/bridge.go BridgeWithOptions
 24 cmd/affected/main.go (*testReadSet).parse
 26 cmd/affected/main.go namedImports
+18 cmd/affected/main.go ownerDirs
+45 cmd/affected/reads_audit_test.go TestRecordedReadsSelectTheirReader
 17 cmd/bench-resources/apps_filter_test.go TestBenchRejectsUnknownApps
 16 cmd/bench-resources/main.go main
 34 cmd/check-embed/embedcheck/analyzer.go (*resolver).bootVisibleComponents

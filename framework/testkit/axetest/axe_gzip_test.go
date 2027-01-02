@@ -470,7 +470,10 @@ func TestCoverageBatchAndPreloadScript(t *testing.T) {
 	if got := m.Pages["/docs"]; len(got) != 2 || got[0] != "dark" || got[1] != "light" {
 		t.Fatalf("flushed /docs schemes = %v, want [dark light]", got)
 	}
-	// If Flush fails (target path is a regular file), buffered entries remain for retry.
+}
+
+func TestCoverageBatchRetryAndScan(t *testing.T) {
+	t.Setenv("GOFASTR_AXE_COVERAGE", "1")
 	blocker := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
@@ -486,14 +489,9 @@ func TestCoverageBatchAndPreloadScript(t *testing.T) {
 	if err := retry.Flush(); err != nil {
 		t.Fatalf("retry Flush: %v", err)
 	}
-	rm, err := axecov.Read(blocker)
-	if err != nil {
-		t.Fatalf("Read after retry: %v", err)
+	if rm, err := axecov.Read(blocker); err != nil || len(rm.Pages["/retry"]) != 1 || rm.Pages["/retry"][0] != "dark" {
+		t.Fatalf("retried /retry = %v, err=%v", rm, err)
 	}
-	if got := rm.Pages["/retry"]; len(got) != 1 || got[0] != "dark" {
-		t.Fatalf("retried /retry schemes = %v, want [dark]", got)
-	}
-	// Empty flush and GOFASTR_AXE_COVERAGE=0 flush are no-ops; WithCoverageBatch routes Scan into the batch.
 	if err := retry.Flush(); err != nil {
 		t.Fatalf("empty Flush: %v", err)
 	}
@@ -520,11 +518,7 @@ func TestCoverageBatchAndPreloadScript(t *testing.T) {
 	if err := scanBatch.Flush(); err != nil {
 		t.Fatalf("scanBatch.Flush: %v", err)
 	}
-	sm, err := axecov.Read(scanDir)
-	if err != nil {
-		t.Fatalf("Read scanDir: %v", err)
-	}
-	if got := sm.Pages["/batched"]; len(got) != 1 || got[0] != "light" {
-		t.Fatalf("batched /batched schemes = %v, want [light]", got)
+	if sm, err := axecov.Read(scanDir); err != nil || len(sm.Pages["/batched"]) != 1 || sm.Pages["/batched"][0] != "light" {
+		t.Fatalf("batched /batched = %v, err=%v", sm, err)
 	}
 }
