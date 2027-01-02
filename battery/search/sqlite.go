@@ -288,7 +288,7 @@ func (s *SQLiteFTS) deleteTx(ctx context.Context, tx *sql.Tx, id string) error {
 	var rowid int64
 	err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT doc_rowid FROM %s WHERE id = ?`, s.quotedIDs), id).Scan(&rowid)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return s.deleteByExactIDTx(ctx, tx, id)
 	}
 	if err != nil {
 		return err

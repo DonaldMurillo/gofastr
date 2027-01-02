@@ -1972,4 +1972,22 @@ func TestSQLiteFTSIDsBackfill(t *testing.T) {
 	}
 	assertSingleID(t, stale, Query{Text: "protected"}, "victim")
 	assertZeroHits(t, stale, Query{Text: "removable"})
+
+	// Mixed-version overlap: both processes already ran EnsureSchema, then an
+	// older binary indexes without writing _ids. Delete and re-index must still
+	// scan the main table when the ids lookup misses.
+	mixed := openSQLiteFTSTable(t, db, "mixed_version_docs")
+	if _, err := db.Exec(`INSERT INTO mixed_version_docs (id, type, fields, owner, text) VALUES ('d1', '', '{}', '', 'secret alpha')`); err != nil {
+		t.Fatalf("legacy index d1: %v", err)
+	}
+	if err := mixed.Delete(context.Background(), "d1"); err != nil {
+		t.Fatalf("delete with no _ids row: %v", err)
+	}
+	assertZeroHits(t, mixed, Query{Text: "secret"})
+	if _, err := db.Exec(`INSERT INTO mixed_version_docs (id, type, fields, owner, text) VALUES ('d2', '', '{}', '', 'beta one')`); err != nil {
+		t.Fatalf("legacy index d2: %v", err)
+	}
+	mustIndex(t, mixed, Document{ID: "d2", Text: "beta two"})
+	assertSingleID(t, mixed, Query{Text: "beta"}, "d2")
+	assertZeroHits(t, mixed, Query{Text: "one"})
 }
