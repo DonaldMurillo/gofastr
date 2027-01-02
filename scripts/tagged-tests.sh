@@ -45,17 +45,59 @@ files() {
     LC_ALL=C sort -u
 }
 
-untagged=$(list "$@")
-tagged=$(list -tags "$tag" "$@")
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+files "$@" >"$tmp/files-untagged" &
+p_fu=$!
+files -tags "$tag" "$@" >"$tmp/files-tagged" &
+p_ft=$!
+wait "$p_fu"
+wait "$p_ft"
+
+# Only packages whose test file list changes under -tags TAG can add tagged
+# tests. Skipping unchanged packages avoids compiling them twice.
+LC_ALL=C comm -13 "$tmp/files-untagged" "$tmp/files-tagged" >"$tmp/files-added"
+changed_pkgs=$(awk '{ print $1 }' "$tmp/files-added" | LC_ALL=C sort -u)
+if [ -z "$changed_pkgs" ]; then
+  echo "$0: -tags $tag adds no test to $*" >&2
+  exit 1
+fi
+target_pkgs=()
+while IFS= read -r pkg; do
+  [ -n "$pkg" ] && target_pkgs+=("$pkg")
+done <<<"$changed_pkgs"
+
+# Untagged go test -list must skip packages whose Go files are all build-excluded
+# without -tags TAG (those packages have zero untagged tests).
+untagged_pkgs=$(LC_ALL=C comm -12 <(awk '{ print $1 }' "$tmp/files-untagged" | LC_ALL=C sort -u) <(printf '%s\n' "$changed_pkgs"))
+if [ -n "$untagged_pkgs" ]; then
+  untagged_targets=()
+  while IFS= read -r pkg; do
+    [ -n "$pkg" ] && untagged_targets+=("$pkg")
+  done <<<"$untagged_pkgs"
+  list "${untagged_targets[@]}" >"$tmp/list-untagged" &
+  p_lu=$!
+else
+  : >"$tmp/list-untagged"
+  p_lu=""
+fi
+list -tags "$tag" "${target_pkgs[@]}" >"$tmp/list-tagged" &
+p_lt=$!
 # defined prints "<import path> <name>" for each test function declared in
 # a test file that compiles only with the tag.
-defined=$(LC_ALL=C comm -13 <(files "$@") <(files -tags "$tag" "$@") |
-  while IFS=' ' read -r pkg f; do
-    sed -nE 's/^func ((Test|Example|Fuzz)[A-Za-z0-9_]*)\(.*/\1/p' "$f" | sed "s|^|$pkg |"
-  done | LC_ALL=C sort -u)
+while IFS=' ' read -r pkg f; do
+  [ -n "$f" ] || continue
+  sed -nE 's/^func ((Test|Example|Fuzz)[A-Za-z0-9_]*)\(.*/\1/p' "$f" | sed "s|^|$pkg |"
+done <"$tmp/files-added" | LC_ALL=C sort -u >"$tmp/defined" &
+p_def=$!
+[ -n "$p_lu" ] && wait "$p_lu"
+wait "$p_lt"
+wait "$p_def"
+
 names=$({
-  LC_ALL=C comm -13 <(printf '%s\n' "$untagged") <(printf '%s\n' "$tagged")
-  LC_ALL=C comm -12 <(printf '%s\n' "$defined") <(printf '%s\n' "$tagged")
+  LC_ALL=C comm -13 "$tmp/list-untagged" "$tmp/list-tagged"
+  LC_ALL=C comm -12 "$tmp/defined" "$tmp/list-tagged"
 } | awk 'NF == 2 { print $2 }' | LC_ALL=C sort -u)
 
 if [ -z "$names" ]; then

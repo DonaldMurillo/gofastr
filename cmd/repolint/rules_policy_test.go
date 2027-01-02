@@ -640,6 +640,11 @@ func writeLinuxDesktopFixture(t *testing.T, src string) string {
 	t.Helper()
 	dir := t.TempDir()
 	writeTestFile(t, dir, "scripts/test-linux-desktop.sh", src)
+	for _, pkgDir := range []string{"battery/desktop/linux", "cmd/gofastr/internal/desktopcmd"} {
+		if err := os.MkdirAll(filepath.Join(dir, pkgDir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, body := range linuxDesktopStubs() {
 		path := filepath.Join("bin", name)
 		writeTestFile(t, dir, path, body)
@@ -719,22 +724,25 @@ func assertLinuxDesktopPass(t *testing.T, trace string, out []byte, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeGTKWebKit$ -count=1 -timeout=90s -v\n" +
-		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeGTKLifetimes$ -count=1 -timeout=90s -v\n" +
-		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeWindowEffects$ -count=1 -timeout=90s -v\n" +
-		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeGoFastrBridge$ -count=1 -timeout=90s -v\n" +
-		"dbus\ngo test ./battery/desktop/linux -run ^TestNativeActivation$ -count=1 -timeout=120s -v -ldflags -X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test\n" +
-		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeActivationGraphical$ -count=1 -timeout=150s -v -ldflags -X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test\n" +
-		"dbus\ngo test ./battery/desktop/linux -run ^TestNativeFileManager$ -count=1 -timeout=90s -v\n" +
-		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeProfile$ -count=1 -timeout=240s -v\n" +
-		"dbus\ngo test ./battery/desktop/linux -run ^TestNativeTray$ -count=1 -timeout=120s -v\n" +
-		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeTrayGraphical$ -count=1 -timeout=180s -v\n" +
-		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotifications$ -count=1 -timeout=90s -v\n" +
-		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotificationGraphical$ -count=1 -timeout=90s -v\n" +
-		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotificationSignals$ -count=1 -timeout=90s -v\n" +
-		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativeNotificationOpensPath$ -count=1 -timeout=90s -v\n" +
-		"dbus\nxvfb\ngo test ./battery/desktop/linux -run ^TestNativePickersAutomated$ -count=1 -timeout=90s -v\n" +
-		"dbus\nxvfb\ngo test ./cmd/gofastr/internal/desktopcmd -run ^TestLinuxDesktopUpdateNative$ -count=1 -timeout=300s -v\n"
+	const want = "compile linux.test ./battery/desktop/linux\n" +
+		"compile linux-activation.test -ldflags -X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test ./battery/desktop/linux\n" +
+		"compile desktopcmd.test ./cmd/gofastr/internal/desktopcmd\n" +
+		"dbus\nxvfb\nrun linux.test -test.run ^TestNativeGTKWebKit$ -test.timeout=90s -test.v\n" +
+		"dbus\nxvfb\nrun linux.test -test.run ^TestNativeGTKLifetimes$ -test.timeout=90s -test.v\n" +
+		"dbus\nxvfb\nrun linux.test -test.run ^TestNativeWindowEffects$ -test.timeout=90s -test.v\n" +
+		"dbus\nxvfb\nrun linux.test -test.run ^TestNativeGoFastrBridge$ -test.timeout=90s -test.v\n" +
+		"dbus\nrun linux-activation.test -test.run ^TestNativeActivation$ -test.timeout=120s -test.v\n" +
+		"dbus\nxvfb\nrun linux-activation.test -test.run ^TestNativeActivationGraphical$ -test.timeout=150s -test.v\n" +
+		"dbus\nrun linux.test -test.run ^TestNativeFileManager$ -test.timeout=90s -test.v\n" +
+		"dbus\nxvfb\nrun linux.test -test.run ^TestNativeProfile$ -test.timeout=240s -test.v\n" +
+		"dbus\nrun linux.test -test.run ^TestNativeTray$ -test.timeout=120s -test.v\n" +
+		"dbus\nxvfb\nrun linux.test -test.run ^TestNativeTrayGraphical$ -test.timeout=180s -test.v\n" +
+		"dbus\nxvfb\nrun linux.test -test.run ^TestNativeNotifications$ -test.timeout=90s -test.v\n" +
+		"dbus\nxvfb\nrun linux.test -test.run ^TestNativeNotificationGraphical$ -test.timeout=90s -test.v\n" +
+		"dbus\nxvfb\nrun linux.test -test.run ^TestNativeNotificationSignals$ -test.timeout=90s -test.v\n" +
+		"dbus\nxvfb\nrun linux.test -test.run ^TestNativeNotificationOpensPath$ -test.timeout=90s -test.v\n" +
+		"dbus\nxvfb\nrun linux.test -test.run ^TestNativePickersAutomated$ -test.timeout=90s -test.v\n" +
+		"dbus\nxvfb\nrun desktopcmd.test -test.run ^TestLinuxDesktopUpdateNative$ -test.timeout=300s -test.v\n"
 	if string(got) != want {
 		t.Errorf("invocations = %q, want %q", got, want)
 	}
@@ -749,26 +757,53 @@ case "$*" in
   'env GOHOSTOS') echo linux; exit 0 ;;
   'env GOHOSTARCH') echo amd64; exit 0 ;;
 esac
-printf 'go %s\n' "$*" >> "$TRACE"
 [[ $CGO_ENABLED = 0 && $GOFASTR_LINUX_NATIVE = 1 && $GDK_BACKEND = x11 ]]
 [[ $GOFASTR_LINUX_ACTIVATION = 1 && $GOFASTR_LINUX_PROFILE = 1 && $GOFASTR_LINUX_TRAY = 1 && $GOFASTR_LINUX_NOTIFICATIONS = 1 ]]
 [[ $GOFASTR_LINUX_COMPOSITOR = 1 && $GOFASTR_LINUX_PICKERS = 1 && $GOFASTR_LINUX_FILEMANAGER = 1 ]]
 [[ -d $XDG_RUNTIME_DIR && $XDG_RUNTIME_DIR != "$LIVE_RUNTIME_DIR" ]]
 [[ $GOOS = linux && $GOARCH = amd64 && $LC_ALL = C.UTF-8 && $LANGUAGE = en ]]
 [[ $GOFASTR_LINUX_TEST_OUTPUT = "$PWD/dist/ci/linux-native" ]]
-[[ $1 = test && $3 = -run && $5 = -count=1 && $7 = -v ]]
-name=${4#^}; name=${name%$}
-if [[ $name = TestLinuxDesktopUpdateNative ]]; then [[ $2 = ./cmd/gofastr/internal/desktopcmd ]]; else [[ $2 = ./battery/desktop/linux ]]; fi
+[[ $1 = test && $2 = -c ]]
+shift 2
+ld=()
+out=""
+pkg=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -ldflags) ld=(-ldflags "$2"); shift 2 ;;
+    -o) out="$2"; shift 2 ;;
+    *) pkg="$1"; shift ;;
+  esac
+done
+base=$(basename "$out")
+if [[ ${#ld[@]} -gt 0 ]]; then
+  printf 'compile %s %s %s %s\n' "$base" "${ld[0]}" "${ld[1]}" "$pkg" >> "$TRACE"
+else
+  printf 'compile %s %s\n' "$base" "$pkg" >> "$TRACE"
+fi
+cat > "$out" <<'BIN'
+#!/usr/bin/env bash
+set -eu
+base=$(basename "$0")
+printf 'run %s %s\n' "$base" "$*" >> "$TRACE"
+[[ $CGO_ENABLED = 0 && $GOFASTR_LINUX_NATIVE = 1 && $GDK_BACKEND = x11 ]]
+[[ $1 = -test.run && $4 = -test.v ]]
+name=${2#^}; name=${name%$}
+if [[ $name = TestLinuxDesktopUpdateNative ]]; then
+  [[ $base = desktopcmd.test && $PWD = */cmd/gofastr/internal/desktopcmd ]]
+elif [[ $name = TestNativeActivation* ]]; then
+  [[ $base = linux-activation.test && $PWD = */battery/desktop/linux ]]
+else
+  [[ $base = linux.test && $PWD = */battery/desktop/linux ]]
+fi
 case "$name" in
-  TestNativeGTKWebKit|TestNativeGTKLifetimes|TestNativeWindowEffects|TestNativeGoFastrBridge|TestNativeFileManager|TestNativeNotifications|TestNativeNotificationGraphical|TestNativeNotificationSignals|TestNativeNotificationOpensPath|TestNativePickersAutomated) [[ $# = 7 && $6 = -timeout=90s ]] ;;
-  TestNativeProfile) [[ $# = 7 && $6 = -timeout=240s ]] ;;
-  TestNativeTray) [[ $# = 7 && $6 = -timeout=120s ]] ;;
-  TestNativeTrayGraphical) [[ $# = 7 && $6 = -timeout=180s ]] ;;
-  TestLinuxDesktopUpdateNative) [[ $# = 7 && $6 = -timeout=300s ]] ;;
-  TestNativeActivation|TestNativeActivationGraphical)
-    [[ $# = 9 && $8 = -ldflags && $9 = '-X github.com/DonaldMurillo/gofastr/battery/desktop.builtDeepLinkScheme=gofastr605test' ]]
-    if [[ $name = TestNativeActivation ]]; then [[ $6 = -timeout=120s ]]; else [[ $6 = -timeout=150s ]]; fi
-    ;;
+  TestNativeGTKWebKit|TestNativeGTKLifetimes|TestNativeWindowEffects|TestNativeGoFastrBridge|TestNativeFileManager|TestNativeNotifications|TestNativeNotificationGraphical|TestNativeNotificationSignals|TestNativeNotificationOpensPath|TestNativePickersAutomated) [[ $3 = -test.timeout=90s ]] ;;
+  TestNativeActivation) [[ $3 = -test.timeout=120s ]] ;;
+  TestNativeActivationGraphical) [[ $3 = -test.timeout=150s ]] ;;
+  TestNativeProfile) [[ $3 = -test.timeout=240s ]] ;;
+  TestNativeTray) [[ $3 = -test.timeout=120s ]] ;;
+  TestNativeTrayGraphical) [[ $3 = -test.timeout=180s ]] ;;
+  TestLinuxDesktopUpdateNative) [[ $3 = -test.timeout=300s ]] ;;
   *) exit 1 ;;
 esac
 mode=$MODE
@@ -802,6 +837,8 @@ case "$mode" in
   pass-then-fail) printf -- '--- PASS: %s (0.00s)\n' "$name"; exit 1 ;;
   *) printf -- '--- PASS: %s (0.00s)\nPASS\n' "$name" ;;
 esac
+BIN
+chmod +x "$out"
 `,
 		"dbus-run-session": "#!/usr/bin/env bash\nset -eu\necho dbus >> \"$TRACE\"\n[[ $1 = -- ]]; shift\n[[ $MODE != wrapper-fail ]] || exit 1\nexec \"$@\"\n",
 		"xvfb-run":         "#!/usr/bin/env bash\nset -eu\necho xvfb >> \"$TRACE\"\n[[ $1 = --auto-servernum ]]\n[[ $2 = '--server-args=-screen 0 1280x800x24 -nolisten tcp' ]]\nshift 2\nexec \"$@\"\n",

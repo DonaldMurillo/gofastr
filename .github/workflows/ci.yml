@@ -82,6 +82,205 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    # Unified affected-package scope computed once per PR and reused by
+    # test-shards, test-prep, lint, race, browser-e2e, sandbox-conformance,
+    # and upgrade-fixtures. Non-PR triggers (main, merge_group, schedule,
+    # workflow_dispatch) always run everything and short-circuit here in seconds.
+    name: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: "1"
+      GOTOOLCHAIN: local
+      GOFASTR_TEST_ALL: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      GOFASTR_AFFECTED_BASE: ${{ github.event.pull_request.base.sha }}
+      GOFASTR_AFFECTED_DIFF_BASE: "1"
+      TEST_EXCLUDE: &test-exclude 'gofastr/(examples/site|examples/meridian|internal/testapps/layoutlab|kiln/integration|core-ui/runtime(/hosttest)?|core-ui/widget|evals/ui-quality/internal/evalrunner|framework/headless)$'
+      TEST_SHARDS: &shard-count "4"
+    outputs:
+      all: ${{ steps.list.outputs.all }}
+      untagged: ${{ steps.list.outputs.untagged }}
+      chromium: ${{ steps.list.outputs.chromium }}
+      sandbox: ${{ steps.list.outputs.sandbox }}
+      upgrade: ${{ steps.list.outputs.upgrade }}
+      upgrade_full: ${{ steps.list.outputs.upgrade_full }}
+      lint_desktop: ${{ steps.list.outputs.lint_desktop }}
+      race_any: ${{ steps.list.outputs.race_any }}
+      race_chrome: ${{ steps.list.outputs.race_chrome }}
+      replay_cache: ${{ steps.list.outputs.replay_cache }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+
+      - &fetch-base
+        name: Fetch the pull request base (affected scope)
+        if: github.event_name == 'pull_request'
+        run: git fetch --no-tags --depth=1 origin "$GOFASTR_AFFECTED_BASE"
+
+      - name: Restore shared Go module cache
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &go-mod-cache
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+
+      - &setup-test-go
+        name: Set up Go
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Compute affected scope
+        id: list
+        shell: bash
+        run: |
+          if [ "$GOFASTR_TEST_ALL" = 1 ]; then
+            {
+              echo "all=true"
+              echo "sandbox=true"
+              echo "upgrade=true"
+              echo "upgrade_full=true"
+              echo "lint_desktop=true"
+              echo "race_any=true"
+              echo "race_chrome=true"
+              echo "replay_cache=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          out="$RUNNER_TEMP/scope"
+          mkdir -p "$out"
+          : > "$out/untagged.txt"
+          : > "$out/env-test-all"
+          : > "$out/env-affected-files"
+
+          go build -o "$RUNNER_TEMP/affected" ./cmd/affected
+
+          # Run the untagged, chromium-tagged, and desktop selections plus the
+          # package graph query concurrently once for the entire pipeline.
+          "$RUNNER_TEMP/affected" -- bash -c '
+            printf "%s" "${GOFASTR_TEST_ALL:-}" > "'"$out"'/env-test-all"
+            printf "%s" "${GOFASTR_AFFECTED_FILES:-}" > "'"$out"'/env-affected-files"
+            printf "%s\n" "$@" > "'"$out"'/untagged.txt"
+          ' _ &
+          p_untagged=$!
+          "$RUNNER_TEMP/affected" -tags chromium > "$out/chromium.txt" &
+          p_chromium=$!
+          "$RUNNER_TEMP/affected" -all-if-changed scripts/test-linux-desktop.sh \
+            -match 'gofastr/(battery/desktop/linux|cmd/gofastr/internal/desktopcmd)$' \
+            > "$out/lint-desktop.txt" &
+          p_desktop=$!
+          go list -e -json=ImportPath,Name,Imports,Deps,TestImports,XTestImports,TestGoFiles,XTestGoFiles ./... > "$RUNNER_TEMP/golist.json" &
+          p_list=$!
+          wait "$p_untagged"
+          wait "$p_chromium"
+          wait "$p_desktop"
+          wait "$p_list"
+
+          # Derive affected ./dir paths, Chrome-using packages, untested mains,
+          # and per-shard vet/test lists without invoking cmd/affected again.
+          mod_path=$(awk '/^module[[:space:]]+/ { gsub(/\r$/, "", $2); gsub(/^"|"$/, "", $2); print $2; exit }' go.mod)
+          awk -v mod="$mod_path" '
+            NF == 0 { next }
+            $0 == mod { print "."; next }
+            index($0, mod "/") == 1 { print "./" substr($0, length(mod) + 2) }
+          ' "$out/untagged.txt" > "$out/affected-dirs.txt"
+
+          python3 - "$RUNNER_TEMP/golist.json" "$out/chrome-pkgs.txt" "$out/untested-mains.txt" <<'PY'
+          import json, sys
+
+          raw = open(sys.argv[1], "r", encoding="utf-8").read()
+          dec = json.JSONDecoder()
+          pkgs, i = [], 0
+          while i < len(raw):
+              while i < len(raw) and raw[i].isspace():
+                  i += 1
+              if i >= len(raw):
+                  break
+              obj, i = dec.raw_decode(raw, i)
+              pkgs.append(obj)
+
+          chrome_deps = set()
+          for p in pkgs:
+              imps = set(p.get("Deps") or []) | set(p.get("Imports") or [])
+              imp_path = p.get("ImportPath", "")
+              if ("chromedp" in imp_path or imp_path.endswith("/internal/browserpath") or
+                  any("chromedp" in d or d.endswith("/internal/browserpath") for d in imps)):
+                  chrome_deps.add(imp_path)
+
+          chrome_pkgs = []
+          untested_mains = []
+          for p in pkgs:
+              imp_path = p.get("ImportPath", "")
+              all_imps = (set(p.get("Deps") or []) | set(p.get("Imports") or []) |
+                          set(p.get("TestImports") or []) | set(p.get("XTestImports") or []))
+              if imp_path in chrome_deps or any(d in chrome_deps for d in all_imps):
+                  chrome_pkgs.append(imp_path)
+              if p.get("Name") == "main" and not p.get("TestGoFiles") and not p.get("XTestGoFiles"):
+                  untested_mains.append(imp_path)
+
+          open(sys.argv[2], "w", encoding="utf-8").write("\n".join(sorted(chrome_pkgs)) + ("\n" if chrome_pkgs else ""))
+          open(sys.argv[3], "w", encoding="utf-8").write("\n".join(sorted(untested_mains)) + ("\n" if untested_mains else ""))
+          PY
+
+          grep -Ev "$TEST_EXCLUDE" "$out/untagged.txt" > "$out/test-all.txt" || true
+          for ((i=0; i<TEST_SHARDS; i++)); do
+            scripts/go-pkg-shard.sh --list "$i/$TEST_SHARDS" < "$out/untagged.txt" > "$out/shard-$i-vet.txt"
+            scripts/go-pkg-shard.sh --list "$i/$TEST_SHARDS" < "$out/test-all.txt" > "$out/shard-$i-test.txt"
+          done
+
+          changed=$(git diff --name-only "$GOFASTR_AFFECTED_BASE" || true)
+          widened=$(cat "$out/env-test-all")
+
+          has_match() { grep -Eq -- "$1" "$2" && echo true || echo false; }
+          sandbox=$(has_match 'gofastr/(framework|internal/testapps/processmodule-demo(/.*)?)$' "$out/untagged.txt")
+          upgrade=$(has_match 'gofastr/(evals/upgrade-fixtures|internal/upgrade(/.*)?|cmd/gofastr(/.*)?|framework(/.*)?|battery(/.*)?|core(/.*)?|core-ui(/.*)?|sqlite(/.*)?)$' "$out/untagged.txt")
+          if [ "$widened" = "1" ] || printf '%s\n' "$changed" | grep -Eq '^(internal/upgrade/|evals/upgrade-fixtures/|go\.mod$|go\.sum$)'; then
+            upgrade=true
+            upgrade_full=true
+          else
+            upgrade_full=false
+          fi
+          lint_desktop=$([ -s "$out/lint-desktop.txt" ] && echo true || echo false)
+          race_re='gofastr/(framework|framework/crud|battery/(queue|cache)(/.*)?|framework/(outbox|fanout|cron|event|hook|ratelimit|lifecycle|slowquery|uihost|db|live|internal/livehub|internal/stmtcache)(/.*)?|core/(fanout|stream)(/.*)?|core-ui/island(/.*)?)$'
+          race_any=$(has_match "$race_re" "$out/untagged.txt")
+          race_chrome=$(has_match 'gofastr/framework/uihost(/.*)?$' "$out/untagged.txt")
+          if printf '%s\n' "$changed" | grep -Eq '^(scripts/(test-cache-replay|content-mtimes|go-cache-prune|merge-test-shards)\.sh|cmd/affected/)'; then
+            replay_cache=true
+          else
+            replay_cache=false
+          fi
+
+          untagged=$(cat "$out/untagged.txt")
+          chromium=$(cat "$out/chromium.txt")
+          {
+            echo "all=false"
+            echo "sandbox=$sandbox"
+            echo "upgrade=$upgrade"
+            echo "upgrade_full=$upgrade_full"
+            echo "lint_desktop=$lint_desktop"
+            echo "race_any=$race_any"
+            echo "race_chrome=$race_chrome"
+            echo "replay_cache=$replay_cache"
+            printf 'untagged<<GOFASTR_PKGS\n%s\nGOFASTR_PKGS\n' "$untagged"
+            printf 'chromium<<GOFASTR_PKGS\n%s\nGOFASTR_PKGS\n' "$chromium"
+          } >> "$GITHUB_OUTPUT"
+          echo "affected: $(wc -l < "$out/untagged.txt" | tr -d ' ') untagged, $(wc -l < "$out/chromium.txt" | tr -d ' ') chromium, sandbox=$sandbox upgrade=$upgrade(full=$upgrade_full) desktop=$lint_desktop race=$race_any(chrome=$race_chrome)"
+
+      - name: Upload scope artifact
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-scope
+          path: ${{ runner.temp }}/scope
+          if-no-files-found: error
+          retention-days: 1
+
   test-shards:
     # Deterministic Go package suite sharded across 4 runners by weighted LPT
     # bin-packing (scripts/go-pkg-shard.sh). Not tagged "(blocking)" so the
@@ -89,6 +288,8 @@ jobs:
     # protection stay identical; `test` (`build · vet · test (blocking)`)
     # depends on this job and fails closed if any shard fails.
     name: test shard ${{ matrix.shard }} of 4
+    needs: scope
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -97,7 +298,8 @@ jobs:
         shard: [0, 1, 2, 3]
     env:
       CGO_ENABLED: "1" # mattn/go-sqlite3 requires cgo
-      TEST_SHARDS: &shard-count "4"
+      GOTOOLCHAIN: local
+      TEST_SHARDS: *shard-count
       # Every Postgres suite in the repo resolves through TEST_POSTGRES_DSN.
       # The service below supplies it. This replaced testcontainers-go, which
       # spawned the container from inside the tests but had to be a require in
@@ -116,33 +318,20 @@ jobs:
       # (TestOpenAPISDKTypesCompile). Locally the test skips without tsc;
       # here it fails instead, so a declaration regression cannot pass
       # behind a skip. The TypeScript step below installs the version
-      # GOFASTR_TSC_VERSION names, and the test reads the variable and
-      # fails unless tsc --version reports it: go test does not see the
-      # tsc binary, so the variable is what makes a TypeScript bump a new
-      # test-cache input.
+      # GOFASTR_TSC_VERSION names on the shard that tests appgen, and the test
+      # reads the variable and fails unless tsc --version reports it: go test
+      # does not see the tsc binary, so the variable is what makes a TypeScript
+      # bump a new test-cache input.
       GOFASTR_REQUIRE_TSC: "1"
       GOFASTR_TSC_VERSION: "6.0.2"
       # The WebAssembly tests run a compiled app in Node and skip without a
       # new enough one. Here they fail instead.
       GOFASTR_REQUIRE_NODE: "1"
-      # Affected scope (cmd/affected). On a pull request, vet, the
-      # deterministic test step and the coverage floors run over the
-      # import-graph closure of the PR's changes: the checkout is the PR's
-      # merge commit, so a direct diff against the base SHA (fetched below,
-      # depth 1, no merge-base needed) is exactly the change set. Every other
-      # trigger (push to main, merge queue, schedule) sets GOFASTR_TEST_ALL=1
-      # and runs everything: what lands on main is proven whole. That
-      # includes cmd/gofastr's generated-app variants (clitest.VariantBuild),
-      # which a pull request builds only when it edits their inputs; its
-      # one generated-app build is appgen's TestUnionApp.
       GOFASTR_TEST_ALL: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       GOFASTR_AFFECTED_BASE: ${{ github.event.pull_request.base.sha }}
       GOFASTR_AFFECTED_DIFF_BASE: "1"
-      # The deterministic test step's scope, shared with the replay gate
-      # after it. The Test step's comment says why each one runs in
-      # browser-e2e instead.
-      TEST_EXCLUDE: 'gofastr/(examples/site|examples/meridian|internal/testapps/layoutlab|kiln/integration|core-ui/runtime(/hosttest)?|core-ui/widget|evals/ui-quality/internal/evalrunner|framework/headless)$'
-      TEST_SKIP: 'TestAppSpecCLIGeneratesEntireWorkingAppE2E|TestE2E_HotReload_BrowserAutoRefreshes|TestLivereloadSameBuildIDDoesNotReload|TestE2E_DevLoop_Examples'
+      TEST_EXCLUDE: *test-exclude
+      TEST_SKIP: 'TestAppSpecCLIGeneratesEntireWorkingAppE2E|TestE2E_HotReload_BrowserAutoRefreshes|TestLivereloadSameBuildIDDoesNotReload|TestE2E_DevLoop_Examples|TestExampleAppSpecsBoot'
     services:
       # pgvector/pgvector:pg16 is stock Postgres 16 plus the `vector`
       # extension, so this one service also covers battery/semantic's pgvector
@@ -162,26 +351,77 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     steps:
+      - name: Require scope to succeed
+        env:
+          SCOPE: ${{ needs.scope.result }}
+        run: |
+          if [ "$SCOPE" != success ]; then
+            echo "::error::scope job did not succeed ($SCOPE)"
+            exit 1
+          fi
+
+      - name: Download scope artifact (PR)
+        if: needs.scope.outputs.all != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-scope
+          path: ${{ runner.temp }}/scope
+
+      - name: Check PR shard workload
+        id: pr_scope
+        if: needs.scope.outputs.all != 'true'
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/scope"
+          vet="$out/shard-${{ matrix.shard }}-vet.txt"
+          tst="$out/shard-${{ matrix.shard }}-test.txt"
+          has_cmd_gofastr=$(grep -Eq 'gofastr/cmd/gofastr$' "$out/untagged.txt" && echo true || echo false)
+          run_shard=false
+          if [ -s "$vet" ] || [ -s "$tst" ] || [ "$has_cmd_gofastr" = "true" ]; then
+            run_shard=true
+          fi
+          has_tests=$([ -s "$tst" ] && echo true || echo false)
+          needs_chrome=false
+          if [ -s "$tst" ] && [ -s "$out/chrome-pkgs.txt" ] && grep -Fxf "$out/chrome-pkgs.txt" "$tst" >/dev/null; then
+            needs_chrome=true
+          fi
+          needs_tsc=$(grep -Eq 'gofastr/cmd/gofastr/internal/appgen$' "$tst" && echo true || echo false)
+          needs_bwrap=$(grep -Eq 'gofastr/(framework|internal/testapps/processmodule-demo/host)$' "$tst" && echo true || echo false)
+          needs_desktop=$(grep -Eq 'gofastr/battery/desktop/(linux|internal/gtk)(/|$)' "$tst" && echo true || echo false)
+          {
+            echo "run_shard=$run_shard"
+            echo "has_tests=$has_tests"
+            echo "has_cmd_gofastr=$has_cmd_gofastr"
+            echo "needs_chrome=$needs_chrome"
+            echo "needs_tsc=$needs_tsc"
+            echo "needs_bwrap=$needs_bwrap"
+            echo "needs_desktop=$needs_desktop"
+          } >> "$GITHUB_OUTPUT"
+          echo "shard ${{ matrix.shard }}: run=$run_shard tests=$has_tests appspecs=$has_cmd_gofastr chrome=$needs_chrome tsc=$needs_tsc bwrap=$needs_bwrap desktop=$needs_desktop"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true'
 
-      - &fetch-base
-        name: Fetch the pull request base (affected scope)
-        if: github.event_name == 'pull_request'
-        run: git fetch --no-tags --depth=1 origin "$GOFASTR_AFFECTED_BASE"
+      - name: Restore shared Go module cache
+        id: go-mod-cache
+        if: needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *go-mod-cache
 
-      - name: Go module + build/test cache + coverage manifests (per-SHA, restore only)
+      - name: Go build/test cache + coverage manifests (per-SHA, restore only)
         id: go-cache
+        if: needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: &test-cache
           # Restored BEFORE Set up Go, here and in every restore step below.
-          # All steps list the same paths; TestGoCachePathsMatch holds them.
-          path: &go-cache-paths |
-            ~/go/pkg/mod
+          # Module cache is split into the shared go-mod-* entry; all steps on
+          # a given cache family share the exact same paths (TestGoCachePathsMatch).
+          path: &test-cache-paths |
             ~/.cache/go-build
             ~/.cache/gofastr-coverage
-          key: go-test-${{ runner.os }}-${{ github.sha }}
+          key: go-build-test-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
-            go-test-${{ runner.os }}-
+            go-build-test-${{ runner.os }}-
 
       - name: Snapshot & age restored Go cache for delta export (main only)
         # On main, record what was restored and age entries to 2h ago so after
@@ -196,35 +436,68 @@ jobs:
           fi
           scripts/go-cache-prune.sh age
 
-      - &setup-test-go
-        name: Set up Go
+      - name: Set up Go
+        if: needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
+      - name: Populate Go module cache on miss
+        # Offline scaffold/generate tests run `GOPROXY=off go mod tidy` against
+        # GOMODCACHE; ensure every module in go.mod is downloaded on a cold key.
+        if: (needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true') && steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: go mod download
+
       - name: Coverage manifest directory
+        if: needs.scope.outputs.all == 'true' || steps.pr_scope.outputs.run_shard == 'true'
         run: echo "GOFASTR_AXE_COVERAGE_DIR=$HOME/.cache/gofastr-coverage" >> "$GITHUB_ENV"
 
-      - name: Check shard workload
+      - name: Resolve shard workload
         id: scope
         shell: bash
         run: |
-          vet_pkgs=$(go run ./cmd/affected | scripts/go-pkg-shard.sh --list "${{ matrix.shard }}/${{ env.TEST_SHARDS }}")
-          test_pkgs=$(go run ./cmd/affected -exclude "$TEST_EXCLUDE" | scripts/go-pkg-shard.sh --list "${{ matrix.shard }}/${{ env.TEST_SHARDS }}")
-          if [ -n "$vet_pkgs" ] || [ -n "$test_pkgs" ] || [ "${{ matrix.shard }}" = "0" ]; then
-            echo "run_shard=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run_shard=false" >> "$GITHUB_OUTPUT"
-          fi
-          if [ -n "$test_pkgs" ]; then
-            echo "has_tests=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_tests=false" >> "$GITHUB_OUTPUT"
+          if [ "${{ needs.scope.outputs.all }}" != "true" ]; then
+            {
+              echo "run_shard=${{ steps.pr_scope.outputs.run_shard }}"
+              echo "has_tests=${{ steps.pr_scope.outputs.has_tests }}"
+              echo "has_cmd_gofastr=${{ steps.pr_scope.outputs.has_cmd_gofastr }}"
+              echo "needs_chrome=${{ steps.pr_scope.outputs.needs_chrome }}"
+              echo "needs_tsc=${{ steps.pr_scope.outputs.needs_tsc }}"
+              echo "needs_bwrap=${{ steps.pr_scope.outputs.needs_bwrap }}"
+              echo "needs_desktop=${{ steps.pr_scope.outputs.needs_desktop }}"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
+          out="$RUNNER_TEMP/scope"
+          mkdir -p "$out"
+          printf '1' > "$out/env-test-all"
+          : > "$out/env-affected-files"
+          go list -e ./... > "$out/untagged.txt"
+          grep -Ev "$TEST_EXCLUDE" "$out/untagged.txt" > "$out/test-all.txt" || true
+          vet="$out/shard-${{ matrix.shard }}-vet.txt"
+          tst="$out/shard-${{ matrix.shard }}-test.txt"
+          scripts/go-pkg-shard.sh --list "${{ matrix.shard }}/${{ env.TEST_SHARDS }}" < "$out/untagged.txt" > "$vet"
+          scripts/go-pkg-shard.sh --list "${{ matrix.shard }}/${{ env.TEST_SHARDS }}" < "$out/test-all.txt" > "$tst"
+          if [ "${{ matrix.shard }}" = "0" ]; then
+            go list -f '{{if and (eq .Name "main") (not .TestGoFiles) (not .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./... | sed '/^$/d' > "$out/untested-mains.txt"
+          fi
+          needs_tsc=$(grep -Eq 'gofastr/cmd/gofastr/internal/appgen$' "$tst" && echo true || echo false)
+          needs_bwrap=$(grep -Eq 'gofastr/(framework|internal/testapps/processmodule-demo/host)$' "$tst" && echo true || echo false)
+          needs_desktop=$(grep -Eq 'gofastr/battery/desktop/(linux|internal/gtk)(/|$)' "$tst" && echo true || echo false)
+          {
+            echo "run_shard=true"
+            echo "has_tests=$([ -s "$tst" ] && echo true || echo false)"
+            echo "has_cmd_gofastr=true"
+            echo "needs_chrome=$([ -s "$tst" ] && echo true || echo false)"
+            echo "needs_tsc=$needs_tsc"
+            echo "needs_bwrap=$needs_bwrap"
+            echo "needs_desktop=$needs_desktop"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Check Chrome dependencies
-        if: steps.scope.outputs.has_tests == 'true'
+        if: steps.scope.outputs.needs_chrome == 'true'
         id: chrome_deps
         run: &check-chrome-deps |
           # setup-chrome v2.2.0's Ubuntu dependencies. Let the action install
@@ -240,14 +513,14 @@ jobs:
           fi
 
       - name: Install Chrome (stable chromedp suites run here too)
-        if: steps.scope.outputs.has_tests == 'true'
+        if: steps.scope.outputs.needs_chrome == 'true'
         uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
         with: &chrome-options
           chrome-version: "1745190"
           install-dependencies: ${{ steps.chrome_deps.outputs.install != 'false' }}
 
       - name: Install TypeScript (type-checks the generated SDK declarations)
-        if: steps.scope.outputs.has_tests == 'true'
+        if: steps.scope.outputs.needs_tsc == 'true'
         run: npm install -g "typescript@${GOFASTR_TSC_VERSION}" && tsc --version
 
       - name: Node 22 or newer (WebAssembly tests)
@@ -258,66 +531,127 @@ jobs:
           fi
           node --version
 
-      - name: Install bubblewrap and Linux desktop runtime
-        if: steps.scope.outputs.has_tests == 'true'
-        run: scripts/apt-install.sh bubblewrap libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr
+      - name: Install bubblewrap and Linux desktop runtime (affected shards only)
+        if: steps.scope.outputs.needs_bwrap == 'true' || steps.scope.outputs.needs_desktop == 'true'
+        shell: bash
+        run: |
+          pkgs=()
+          if [ "${{ steps.scope.outputs.needs_bwrap }}" = "true" ]; then
+            pkgs+=(bubblewrap)
+          fi
+          if [ "${{ steps.scope.outputs.needs_desktop }}" = "true" ]; then
+            pkgs+=(libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr)
+          fi
+          scripts/apt-install.sh "${pkgs[@]}"
 
       - name: Install the gofastr binary
-        if: steps.scope.outputs.has_tests == 'true'
-        run: go install ./cmd/gofastr
+        if: steps.scope.outputs.has_tests == 'true' || steps.scope.outputs.has_cmd_gofastr == 'true'
+        run: go install -buildvcs=false ./cmd/gofastr
 
-      - name: Build
-        if: matrix.shard == 0
-        run: go build ./...
+      - name: Build untested main commands (cover-cached)
+        # Compile only untested main packages with -cover so go test -coverprofile
+        # shares the same instrumented package archives instead of populating a
+        # second non-cover copy of all 619 packages in GOCACHE. Every other
+        # affected package is type-checked and compiled by Vet and Test.
+        if: matrix.shard == 0 && steps.scope.outputs.run_shard == 'true'
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/scope"
+          [ -s "$out/untested-mains.txt" ] || exit 0
+          if [ "${{ needs.scope.outputs.all }}" = "true" ]; then
+            mapfile -t mains < <(grep -v '^$' "$out/untested-mains.txt" || true)
+          else
+            mapfile -t mains < <(grep -Fxf "$out/untagged.txt" "$out/untested-mains.txt" || true)
+          fi
+          [ "${#mains[@]}" -gt 0 ] || exit 0
+          mkdir -p "$RUNNER_TEMP/untested-mains"
+          GOFLAGS="-buildvcs=false" go build -cover -o "$RUNNER_TEMP/untested-mains/" "${mains[@]}"
 
       - name: Vet (affected packages, sharded)
         if: steps.scope.outputs.run_shard == 'true'
-        run: go run ./cmd/affected -- scripts/go-pkg-shard.sh "${{ matrix.shard }}/${{ env.TEST_SHARDS }}" go vet --
+        shell: bash
+        run: |
+          vet="$RUNNER_TEMP/scope/shard-${{ matrix.shard }}-vet.txt"
+          [ -s "$vet" ] || exit 0
+          mapfile -t pkgs < "$vet"
+          GOFLAGS="-buildvcs=false" go vet "${pkgs[@]}"
 
       - name: Content-derived mtimes (test cache keys)
-        if: steps.scope.outputs.has_tests == 'true'
+        if: steps.scope.outputs.has_tests == 'true' || steps.scope.outputs.has_cmd_gofastr == 'true'
         run: scripts/content-mtimes.sh
 
       - name: Test (deterministic packages, sharded)
         # -timeout=20m. Intentionally NO -count=1 so Go's content-addressed
         # test cache replays unchanged packages. Excluded suites run isolated
-        # in browser-e2e. Each shard runs its LPT-balanced partition of
-        # cmd/affected's closure (preserving GOFLAGS, GOFASTR_AFFECTED_FILES,
+        # in browser-e2e. Each shard runs its LPT-balanced partition computed
+        # once by the scope job (preserving GOFLAGS, GOFASTR_AFFECTED_FILES,
         # and GOFASTR_AXE_COVERAGE_DIR).
         if: steps.scope.outputs.has_tests == 'true'
         shell: bash
         run: |
+          out="$RUNNER_TEMP/scope"
+          mapfile -t pkgs < "$out/shard-${{ matrix.shard }}-test.txt"
+          [ "${#pkgs[@]}" -gt 0 ] || exit 0
+          export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
+          if [ "$(cat "$out/env-test-all")" = "1" ]; then
+            export GOFASTR_TEST_ALL=1
+            unset GOFASTR_AFFECTED_FILES
+          else
+            export GOFASTR_AFFECTED_FILES="$(cat "$out/env-affected-files")"
+          fi
           touch "$RUNNER_TEMP/test-start"
           status=0
-          GODEBUG=gocachetest=1 go run ./cmd/affected \
-            -exclude "$TEST_EXCLUDE" \
-            -- scripts/go-pkg-shard.sh "${{ matrix.shard }}/${{ env.TEST_SHARDS }}" \
-            go test -timeout=20m -coverprofile="$RUNNER_TEMP/cover.out" \
-            -skip "$TEST_SKIP" -- \
+          GODEBUG=gocachetest=1 go test -timeout=20m \
+            -coverprofile="$RUNNER_TEMP/cover.out" \
+            -skip "$TEST_SKIP" "${pkgs[@]}" \
             2> "$RUNNER_TEMP/testcache-1.log" || status=$?
           grep -v '^testcache: ' "$RUNNER_TEMP/testcache-1.log" >&2 || true
           exit "$status"
 
       - name: Test cache replays (second run re-runs nothing)
-        if: steps.scope.outputs.has_tests == 'true'
+        # Runs immediately after the deterministic test step (before
+        # TestExampleAppSpecsBoot touches _scratch/appspecs) on
+        # main/schedule/dispatch (or PRs touching cache/affected scripts).
+        if: steps.scope.outputs.has_tests == 'true' && (needs.scope.outputs.all == 'true' || needs.scope.outputs.replay_cache == 'true')
         shell: bash
         run: |
           set -o pipefail
+          out="$RUNNER_TEMP/scope"
+          mapfile -t pkgs < "$out/shard-${{ matrix.shard }}-test.txt"
+          [ "${#pkgs[@]}" -gt 0 ] || exit 0
+          export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
+          if [ "$(cat "$out/env-test-all")" = "1" ]; then
+            export GOFASTR_TEST_ALL=1
+            unset GOFASTR_AFFECTED_FILES
+          else
+            export GOFASTR_AFFECTED_FILES="$(cat "$out/env-affected-files")"
+          fi
           status=0
-          GODEBUG=gocachetest=1 go run ./cmd/affected \
-            -exclude "$TEST_EXCLUDE" \
-            -- scripts/go-pkg-shard.sh "${{ matrix.shard }}/${{ env.TEST_SHARDS }}" \
-            go test -timeout=20m -coverprofile="$RUNNER_TEMP/cover.out" \
-            -skip "$TEST_SKIP" -- \
+          GODEBUG=gocachetest=1 go test -timeout=20m \
+            -coverprofile="$RUNNER_TEMP/cover.out" \
+            -skip "$TEST_SKIP" "${pkgs[@]}" \
             2> "$RUNNER_TEMP/testcache-2.log" | tee "$RUNNER_TEMP/replay.log" || status=$?
           grep -v '^testcache: ' "$RUNNER_TEMP/testcache-2.log" >&2 || true
           [ "$status" = 0 ] || exit "$status"
-          if grep -qE '^(affected: no packages affected|go-pkg-shard: shard .* has no packages)' "$RUNNER_TEMP/testcache-2.log"; then
-            echo "test-cache-replay: no packages in this shard, nothing to replay"
-            exit 0
-          fi
           scripts/test-cache-replay.sh "$RUNNER_TEMP/replay.log" "$RUNNER_TEMP/test-start" \
             "$RUNNER_TEMP/testcache-1.log" "$RUNNER_TEMP/testcache-2.log"
+
+      - name: Test (cmd/gofastr example app specs, sharded)
+        # Shards TestExampleAppSpecsBoot across all 4 runners so no single
+        # shard pays the full generated-app boot + vettool suite alone.
+        if: steps.scope.outputs.has_cmd_gofastr == 'true'
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/scope"
+          export GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false"
+          export GOFASTR_APPSPEC_SHARD="${{ matrix.shard }}/${{ env.TEST_SHARDS }}"
+          if [ "$(cat "$out/env-test-all")" = "1" ]; then
+            export GOFASTR_TEST_ALL=1
+            unset GOFASTR_AFFECTED_FILES
+          else
+            export GOFASTR_AFFECTED_FILES="$(cat "$out/env-affected-files")"
+          fi
+          go test -timeout=20m -run '^TestExampleAppSpecsBoot$' ./cmd/gofastr/
 
       - name: Stage shard outputs
         shell: bash
@@ -362,10 +696,13 @@ jobs:
   # matrix and pass the CLI built for this commit to the contract check.
   test-prep:
     name: Benchmarks, ChromePDF and verification CLI
+    needs: scope
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env: &test-env
       CGO_ENABLED: "1" # mattn/go-sqlite3 requires cgo
+      GOTOOLCHAIN: local
       GOFASTR_REQUIRE_TSC: "1"
       GOFASTR_TSC_VERSION: "6.0.2"
       GOFASTR_REQUIRE_NODE: "1"
@@ -373,8 +710,23 @@ jobs:
       GOFASTR_AFFECTED_BASE: ${{ github.event.pull_request.base.sha }}
       GOFASTR_AFFECTED_DIFF_BASE: "1"
     steps:
+      - name: Require scope to succeed
+        env:
+          SCOPE: ${{ needs.scope.result }}
+        run: |
+          if [ "$SCOPE" != success ]; then
+            echo "::error::scope job did not succeed ($SCOPE)"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *fetch-base
+
+      - name: Restore shared Go module cache
+        id: go-mod-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *go-mod-cache
+
       # This job builds the CLI, benchmarks and ChromePDF. Keep the objects
       # it uses for the next run and for the browser suites, which always
       # run fresh tests and do not need the full deterministic test cache.
@@ -382,10 +734,10 @@ jobs:
         id: prep-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: &prep-cache
-          path: *go-cache-paths
-          key: &prep-key go-prep-${{ runner.os }}-${{ github.sha }}
+          path: &build-cache-path ~/.cache/go-build
+          key: &prep-key go-build-prep-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
-            go-prep-${{ runner.os }}-
+            go-build-prep-${{ runner.os }}-
 
       # On the first run or after eviction, start with the test cache.
       # A prefix match already restored an archive even if cache-hit is false.
@@ -398,15 +750,26 @@ jobs:
         if: &save-prep github.ref == 'refs/heads/main' && steps.prep-cache.outputs.cache-hit != 'true'
         run: scripts/go-cache-prune.sh age
 
-      - *setup-test-go
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Download scope artifact (PR)
+        if: needs.scope.outputs.all != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-scope
+          path: ${{ runner.temp }}/scope
 
       - name: Prepare verification CLI and coverage scope
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/verify"
-          go build -o "$RUNNER_TEMP/verify/gofastr" ./cmd/gofastr
+          go build -buildvcs=false -o "$RUNNER_TEMP/verify/gofastr" ./cmd/gofastr
           if [ "$GOFASTR_TEST_ALL" != 1 ]; then
-            go run ./cmd/affected -format dir > "$RUNNER_TEMP/verify/affected.txt"
+            cp "$RUNNER_TEMP/scope/affected-dirs.txt" "$RUNNER_TEMP/verify/affected.txt"
           fi
 
       - name: Upload verification inputs
@@ -440,8 +803,22 @@ jobs:
         if: *save-prep
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: *go-cache-paths
+          path: *build-cache-path
           key: *prep-key
+
+      - name: Populate and slim shared Go module cache (main only)
+        if: &save-mod github.ref == 'refs/heads/main' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: |
+          go mod download
+          chmod -R u+w ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
+          rm -rf ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
+
+      - name: Save shared Go module cache (main only)
+        if: *save-mod
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
 
   test:
     name: build · vet · test (blocking)
@@ -466,21 +843,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # PRs get the CLI and scope from test-prep and the coverage manifests
-      # from the shards. Only main needs the old cache to merge build deltas.
-      - name: Restore Go cache and coverage manifests (main only)
+      # from the shards. Only main needs the old build cache to merge build deltas.
+      - name: Restore Go build cache and coverage manifests (main only)
         if: github.ref == 'refs/heads/main'
         id: go-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # Restored BEFORE Set up Go, here and in the restore-only steps.
-          # All steps list the same paths; TestGoCachePathsMatch holds them.
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-            ~/.cache/gofastr-coverage
-          key: go-test-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            go-test-${{ runner.os }}-
+        with: *test-cache
 
       - name: Age the restored Go cache (main only)
         # With the prune step before the save, the saved entry holds what
@@ -489,19 +857,8 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: scripts/go-cache-prune.sh age
 
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
       - name: Coverage manifest directory
         run: echo "GOFASTR_AXE_COVERAGE_DIR=$HOME/.cache/gofastr-coverage" >> "$GITHUB_ENV"
-
-      - name: Install TypeScript (type-checks the generated SDK declarations)
-        # Kept pinned here as well as in test-shards; TestCITypeScriptIsPinned
-        # holds the install, the variable and GOFASTR_REQUIRE_TSC together.
-        run: npm install -g "typescript@${GOFASTR_TSC_VERSION}" && tsc --version
 
       - name: Download verification inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -532,9 +889,6 @@ jobs:
           else
             scripts/merge-test-shards.sh "$RUNNER_TEMP/shards" "$RUNNER_TEMP/cover.out" "$HOME/.cache/gofastr-coverage"
           fi
-
-      - name: Content-derived mtimes (test cache keys)
-        run: scripts/content-mtimes.sh
 
       - name: Upload coverage artifact (main only)
         # Hands the full-suite main coverprofile to the isolated `codecov` job
@@ -584,15 +938,12 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         run: scripts/go-cache-prune.sh prune
 
-      - name: Save the Go cache and coverage manifests (main only)
+      - name: Save the Go build cache and coverage manifests (main only)
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-            ~/.cache/gofastr-coverage
-          key: go-test-${{ runner.os }}-${{ github.sha }}
+          path: *test-cache-paths
+          key: go-build-test-${{ runner.os }}-${{ github.sha }}
 
   lint:
     # Split out of the test job (2026-11), which ran these steps one after
@@ -600,39 +951,52 @@ jobs:
     # Postgres or Chrome; what it needs is its own cache entry, so vet and
     # the cross builds replay.
     name: analyzers · cross-compile · desktop (blocking)
+    needs: scope
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       CGO_ENABLED: "1"
+      GOTOOLCHAIN: local
       # The test job's affected scope: a pull request covers the import-graph
       # closure of its change, every other trigger covers everything.
       GOFASTR_TEST_ALL: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       GOFASTR_AFFECTED_BASE: ${{ github.event.pull_request.base.sha }}
       GOFASTR_AFFECTED_DIFF_BASE: "1"
     steps:
+      - name: Require scope to succeed
+        env:
+          SCOPE: ${{ needs.scope.result }}
+        run: |
+          if [ "$SCOPE" != success ]; then
+            echo "::error::scope job did not succeed ($SCOPE)"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Fetch the pull request base (affected scope)
         if: github.event_name == 'pull_request'
         run: git fetch --no-tags --depth=1 origin "$GOFASTR_AFFECTED_BASE"
 
-      - name: Go module + build cache (lint, per-SHA)
+      - name: Restore shared Go module cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *go-mod-cache
+
+      - name: Go build cache + lint tool cache (lint, per-SHA)
         id: go-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # Its own entry, not the test job's: vet results, the windows,
           # darwin and linux/386 builds and the CGO-free desktop builds are
           # cached only by the job that makes them, and only a save keeps
-          # them for the next run. Main saves, as in the test job. No
-          # fallback to go-test-: that entry is 2 GB of test artifacts this
-          # job never reads, and the repo's cache holds 10 GB.
-          path: |
-            ~/go/pkg/mod
+          # them for the next run. Main saves, as in the test job.
+          path: &lint-cache-paths |
             ~/.cache/go-build
-            ~/.cache/gofastr-coverage
-          key: go-lint-${{ runner.os }}-${{ github.sha }}
+            ~/.cache/gofastr-tools
+          key: go-build-lint-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
-            go-lint-${{ runner.os }}-
+            go-build-lint-${{ runner.os }}-
 
       - name: Age the restored Go cache (main only)
         # See the test job.
@@ -646,9 +1010,14 @@ jobs:
           # See the test job: the cache step above replaces setup-go's.
           cache: false
 
+      - name: Configure cached lint tool directory
+        run: echo "GOFASTR_TOOLS_DIR=$HOME/.cache/gofastr-tools" >> "$GITHUB_ENV"
+
       - name: Install Linux desktop runtime and virtual display
         # Runtime libraries only: the shell must still build with CGO=0,
         # without GTK headers or a C wrapper. Keep WebKit's sandbox enabled.
+        # Gated on scope: ~95% of PRs do not touch Linux desktop packages.
+        if: needs.scope.outputs.all == 'true' || needs.scope.outputs.lint_desktop == 'true'
         run: scripts/apt-install.sh libwebkit2gtk-4.1-0 libnotify4 dbus xvfb xauth dunst xdotool xcompmgr
 
       # The three gates `make build` runs locally (see Makefile + cmd/check-csp,
@@ -702,31 +1071,54 @@ jobs:
           exit "$fail"
 
       - name: Cross-compile smoke (windows, darwin, linux/386, js/wasm)
-        # The runner is ubuntu-only, so windows-tagged files never compile
-        # in any gate without this. Compile-only, no tests run. CGO_ENABLED
-        # is forced off: the job-level "1" would make the cross-build
-        # compile runtime/cgo with the host gcc, which cannot target the
-        # other OSes. linux/386 catches a constant past a 32-bit int or
-        # uint (an untyped 1<<53 bound, a uint compared to MaxInt64); test
-        # files hold 64-bit constants on purpose and are not built. js/wasm
-        # covers what an app of gofastr build --target can import, every
-        # battery included.
+        # On main (GOFASTR_TEST_ALL=1), cross-compiles the full tree; on PRs,
+        # scopes each target to the affected closure under that GOOS/GOARCH so
+        # OS-specific files are always covered without rebuilding all 619 packages.
         env:
           CGO_ENABLED: "0"
         shell: bash
         run: |
           set -u
+          go build -buildvcs=false -o /tmp/gofastr-affected ./cmd/affected || exit 1
           logdir="$RUNNER_TEMP/xcompile-logs"
           mkdir -p "$logdir"
 
-          GOOS=windows go build ./... >"$logdir/windows.log" 2>&1 &
-          p_win=$!
-          GOOS=darwin go build ./... >"$logdir/darwin.log" 2>&1 &
-          p_dar=$!
-          GOOS=linux GOARCH=386 go build ./... >"$logdir/linux-386.log" 2>&1 &
-          p_386=$!
-          GOOS=js GOARCH=wasm go build ./framework ./framework/ui/... ./battery/... ./sqlite/... ./examples/teamwork ./examples/localfirst >"$logdir/js-wasm.log" 2>&1 &
-          p_wasm=$!
+          if [ "$GOFASTR_TEST_ALL" = "1" ]; then
+            GOOS=windows go build ./... >"$logdir/windows.log" 2>&1 &
+            p_win=$!
+            GOOS=darwin go build ./... >"$logdir/darwin.log" 2>&1 &
+            p_dar=$!
+            GOOS=linux GOARCH=386 go build ./... >"$logdir/linux-386.log" 2>&1 &
+            p_386=$!
+            GOOS=js GOARCH=wasm go build ./framework ./framework/ui/... ./battery/... ./sqlite/... ./examples/teamwork ./examples/localfirst >"$logdir/js-wasm.log" 2>&1 &
+            p_wasm=$!
+          else
+            outbin="$RUNNER_TEMP/xcompile-bin"
+            mkdir -p "$outbin"
+            build_scoped() {
+              local out="$1"; shift
+              local listed
+              listed=$(/tmp/gofastr-affected -buildable "$@") || return $?
+              [ -n "$listed" ] || return 0
+              local pkgs=()
+              mapfile -t pkgs <<< "$listed"
+              if [ "${#pkgs[@]}" -eq 1 ]; then
+                go build -o "$out" "${pkgs[0]}"
+              else
+                go build "${pkgs[@]}"
+              fi
+            }
+            GOOS=windows build_scoped "$outbin/windows.out" >"$logdir/windows.log" 2>&1 &
+            p_win=$!
+            GOOS=darwin build_scoped "$outbin/darwin.out" >"$logdir/darwin.log" 2>&1 &
+            p_dar=$!
+            GOOS=linux GOARCH=386 build_scoped "$outbin/linux-386.out" >"$logdir/linux-386.log" 2>&1 &
+            p_386=$!
+            GOOS=js GOARCH=wasm build_scoped "$outbin/js-wasm.out" \
+              -match 'gofastr/(framework|framework/ui(/.*)?|battery(/.*)?|sqlite(/.*)?|examples/(teamwork|localfirst))$' \
+              >"$logdir/js-wasm.log" 2>&1 &
+            p_wasm=$!
+          fi
 
           fail=0
           for pair in "windows:$p_win" "darwin:$p_dar" "linux-386:$p_386" "js-wasm:$p_wasm"; do
@@ -775,7 +1167,7 @@ jobs:
           set -euo pipefail
           go build -buildvcs=false -o /tmp/gofastr-vettool ./cmd/vettool &
           p_vt=$!
-          go build -o /tmp/gofastr-affected ./cmd/affected &
+          go build -buildvcs=false -o /tmp/gofastr-affected ./cmd/affected &
           p_af=$!
           wait "$p_vt"
           wait "$p_af"
@@ -813,13 +1205,6 @@ jobs:
       - name: Linux desktop (CGO-free runtime and CLI)
         # The normal job uses runtime/cgo. Exercise the assembly runtime
         # shim separately so neither build mode can hide a link regression.
-        #
-        # Through the affected binary the Vet step built, like every other
-        # test step: a pull request runs the desktop packages its change
-        # reaches and main runs them all. They ran in full on every pull
-        # request, 2.7 to 4.6 minutes with the graphical step below. The
-        # built binary, because under GOARCH=arm64 `go run` would build
-        # affected for arm64.
         env:
           CGO_ENABLED: "0"
         shell: bash
@@ -855,46 +1240,38 @@ jobs:
           exit "$fail"
 
       - name: Linux desktop graphical tests (CGO-free GTK and WebKit)
+        if: needs.scope.outputs.all == 'true' || needs.scope.outputs.lint_desktop == 'true'
         timeout-minutes: 20
         # One process per suite, so a native crash names its suite, plus the
         # bus-only check.
         # Fail closed: an opt-in skip must never satisfy this blocking gate.
-        # The script tests battery/desktop/linux without cgo, and the
-        # installed-app update in desktopcmd, so it runs when the change
-        # reaches either package or edits the script. sh -c
-        # drops the package list affected appends; a selection that fails
-        # fails the step, as in every other affected step.
-        run: |
-          CGO_ENABLED=0 /tmp/gofastr-affected -all-if-changed scripts/test-linux-desktop.sh \
-            -match 'gofastr/(battery/desktop/linux|cmd/gofastr/internal/desktopcmd)$' \
-            -- sh -c ./scripts/test-linux-desktop.sh
+        run: CGO_ENABLED=0 ./scripts/test-linux-desktop.sh
 
       - name: Prune the Go cache to what this run used (main only)
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         run: scripts/go-cache-prune.sh prune
 
-      - name: Save the Go cache (main only)
+      - name: Save the Go build cache (main only)
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-            ~/.cache/gofastr-coverage
-          key: go-lint-${{ runner.os }}-${{ github.sha }}
+          path: *lint-cache-paths
+          key: go-build-lint-${{ runner.os }}-${{ github.sha }}
 
   race:
     # Split out of the test job (2026-11), where it ran after the whole
     # deterministic suite. Same environment as that job: Postgres for the
     # queue and outbox suites (PGTEST_REQUIRED fails a missing one), Chrome
-    # for framework/uihost, bubblewrap for the framework's sandbox probes.
+    # for framework/uihost when affected. bubblewrap is omitted because
+    # framework/processmodule_broker_test.go skips bwrap under -race.
     name: race detector (blocking)
+    needs: scope
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       CGO_ENABLED: "1"
-      # The test job's affected scope: a pull request covers the import-graph
-      # closure of its change, every other trigger covers everything.
+      GOTOOLCHAIN: local
       GOFASTR_TEST_ALL: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       GOFASTR_AFFECTED_BASE: ${{ github.event.pull_request.base.sha }}
       GOFASTR_AFFECTED_DIFF_BASE: "1"
@@ -928,25 +1305,43 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     steps:
+      - name: Is race detector affected?
+        id: scope
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          ALL: ${{ needs.scope.outputs.all }}
+          RACE_ANY: ${{ needs.scope.outputs.race_any }}
+        run: |
+          if [ "$SCOPE" != success ]; then
+            echo "::error::scope job did not succeed ($SCOPE), so race detector may not skip"
+            exit 1
+          fi
+          if [ "$ALL" = true ] || [ "$RACE_ANY" = true ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No race-monitored concurrency packages are affected; skipping (runs on main)."
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.scope.outputs.run == 'true'
 
-      - name: Fetch the pull request base (affected scope)
-        if: github.event_name == 'pull_request'
-        run: git fetch --no-tags --depth=1 origin "$GOFASTR_AFFECTED_BASE"
+      - name: Restore shared Go module cache
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *go-mod-cache
 
-      - name: Go module + build cache (race, per-SHA)
+      - name: Go build cache (race, per-SHA)
+        if: steps.scope.outputs.run == 'true'
         id: go-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # Its own entry for the same reason as the lint job's: -race
           # builds and race test results are cached only by this job.
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-            ~/.cache/gofastr-coverage
-          key: go-race-${{ runner.os }}-${{ github.sha }}
+          path: *build-cache-path
+          key: go-build-race-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
-            go-race-${{ runner.os }}-
+            go-build-race-${{ runner.os }}-
 
       - name: Age the restored Go cache (main only)
         # See the test job.
@@ -954,6 +1349,7 @@ jobs:
         run: scripts/go-cache-prune.sh age
 
       - name: Set up Go
+        if: steps.scope.outputs.run == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -961,98 +1357,59 @@ jobs:
           cache: false
 
       - name: Check Chrome dependencies
+        if: steps.scope.outputs.run == 'true' && (needs.scope.outputs.all == 'true' || needs.scope.outputs.race_chrome == 'true')
         id: chrome_deps
         run: *check-chrome-deps
 
       - name: Install Chrome (framework/uihost's chromedp tests)
+        if: steps.scope.outputs.run == 'true' && (needs.scope.outputs.all == 'true' || needs.scope.outputs.race_chrome == 'true')
         uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
         with: *chrome-options
 
-      - name: Install bubblewrap (the framework's sandbox probes)
-        run: scripts/apt-install.sh bubblewrap
+      - name: Download scope artifact (PR)
+        if: steps.scope.outputs.run == 'true' && needs.scope.outputs.all != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-scope
+          path: ${{ runner.temp }}/scope
 
       - name: Content-derived mtimes (test cache keys)
         # See the test job: without it no raced package replays.
+        if: steps.scope.outputs.run == 'true'
         run: scripts/content-mtimes.sh
 
       - name: Race detector (concurrency packages)
-        # The recurring defect class in this repo's release history is
-        # concurrency — queue claim/lease fencing, per-consumer outbox
-        # cursors, fanout subscriber queues — and until this gate existed
-        # no CI check could see a data race at all: -race was a local
-        # RACE=1 opt-in in scripts/test-all.sh and appeared nowhere in CI.
-        # Every one of those bugs was found by an audit reading code,
-        # never by a test.
-        #
-        # Scoped to the packages that actually coordinate goroutines rather
-        # than -race over ./..., which would roughly double the whole suite
-        # to re-prove thread-safety for packages that never spawn. Add a
-        # package here when it grows a goroutine, a lease, or a shared
-        # cursor.
-        #
-        # `./framework` (the root: app.go, health.go, the process-module
-        # supervisor — the goroutine-heaviest code in the repo) is raced
-        # since the #208 split moved its two timing-hostile suites out:
-        #   - framework/uie2e — the chromedp browser e2e suite. A
-        #     full-package -race run timed out
-        #     TestUIE2E_OwnerScope_CrossUserIsolation: load-dependent
-        #     slowdown, not a data race.
-        #   - framework/processmoduletest — the TestSupervisor_* scenarios
-        #     drive real child processes against compressed timings
-        #     (50ms polls, 500ms leases, 3s spawn deadlines) that flaked
-        #     under -race while passing repeatedly in isolation.
-        # A handful of process-module tests stayed in ./framework because
-        # they reach unexported supervisor internals (moduleSlot
-        # construction, Slot's live child, the store's raw db) and
-        # exporting seams for them would be API that exists only for
-        # tests. They spawn real children too, but against generous
-        # deadlines (5-6s state waits, a 15s probe cap, transport ceilings
-        # written to tolerate -race). If one ever flakes under this gate,
-        # the fix is an exported test seam — not a timeout bump.
-        # 20m (not the old 15m) because the root package suite is larger
-        # than the rest of this list combined.
-        #
-        # The list is a -match regexp over cmd/affected's output, so a pull
-        # request races only the listed packages its change reaches; main
-        # (GOFASTR_TEST_ALL=1) races the whole list. The regexp spells the
-        # same set as these patterns did:
-        #   ./framework ./battery/queue/... ./battery/cache/...
-        #   ./framework/outbox/... ./framework/fanout/... ./core/fanout/...
-        #   ./framework/cron/... ./framework/event/... ./framework/hook/...
-        #   ./framework/ratelimit/... ./framework/lifecycle/...
-        #   ./framework/slowquery/... ./core/stream/... ./framework/uihost/...
-        #   ./framework/db/... ./framework/internal/stmtcache/... (the statement
-        #   cache's leases, eviction and commit-queue warm-ups)
-        #   ./framework/live/... ./framework/internal/livehub/...
-        #   ./core-ui/island/...
+        if: steps.scope.outputs.run == 'true'
+        shell: bash
         run: |
-          go run ./cmd/affected \
-            -match 'gofastr/(framework|battery/(queue|cache)(/.*)?|framework/(outbox|fanout|cron|event|hook|ratelimit|lifecycle|slowquery|uihost|db|live|internal/livehub|internal/stmtcache)(/.*)?|core/(fanout|stream)(/.*)?|core-ui/island(/.*)?)$' \
-            -- go test -race -timeout=20m
+          race_re='gofastr/(framework|battery/(queue|cache)(/.*)?|framework/(outbox|fanout|cron|event|hook|ratelimit|lifecycle|slowquery|uihost|db|live|internal/livehub|internal/stmtcache)(/.*)?|core/(fanout|stream)(/.*)?|core-ui/island(/.*)?)$'
+          if [ "${{ needs.scope.outputs.all }}" = "true" ]; then
+            mapfile -t pkgs < <(go list -e ./... | grep -E "$race_re" || true)
+          else
+            mapfile -t pkgs < <(grep -E "$race_re" "$RUNNER_TEMP/scope/untagged.txt" || true)
+          fi
+          [ "${#pkgs[@]}" -gt 0 ] || exit 0
+          GOFLAGS="-buildvcs=false" go test -race -timeout=20m "${pkgs[@]}"
 
       - name: Race detector (framework/crud's race-only tests)
-        # framework/crud is not in the list above: racing its whole suite
-        # costs minutes. These tests assert nothing without the detector
-        # (a host mutating declarations mid-serve, concurrent batches), so
-        # they are raced by name when a change reaches the package.
+        if: steps.scope.outputs.run == 'true'
+        shell: bash
         run: |
-          go run ./cmd/affected \
-            -match 'gofastr/framework/crud$' \
-            -- go test -race -timeout=10m -run '^(TestFieldMutationDuringServeIsRaceFree|TestBatchRace_.*)$'
+          if [ "${{ needs.scope.outputs.all }}" != "true" ]; then
+            grep -Eq 'gofastr/framework/crud$' "$RUNNER_TEMP/scope/untagged.txt" || exit 0
+          fi
+          GOFLAGS="-buildvcs=false" go test -race -timeout=10m -run '^(TestFieldMutationDuringServeIsRaceFree|TestBatchRace_.*)$' ./framework/crud
 
       - name: Prune the Go cache to what this run used (main only)
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         run: scripts/go-cache-prune.sh prune
 
-      - name: Save the Go cache (main only)
+      - name: Save the Go build cache (main only)
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-            ~/.cache/gofastr-coverage
-          key: go-race-${{ runner.os }}-${{ github.sha }}
+          path: *build-cache-path
+          key: go-build-race-${{ runner.os }}-${{ github.sha }}
 
   security:
     name: "vulncheck · secrets · mod-verify (blocking)"
@@ -1063,6 +1420,7 @@ jobs:
       pull-requests: read
     env:
       CGO_ENABLED: "1"
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1080,11 +1438,15 @@ jobs:
           ./scripts/session-links.sh commits "$GITHUB_SHA^1..$GITHUB_SHA^2"
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.title, .body // ""' | ./scripts/session-links.sh body
 
+      - name: Restore shared Go module cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *go-mod-cache
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Install govulncheck
         # `make vulncheck` fails closed when the binary is absent, so this
@@ -1113,20 +1475,14 @@ jobs:
 
   sandbox-conformance:
     # The untrusted process-module tier, on each OS with a sandbox backend
-    # (issue #608): the P1-P7 conformance suite run through the framework's
-    # test binary AND through a real host app binary
-    # (internal/testapps/processmodule-demo/host), whose probe child is the app
-    # itself, answered by the framework's package init. The tests assert
-    # every probe child ran the probe body, then follow the untrusted demo
-    # module to whichever outcome the host earns: served where the backend
-    # conforms, refused with the report where it does not. The report
-    # lands in the job summary either way. bwrap (+ prlimit) passes every
-    # probe, so the linux shard sets GOFASTR_REQUIRE_SANDBOX_CONFORMANCE
-    # and a backend regression fails instead of skipping; sandbox-exec
-    # cannot (no distinct uid, no resource caps), so macOS expects the
-    # refusal.
+    # (issue #608). Gated on scope: when neither framework nor
+    # internal/testapps/processmodule-demo is affected on a PR, runs-on falls
+    # back to ubuntu-latest so no 10x-billed macOS VM is queued or booted
+    # while still reporting the exact required "(blocking)" check names.
     name: "sandbox conformance · ${{ matrix.suite }} (blocking)"
-    runs-on: ${{ matrix.os }}
+    needs: scope
+    if: ${{ !cancelled() }}
+    runs-on: ${{ (needs.scope.outputs.all == 'true' || needs.scope.outputs.sandbox == 'true') && matrix.os || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -1140,21 +1496,49 @@ jobs:
             require: ""
     env:
       CGO_ENABLED: "1"
+      GOTOOLCHAIN: local
       GOFASTR_REQUIRE_SANDBOX_CONFORMANCE: ${{ matrix.require }}
     steps:
+      - name: Is sandbox conformance affected?
+        id: scope
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          ALL: ${{ needs.scope.outputs.all }}
+          SANDBOX: ${{ needs.scope.outputs.sandbox }}
+        run: |
+          if [ "$SCOPE" != success ]; then
+            echo "::error::scope job did not succeed ($SCOPE), so sandbox conformance may not skip"
+            exit 1
+          fi
+          if [ "$ALL" = true ] || [ "$SANDBOX" = true ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Neither framework nor processmodule-demo is affected; sandbox conformance skipped (runs on main)."
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.scope.outputs.run == 'true'
+
+      - name: Restore shared Go module cache
+        id: go-mod-cache
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *go-mod-cache
 
       - name: Set up Go
+        if: steps.scope.outputs.run == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Install bubblewrap (the linux backend; prlimit ships in util-linux)
-        if: runner.os == 'Linux'
+        if: steps.scope.outputs.run == 'true' && runner.os == 'Linux'
         run: scripts/apt-install.sh bubblewrap
 
       - name: Conformance report from a host app binary
+        if: steps.scope.outputs.run == 'true'
         run: |
           # $TMPDIR, not $RUNNER_TEMP: on macOS the runner temp dir is under
           # $HOME, which the sandbox-exec profile denies reads of.
@@ -1168,84 +1552,34 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Probe wiring and the untrusted tier (framework)
+        if: steps.scope.outputs.run == 'true'
         run: >-
           go test -count=1 -v
           -run 'TestSandboxConformance|TestProbeChild|TestApp_Untrusted|TestApp_ProcessModuleSandbox|TestApp_TrustedModuleDoesNotProbe|TestSandboxConformanceError|TestNewSandboxRunner|TestSelectRunner'
           ./framework/
 
       - name: Untrusted module through a host app (internal/testapps/processmodule-demo)
+        if: steps.scope.outputs.run == 'true'
         run: go test -count=1 -v ./internal/testapps/processmodule-demo/...
+
+      - name: Slim macOS Go module cache (main only)
+        if: &save-mod-macos github.ref == 'refs/heads/main' && runner.os == 'macOS' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: |
+          chmod -R u+w ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
+          rm -rf ~/go/pkg/mod/golang.org/toolchain* 2>/dev/null || true
+
+      - name: Save shared macOS Go module cache (main only)
+        if: *save-mod-macos
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
 
       - name: Sandbox denials (macOS, on failure)
         # What sandbox-exec refused, by operation and path: the probe
         # report only sees the child fail; the kernel log names the rule.
-        if: failure() && runner.os == 'macOS'
+        if: failure() && steps.scope.outputs.run == 'true' && runner.os == 'macOS'
         run: log show --last 15m --style compact --predicate 'sender == "Sandbox" OR subsystem == "com.apple.sandbox.reporting"' | grep -i deny | tail -60 || true
-
-  e2e-scope:
-    # The affected selection for every browser-e2e row, taken once. Each
-    # row used to restore the 2.2 GB Go cache and install Go only to learn
-    # that the change does not reach its suite: 1 to 1.6 minutes a row,
-    # 19.4 runner-minutes on a pull request that reached none (2026-11).
-    # Here the list costs one module download; a row now checks its
-    # pattern against it before it restores or installs anything. Every
-    # other trigger runs every row, so this job only says so.
-    name: browser e2e scope
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      CGO_ENABLED: "1"
-      GOFASTR_TEST_ALL: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-      GOFASTR_AFFECTED_BASE: ${{ github.event.pull_request.base.sha }}
-      GOFASTR_AFFECTED_DIFF_BASE: "1"
-    outputs:
-      all: ${{ steps.list.outputs.all }}
-      untagged: ${{ steps.list.outputs.untagged }}
-      chromium: ${{ steps.list.outputs.chromium }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request'
-
-      - name: Fetch the pull request base (affected scope)
-        if: github.event_name == 'pull_request'
-        run: git fetch --no-tags --depth=1 origin "$GOFASTR_AFFECTED_BASE"
-
-      - name: Set up Go
-        if: github.event_name == 'pull_request'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          # No cache: go list needs module sources only, and a fresh
-          # download of them took 12 s (2026-11), less than restoring the
-          # test job's entry.
-          cache: false
-
-      - name: List affected packages
-        id: list
-        # One import path per line, untagged and under the chromium tag
-        # (the chromium-ui row's buildtags). A selector error fails the
-        # step, and every row then fails rather than skipping.
-        shell: bash
-        run: |
-          if [ "$GOFASTR_TEST_ALL" = 1 ]; then
-            echo "all=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          go build -o "$RUNNER_TEMP/affected" ./cmd/affected
-          "$RUNNER_TEMP/affected" >"$RUNNER_TEMP/affected-untagged.txt" &
-          p_untagged=$!
-          "$RUNNER_TEMP/affected" -tags chromium >"$RUNNER_TEMP/affected-chromium.txt" &
-          p_chromium=$!
-          wait "$p_untagged"
-          wait "$p_chromium"
-          untagged=$(cat "$RUNNER_TEMP/affected-untagged.txt")
-          chromium=$(cat "$RUNNER_TEMP/affected-chromium.txt")
-          {
-            echo "all=false"
-            printf 'untagged<<GOFASTR_PKGS\n%s\nGOFASTR_PKGS\n' "$untagged"
-            printf 'chromium<<GOFASTR_PKGS\n%s\nGOFASTR_PKGS\n' "$chromium"
-          } >> "$GITHUB_OUTPUT"
-          echo "affected: $(printf '%s' "$untagged" | grep -c . || true) untagged, $(printf '%s' "$chromium" | grep -c . || true) chromium-tagged"
 
   browser-e2e:
     # One matrix shard per chromedp suite. These suites were serialized in
@@ -1259,9 +1593,9 @@ jobs:
     # run; release.yml's gate counts checks whose name contains
     # "(blocking)", so the suffix must stay in `name`.
     name: "browser e2e · ${{ matrix.suite }} (blocking)"
-    # Runs even when e2e-scope failed: a skipped row reports as passing,
+    # Runs even when scope failed: a skipped row reports as passing,
     # so the row's first step fails it instead.
-    needs: e2e-scope
+    needs: scope
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # Budget = the largest per-suite go-test timeout (site-axe, 30m) plus
@@ -1269,12 +1603,7 @@ jobs:
     timeout-minutes: 35
     env:
       CGO_ENABLED: "1"
-      # Same affected scope as the test job: on a pull request each shard
-      # first asks cmd/affected whether its package (matrix.pkg, an import
-      # path regexp, under matrix.buildtags) is in the change's import-graph
-      # closure and skips the suite when it is not. The check run still
-      # reports success, so the release gate's "(blocking)" count is
-      # unchanged. Every other trigger runs every shard.
+      GOTOOLCHAIN: local
       GOFASTR_TEST_ALL: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       GOFASTR_AFFECTED_BASE: ${{ github.event.pull_request.base.sha }}
       GOFASTR_AFFECTED_DIFF_BASE: "1"
@@ -1285,24 +1614,12 @@ jobs:
           - suite: site
             pkg: examples/site$
             run: go test -count=1 -timeout=15m -skip 'TestAxe' ./examples/site/
-          # The axe gate scans every page under BOTH color schemes. It ran
-          # as two shards while one runner took 11-15 minutes (2026-09);
-          # since each page loads once for both schemes (#595) it ran whole
-          # (#598), until the scan alone took 481 s on main (2026-11) and
-          # made its runner one of the two longest in the workflow. Two
-          # shards again: GOFASTR_AXE_SHARD=k/n keeps every n-th page of
-          # its work list (examples/site/axe_test.go). Its own rows: AGENTS.md
-          # documents the axe suite flaking when it shares a go-test run
-          # with the other chromedp tests. 30m: a 15m limit once failed slow
-          # runners with nothing hung.
           - suite: site-axe 1 of 2
             pkg: examples/site$
             run: GOFASTR_AXE_SHARD=0/2 go test -count=1 -timeout=30m -run 'TestAxe_AllPagesAreClean' ./examples/site/
           - suite: site-axe 2 of 2
             pkg: examples/site$
             run: GOFASTR_AXE_SHARD=1/2 go test -count=1 -timeout=30m -run 'TestAxe_AllPagesAreClean' ./examples/site/
-          # Moved out of the blocking job's Test step (2026-10): a chromedp
-          # e2e suite that filled one of its two package slots.
           - suite: layoutlab
             pkg: internal/testapps/layoutlab$
             run: go test -count=1 -timeout=10m ./internal/testapps/layoutlab/
@@ -1313,31 +1630,7 @@ jobs:
           - suite: gofastr-cli
             pkg: cmd/gofastr(/internal/devcmd)?$
             install_cli: "true"
-            # Every cmd/gofastr test that drives a real Chrome, the
-            # app spec app E2E plus the two dev livereload browser tests
-            # (all three in the main package; the app spec E2E is a
-            # generated-app variant, so it runs when GOFASTR_TEST_ALL=1
-            # and skips on a pull request). Kept out of the
-            # deterministic step so the websocket connect isn't starved by
-            # parallel package load. TestE2E_DevLoop_Examples (devcmd:
-            # builds and boots every example under `gofastr dev`) rides
-            # here too: it needs no Chrome, but its eleven builds would
-            # push the deterministic job past its 20m budget. -p 1 keeps
-            # those builds off the browser tests, as when all four shared
-            # one test binary. 25m covers its worst case: eleven examples
-            # at the 90s per-example wait.
             run: go test -count=1 -timeout=25m -p 1 -run 'TestAppSpecCLIGeneratesEntireWorkingAppE2E|TestE2E_HotReload_BrowserAutoRefreshes|TestLivereloadSameBuildIDDoesNotReload|TestE2E_DevLoop_Examples' ./cmd/gofastr/ ./cmd/gofastr/internal/devcmd/
-          # The runtime hydration suite launches a real Chrome per test
-          # binary; under the deterministic job's package parallelism the
-          # chromedp websocket connect starves and times out ("websocket
-          # url timeout reached", AGENTS.md documents this package as flaky
-          # under parallel load, run isolated). One runner took 863 s on
-          # main (2026-11, up from 581 s on 2026-11-01), the longest job in
-          # the workflow, so three rows split its top-level tests:
-          # scripts/go-test-shard.sh deals the sorted names out round-robin
-          # and the rows together run each test once. Each row still runs
-          # alone on its runner. 20m: the whole suite once came within 19 s
-          # of a 10m cap.
           - suite: core-ui-runtime 1 of 3
             pkg: core-ui/runtime$
             run: scripts/go-test-shard.sh 0/3 ./core-ui/runtime/ -count=1 -timeout=20m
@@ -1349,100 +1642,75 @@ jobs:
             run: scripts/go-test-shard.sh 2/3 ./core-ui/runtime/ -count=1 -timeout=20m
           - suite: core-ui-runtime-hosts
             pkg: core-ui/runtime/hosttest$
-            # The runtime's tests that boot it inside a framework, uihost
-            # or battery host. They live apart so a change to those hosts
-            # selects this short suite, not the runtime's whole one (#598).
             run: go test -count=1 -timeout=10m ./core-ui/runtime/hosttest/
           - suite: core-ui-widget
             pkg: core-ui/widget$
-            # Same class as core-ui/runtime, documented flaky when
-            # sharing a go-test run with other chromedp suites.
             run: go test -count=1 -timeout=5m ./core-ui/widget/
           - suite: framework-headless
             pkg: framework/headless$
-            # Same class as core-ui/runtime and core-ui/widget: the
-            # headless behaviour-module suite launches a real Chrome
-            # per test binary, and under the deterministic job's -p 2
-            # package parallelism the chromedp websocket connect
-            # starves and times out. Runs isolated here.
             run: go test -count=1 -timeout=10m ./framework/headless/
           - suite: meridian
             pkg: examples/meridian$
-            # The 16-surface rendered canary (desktop/mobile × light/dark
-            # × marketing/auth/app/admin) captures in software on the
-            # two-core runner: bounded 30s attempts × up to 6 retries per
-            # surface need a budget well past the local ~2m runtime.
             run: go test -count=1 -timeout=25m ./examples/meridian/
           - suite: chromium-ui
             pkg: (framework/ui|framework/pluginhost|core/mcp|battery/auth|battery/consent|battery/service|battery/sitesearch|cmd/gofastr/packages(/.*)?|cmd/gofastr/internal/devcmd|cmd/gofastr/internal/devbrowser|core-ui/interactive|examples/meridian/siteheader)$
-            # Go build tags for cmd/affected's go list; named apart from a
-            # git tag trigger on purpose.
             buildtags: chromium
-            # framework/ui + framework/pluginhost ship render guards
-            # behind `-tags chromium` (card footer pinning, image
-            # placeholder paint, srcset data-URI parsing, WASM tier
-            # instantiation), and cmd/gofastr/packages ships the
-            # canonical chrome packages' own capture tests behind the
-            # same tag. No other root-module step passes that tag — the
-            # nested chromepdf comment below is about a separate Go
-            # module and its tagged tests stay out of scope here — so
-            # before this shard those guards never ran in CI: a
-            # `go test` without the tag silently compiles the files out
-            # and passes. Verified locally green before landing:
-            # `go test -tags chromium ./framework/ui/
-            # ./framework/pluginhost/` (~12s). battery/sitesearch's
-            # parity test (the browser ranks what Go ranks) rides the
-            # same tag.
-            # -p 1: these packages drive their own headless Chrome, and
-            # go test runs packages CONCURRENTLY by default. Launching
-            # several Chromes on one runner is the documented "chrome
-            # failed to start" contention this workflow already
-            # serializes elsewhere (see the header note on
-            # TestAppSpecCLIGeneratesEntireWorkingAppE2E). It bit here
-            # as "websocket url timeout reached" in
-            # TestCardFooterPinsToBottomInGrid on a PR that touched
-            # neither package. battery/service's tagged test signs in
-            # through the file:// page `service open` writes and checks
-            # the browser lands on the app with its session.
-            # battery/auth's tagged test runs both passkey ceremonies
-            # through Chrome's virtual authenticator.
-            # Only the tests the tag adds run here: scripts/tagged-tests.sh
-            # lists them, and the test job has already run the rest of
-            # each package. cmd/repolint fails when a package with
-            # chromium-tagged tests is missing from this list or from pkg.
             run: |
-              pkgs="./framework/ui/ ./framework/pluginhost/ ./core/mcp/ ./battery/auth/ ./battery/consent/ ./battery/service/ ./battery/sitesearch/ ./cmd/gofastr/packages/... ./cmd/gofastr/internal/devcmd/ ./cmd/gofastr/internal/devbrowser/ ./core-ui/interactive/ ./examples/meridian/siteheader/"
+              all_pkgs="./framework/ui/ ./framework/pluginhost/ ./core/mcp/ ./battery/auth/ ./battery/consent/ ./battery/service/ ./battery/sitesearch/ ./cmd/gofastr/packages/... ./cmd/gofastr/internal/devcmd/ ./cmd/gofastr/internal/devbrowser/ ./core-ui/interactive/ ./examples/meridian/siteheader/"
+              if [ "${SCOPE_ALL:-true}" = "true" ]; then
+                pkgs="$all_pkgs"
+              else
+                mod=$(awk '/^module[[:space:]]+/ { gsub(/\r$/, "", $2); gsub(/^"|"$/, "", $2); print $2; exit }' go.mod)
+                pkgs=""
+                for p in $all_pkgs; do
+                  rel=${p#./}; rel=${rel%/}
+                  if [[ $rel == */... ]]; then
+                    prefix="${mod}/${rel%/...}"
+                    matches=$(printf '%s\n' "$SCOPE_CHROMIUM" | awk -v pre="$prefix" '$0 == pre || index($0, pre "/") == 1 { print }' || true)
+                  else
+                    matches=$(printf '%s\n' "$SCOPE_CHROMIUM" | awk -v exact="${mod}/${rel}" '$0 == exact { print }' || true)
+                  fi
+                  for m in $matches; do
+                    dir="./${m#${mod}/}"
+                    if grep -l 'chromium' "$dir"/*_test.go >/dev/null 2>&1; then
+                      pkgs="$pkgs $m"
+                    fi
+                  done
+                done
+                if [ -z "$pkgs" ]; then
+                  echo "::notice::Affected subpackages contain no chromium-tagged tests; skipping."
+                  exit 0
+                fi
+              fi
               run_re=$(scripts/tagged-tests.sh chromium $pkgs)
               go test -count=1 -timeout=10m -p 1 -tags chromium -run "$run_re" $pkgs
           - suite: ui-quality-evals
             pkg: evals/ui-quality(/|$)
-            # Its capture tests drive a real headless Chrome; kept out of
-            # the deterministic -p 2 run for the same contention reason.
             run: go test -count=1 -timeout=10m ./evals/ui-quality/...
     steps:
       # First, before the cache restore and every install: a suite the
       # change does not reach costs this step and nothing else (#598).
-      # matrix.pkg is matched with grep -E against e2e-scope's import
-      # paths, so it keeps to the syntax Go's regexp and ERE read alike
+      # matrix.pkg is matched with grep -E against scope's import paths,
+      # so it keeps to the syntax Go's regexp and ERE read alike
       # (TestBrowserE2EPatternsArePortable).
       - name: Is this suite affected?
         id: scope
         env:
-          SCOPE: ${{ needs.e2e-scope.result }}
-          ALL: ${{ needs.e2e-scope.outputs.all }}
-          UNTAGGED: ${{ needs.e2e-scope.outputs.untagged }}
-          CHROMIUM: ${{ needs.e2e-scope.outputs.chromium }}
+          SCOPE: ${{ needs.scope.result }}
+          ALL: ${{ needs.scope.outputs.all }}
+          UNTAGGED: ${{ needs.scope.outputs.untagged }}
+          CHROMIUM: ${{ needs.scope.outputs.chromium }}
           PKG: ${{ matrix.pkg }}
           TAGS: ${{ matrix.buildtags }}
         run: |
           if [ "$SCOPE" != success ]; then
-            echo "::error::browser e2e scope did not succeed ($SCOPE), so nothing says this suite may skip"
+            echo "::error::scope job did not succeed ($SCOPE), so nothing says this suite may skip"
             exit 1
           fi
           case "$TAGS" in
             "") pkgs=$UNTAGGED ;;
             chromium) pkgs=$CHROMIUM ;;
-            *) echo "::error::e2e-scope lists no packages for tags '$TAGS'"; exit 1 ;;
+            *) echo "::error::scope lists no packages for tags '$TAGS'"; exit 1 ;;
           esac
           if [ "$ALL" = true ] || printf '%s\n' "$pkgs" | grep -Eq -- "$PKG"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
@@ -1453,6 +1721,11 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.scope.outputs.run == 'true'
+
+      - name: Restore shared Go module cache
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *go-mod-cache
 
       - name: Restore the preparation cache
         if: steps.scope.outputs.run == 'true'
@@ -1484,10 +1757,13 @@ jobs:
 
       - name: Install the gofastr binary
         if: steps.scope.outputs.run == 'true' && matrix.install_cli == 'true'
-        run: go install ./cmd/gofastr
+        run: go install -buildvcs=false ./cmd/gofastr
 
       - name: Run suite
         if: steps.scope.outputs.run == 'true'
+        env:
+          SCOPE_ALL: ${{ needs.scope.outputs.all }}
+          SCOPE_CHROMIUM: ${{ needs.scope.outputs.chromium }}
         run: ${{ matrix.run }}
 
 
@@ -1511,6 +1787,7 @@ jobs:
     timeout-minutes: 90
     env:
       CGO_ENABLED: "1"
+      GOTOOLCHAIN: local
       GOFASTR_TESTLOG_DIR: ${{ github.workspace }}/../testlogs
       TEST_POSTGRES_DSN: "postgres://test:test@localhost:5432/framework_test?sslmode=disable"
       PGTEST_REQUIRED: "1"
@@ -1532,11 +1809,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Restore shared Go module cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *go-mod-cache
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Check Chrome dependencies
         id: chrome_deps
@@ -1550,7 +1831,7 @@ jobs:
         run: scripts/apt-install.sh bubblewrap
 
       - name: Install the gofastr binary (the cmd/gofastr e2e tests skip without it)
-        run: go install ./cmd/gofastr
+        run: go install -buildvcs=false ./cmd/gofastr
 
       - name: Record every test's reads and audit them
         run: scripts/test-reads-audit.sh
@@ -1566,56 +1847,81 @@ jobs:
     # built, booted against a frozen pre-upgrade SQLite DB, and exercised over
     # HTTP: SSR, auth, owner isolation, CRUD, OpenAPI, island round-trips.
     # See evals/upgrade-fixtures/README.md.
-    #
-    # BLOCKING since 2026-08-16: promoted from advisory (the v0.63 changelog
-    # deferred promotion) after a stretch of green runs, 4/4 success on the
-    # main runs checked at promotion time. The "(blocking)" suffix puts the
-    # check in scripts/release-required-checks.txt's scope; the gate matches
-    # names exactly and TestReleaseManifestMatchesCI pins the sync.
     name: "historical upgrade fixtures (blocking)"
+    needs: scope
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # 25m: the scan gates type-check each fixture against its own-era
-    # gofastr release (mattn/go-sqlite3 needs cgo, cold compile on the
-    # runner) on top of the two build+boot cycles.
     timeout-minutes: 25
     env:
       CGO_ENABLED: "0" # the upgraded fixtures use the pure-Go sqlite driver
     steps:
+      - name: Is upgrade-fixtures affected?
+        id: scope
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          ALL: ${{ needs.scope.outputs.all }}
+          UPGRADE: ${{ needs.scope.outputs.upgrade }}
+        run: |
+          if [ "$SCOPE" != success ]; then
+            echo "::error::scope job did not succeed ($SCOPE), so upgrade-fixtures may not skip"
+            exit 1
+          fi
+          if [ "$ALL" = true ] || [ "$UPGRADE" = true ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No upgrade-relevant packages are affected; upgrade-fixtures skipped (runs on main)."
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.scope.outputs.run == 'true'
         with:
-          # Full history, every release tag included. The registry symbol gate reads Go source
-          # at each release's prior tag (git ls-tree / git show), and a
-          # shallow clone has none — the test fails with fetch instructions
-          # rather than skipping when tags are absent.
           fetch-depth: 0
 
-      - name: Go module + build cache (restore only)
-        # Reuses the per-SHA snapshot the `test` job writes on main (on a
-        # pull request, main's newest snapshot). The fixtures
-        # compile this repo's framework sources (the replace points at the
-        # checkout), so the GOCACHE entries from `test`'s `go build ./...`
-        # hit and the cold build is far smaller.
+      - name: Restore shared Go module cache
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *go-mod-cache
+
+      - name: Go build cache (upgrade-fixtures, CGO=0, per-SHA)
+        if: steps.scope.outputs.run == 'true'
+        id: go-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-            ~/.cache/gofastr-coverage
-          key: go-test-${{ runner.os }}-${{ github.sha }}
+          path: *build-cache-path
+          key: go-build-upgrade-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
-            go-test-${{ runner.os }}-
+            go-build-upgrade-${{ runner.os }}-
+
+      - name: Age the restored Go cache (main only)
+        if: github.ref == 'refs/heads/main'
+        run: scripts/go-cache-prune.sh age
 
       - name: Set up Go
+        if: steps.scope.outputs.run == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
       - name: Run upgrade fixtures + negative proof
+        if: steps.scope.outputs.run == 'true'
         env:
           GOFASTR_UPGRADE_FIXTURES: "1"
+          GOFASTR_UPGRADE_FAST_TAGS: ${{ needs.scope.outputs.upgrade_full != 'true' && '1' || '0' }}
         run: |
           go test ./evals/upgrade-fixtures/ -count=1 -v
+
+      - name: Prune the Go cache to what this run used (main only)
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        run: scripts/go-cache-prune.sh prune
+
+      - name: Save the Go build cache (main only)
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *build-cache-path
+          key: go-build-upgrade-${{ runner.os }}-${{ github.sha }}
 
   codecov:
     # Isolated main-only job so `id-token: write` is never granted to jobs that

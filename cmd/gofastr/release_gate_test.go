@@ -622,11 +622,11 @@ func (s ciStep) savesCache() bool {
 	return strings.Contains(s.Uses, "actions/cache/save@") || strings.Contains(s.Uses, "actions/cache@")
 }
 
-func checkGoCacheStep(t *testing.T, step ciStep, at, family string, afterSetup bool) {
+func checkGoCacheStep(t *testing.T, step ciStep, at, prefix, family string, afterSetup bool) {
 	t.Helper()
 	for _, key := range strings.Split(step.With["restore-keys"], "\n") {
 		key = strings.TrimSpace(key)
-		if key != "" && !strings.HasPrefix(key, "go-"+family+"-") {
+		if key != "" && !strings.HasPrefix(key, prefix) {
 			t.Errorf("%s restores %s from %q, another family's entry", at, family, key)
 		}
 	}
@@ -636,54 +636,89 @@ func checkGoCacheStep(t *testing.T, step ciStep, at, family string, afterSetup b
 	if step.restoresCache() && afterSetup {
 		t.Errorf("%s restores after Set up Go; tar fails on the toolchain setup-go already downloaded", at)
 	}
-	if !strings.Contains(step.With["path"], "~/.cache/gofastr-coverage") {
+	if family == "mod" {
+		if strings.TrimSpace(step.With["path"]) != "~/go/pkg/mod" {
+			t.Errorf("%s caches %q under go-mod-; want ~/go/pkg/mod only", at, step.With["path"])
+		}
+		return
+	}
+	if strings.Contains(step.With["path"], "~/go/pkg/mod") {
+		t.Errorf("%s bundles ~/go/pkg/mod inside go-build-%s-; modules belong in the shared go-mod- cache", at, family)
+	}
+	if family == "test" && !strings.Contains(step.With["path"], "~/.cache/gofastr-coverage") {
 		t.Errorf("%s leaves out the coverage manifests; replayed packages write none", at)
 	}
 }
 
 // The Go cache's path list is part of its cache version, so a restore step
 // whose list drifts from the saving step's never hits, and nothing fails:
-// the job just runs cold. Every step on a go-<family>- key (test, prep,
-// lint and race) lists the same paths. Restores run before Set up Go:
-// setup-go's `go env` downloads the go.mod toolchain as read-only files,
-// and restoring over them fails tar. Each family has a single writer on
-// main since pull request entries evict main's from the repo's 10 GB
-// cache. The coverage manifests and test results share the same entry.
+// the job just runs cold. Modules live in one shared immutable go-mod-
+// cache keyed on go.sum; each go-build-<family>- entry (test, prep, lint,
+// race, upgrade) holds its own build cache without duplicating ~/go/pkg/mod,
+// and every step on a given family lists the exact same paths. Restores run
+// before Set up Go, and saves run only on main.
+var (
+	goBuildCacheKeyRE = regexp.MustCompile(`^go-build-([a-z]+)-\$\{\{ runner\.os \}\}-`)
+	goModCacheKeyRE   = regexp.MustCompile(`^go-mod-\$\{\{ runner\.os \}\}-`)
+)
+
+func goCacheFamily(key string) (fam, prefix string, ok bool) {
+	if m := goBuildCacheKeyRE.FindStringSubmatch(key); m != nil {
+		return m[1], "go-build-" + m[1] + "-", true
+	}
+	if goModCacheKeyRE.MatchString(key) {
+		return "mod", "go-mod-", true
+	}
+	return "", "", false
+}
+
 func TestGoCachePathsMatch(t *testing.T) {
 	jobs := ciJobs(t)
-	family := regexp.MustCompile(`^go-([a-z]+)-\$\{\{ runner\.os \}\}-`)
-	paths := map[string]string{}
+	pathsByFamily := map[string]map[string]string{}
 	saves, restores := map[string]int{}, map[string]int{}
 	for job, spec := range jobs {
-		setupGo := false
-		for _, step := range spec.Steps {
-			setupGo = setupGo || strings.Contains(step.Uses, "actions/setup-go@")
-			m := family.FindStringSubmatch(step.With["key"])
-			if m == nil {
-				continue
-			}
-			at := job + ": " + step.Name
-			checkGoCacheStep(t, step, at, m[1], setupGo)
-			paths[step.With["path"]] = at
-			if step.savesCache() {
-				saves[m[1]]++
-			}
-			if step.restoresCache() {
-				restores[m[1]]++
-			}
-		}
+		checkJobGoCacheSteps(t, job, spec.Steps, pathsByFamily, saves, restores)
 	}
-	if len(paths) != 1 {
-		t.Errorf("Go cache paths differ between jobs: %v", paths)
+	for fam, paths := range pathsByFamily {
+		if len(paths) != 1 {
+			t.Errorf("go-%s cache paths differ between jobs: %v", fam, paths)
+		}
 	}
 	checkGoCacheCounts(t, restores, saves)
 }
 
+func checkJobGoCacheSteps(t *testing.T, job string, steps []ciStep, pathsByFamily map[string]map[string]string, saves, restores map[string]int) {
+	t.Helper()
+	setupGo := false
+	for _, step := range steps {
+		setupGo = setupGo || strings.Contains(step.Uses, "actions/setup-go@")
+		fam, prefix, ok := goCacheFamily(step.With["key"])
+		if !ok {
+			continue
+		}
+		at := job + ": " + step.Name
+		checkGoCacheStep(t, step, at, prefix, fam, setupGo)
+		if pathsByFamily[fam] == nil {
+			pathsByFamily[fam] = map[string]string{}
+		}
+		pathsByFamily[fam][strings.TrimSpace(step.With["path"])] = at
+		if step.savesCache() {
+			saves[fam]++
+		}
+		if step.restoresCache() {
+			restores[fam]++
+		}
+	}
+}
+
 func checkGoCacheCounts(t *testing.T, restores, saves map[string]int) {
 	t.Helper()
-	for _, fam := range []string{"test", "prep", "lint", "race"} {
+	if restores["mod"] == 0 || saves["mod"] == 0 {
+		t.Errorf("want shared go-mod- cache restores and main save(s), found %d restores and %d saves", restores["mod"], saves["mod"])
+	}
+	for _, fam := range []string{"test", "prep", "lint", "race", "upgrade"} {
 		if restores[fam] == 0 || saves[fam] != 1 {
-			t.Errorf("want go-%s- cache restores and exactly one save, found %d restores and %d saves", fam, restores[fam], saves[fam])
+			t.Errorf("want go-build-%s- cache restores and exactly one save, found %d restores and %d saves", fam, restores[fam], saves[fam])
 		}
 	}
 	for fam := range saves {
@@ -712,7 +747,7 @@ func checkCacheFallback(t *testing.T, job ciJob, primary, fallback string) {
 	t.Helper()
 	var restores []ciStep
 	for _, step := range job.Steps {
-		if step.restoresCache() {
+		if step.restoresCache() && strings.HasPrefix(step.With["key"], "go-build-") {
 			restores = append(restores, step)
 		}
 	}
@@ -721,27 +756,27 @@ func checkCacheFallback(t *testing.T, job ciJob, primary, fallback string) {
 	}
 	for i, condition := range []string{primary, fallback} {
 		step := restores[i]
-		prefix := []string{"go-prep-", "go-test-"}[i] + "${{ runner.os }}-"
+		prefix := []string{"go-build-prep-", "go-build-test-"}[i] + "${{ runner.os }}-"
 		if step.If != condition || step.With["key"] != prefix+"${{ github.sha }}" || strings.TrimSpace(step.With["restore-keys"]) != prefix {
 			t.Errorf("%s: want %s under %q, got %v under %q", step.Name, prefix, condition, step.With, step.If)
 		}
 	}
 }
 
-// A job that saves a go-<family>- entry ages the cache right after
+// A job that saves a go-build-<family>- entry ages the cache right after
 // restoring it and prunes it right before the save, under the save's own
 // condition (scripts/go-cache-prune.sh). Without the pair the entry keeps
-// every object of the last five days: go-test- reached 5.1 GB against a
-// fresh 1.0 GB, and pushed the lint and race entries out of the 10 GB.
-// Aging is the first step after the restore: an entry a go command read
-// before it would be aged afterwards and pruned though the run used it.
+// every object of the last five days and pushes other entries out of the
+// 10 GB cap. Aging is the first step after the restore: an entry a go
+// command read before it would be aged afterwards and pruned though the run
+// used it.
 func TestGoCacheIsPrunedBeforeSave(t *testing.T) {
 	jobs := ciJobs(t)
 	saving := 0
 	for job, spec := range jobs {
 		restore, save := -1, -1
 		for i, step := range spec.Steps {
-			if !strings.HasPrefix(step.With["key"], "go-") {
+			if !strings.HasPrefix(step.With["key"], "go-build-") {
 				continue
 			}
 			if step.restoresCache() {
@@ -756,8 +791,8 @@ func TestGoCacheIsPrunedBeforeSave(t *testing.T) {
 			checkGoCachePruning(t, job, spec.Steps, restore, save)
 		}
 	}
-	if saving != 4 {
-		t.Errorf("found %d jobs saving a Go cache, want 4 (test, prep, lint, race); the parser or ci.yml changed shape", saving)
+	if saving != 5 {
+		t.Errorf("found %d jobs saving a Go build cache, want 5 (test, prep, lint, race, upgrade); the parser or ci.yml changed shape", saving)
 	}
 }
 
