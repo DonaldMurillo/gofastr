@@ -2,6 +2,7 @@ primitive: uihost.seo
 summary: Search metadata - screen SEO, Open Graph and Twitter tags, the sitemap and robots, Article and Organization JSON-LD, and the SEO front matter of page markdown.
 code:
   - framework/uihost/seo.go
+  - internal/redirecturl/base.go
   - framework/uihost/seo_screen.go
   - framework/uihost/article_seo.go
   - framework/uihost/llmmd_seo.go
@@ -105,9 +106,11 @@ invariants:
       - test: framework/uihost.TestSitemapFilesKeepPerLocale
       - test: framework/static.TestSitemapListsOnlyExportedPages
   - id: mount-path-added-once
-    rule: A static export's mount path is added to the BaseURL once, even when the BaseURL already ends in it.
+    rule: A static export's mount path is added to the BaseURL once, even when the BaseURL's path already ends in it, in the pages' documents and in the framework's discovery documents alike, and a host name that ends in it does not count.
     enforced_by:
       - test: framework/uihost.TestSweepSeoJoinBaseURLAddsMountOnce
+      - test: internal/redirecturl.TestJoinBaseAddsTheMountOnce
+      - test: framework.TestARD_SwarmRegressions
       - test: framework/static.TestBuildSitemapRobotsBasePath
   - id: robots-rules-as-authored
     rule: robots.txt writes Allow and Disallow prefixes as authored, repeats each under every prefixed locale except "/", and lets basePath change only the derived Sitemap URL.

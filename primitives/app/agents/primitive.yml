@@ -141,6 +141,11 @@ invariants:
     enforced_by:
       - test: framework.TestARD_CodeRabbitRegressions
       - test: framework.TestARD_SwarmRegressions
+  - id: discovery-config-clone-encodes-the-same
+    rule: The copy WithARD, WithDIDWeb and WithAgentPlugin keep of a configured JSON value shares nothing with the caller and encodes to the JSON encoding/json writes for the original, custom encoders (pointer-receiver ones on addressable elements included) and named byte slices too.
+    enforced_by:
+      - test: framework.TestARDCloneEncodesLikeTheOriginal
+      - test: framework.TestDiscoveryConfigIsDetachedFromTheCaller
   - id: ard-registry-api-conforms
     rule: When ARDConfig.RegistryPath is set, POST /search, POST /explore and GET /agents enforce query.text, filter expressions (term keys, derived publisher, ARD Filter Path Profile JSONPath), SemVer/updatedAt latest-version selection unless version is filtered, referrals mode, and Appendix B error responses.
     enforced_by:

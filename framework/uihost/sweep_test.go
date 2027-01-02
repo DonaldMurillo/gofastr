@@ -1289,7 +1289,7 @@ func TestSweepSeoSitemapPolicySeesEscapedPath(t *testing.T) {
 
 func TestSweepSeoJoinBaseURLAddsMountOnce(t *testing.T) {
 	for _, c := range [][3]string{{"https://x.test/", "", "https://x.test"}, {"https://x.test", "/docs/", "https://x.test/docs"}, {"https://x.github.io/gofastr/", "/gofastr", "https://x.github.io/gofastr"}} {
-		wantEqual(t, joinBaseURL(c[0], c[1]), c[2], c[0]+"+"+c[1])
+		wantEqual(t, redirecturl.JoinBase(c[0], c[1]), c[2], c[0]+"+"+c[1])
 	}
 }
 

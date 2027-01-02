@@ -185,7 +185,8 @@ func isValidDIDKeyID(kid string) bool {
 			return false
 		}
 	}
-	return true
+	_, err := url.PathUnescape(kid)
+	return err == nil
 }
 
 func isValidDIDServiceID(id string) bool {
@@ -322,7 +323,7 @@ func resolveDIDWebKey(k DIDWebKey) (resolvedDIDKey, error) {
 	if kid == "" {
 		kid = jwskey.Thumbprint(jwk)
 	} else if !isValidDIDKeyID(kid) {
-		return resolvedDIDKey{}, fmt.Errorf("KeyID %q must be a non-empty fragment without whitespace, control bytes, '#', '?', or '/'", kid)
+		return resolvedDIDKey{}, fmt.Errorf("KeyID %q must be a non-empty fragment without whitespace, control bytes, '#', '?', '/', or malformed percent escapes", kid)
 	}
 	purposes := slices.Clone(k.Purposes)
 	if len(purposes) == 0 {
@@ -363,7 +364,7 @@ func resolveARDSigningKey(k *ARDSigningKey) (*resolvedARDSigner, error) {
 	if kid == "" {
 		kid = jwskey.Thumbprint(jwk)
 	} else if !isValidDIDKeyID(kid) {
-		return nil, fmt.Errorf("SigningKey.KeyID %q must be a non-empty fragment without whitespace, control bytes, '#', '?', or '/'", kid)
+		return nil, fmt.Errorf("SigningKey.KeyID %q must be a non-empty fragment without whitespace, control bytes, '#', '?', '/', or malformed percent escapes", kid)
 	}
 	jwk["alg"] = "ES256"
 	jwk["use"] = "sig"

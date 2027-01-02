@@ -3367,27 +3367,30 @@ func TestARD_SwarmRegressions(t *testing.T) {
 	unsignedSite.Register("/", &staticTestScreen{}, nil)
 	unsignedExp.Mount(uihost.New(unsignedSite))
 	mustInit(t, unsignedExp)
-	subDir := t.TempDir()
-	wantNoErr(t, unsignedExp.ExportStatic(t.Context(), subDir, "/project"))
-	subCat, err := os.ReadFile(filepath.Join(subDir, ".well-known/ai-catalog.json"))
-	wantNoErr(t, err)
-	subZip, err := os.ReadFile(filepath.Join(subDir, ".well-known/agent-plugins/staticapp.zip"))
-	wantNoErr(t, err)
-	subZipDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(subZip))
-	checkContains(t, string(subCat), `"https://static.example/project/.well-known/agent-plugins/staticapp.zip"`)
-	checkContains(t, string(subCat), `"`+subZipDigest+`"`)
-	subSkills, err := os.ReadFile(filepath.Join(subDir, ".well-known/agent-skills/index.json"))
-	wantNoErr(t, err)
-	checkContains(t, string(subSkills), `"https://static.example/project/.well-known/agent-skills/static-skill/SKILL.md"`)
-	subDID, err := os.ReadFile(filepath.Join(subDir, ".well-known/did.json"))
-	wantNoErr(t, err)
-	checkContains(t, string(subDID), `"https://static.example/project/mcp"`)
-	subPlugin, err := os.ReadFile(filepath.Join(subDir, "plugin.json"))
-	wantNoErr(t, err)
-	checkContains(t, string(subPlugin), `"https://static.example/project/"`)
-	subMCP, err := os.ReadFile(filepath.Join(subDir, "mcp.json"))
-	wantNoErr(t, err)
-	checkContains(t, string(subMCP), `"https://static.example/project/mcp"`)
+	for _, base := range []string{"https://static.example", "https://static.example/project/"} {
+		unsignedExp.Config.BaseURL = base
+		subDir := t.TempDir()
+		wantNoErr(t, unsignedExp.ExportStatic(t.Context(), subDir, "/project"))
+		subCat, err := os.ReadFile(filepath.Join(subDir, ".well-known/ai-catalog.json"))
+		wantNoErr(t, err)
+		subZip, err := os.ReadFile(filepath.Join(subDir, ".well-known/agent-plugins/staticapp.zip"))
+		wantNoErr(t, err)
+		subZipDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(subZip))
+		checkContains(t, string(subCat), `"https://static.example/project/.well-known/agent-plugins/staticapp.zip"`)
+		checkContains(t, string(subCat), `"`+subZipDigest+`"`)
+		subSkills, err := os.ReadFile(filepath.Join(subDir, ".well-known/agent-skills/index.json"))
+		wantNoErr(t, err)
+		checkContains(t, string(subSkills), `"https://static.example/project/.well-known/agent-skills/static-skill/SKILL.md"`)
+		subDID, err := os.ReadFile(filepath.Join(subDir, ".well-known/did.json"))
+		wantNoErr(t, err)
+		checkContains(t, string(subDID), `"https://static.example/project/mcp"`)
+		subPlugin, err := os.ReadFile(filepath.Join(subDir, "plugin.json"))
+		wantNoErr(t, err)
+		checkContains(t, string(subPlugin), `"https://static.example/project/"`)
+		subMCP, err := os.ReadFile(filepath.Join(subDir, "mcp.json"))
+		wantNoErr(t, err)
+		checkContains(t, string(subMCP), `"https://static.example/project/mcp"`)
+	}
 
 	// 6. ExportStatic without AppConfig.BaseURL must skip discovery files rather than baking http://example.com.
 	unpinnedExp := NewApp(WithMCP(), WithARD(ARDConfig{}))
@@ -3916,6 +3919,13 @@ func TestDiscoveryConfigRefusals(t *testing.T) {
 		{"PublicKey is nil", didKey(DIDWebKey{})},
 		{"Keys[0]", didKey(DIDWebKey{PublicKey: "not a key"})},
 		{"Keys[0]: KeyID", didKey(DIDWebKey{PublicKey: key.Public(), KeyID: "a#b"})},
+		{"Keys[0]: KeyID", didKey(DIDWebKey{PublicKey: key.Public(), KeyID: "bad%zz"})},
+		{"Services[0].ID", func() {
+			WithDIDWeb(DIDWebConfig{Services: []DIDWebService{{ID: "#bad%2", Type: "T", ServiceEndpoint: "/x"}}})
+		}},
+		{"Services[0].ID", func() {
+			WithDIDWeb(DIDWebConfig{Services: []DIDWebService{{ID: "did:web:acme.example#%", Type: "T", ServiceEndpoint: "/x"}}})
+		}},
 		{"unsupported purpose", didKey(DIDWebKey{PublicKey: key.Public(), Purposes: []string{"world-domination"}})},
 		{"duplicate KeyID", func() {
 			WithDIDWeb(DIDWebConfig{Keys: []DIDWebKey{{PublicKey: key.Public(), KeyID: "k"}, {PublicKey: key.Public(), KeyID: "k"}}})
@@ -3932,6 +3942,7 @@ func TestDiscoveryConfigRefusals(t *testing.T) {
 		{"root-relative path or http(s) URL", remote(func(s *AgentPluginMCPServer) { s.URL = "https://[::1" })},
 		{"SigningKey.Signer is nil", signing("https://acme.example", ARDSigningKey{})},
 		{"SigningKey.KeyID", signing("https://acme.example", ARDSigningKey{Signer: key, KeyID: "a/b"})},
+		{"SigningKey.KeyID", signing("https://acme.example", ARDSigningKey{Signer: key, KeyID: "bad%zz"})},
 		{"whitespace or control", signing("https://acme.example/\x01", ARDSigningKey{Signer: key})},
 		{"valid http(s) URL", signing("ftp://acme.example", ARDSigningKey{Signer: key})},
 		{"valid DNS domain", signing("https://203.0.113.7", ARDSigningKey{Signer: key})},
@@ -3941,6 +3952,7 @@ func TestDiscoveryConfigRefusals(t *testing.T) {
 }
 
 func TestDiscoveryConfigAccepts(t *testing.T) {
+	wantTrue(t, isValidDIDKeyID("key%201"), "a well-formed escape was refused")
 	for _, cwd := range []string{"${PLUGIN_ROOT}", "${PLUGIN_DATA}/cache", "./sub"} {
 		pluginServer("s", AgentPluginMCPServer{Type: "stdio", Command: "./bin/run", Cwd: cwd})()
 	}
@@ -4048,6 +4060,55 @@ func TestDiscoveryConfigIsDetachedFromTheCaller(t *testing.T) {
 	checkAnyEq(t, doc["keywords"].([]any)[0], "kept")
 	srv := getOKJSON(t, a, AgentPluginMCPPath)["mcpServers"].(map[string]any)["s"].(map[string]any)
 	checkAnyEq(t, srv["url"], "https://acme.example/sse")
+}
+
+type (
+	jsonBlob    []byte
+	jsonCode    [2]int
+	jsonWords   []string
+	jsonTable   map[string]int
+	jsonLevel   int
+	jsonPtrItem int
+	jsonPtrPart struct{ N jsonPtrItem }
+	jsonPtrByte byte
+)
+
+func (jsonCode) MarshalText() ([]byte, error)     { return []byte("code"), nil }
+func (jsonWords) MarshalJSON() ([]byte, error)    { return []byte(`{"words":1}`), nil }
+func (jsonTable) MarshalJSON() ([]byte, error)    { return []byte(`["table"]`), nil }
+func (jsonLevel) MarshalText() ([]byte, error)    { return []byte("level"), nil }
+func (*jsonPtrItem) MarshalJSON() ([]byte, error) { return []byte(`"item"`), nil }
+func (*jsonPtrByte) MarshalText() ([]byte, error) { return []byte("byte"), nil }
+
+func TestARDCloneEncodesLikeTheOriginal(t *testing.T) {
+	item, level, blob, list := jsonPtrItem(1), jsonLevel(1), jsonBlob("hi"), []jsonPtrItem{1}
+	arr := [1]jsonPtrItem{1}
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, v := range []any{
+		nil, true, "s", 1, uint8(1), 1.5, float32(0.1), json.Number("1.50"), at, &at, []time.Time{at},
+		[]byte("hi"), []byte(nil), []byte{}, jsonBlob("hi"), jsonBlob(nil), jsonBlob{}, &blob, []jsonBlob{blob}, [2]byte{1, 2}, []jsonPtrByte{1}, [1]jsonPtrByte{1},
+		json.RawMessage(`{"a":1}`), json.RawMessage(nil), []json.RawMessage{json.RawMessage(`1`)},
+		[2]int{1, 2}, jsonCode{1, 2}, &jsonCode{1, 2}, []jsonCode{{1, 2}}, map[string]jsonCode{"k": {1, 2}},
+		[]string{"a"}, []string(nil), []string{}, jsonWords{"a"}, jsonWords(nil), &jsonWords{"a"}, []int{1}, [][]int{{1}, nil},
+		map[string]string{"a": "b"}, map[string]string(nil), map[string]any(nil), map[string]int{"a": 1}, jsonTable{"a": 1}, jsonTable(nil), &jsonTable{"a": 1}, map[string]jsonTable{"k": nil},
+		level, &level, []jsonLevel{1}, (*jsonLevel)(nil), (*int)(nil), (*cloneShape)(nil), []*jsonLevel{nil, &level},
+		item, &item, list, &list, arr, &arr, [][1]jsonPtrItem{{1}}, map[string]jsonPtrItem{"k": 1}, map[string][]jsonPtrItem{"k": {1}},
+		jsonPtrPart{1}, &jsonPtrPart{1}, []jsonPtrPart{{1}}, [1]jsonPtrPart{{1}}, &[1]jsonPtrPart{{1}}, map[string]jsonPtrPart{"k": {1}},
+		cloneShape{Tags: []string{"<x>"}}, []cloneShape{{}}, []any{jsonCode{1, 2}, []any{blob}, nil}, []any(nil), map[string]any{"k": []any{&item}},
+	} {
+		want, err := json.Marshal(v)
+		wantNoErr(t, err)
+		got, err := json.Marshal(deepCloneJSONValue(v))
+		wantNoErr(t, err)
+		checkEq(t, string(got), string(want), fmt.Sprintf("%T", v))
+	}
+	words := jsonWords{"kept"}
+	blobs := []jsonBlob{jsonBlob("kept")}
+	clone := deepCloneJSONValue(map[string]any{"w": words, "b": blobs})
+	before, _ := json.Marshal(clone)
+	words[0], blobs[0][0] = "changed", 'X'
+	after, _ := json.Marshal(clone)
+	wantEq(t, string(after), string(before))
 }
 
 func TestARDSignedRegistryKeepsOneSnapshot(t *testing.T) {
@@ -4193,6 +4254,7 @@ func TestARDRegistryFiltersAndRanks(t *testing.T) {
 			e.Metadata, e.Extensions = map[string]any{"rank": 7, "live": true, "zone": "eu"}, map[string]any{"ex:kind": "marine"}
 		}),
 		entry("urn:air:b.example:two", "beta", "whale tracker", func(e *ARDEntry) {
+			e.Context, e.Extensions = []string{ARDBaseContext}, map[string]any{"ard:kind": "chart"}
 			e.Tags, e.Metadata = []string{"sea", "maps"}, map[string]any{"rank": 7.5, "zone": "us"}
 		}),
 		entry("https://c.example/three", "gamma", "maps of roads", func(e *ARDEntry) { e.Tags = []string{"maps"} }),
@@ -4224,6 +4286,7 @@ func TestARDRegistryFiltersAndRanks(t *testing.T) {
 		{`"text":"whale","filter":{"tags":[]}`, ""},
 		{`"text":"whale","filter":{"https://ex.example/ns#kind":"marine"}`, "alpha"},
 		{`"@context":["` + ARDBaseContext + `"],"text":"whale","filter":{"ard:tags":"audio"}`, "alpha"},
+		{`"text":"whale","filter":{"https://agenticresourcediscovery.org/ns#kind":"chart"}`, "beta"},
 		{`"text":"versioned"`, "zeta1"},
 		{`"text":"undated"`, "eta1"},
 	} {
@@ -4240,10 +4303,10 @@ func TestARDRegistryFiltersAndRanks(t *testing.T) {
 	wantFalse(t, more, "the last page must have no pageToken")
 	wantTrue(t, page["results"].([]any)[0].(map[string]any)["identifier"] != rest["results"].([]any)[0].(map[string]any)["identifier"], "both pages hold the same entry")
 
-	facets := post("/ard/explore", `{"query":{"text":"whale maps"},"resultType":{"facets":[{"field":"tags","limit":1},{"field":"$.tags[*]","minCount":3},{"field":"$.metadata.zone"}]}}`)["facets"].(map[string]any)
+	facets := post("/ard/explore", `{"query":{"text":"whale maps"},"resultType":{"facets":[{"field":"tags","limit":1},{"field":"$.tags[*]","minCount":3},{"field":"$.metadata.zone"},{"field":"https://agenticresourcediscovery.org/ns#kind"}]}}`)["facets"].(map[string]any)
 	got, err := json.Marshal(facets)
 	wantNoErr(t, err)
-	wantEq(t, string(got), `{"$.metadata.zone":{"buckets":[{"count":1,"value":"eu"},{"count":1,"value":"us"}],"otherCount":0},"$.tags[*]":{"buckets":[],"otherCount":0},"tags":{"buckets":[{"count":2,"value":"maps"}],"otherCount":3}}`)
+	wantEq(t, string(got), `{"$.metadata.zone":{"buckets":[{"count":1,"value":"eu"},{"count":1,"value":"us"}],"otherCount":0},"$.tags[*]":{"buckets":[],"otherCount":0},"https://agenticresourcediscovery.org/ns#kind":{"buckets":[{"count":1,"value":"chart"}],"otherCount":0},"tags":{"buckets":[{"count":2,"value":"maps"}],"otherCount":3}}`)
 }
 
 func TestARDPathProfile(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -397,7 +398,32 @@ func deepCloneJSONValueSeen(v any, seen map[cloneVisitKey]bool) any {
 	if out, ok := cloneKnownJSONValue(v, seen); ok {
 		return out
 	}
+	if hasJSONEncoder(v) {
+		return detachStructJSON(v)
+	}
 	return cloneReflectJSONValue(v, seen)
+}
+
+func hasJSONEncoder(v any) bool {
+	switch v.(type) {
+	case json.Marshaler, encoding.TextMarshaler:
+		return true
+	}
+	return false
+}
+
+// cloneJSONElem clones an element the way encoding/json reads it: one it can
+// address is encoded through its pointer, so pointer-receiver encoders count.
+func cloneJSONElem(rv reflect.Value, seen map[cloneVisitKey]bool) any {
+	if k := rv.Kind(); rv.CanAddr() && k != reflect.Pointer && k != reflect.Interface {
+		if p := rv.Addr().Interface(); k == reflect.Struct || hasJSONEncoder(p) {
+			return detachStructJSON(p)
+		}
+		if k == reflect.Array {
+			return cloneReflectArraySeen(rv, seen)
+		}
+	}
+	return deepCloneJSONValueSeen(rv.Interface(), seen)
 }
 
 func cloneKnownJSONValue(v any, seen map[cloneVisitKey]bool) (any, bool) {
@@ -462,7 +488,7 @@ func cloneReflectJSONValue(v any, seen map[cloneVisitKey]bool) any {
 func cloneReflectArraySeen(rv reflect.Value, seen map[cloneVisitKey]bool) any {
 	out := make([]any, rv.Len())
 	for i := range rv.Len() {
-		out[i] = deepCloneJSONValueSeen(rv.Index(i).Interface(), seen)
+		out[i] = cloneJSONElem(rv.Index(i), seen)
 	}
 	return out
 }
@@ -484,12 +510,15 @@ func cloneReflectSliceSeen(rv reflect.Value, orig any, seen map[cloneVisitKey]bo
 	if rv.IsNil() {
 		return orig
 	}
+	if elem := rv.Type().Elem(); elem.Kind() == reflect.Uint8 && !hasJSONEncoder(reflect.New(elem).Interface()) {
+		return bytes.Clone(rv.Bytes())
+	}
 	if rv.Len() > 0 {
 		defer enterCloneCycle(cloneVisitKey{ptr: rv.Pointer(), kind: reflect.Slice, length: rv.Len()}, seen)()
 	}
 	out := make([]any, rv.Len())
 	for i := range rv.Len() {
-		out[i] = deepCloneJSONValueSeen(rv.Index(i).Interface(), seen)
+		out[i] = cloneJSONElem(rv.Index(i), seen)
 	}
 	return out
 }
@@ -499,8 +528,11 @@ func cloneReflectPointerSeen(rv reflect.Value, orig any, seen map[cloneVisitKey]
 		return nil
 	}
 	defer enterCloneCycle(cloneVisitKey{ptr: rv.Pointer(), kind: reflect.Pointer}, seen)()
-	if rv.Elem().Kind() == reflect.Struct {
+	switch rv.Elem().Kind() {
+	case reflect.Struct:
 		return detachStructJSON(orig)
+	case reflect.Array:
+		return cloneReflectArraySeen(rv.Elem(), seen)
 	}
 	return deepCloneJSONValueSeen(rv.Elem().Interface(), seen)
 }
@@ -2281,10 +2313,17 @@ func walkARDContextPrefixes(v any, depth int, out map[string]string) error {
 	case map[string]string:
 		return addARDContextStringMap(x, out)
 	case []any:
-		for _, elem := range x {
-			if err := walkARDContextPrefixes(elem, depth+1, out); err != nil {
-				return err
-			}
+		return walkARDContextList(x, depth, out)
+	case []string:
+		return walkARDContextList(x, depth, out)
+	}
+	return nil
+}
+
+func walkARDContextList[T any](list []T, depth int, out map[string]string) error {
+	for _, elem := range list {
+		if err := walkARDContextPrefixes(elem, depth+1, out); err != nil {
+			return err
 		}
 	}
 	return nil

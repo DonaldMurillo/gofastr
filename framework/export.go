@@ -14,6 +14,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/framework/static"
 	"github.com/DonaldMurillo/gofastr/framework/uihost"
 	"github.com/DonaldMurillo/gofastr/internal/fileperm"
+	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 )
 
 const (
@@ -184,7 +185,7 @@ func (c *appDiscoveryExportContributor) ExportFiles(ctx context.Context) (map[st
 	if c.host != nil && c.host.AgentCardSigned() && cleanBasePath != "" {
 		return nil, fmt.Errorf("framework: ExportStatic with signed AgentCard requires an apex deploy (empty or \"/\" basePath) because /.well-known/jwks.json and signed card jku are pinned at the origin root, not under %q", cleanBasePath)
 	}
-	exportBase := pinned + cleanBasePath
+	exportBase := redirecturl.JoinBase(pinned, cleanBasePath)
 	reqCtx := withWellKnownExportBase(ctx, exportBase)
 	files := make(map[string][]byte, len(paths))
 	for _, p := range paths {

@@ -19,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/i18n"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/framework/dev"
+	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 )
 
 // SitemapConfig configures the /sitemap.xml endpoint.
@@ -188,7 +189,7 @@ func (ds *UIHost) buildSitemapFiles(basePath string, keep func(page string) bool
 		return nil, false
 	}
 	cfg := ds.sitemapConfig
-	base := joinBaseURL(cfg.BaseURL, basePath)
+	base := redirecturl.JoinBase(cfg.BaseURL, basePath)
 	lastmod := cfg.LastMod.UTC().Format("2006-01-02")
 	open := `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n"
 	if ds.pathLocales != nil {
@@ -292,14 +293,6 @@ func (ds *UIHost) sitemapEntries(base, lastmod string, keep func(page string) bo
 		}
 	}
 	return out
-}
-
-func joinBaseURL(baseURL, basePath string) string {
-	base, sub := strings.TrimRight(baseURL, "/"), strings.TrimRight(basePath, "/")
-	if sub != "" && strings.HasSuffix(base, sub) {
-		return base
-	}
-	return base + sub
 }
 
 func pageRequest(ctx context.Context, p string) (*http.Request, error) {
@@ -461,7 +454,7 @@ func (ds *UIHost) robotsSitemapURL(cfg *RobotsConfig, basePath string) string {
 		return cfg.SitemapURL
 	}
 	if ds.sitemapConfig != nil {
-		return joinBaseURL(ds.sitemapConfig.BaseURL, basePath) + "/sitemap.xml"
+		return redirecturl.JoinBase(ds.sitemapConfig.BaseURL, basePath) + "/sitemap.xml"
 	}
 	return ""
 }
@@ -476,7 +469,7 @@ func (ds *UIHost) robotsAgentmapURL(cfg *RobotsConfig, basePath string) string {
 		return ""
 	}
 	if base := ds.discoveryBaseURL(); base != "" {
-		return joinBaseURL(base, basePath) + path
+		return redirecturl.JoinBase(base, basePath) + path
 	}
 	return ""
 }
@@ -490,7 +483,7 @@ func (ds *UIHost) robotsLicenseURL(cfg *RobotsConfig, basePath string) string {
 		return ""
 	}
 	if base := ds.discoveryBaseURL(); base != "" {
-		return joinBaseURL(base, basePath) + rslPath
+		return redirecturl.JoinBase(base, basePath) + rslPath
 	}
 	return ""
 }

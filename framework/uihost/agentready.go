@@ -19,6 +19,7 @@ import (
 	"github.com/DonaldMurillo/gofastr/core/mediatype"
 	"github.com/DonaldMurillo/gofastr/core/router"
 	"github.com/DonaldMurillo/gofastr/internal/clientip"
+	"github.com/DonaldMurillo/gofastr/internal/redirecturl"
 )
 
 // AgentReadyConfig configures the WithAgentReady bundle; the zero value
@@ -531,7 +532,7 @@ func (ds *UIHost) handleAgentCard(w http.ResponseWriter, req *http.Request) {
 	base := ds.resolveBaseURL(req)
 	if ds.agentReady.signing == nil {
 		if staticBase, _ := req.Context().Value(staticBasePathKey{}).(string); staticBase != "" {
-			base = joinBaseURL(base, staticBase)
+			base = redirecturl.JoinBase(base, staticBase)
 		}
 	}
 	doc := buildAgentCard(cfg, base)
