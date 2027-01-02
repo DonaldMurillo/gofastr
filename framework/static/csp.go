@@ -95,10 +95,46 @@ func insertAfterHead(page, s string) string {
 	return page
 }
 
+func isSafeHeaderRuleToken(s string) bool {
+	if strings.TrimSpace(s) == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *Builder) writeHeadersFile() error {
-	body := "/*\n" +
-		"  Content-Security-Policy: " + b.policy() + "\n" +
-		"  X-Content-Type-Options: nosniff\n" +
-		"  Referrer-Policy: strict-origin-when-cross-origin\n"
-	return b.writeGenerated(filepath.Join(b.OutDir, "_headers"), []byte(body))
+	var sb strings.Builder
+	sb.WriteString("/*\n")
+	sb.WriteString("  Content-Security-Policy: " + b.policy() + "\n")
+	sb.WriteString("  X-Content-Type-Options: nosniff\n")
+	sb.WriteString("  Referrer-Policy: strict-origin-when-cross-origin\n")
+	prefix := strings.TrimRight(b.BasePath, "/")
+	for _, c := range b.Contributors {
+		hc, ok := c.(HeaderContributor)
+		if !ok {
+			continue
+		}
+		appendContributorHeaders(&sb, prefix, hc.ExportHeaders())
+	}
+	return b.writeGenerated(filepath.Join(b.OutDir, "_headers"), []byte(sb.String()))
+}
+
+func appendContributorHeaders(sb *strings.Builder, prefix string, rules []HeaderRule) {
+	for _, rule := range rules {
+		if !strings.HasPrefix(rule.Path, "/") || rule.Path == "/*" || !isSafeHeaderRuleToken(rule.Path) || len(rule.Headers) == 0 {
+			continue
+		}
+		sb.WriteString("\n" + prefix + rule.Path + "\n")
+		for _, kv := range rule.Headers {
+			if !isSafeHeaderRuleToken(kv[0]) || !isSafeHeaderRuleToken(kv[1]) || strings.EqualFold(kv[0], "Content-Security-Policy") {
+				continue
+			}
+			sb.WriteString("  " + kv[0] + ": " + kv[1] + "\n")
+		}
+	}
 }

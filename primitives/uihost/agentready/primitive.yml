@@ -144,6 +144,10 @@ invariants:
       - test: framework/uihost.TestNegotiatedMarkdownSetStatus
       - test: framework/uihost.TestSweepAgentNegotiatedMarkdownHidesGatedMetadata
       - test: framework/uihost.TestSweepAgentNegotiatedMarkdownLoadedSEO
+  - id: ard-discovery-links
+    rule: When ARD manifest paths or an RSL license path are registered via SetARDManifestPaths / SetRSLPath, HTML responses emit rel="ai-catalog", rel="ard", and rel="license" in both the Link header (when Link headers are enabled) and <head> <link> tags, and /robots.txt emits Agentmap and License directives whenever AgentmapURL/LicenseURL is set or a BaseURL pins the origin.
+    enforced_by:
+      - test: framework/uihost.TestARDDiscoveryLinksAndAgentmap
 decisions:
   - id: jwks-at-well-known
     date: 2026-11-16

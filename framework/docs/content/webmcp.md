@@ -41,6 +41,7 @@ wm.Mount(fwApp.Router(), host,
 - `webmcp.WithAssetAuthorization(mw...)` wraps the script, manifest and instructions routes with your middleware and makes them private.
 - `webmcp.WithPrivateAssets()` serves the assets with `Cache-Control: private, no-store`, so a shared cache never hands one user's tool list to another.
 - `Host.Mount(router, host)` serves the manifest/bridge and registers the bridge script on every full-page render through `UIHost` (doing nothing on browsers with neither `document.modelContext` nor `navigator.modelContext`, unless mounted with `WithPolyfill`).
+- On a static export the bridge registers no tools, since there is no server to answer a call.
 
 ## Security model
 
