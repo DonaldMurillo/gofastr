@@ -24,6 +24,7 @@ import (
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/heapprofiler"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
 )
@@ -1964,6 +1965,39 @@ func TestBackToTopReattachedLinkRearms(t *testing.T) {
 	mustPoll(t, ctx, `document.getElementById('cui-backtotop-sentinel').style.height === '100px'`, "removing 800px link did not lower threshold")
 	mustEval(t, ctx, `document.querySelector('main').append(window.detachedTop)`)
 	mustPoll(t, ctx, `document.getElementById('cui-backtotop-sentinel').style.height === '800px'`, "reattached 800px link ignored")
+}
+
+func TestBackToTopUsesLatestIntersectionEntry(t *testing.T) {
+	b := startBehaviorServer(t, `<a id="top" href="#" data-hui-back-to-top data-hui-back-to-top-threshold="200">Top</a>`)
+	ctx := freshBehaviorBrowserCtx(t)
+	chromedptest.MustDo(t, ctx,
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			_, err := chromedp.Call(ctx, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: `(() => {
+				const RealIO = window.IntersectionObserver;
+				window.IntersectionObserver = class extends RealIO {
+					constructor(cb, opts) { super(cb, opts); this.__cb = cb; }
+					observe(target) {
+						if (target && target.id === 'cui-backtotop-sentinel') {
+							window.__bttFire = (entries) => this.__cb(entries, this);
+						}
+						return super.observe(target);
+					}
+				};
+			})();`})
+			return err
+		}),
+		chromedp.Navigate(b.srv.URL+"/"),
+		chromedp.WaitVisible(chromedp.ID(`ready`)),
+	)
+	mustPoll(t, ctx, `typeof window.__bttFire === 'function'`, "back-to-top observer never armed")
+	mustEval(t, ctx, `window.__bttFire([{ isIntersecting: true }, { isIntersecting: false }])`)
+	if !evalInto[bool](t, ctx, `document.getElementById('top').hasAttribute('data-hui-back-to-top-visible')`) {
+		t.Fatal("back-to-top stayed hidden after a multi-entry callback ending in not-intersecting")
+	}
+	mustEval(t, ctx, `window.__bttFire([{ isIntersecting: false }, { isIntersecting: true }])`)
+	if evalInto[bool](t, ctx, `document.getElementById('top').hasAttribute('data-hui-back-to-top-visible')`) {
+		t.Fatal("back-to-top stayed visible after a multi-entry callback ending in intersecting")
+	}
 }
 
 func TestE2E_TabsKeyboardContract(t *testing.T) {

@@ -74,7 +74,7 @@
     });
     if (!observer) new MutationObserver(updateThreshold).observe(D.body, { childList: true, subtree: true });
     observer?.disconnect();
-    observer = new IntersectionObserver((es) => applyVisible(!es[0].isIntersecting), { rootMargin: '0px', threshold: 0 });
+    observer = new IntersectionObserver((es) => { if (es.length) applyVisible(!es[es.length - 1].isIntersecting); }, { rootMargin: '0px', threshold: 0 });
     observer.observe(sentinel);
   }
 
