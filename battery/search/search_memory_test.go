@@ -1955,4 +1955,21 @@ func TestSQLiteFTSIDsBackfill(t *testing.T) {
 		t.Fatalf("delete after stale resync: %v", err)
 	}
 	assertZeroHits(t, resynced, Query{Text: "gamma"})
+
+	// Simulate a stale _ids row pointing at another document's rowid: deleting
+	// the stale ID must not remove the unrelated document occupying that rowid.
+	stale := openSQLiteFTSTable(t, db, "stale_rowid_docs")
+	mustIndex(t, stale, Document{ID: "victim", Text: "protected"}, Document{ID: "target", Text: "removable"})
+	var victimRowID int64
+	if err := db.QueryRow(`SELECT rowid FROM stale_rowid_docs WHERE id = 'victim'`).Scan(&victimRowID); err != nil {
+		t.Fatalf("lookup victim rowid: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE stale_rowid_docs_ids SET doc_rowid = ? WHERE id = 'target'`, victimRowID); err != nil {
+		t.Fatalf("poison _ids rowid: %v", err)
+	}
+	if err := stale.Delete(context.Background(), "target"); err != nil {
+		t.Fatalf("delete with stale _ids rowid: %v", err)
+	}
+	assertSingleID(t, stale, Query{Text: "protected"}, "victim")
+	assertZeroHits(t, stale, Query{Text: "removable"})
 }

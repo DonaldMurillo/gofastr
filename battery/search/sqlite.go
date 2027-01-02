@@ -293,14 +293,49 @@ func (s *SQLiteFTS) deleteTx(ctx context.Context, tx *sql.Tx, id string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedPrefix), rowid); err != nil {
+	res, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ? AND id = ?`, s.quotedTable), rowid, id)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedTable), rowid); err != nil {
+	if n, nErr := res.RowsAffected(); nErr == nil && n > 0 {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedPrefix), rowid); err != nil {
+			return err
+		}
+	} else if err := s.deleteByExactIDTx(ctx, tx, id); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id = ?`, s.quotedIDs), id)
 	return err
+}
+
+func (s *SQLiteFTS) deleteByExactIDTx(ctx context.Context, tx *sql.Tx, id string) error {
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT rowid FROM %s WHERE id = ?`, s.quotedTable), id)
+	if err != nil {
+		return err
+	}
+	var rowids []int64
+	for rows.Next() {
+		var rid int64
+		if err := rows.Scan(&rid); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		rowids = append(rowids, rid)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	for _, rid := range rowids {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedPrefix), rid); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE rowid = ?`, s.quotedTable), rid); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Search runs a ranked full-text query.

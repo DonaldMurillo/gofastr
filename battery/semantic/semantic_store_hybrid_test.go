@@ -1260,3 +1260,17 @@ func TestPgVectorDeterministicTieBreakBeforeLimit(t *testing.T) {
 		t.Fatalf("PgVector tied LIMIT 1 = %+v, want [a]", hits)
 	}
 }
+
+func TestFlatStoreDuplicateChunkIDSurvivesRemoveDoc(t *testing.T) {
+	s := NewFlatStore(3, "test")
+	bg := context.Background()
+	mustNoErr(t, s.Add(bg, []Chunk{
+		{ID: "dup", DocID: "d1", Text: "first", Vec: vec3(1, 0, 0)},
+		{ID: "dup", DocID: "d2", Text: "second", Vec: vec3(0, 1, 0)},
+	}))
+	mustNoErr(t, s.RemoveDoc(bg, "d1"))
+	got, ok := s.ChunkByID("dup")
+	if !ok || got.DocID != "d2" || got.Text != "second" {
+		t.Fatalf("ChunkByID after removing first duplicate = (%+v, %v), want d2/second", got, ok)
+	}
+}

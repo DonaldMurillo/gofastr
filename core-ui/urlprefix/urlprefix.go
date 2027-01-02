@@ -213,8 +213,8 @@ func HTML(page []byte, rule Rule) []byte {
 	return append(out, page[last:]...)
 }
 
-func skipRawtextIfNeeded(page []byte, pos int, tag []byte, selfClosing bool) int {
-	if selfClosing || len(tag) == 0 {
+func skipRawtextIfNeeded(page []byte, pos int, tag []byte, _ bool) int {
+	if len(tag) == 0 {
 		return pos
 	}
 	if rawTag := rawtextTagName(tag); rawTag != "" {
@@ -300,11 +300,21 @@ func scanHTMLComment(page []byte, lt int) (int, bool) {
 	if lt+5 < n && page[lt+4] == '-' && page[lt+5] == '>' {
 		return lt + 6, true
 	}
-	k := bytes.Index(page[lt+4:], []byte("-->"))
-	if k < 0 {
-		return 0, false
+	for pos := lt + 4; pos < n; {
+		k := bytes.Index(page[pos:], []byte("--"))
+		if k < 0 {
+			return 0, false
+		}
+		end := pos + k + 2
+		if end < n && page[end] == '>' {
+			return end + 1, true
+		}
+		if end+1 < n && page[end] == '!' && page[end+1] == '>' {
+			return end + 2, true
+		}
+		pos = pos + k + 1
 	}
-	return lt + 4 + k + 3, true
+	return 0, false
 }
 
 func skipHTMLSpaces(page []byte, pos int) int {

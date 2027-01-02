@@ -750,6 +750,8 @@ func TestHTMLPreservesAmbiguousAttrEntities(t *testing.T) {
 		{`<a href='/search?a=1&notin=2'>x</a>`, `<a href="/es/search?a=1&amp;notin=2">x</a>`},
 		{`<a href=/search?a=1&notin=2>x</a>`, `<a href="/es/search?a=1&amp;notin=2">x</a>`},
 		{`<a href="/search?a=1&copy">x</a>`, `<a href="/es/search?a=1©">x</a>`},
+		{`<script/><a href="/inside">x</a></script><a href="/after">y</a>`, `<script/><a href="/inside">x</a></script><a href="/es/after">y</a>`},
+		{`<!-- comment --!><a href="/after">y</a>`, `<!-- comment --!><a href="/es/after">y</a>`},
 	}
 	for _, c := range cases {
 		if got := string(HTML([]byte(c.in), es)); got != c.want {

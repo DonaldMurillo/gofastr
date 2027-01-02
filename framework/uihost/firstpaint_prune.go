@@ -387,11 +387,13 @@ func (ds *UIHost) buildSubsetBlock(b bundleBlock, present []byte) bundleBlock {
 	}
 	tag, bodySub := buildCompStyleTag(out.names, out.href, blk.body)
 	blk.prepareStyle(tag, bodySub)
-	// Derive compressed size from the single deflate pass. tagFlate includes
-	// the small <style ...></style>\n wrapper (~len(tag)-len(bodySub) raw bytes),
-	// so estGZ is an upper bound on gzipLen(bodySub).
+	// Derive a conservative compressed-size range from the single deflate pass.
+	// tagFlate is a sync-flushed deflate of <style ...>body</style>\n, so exact
+	// gzipLen(body) can differ slightly from estGZ in either direction. Only skip
+	// exact gzipLen when well inside or well outside the budget.
+	const gzMargin = 64
 	estGZ := gzipEnvelopeBytes + len(blk.tagFlate)
-	wrapperOverhead := len(tag) - len(bodySub) + 32
+	wrapperOverhead := len(tag) - len(bodySub) + gzMargin
 
 	scheme, schemeOK := colorSchemeBlock()
 	app, appOK := ds.appCSSBlock()
@@ -399,20 +401,14 @@ func (ds *UIHost) buildSubsetBlock(b bundleBlock, present []byte) bundleBlock {
 		return bundleBlock{}
 	}
 	blk.gz = estGZ
-	if appOK && scheme.gz+estGZ+app.gz <= firstPaintBudget {
+	if appOK && scheme.gz+estGZ+gzMargin+app.gz <= firstPaintBudget {
 		out.inlineBlock, out.ok, out.fitsHead = blk, true, true
 		return out
 	}
-	// If even the upper bound minus wrapper overhead exceeds budget with scheme
-	// alone, the subset cannot fit even with app.css linked separately.
 	if estGZ-wrapperOverhead+scheme.gz > firstPaintBudget {
 		return bundleBlock{}
 	}
-	// Near the boundary or when app.css might push over budget: compute exact gz
-	// only if the wrapper overhead could change the decision.
-	if estGZ+scheme.gz > firstPaintBudget || (appOK && scheme.gz+estGZ+app.gz > firstPaintBudget && scheme.gz+estGZ-wrapperOverhead+app.gz <= firstPaintBudget) {
-		blk.gz = gzipLen(blk.body)
-	}
+	blk.gz = gzipLen(blk.body)
 	out.inlineBlock, out.ok = blk, true
 	out.fitsHead = ds.fullInlineHeadFits(out.inlineBlock)
 	if !out.fitsHead && out.gz+scheme.gz > firstPaintBudget {

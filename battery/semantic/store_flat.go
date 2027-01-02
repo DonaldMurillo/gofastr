@@ -94,6 +94,7 @@ func (s *FlatStore) RemoveDoc(_ context.Context, docID string) error {
 }
 
 func (s *FlatStore) swapRemoveChunkLocked(p int) {
+	hadDups := len(s.byID) < len(s.chunks)
 	removedID := s.chunks[p].ID
 	if idx, exists := s.byID[removedID]; exists && idx == p {
 		delete(s.byID, removedID)
@@ -104,6 +105,21 @@ func (s *FlatStore) swapRemoveChunkLocked(p int) {
 	}
 	s.chunks[last] = Chunk{}
 	s.chunks = s.chunks[:last]
+	if hadDups {
+		s.reindexChunkIDLocked(removedID)
+	}
+}
+
+func (s *FlatStore) reindexChunkIDLocked(id string) {
+	if _, exists := s.byID[id]; exists {
+		return
+	}
+	for i := range s.chunks {
+		if s.chunks[i].ID == id {
+			s.byID[id] = i
+			return
+		}
+	}
 }
 
 func (s *FlatStore) relocateTailChunkLocked(last, dst int) {
