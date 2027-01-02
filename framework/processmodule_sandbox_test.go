@@ -2146,6 +2146,7 @@ func supervisorMidSpawn(t *testing.T) (*ProcessModuleSupervisor, chan struct{}, 
 		}
 	})
 	sup := newBareTestSupervisor(t, newTestStore(t), runner)
+	sup.cfg.DrainPerModule = 20 * time.Second
 	enableAndAwaitSpawn(t, sup, entered)
 	return sup, gate, &child
 }
@@ -2166,11 +2167,11 @@ func TestCloseRefusesALateChild(t *testing.T) {
 	sup, gate, childPtr := supervisorMidSpawn(t)
 	must(t, sup.Close(pmTestCtx(t, 2*time.Second)))
 	close(gate)
+	wantFalsef(t, !pmPollUntil(20*time.Second, 5*time.Millisecond, func() bool { return childPtr.Load() != nil }), "the late child never started")
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		child, state := slotChildAndState(sup, "demo")
 		wantFalsef(t, child != nil || state == StateReady, "late child installed (state %s)", state)
 	}
-	wantFalse(t, childPtr.Load() == nil)
 }
 
 func TestStopWaitsForASpawnInFlight(t *testing.T) {
